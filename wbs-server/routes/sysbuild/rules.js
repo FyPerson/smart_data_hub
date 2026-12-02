@@ -362,9 +362,12 @@ const entryNotVoided = (t) => {
 function canRegisterEntry(identity) {
   return !!(!identity.isReadonly && (identity.isAdmin || identity.isMember));
 }
-// 更正 / 作废：登记人本人或 PM（含平台管理员）；只读账号一票否决。t.isRegistrant = 操作人就是登记的 operator_user_id。
+// 更正 / 作废：普通登记允许登记人本人或 PM（含平台管理员）；历史归档留痕记录仅平台管理员可修改或调整，其他人只读。只读账号一票否决。
 function canCorrectOrVoidEntry(identity, project, t) {
   if (identity.isReadonly) return false;
+  if (t.historicalArchive === true) {
+    return !!(identity.isAdmin === true || identity.isSuper === true);
+  }
   return !!(canActAsPm(identity) || t.isRegistrant === true);
 }
 const OBJECT_OPS = Object.freeze({
@@ -472,6 +475,14 @@ const OBJECT_OPS = Object.freeze({
       return null;
     },
   }),
+  raw_requirements_create: Object.freeze({
+    can: (identity, project, t) => canActAsPm(identity) || (!identity.isReadonly && t.isDemandMember === true),
+    state: (t) => {
+      if (!['not_started', 'in_progress', 'closed'].includes(t.nodeStatus)) return '已取消的阶段不能维护材料';
+      if (t.batchStatus !== undefined && !ACTIVE_BATCH_STATUSES.includes(t.batchStatus)) return '批次当前状态不允许维护材料';
+      return null;
+    },
+  }),
   package_create: Object.freeze({
     can: canActAsPm,
     state: (t) => {
@@ -542,7 +553,7 @@ const OBJECT_OPS = Object.freeze({
       }
       // 51 号 HIGH-1：送审内容本身被拒（集合重核、材料不可用）时原样报出原因与错误码，先于评估事实；不能让用户误以为评估不可读而去作废有效评估。
       if (t.scopeRejection) return t.scopeRejection;
-      if (t.packageType === 'initiation' && t.initiationBasis !== 'ok') return '请选入「立项依据」中带可用附件的一版，或在立项依据卡片填写无书面依据原因（10–500字）';
+      if (t.packageType === 'initiation' && t.initiationBasis !== 'ok') return '请先上传带可用附件的「立项依据」，不允许无书面依据立项';
       if (t.packageType === 'overall' && t.pairedBasis !== true) return '请选入「需求文档」中带可用附件的一版';
       if (t.packageType === 'batch_accept' && t.pairedBasis !== true) return '请选入「验收记录」中带可用附件的一版';
       if (t.packageType === 'closing' && t.missingCards) return '以下必做事项尚未完成，不能发起结项确认：' + t.missingCards;
@@ -615,7 +626,20 @@ const OBJECT_OPS = Object.freeze({
     can: canActAsPm,
     state: (t) => t.opinionStatus === 'cut_approval' ? null : '这条意见当前没有待撤回的同意事项',
   }),
-  work_task_create: Object.freeze({ can: canActAsPm, state: noStateLimit }),
+  opinion_notify_triage: Object.freeze({
+    can: (identity, project, t) => canActAsPm(identity) || (canRegisterEntry(identity) && Number(identity.userId) === Number(t.authorUserId)),
+    state: (t) => {
+      if (t.opinionStatus !== 'triage') return '该意见已进入后续流程，无需通知 PM 初判';
+      if (t.hasPm !== true) return '当前项目未指定 PM，无法发送通知';
+      if (t.pmIsSelf === true) return '当前 PM 就是您本人，无需向自己发送初判通知';
+      return null;
+    },
+  }),
+  work_task_create: Object.freeze({ can: canRegisterEntry, state: noStateLimit }),
+  work_task_notify: Object.freeze({
+    can: (identity, project, t) => canActAsPm(identity) || (canRegisterEntry(identity) && Number(identity.userId) === Number(t.creatorUserId)),
+    state: (t) => t.taskStatus === 'pending' ? null : '只有待办任务可以发送钉钉通知',
+  }),
   work_task_result: Object.freeze({
     can: (identity, project, t) => canActAsPm(identity) || (!identity.isReadonly && identity.isMember && identity.userId === t.assigneeUserId),
     state: (t) => t.taskStatus === 'pending' ? null : '这条任务已有结果，请刷新后查看',
@@ -690,6 +714,7 @@ const OP_KIND = Object.freeze({
   schedule_correct: 'maintain',
   // C3b：内容包的草稿编辑都属「维护」类（方案 v1.2 §4.5：草稿编辑（内容包）进行中 / 已暂停可，已终止 / 已结项否）
   material_version_create: 'maintain',
+  raw_requirements_create: 'maintain',
   package_create: 'maintain',
   package_version_create: 'maintain',
   package_version_edit: 'maintain',
@@ -709,7 +734,9 @@ const OP_KIND = Object.freeze({
   opinion_dispose: 'maintain',
   opinion_cut_decide: 'accept',
   opinion_cut_withdraw: 'maintain',
+  opinion_notify_triage: 'maintain',
   work_task_create: 'maintain',
+  work_task_notify: 'maintain',
   work_task_result: 'maintain',
   entry_correct: 'resolve',
   entry_void: 'resolve',

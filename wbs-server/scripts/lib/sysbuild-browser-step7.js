@@ -5,7 +5,7 @@ const STAGES = '第七步首页与左栏顺序和阶段操作文案';
 const CLOSEOUT_WORDING = '第七步抽屉遮罩与收尾页面用词';
 const WORK_BACK_LINKS = '第七步意见与任务抽屉返回原页';
 
-function defineCases({ people, api, project, visit, suffix, target, env }) {
+function defineCases({ people, api, project, visit, suffix, target, env, preparePairVersion }) {
     return [[STAGES, async (page) => {
         const title = '阶段顺序走查_' + suffix;
         const pid = await project(title);
@@ -14,11 +14,30 @@ function defineCases({ people, api, project, visit, suffix, target, env }) {
         const initiation = stage('p_initiation');
         const scope = stage('p_overall');
         const dev = stage('b_dev');
+        const milestone = plan.nodes.find((node) => node.is_golive_milestone);
         const closing = stage('p_closing');
-        for (const node of [initiation, scope]) {
-            await api(people.pm, 'POST', '/nodes/' + node.id + '/start', {});
-            await api(people.pm, 'POST', '/nodes/' + node.id + '/close', {});
+        const confirmPackage = async (vid, person) => {
+            await api(people.pm, 'POST', '/package-versions/' + vid + '/submit', {});
+            const { tasks } = await api(people.pm, 'GET', '/package-versions/' + vid + '/confirm-tasks');
+            const task = await api(person, 'GET', '/confirm-tasks/' + tasks[0].task_id);
+            await api(person, 'POST', '/confirm-tasks/' + tasks[0].task_id + '/decide', {
+                revision_id: task.revision.id, object_version_id: task.task.object_version_id,
+                decision: 'confirm', checkbox_text: task.checkbox_texts.confirm,
+            });
+        };
+        await api(people.pm, 'POST', '/nodes/' + initiation.id + '/materials/initiation-basis/not-applicable',
+            { reason: '阶段顺序走查按无书面依据立项确认' }, 201);
+        const initPkg = (await api(people.pm, 'POST', '/projects/' + pid + '/packages', { type: 'initiation' }, 201)).package;
+        const initVer = (await api(people.pm, 'POST', '/packages/' + initPkg.id + '/versions', {}, 201)).version;
+        await api(people.pm, 'PATCH', '/package-versions/' + initVer.id, { snapshot_json: { text: '阶段顺序走查立项确认正文' } });
+        await confirmPackage(initVer.id, people.fixtureOwner);
+        for (const node of [milestone, closing]) {
+            await api(people.pm, 'POST', '/nodes/' + node.id + '/schedule', { kind: 'plan', planned_start: '2026-11-01', planned_end: '2026-11-20' }, 201);
         }
+        const scopePkg = (await api(people.pm, 'POST', '/projects/' + pid + '/packages', { type: 'overall' }, 201)).package;
+        const scopeVer = (await api(people.pm, 'POST', '/packages/' + scopePkg.id + '/versions', {}, 201)).version;
+        await preparePairVersion(pid, scopeVer.id, 'overall');
+        await confirmPackage(scopeVer.id, people.fixtureDelegate);
         const expected = [initiation, scope, ...plan.nodes.filter((node) => node.batch_id !== null), closing];
         await visit(page, '#scope=mine');
         const card = page.locator('article.sbui-project-card').filter({ hasText: title });

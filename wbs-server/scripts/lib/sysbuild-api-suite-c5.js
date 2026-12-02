@@ -75,7 +75,9 @@ function defineC5Cases(T) {
       assert.strictEqual(r.body.field, 'form.kind', `${kind} 的 field`);
     }
     // 三类调用者各读一次 registration.forms：三张保留表单各自的 allowed / conditions / label / type / purpose 与旧版实采值（<S>，old-capture.json OC23）逐项全等；改动只允许数组由五项变三项
-    const devParty = await T.addParty(s.pid, '研发方', 'dev');
+    const existingDev = await sqlGet("SELECT id FROM sysbuild_parties WHERE project_id = ? AND side = 'dev' LIMIT 1", [s.pid]);
+    const devParty = existingDev ? existingDev.id : await T.addParty(s.pid, '研发方', 'dev');
+    if (existingDev) await sqlRun("UPDATE sysbuild_appointments SET status = 'ended', ended_at = datetime('now','localtime'), end_reason = '测试切换开发负责人' WHERE party_id = ? AND status = 'active'", [devParty]);
     const devOwner = await addMember(s.pid, U.x1, { party: devParty });
     await T.addAppointment(devParty, devOwner, 'active');
     const FORM_OLD = {
@@ -121,6 +123,7 @@ function defineC5Cases(T) {
   test(`${T_OBJ}——内容包确认任务的对象视图键集合：type / package / version / snapshot_json / materials / node_plans，不再有 change、assessment 与 items`, async () => {
     const pid = await H.newProject();
     await H.seedParty(pid, '需求方', U.own, U.del);
+    await H.seedDevParty(pid);
     await H.produceEffectiveInitiation(pid);
     await H.planAllNodes(pid);
     const pk = await H.mkPackage(pid, 'overall');
@@ -165,6 +168,7 @@ function defineC5Cases(T) {
   test(`${T_PROBE}——撤回的条件更新：目标 UPDATE 在版本已被并发确认生效时真实影响 0 行 → 409「版本状态已变化」，版本未被覆盖、待确认修订未失效、没有新的撤回事件（先完成调用并记录，再汇总断言）`, async () => {
     const pid = await H.newProject();
     await H.seedParty(pid, '甲部', U.own, U.del);
+    await H.seedDevParty(pid);
     await H.seedEffectiveInitiation(pid);
     const vid = await H.mkPreparedVersion(await H.mkPackage(pid, 'overall'));
     await H.planAllNodes(pid);
@@ -245,7 +249,7 @@ const C5_MUTATIONS = [
   // ── 保留的 C5 变更类变异（载体用例随变更套件整删，expect 改挂到承接用例）──
   cm('提交：继承来源已被替代也放行', [T_RULES, T_STALE_DRAFT], 'rules.js', 'if (t.parentSuperseded === true && !PARENT_REWRITTEN_AT_SUBMIT_TYPES.includes(t.packageType)) return PARENT_SUPERSEDED_MESSAGE;', ''),
   cm('继承来源被替代的事实恒为假', [T_STALE_DRAFT], 'packages.js', "facts.parentSuperseded = !!p && p.status === 'superseded';", 'facts.parentSuperseded = false;'),
-  cm('变更包的确认人不含代表人', ['C6a 上线：批次验收包提交', 'C6a 上线：结项包提交'], 'confirm-core.js', "batch_accept: 'delegate', closing: 'delegate'", "batch_accept: 'owner', closing: 'owner'"),
+  cm('验收包的确认人不含负责人', ['C6a 上线：批次验收包提交'], 'confirm-core.js', "batch_accept: 'delegate', closing: 'owner'", "batch_accept: 'owner', closing: 'owner'"),
   // ── C6f 放回（codex 190-M2）：C6 机读清单按「目标行落在删除区间」把这两条误列退役，目标行 rules.js:131 与承接用例都保留 ──
   nm('C5 R10：建包最终清单加回 change', ['C5 R10：通用建包入口按最终清单拒绝'], 'rules.js', "const PACKAGE_TYPES_FINAL = Object.freeze(['initiation', 'overall', 'batch_accept', 'closing']);", "const PACKAGE_TYPES_FINAL = Object.freeze(['initiation', 'overall', 'change', 'batch_accept', 'closing']);"),
   nm('C5 R10：建包最终清单加回 batch_req', ['C5 R10：通用建包入口按最终清单拒绝'], 'rules.js', "const PACKAGE_TYPES_FINAL = Object.freeze(['initiation', 'overall', 'batch_accept', 'closing']);", "const PACKAGE_TYPES_FINAL = Object.freeze(['initiation', 'overall', 'batch_req', 'batch_accept', 'closing']);"),

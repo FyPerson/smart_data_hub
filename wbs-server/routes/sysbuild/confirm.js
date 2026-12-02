@@ -68,6 +68,12 @@ function createConfirmRoutes(ctx) {
   const { db, logger, attachmentHelpers } = ctx;
   const router = express.Router();
   const accessOpts = () => ({ readonlyIds: ctx.readonlyIds, writeRoles: ctx.writeRoles });
+  function today() {
+    const v = typeof ctx.todayProvider === 'function' ? ctx.todayProvider() : new Date();
+    if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)) return v;
+    if (v instanceof Date && !Number.isNaN(v.getTime())) return core.localDateString(v);
+    return core.localDateString(new Date());
+  }
 
   function sendError(res, err) {
     if (res.headersSent) return;
@@ -172,7 +178,7 @@ function createConfirmRoutes(ctx) {
   });
 
   // ── POST /sysbuild/package-versions/:vid/submit：提交确认（P22–P24）──────────────────
-  async function submitVersion(q, user, vid) {
+  async function submitVersion(q, user, vid, opts) {
     {
       const { ver, pkg, access, batchStatus } = await loadVersionCtx(q, vid, user);
       // 权限 / 项目状态 / 对象状态 / 必需确认人齐全（P23）/ 立项前置（P37）全部在这一个 assertOp 里判（target 的项目级事实与读接口 actions.submit 同源，
@@ -212,6 +218,7 @@ function createConfirmRoutes(ctx) {
         const t = await core.createTaskWithRevision(q, user, {
           projectId: pid, objectType: 'package_version', objectId: pkg.id, objectVersionId: vid, purpose: 'package_confirm', partyId: e.partyId,
           requiredMemberId: e.memberId, basisAppointmentId: e.appointmentId, basisDelegationId: e.delegationId,
+          skipAutoIntent: !!(opts && opts.skipAutoIntent === true),
         });
         tasks.push({ task_id: t.taskId, revision_id: t.revisionId, party_id: e.partyId, kind: e.kind, required_member_id: e.memberId });
       }
@@ -493,11 +500,12 @@ function createConfirmRoutes(ctx) {
     }
     if (c.task.object_type === 'package_version') {
       if (decision === 'confirm') {
-        const eff = await core.takeEffectIfComplete(q, user, c.task.project_id, c.obj.pkg, c.obj.ver);
+        const eff = await core.takeEffectIfComplete(q, user, c.task.project_id, c.obj.pkg, c.obj.ver, today());
         result.effective = eff.effective;
         result.superseded_version_ids = eff.superseded;
         result.baseline_node_ids = eff.baselineNodes;
         result.advanced_batch_ids = eff.advancedBatches; // M-1：合并形态总体规划包生效时由「规划中」推进到「进行中」的批次
+        result.auto_closed_node_ids = eff.autoClosedNodes; // 口径 1：门禁阶段确认生效后自动完结的阶段节点
       } else {
         result.effective = false;
       }
@@ -544,7 +552,8 @@ function createConfirmRoutes(ctx) {
   }));
 
   // myConfirmationItems：C6b GET /my/todo 的 confirm 类与角标计数用（与 GET /my/confirmations 同源）。
-  return { router, myConfirmationItems };
+  // submitVersion：立项「发送通知」一步发起确认复用同一事务内实现，保证提交校验与事件 100% 同源。
+  return { router, myConfirmationItems, submitVersion };
 }
 
 module.exports = { createConfirmRoutes };

@@ -33,7 +33,7 @@ const EVIDENCE_REASON_MIN = 10;
 const ID_LIST_MAX = 20;
 // 登记请求键白名单。C6（P-R9 = A、P-R6E = A）退出六键（涉及承诺标记、风险标记、关联条目、异议对象、修订来源、本人确认说明）：不在白名单里，出现即 400（onlyKeys，不看值）。
 const CREATE_KEYS = Object.freeze([
-  'node_id', 'type', 'purpose', 'title', 'body', 'business_date', 'source_party_id', 'attachment_ids', 'no_written_evidence', 'no_evidence_reason', 'form',
+  'node_id', 'type', 'purpose', 'title', 'body', 'business_date', 'source_party_id', 'attachment_ids', 'no_written_evidence', 'no_evidence_reason', 'form', 'historical_archive',
 ]);
 // 登记类型：七类去掉「更正」——更正走办理动作 correct，不作独立登记（派单 §3）
 const REGISTERABLE_TYPES = Object.freeze(schema.ENUMS.entryType.filter((x) => x !== 'correction'));
@@ -246,8 +246,10 @@ function createEntryRoutes(ctx) {
     const sourcePartyId = body.source_party_id === undefined || body.source_party_id === null ? null : readIdParam(body.source_party_id, 'source_party_id', '来源方');
     const attachmentIds = readIdList(body.attachment_ids, 'attachment_ids', '附件编号', ID_LIST_MAX);
     if (body.no_written_evidence !== undefined && typeof body.no_written_evidence !== 'boolean') throw invalid('no_written_evidence 必须是布尔值', 'no_written_evidence');
+    if (body.historical_archive !== undefined && typeof body.historical_archive !== 'boolean') throw invalid('historical_archive 必须是布尔值', 'historical_archive');
+    if (body.historical_archive === true && body.form) throw invalid('结构化汇报表单不可标记为历史归档', 'historical_archive');
     const ev = { noEvidence: body.no_written_evidence === true, noEvidenceReason: readText(body.no_evidence_reason, 'no_evidence_reason', '无书面证据原因', REASON_MAX, false) };
-    return { type, purpose, title, text, businessDate, nodeId, sourcePartyId, attachmentIds, ev, form: body.form || null };
+    return { type, purpose, title, text, businessDate, nodeId, sourcePartyId, attachmentIds, ev, form: body.form || null, historicalArchive: body.historical_archive === true };
   }
 
   // 登记写入：写登记行 → 附件 → 事件。c = { input, per, sourcePartyId }：input 是 readCreateInput 的结果，per = 时段判定。
@@ -267,8 +269,11 @@ function createEntryRoutes(ctx) {
       type: input.type, purpose: input.purpose, node_id: input.nodeId, period: per.period, days_after_close: per.days, source_party_id: sourcePartyId,
       attachment_ids: bound, no_written_evidence: input.ev.noEvidence, operator_identity: snapshot,
     });
+    if (input.historicalArchive === true) {
+      await emit(q, user, pid, 'entry', eid, 'entry_history_archived', { archived: true });
+    }
     const row = await q.get(`SELECT ${entries.ENTRY_COLS} FROM sysbuild_entries WHERE id = ?`, [eid]);
-    return { entry: await detailView(q, access, identity, row, user), entry_id: eid };
+    return { entry: await detailView(q, access, identity, row, user), entry_id: eid, historicalArchive: input.historicalArchive === true };
   }
 
   router.post('/sysbuild/projects/:id/entries', parseJsonBody, handle(async (req, res) => {
@@ -304,6 +309,7 @@ function createEntryRoutes(ctx) {
       // 写登记行 → 附件 → 事件：见上面的 createEntryCore
       const created = await createEntryCore(q, user, access, identity, pid, { input, per, sourcePartyId });
       const response = { entry: created.entry };
+      if (created.historicalArchive) response.historical_archive = true;
       if (input.form && input.form.kind === 'report_request' && (await reportRecipientsOf(q, pid)).due.length === 0) response.no_recipient = true;
       if (input.form && input.form.kind === 'progress_report' && input.form.milestone_impact) response.milestone_warning = '本次汇报影响里程碑，请 PM 评估是否发起改期';
       return response;
@@ -334,15 +340,17 @@ function createEntryRoutes(ctx) {
       const { access, identity } = await loadProjectCtx(q, pid, user);
       const rows = await q.all(`SELECT ${entries.ENTRY_COLS} FROM sysbuild_entries WHERE ${conds.join(' AND ')} ORDER BY id DESC`, params);
       const list = [];
+      const historicalArchiveIds = [];
       for (const entry of rows) {
         const facts = await entries.loadEntryFacts(q, entry);
+        if (facts.historicalArchive) historicalArchiveIds.push(entry.id);
         list.push(await baseView(q, access, identity, entry, facts, user));
       }
       const devPartyId = await entries.devPartyIdOf(q, pid);
       const devAllowed = rules.opAllowed('entry_create_dev', identity, access.project, { devPartyId });
       const sources = identity.isPm === true || rules.canActAsPm(identity) ? [{ id: null, label: identity.isPm === true ? 'PM 本人登记' : '管理员本人登记' }, ...(await q.all('SELECT id, name FROM sysbuild_parties WHERE project_id = ? ORDER BY sort_order, id', [pid])).map((p) => ({ id: p.id, label: '代登：' + p.name }))] : null;
       return {
-        project_id: pid, entries: list,
+        project_id: pid, entries: list, historical_archive_ids: historicalArchiveIds,
         registration: { types: REGISTERABLE_TYPES, purposes: rules.ENTRY_PURPOSES_FINAL, source_choices: sources, forms: forms.availableForms({ generalAllowed: rules.opAllowed('entry_create_process', identity, access.project, {}) || rules.opAllowed('entry_create_supplement', identity, access.project, {}), devAllowed, isPm: rules.canActAsPm(identity) }) },
         actions: { create_entry: rules.opAllowed('entry_create_process', identity, access.project, {}) || rules.opAllowed('entry_create_supplement', identity, access.project, {}) },
       };
@@ -356,7 +364,39 @@ function createEntryRoutes(ctx) {
     const user = req.user;
     const out = await db.withRead(async (q) => {
       const { entry, access, identity } = await loadEntryCtx(q, eid, user);
-      return { entry: await detailView(q, access, identity, entry, user) };
+      const facts = await entries.loadEntryFacts(q, entry);
+      const formView = forms.readEntryForm(entry);
+      const canArchiveLock = !facts.historicalArchive && !facts.derived.voided && !formView.form_kind && !formView.form_unreadable
+        && rules.canActAsPm(identity) && rules.projectAllowsWrite(access.project.status, 'resolve');
+      return {
+        entry: await detailView(q, access, identity, entry, user),
+        historical_archive: facts.historicalArchive === true,
+        can_archive_lock: canArchiveLock,
+      };
+    });
+    res.json(out);
+  }));
+
+  // ── POST /sysbuild/entries/:eid/archive-lock：标为历史留痕归档（锁定后仅平台管理员可修改或调整）──
+  router.post('/sysbuild/entries/:eid/archive-lock', parseJsonBody, handle(async (req, res) => {
+    const eid = readIdParam(req.params.eid, 'eid', '登记编号');
+    onlyKeys(bodyOf(req), []);
+    const user = req.user;
+    const out = await db.withWriteTxn(async (q) => {
+      const { entry, access, identity } = await loadEntryCtx(q, eid, user);
+      if (!rules.canActAsPm(identity)) throw makeError(403, 'SYSBUILD_FORBIDDEN', '只有项目经理或平台管理员可将记录标为历史留痕归档');
+      if (!rules.projectAllowsWrite(access.project.status, 'resolve')) {
+        throw makeError(409, 'SYSBUILD_PROJECT_READONLY', '当前项目状态不允许锁定历史归档');
+      }
+      const facts = await entries.loadEntryFacts(q, entry);
+      if (facts.derived.voided) throw stateError('已作废的登记不能标为历史留痕归档');
+      const formView = forms.readEntryForm(entry);
+      if (formView.form_kind || formView.form_unreadable) throw stateError('结构化汇报表单不能标为历史留痕归档');
+      if (!facts.historicalArchive) {
+        await emit(q, user, entry.project_id, 'entry', eid, 'entry_history_archived', { archived: true });
+      }
+      const row = await q.get(`SELECT ${entries.ENTRY_COLS} FROM sysbuild_entries WHERE id = ?`, [eid]);
+      return { entry: await detailView(q, access, identity, row, user), historical_archive: true };
     });
     res.json(out);
   }));

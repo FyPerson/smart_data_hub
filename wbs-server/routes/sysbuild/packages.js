@@ -375,8 +375,8 @@ function createPackageRoutes(ctx) {
     const out = await db.withWriteTxn(async (q) => {
       const { ver, pkg, access, batchStatus } = await loadVersionCtx(q, vid, user);
       rules.assertOp('package_version_edit', access, access.project, versionTarget(ver, pkg, batchStatus));
-      // L2 initiation: validate a supplied declaration before saving the draft snapshot.
-      if (pkg.type === 'initiation' && Object.hasOwn(snap, 'no_written_basis_reason')) throw invalid('请在立项依据卡片填写无书面依据原因', 'snapshot_json.no_written_basis_reason');
+      // L2 initiation: disallow no_written_basis_reason; initiation requires a written basis attachment.
+      if (pkg.type === 'initiation' && Object.hasOwn(snap, 'no_written_basis_reason')) throw invalid('立项必须提供书面立项依据，不支持无书面依据声明', 'snapshot_json.no_written_basis_reason');
       await materialsCore.selectedMaterials(q, pkg.project_id, snap, { usable: true });
       // 条件更新（schema.CONDITIONAL_UPDATES）：WHERE 带 status = 'draft'，影响行数 0 → 409。
       const r = await q.run("UPDATE sysbuild_package_versions SET snapshot_json = ?, updated_at = datetime('now','localtime') WHERE id = ? AND status = 'draft'", [text, vid]);
@@ -388,6 +388,222 @@ function createPackageRoutes(ctx) {
   }));
 
   // ── GET /sysbuild/projects/:id/packages ────────────────────────────────────────────────────────
+  async function versionConfirmers(q, projectId, versionId) {
+    const rows = await q.all(
+      `SELECT m.user_id AS required_user_id,
+              COALESCE(ru.display_name, ru.username) AS required_name,
+              c.method AS method,
+              c.actor_user_id AS actor_user_id,
+              COALESCE(au.display_name, au.username) AS actor_name
+         FROM sysbuild_confirm_tasks t
+         JOIN sysbuild_confirm_task_revisions r ON r.task_id = t.id AND r.status = 'confirmed'
+          AND r.rev_no = (SELECT MAX(r2.rev_no) FROM sysbuild_confirm_task_revisions r2 WHERE r2.task_id = t.id)
+         LEFT JOIN sysbuild_members m ON m.id = r.required_member_id
+         LEFT JOIN users ru ON ru.id = m.user_id
+         LEFT JOIN sysbuild_confirmations c ON c.task_revision_id = r.id AND c.decision = 'confirm'
+         LEFT JOIN users au ON au.id = c.actor_user_id
+        WHERE t.project_id = ? AND t.object_type = 'package_version' AND t.object_version_id = ? AND t.purpose = 'package_confirm'
+        ORDER BY t.id, c.id`,
+      [projectId, versionId]
+    );
+    return rows.map((row) => {
+      const byProxy = row.method === 'platform' && row.actor_user_id !== null && row.required_user_id !== null
+        && Number(row.actor_user_id) !== Number(row.required_user_id);
+      return {
+        name: row.required_name || row.actor_name || null,
+        actor_name: row.actor_name || null,
+        by_admin_proxy: byProxy,
+      };
+    }).filter((item) => item.name);
+  }
+  async function versionTasksSummary(q, projectId, versionId, user, access) {
+    const rows = await q.all(
+      `SELECT t.id AS task_id,
+              t.party_id AS party_id,
+              p.name AS party_name,
+              p.side AS party_side,
+              r.id AS revision_id,
+              r.rev_no AS rev_no,
+              r.status AS status,
+              r.created_at AS rev_created_at,
+              r.required_member_id AS required_member_id,
+              r.basis_appointment_id AS basis_appointment_id,
+              r.basis_delegation_id AS basis_delegation_id,
+              m.user_id AS required_user_id,
+              COALESCE(ru.display_name, ru.username) AS required_name,
+              c.decision AS decision,
+              c.method AS method,
+              c.actor_user_id AS actor_user_id,
+              COALESCE(au.display_name, au.username) AS actor_name,
+              c.reason AS reason,
+              c.created_at AS decided_at
+         FROM sysbuild_confirm_tasks t
+         JOIN sysbuild_confirm_task_revisions r ON r.task_id = t.id
+          AND r.rev_no = (SELECT MAX(r2.rev_no) FROM sysbuild_confirm_task_revisions r2 WHERE r2.task_id = t.id)
+         LEFT JOIN sysbuild_parties p ON p.id = t.party_id
+         LEFT JOIN sysbuild_members m ON m.id = r.required_member_id
+         LEFT JOIN users ru ON ru.id = m.user_id
+         LEFT JOIN sysbuild_confirmations c ON c.id = (
+           SELECT MAX(c2.id) FROM sysbuild_confirmations c2 WHERE c2.task_revision_id = r.id
+         )
+         LEFT JOIN users au ON au.id = c.actor_user_id
+        WHERE t.project_id = ? AND t.object_type = 'package_version' AND t.object_version_id = ? AND t.purpose = 'package_confirm'
+        ORDER BY t.id`,
+      [projectId, versionId]
+    );
+    const uid = Number(user && user.id);
+    const canProxy = rules.canProxyAsSuperAdmin(access);
+    const projectAccept = rules.projectAllowsWrite(access.project.status, 'accept');
+    const out = [];
+    for (const row of rows) {
+      const isRequired = row.required_user_id !== null && Number(row.required_user_id) === uid;
+      const byProxy = row.method === 'platform' && row.actor_user_id !== null && row.required_user_id !== null
+        && Number(row.actor_user_id) !== Number(row.required_user_id);
+      let canDecide = false;
+      if (row.status === 'pending' && projectAccept && !access.isReadonly && (isRequired || canProxy)) {
+        const lost = await confirmCore.qualificationLoss(q, row);
+        canDecide = lost === null;
+      }
+      out.push({
+        task_id: row.task_id,
+        revision_id: row.revision_id,
+        rev_no: row.rev_no,
+        created_at: row.rev_created_at || null,
+        party_id: row.party_id,
+        party_name: row.party_name || null,
+        party_side: row.party_side || null,
+        required_name: row.required_name || null,
+        status: row.status,
+        decision: row.decision || null,
+        reason: row.reason || null,
+        decided_at: row.decided_at || null,
+        actor_name: row.actor_name || null,
+        by_admin_proxy: byProxy,
+        can_decide: canDecide,
+        decide_mode: canDecide ? (isRequired ? 'self' : 'admin') : null,
+      });
+    }
+    return out;
+  }
+  async function versionPendingConfirmers(q, projectId, versionId) {
+    const rows = await q.all(
+      `SELECT COALESCE(ru.display_name, ru.username) AS required_name
+         FROM sysbuild_confirm_tasks t
+         JOIN sysbuild_confirm_task_revisions r ON r.task_id = t.id AND r.status = 'pending'
+          AND r.rev_no = (SELECT MAX(r2.rev_no) FROM sysbuild_confirm_task_revisions r2 WHERE r2.task_id = t.id)
+         LEFT JOIN sysbuild_members m ON m.id = r.required_member_id
+         LEFT JOIN users ru ON ru.id = m.user_id
+        WHERE t.project_id = ? AND t.object_type = 'package_version' AND t.object_version_id = ? AND t.purpose = 'package_confirm'
+        ORDER BY t.id`,
+      [projectId, versionId]
+    );
+    return rows.map((row) => row.required_name).filter(Boolean);
+  }
+  async function versionDocuments(q, project, pkg, ver) {
+    const snap = parseSnapshot(ver.snapshot_json);
+    const documents = [];
+    let selected = [];
+    if (Array.isArray(snap.material_version_ids) && snap.material_version_ids.length > 0) {
+      try {
+        selected = await materialsCore.selectedMaterials(q, project.id, snap, { usable: false });
+      } catch (_) {
+        selected = [];
+      }
+    }
+    for (const m of selected) {
+      if (Array.isArray(m.attachments) && m.attachments.length > 0) {
+        for (const att of m.attachments) {
+          documents.push({
+            kind: 'attachment',
+            attachment_id: att.attachment_id,
+            material_name: m.name,
+            name: att.masked ? null : att.name,
+            size: att.size ?? null,
+            mime_type: att.mime_type || null,
+            is_image: !!att.is_image,
+            masked: !!att.masked,
+            deleted: !!att.deleted,
+          });
+        }
+      } else {
+        documents.push({
+          kind: 'material',
+          material_name: m.name,
+          name: m.name,
+          masked: false,
+          deleted: false,
+        });
+      }
+    }
+    let noWrittenBasis = false;
+    let noWrittenBasisReason = null;
+    if (pkg.type === 'initiation' && documents.length === 0) {
+      if (typeof snap.no_written_basis_reason === 'string' && snap.no_written_basis_reason.trim()) {
+        noWrittenBasis = true;
+        noWrittenBasisReason = snap.no_written_basis_reason.trim();
+      } else if (ver.status === 'draft') {
+        const basis = await cards.submissionBasis(q, pkg, project.build_type, []);
+        if (basis && basis.declaration) {
+          noWrittenBasis = true;
+          noWrittenBasisReason = basis.declaration.reason || null;
+        }
+      }
+    }
+    let textSummary = null;
+    let textPreview = null;
+    if (typeof snap.text === 'string') {
+      const compact = snap.text.replace(/\s+/g, ' ').trim();
+      if (compact) {
+        const chars = Array.from(compact);
+        textSummary = chars.length > 36 ? `${chars.slice(0, 36).join('')}…` : compact;
+        textPreview = chars.length > 240 ? `${chars.slice(0, 240).join('')}…` : compact;
+      }
+    }
+    return {
+      documents,
+      no_written_basis: noWrittenBasis,
+      no_written_basis_reason: noWrittenBasisReason,
+      text_summary: textSummary,
+      text_preview: textPreview,
+    };
+  }
+  async function versionLifecycleMeta(q, projectId, versionId, status) {
+    if (status === 'draft') {
+      return { submitted_at: null, submitted_by: null, withdrawn_at: null, withdrawn_by: null, withdrawn_reason: null };
+    }
+    const rows = await q.all(
+      `SELECT event_type, operator_name, payload_json, created_at
+         FROM sysbuild_events
+        WHERE project_id = ? AND object_type = 'package_version' AND object_id = ?
+          AND event_type IN ('package_version_submitted', 'package_version_withdrawn')
+        ORDER BY id ASC`,
+      [projectId, versionId]
+    );
+    let submittedAt = null;
+    let submittedBy = null;
+    let withdrawnAt = null;
+    let withdrawnBy = null;
+    let withdrawnReason = null;
+    for (const row of rows) {
+      if (row.event_type === 'package_version_submitted' && !submittedAt) {
+        submittedAt = row.created_at || null;
+        submittedBy = row.operator_name || null;
+      } else if (row.event_type === 'package_version_withdrawn') {
+        withdrawnAt = row.created_at || null;
+        withdrawnBy = row.operator_name || null;
+        let payload = {};
+        try { payload = JSON.parse(row.payload_json || '{}') || {}; } catch (_) { payload = {}; }
+        withdrawnReason = payload.reason || null;
+      }
+    }
+    return {
+      submitted_at: submittedAt,
+      submitted_by: submittedBy,
+      withdrawn_at: withdrawnAt,
+      withdrawn_by: withdrawnBy,
+      withdrawn_reason: withdrawnReason,
+    };
+  }
   router.get('/sysbuild/projects/:id/packages', handle(async (req, res) => {
     const pid = readIdParam(req.params.id, 'id', '项目编号');
     const out = await db.withRead(async (q) => {
@@ -396,9 +612,33 @@ function createPackageRoutes(ctx) {
       const pkgs = await q.all('SELECT id, project_id, batch_id, type FROM sysbuild_packages WHERE project_id = ? ORDER BY id', [pid]);
       const packages = [];
       for (const pkg of pkgs) {
-        const vrows = await q.all('SELECT id, version_no, status, form, parent_overall_version_id, effective_at, created_at FROM sysbuild_package_versions WHERE package_id = ? ORDER BY version_no, id', [pkg.id]);
+        const vrows = await q.all('SELECT id, version_no, status, form, parent_overall_version_id, effective_at, created_at, snapshot_json FROM sysbuild_package_versions WHERE package_id = ? ORDER BY version_no, id', [pkg.id]);
         const versions = [];
-        for (const v of vrows) versions.push(v);
+        for (const v of vrows) {
+          const docInfo = await versionDocuments(q, access.project, pkg, v);
+          const life = await versionLifecycleMeta(q, pid, v.id, v.status);
+          const item = {
+            id: v.id,
+            version_no: v.version_no,
+            status: v.status,
+            form: v.form,
+            parent_overall_version_id: v.parent_overall_version_id,
+            effective_at: v.effective_at,
+            created_at: v.created_at,
+            ...life,
+            ...docInfo,
+          };
+          if (v.status === 'effective' || v.effective_at !== null) {
+            item.confirmers = await versionConfirmers(q, pid, v.id);
+            item.tasks = await versionTasksSummary(q, pid, v.id, req.user, access);
+          } else if (v.status === 'pending') {
+            const confirmed = await versionConfirmers(q, pid, v.id);
+            if (confirmed.length) item.confirmers = confirmed;
+            item.pending_confirmers = await versionPendingConfirmers(q, pid, v.id);
+            item.tasks = await versionTasksSummary(q, pid, v.id, req.user, access);
+          }
+          versions.push(item);
+        }
         packages.push({
           id: pkg.id, batch_id: pkg.batch_id, type: pkg.type, versions,
           actions: { new_version: rules.opAllowed('package_version_create', access, access.project, newVersionTarget(vrows, pkg, await batchStatusOf(q, pkg))) },

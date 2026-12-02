@@ -66,6 +66,17 @@
         for (const [label, value] of values) n.appendChild(append(el('div', 'sbui-fact'), [el('span', 'sbui-label', label), value instanceof Node ? value : text(value)]));
         return n;
     }
+    function badge(label, tone) {
+        return el('span', 'sbui-badge tone-' + (tone || 'neutral'), label);
+    }
+    function tag(label) {
+        return el('span', 'sbui-tag', label);
+    }
+    function avatar(name, tone) {
+        const textValue = String(name || '—').trim();
+        const ch = Array.from(textValue)[0] || '—';
+        return el('span', 'sbui-avatar' + (tone ? ' ' + tone : ''), ch);
+    }
     function disclosure(title, content) {
         const n = el('details');
         return append(n, [el('summary', '', title), append(el('div', 'sbui-stack'), Array.isArray(content) ? content : [content])]);
@@ -174,7 +185,7 @@
         else notice(msg, true);
         if (err && (err.status === 403 || err.status === 404) && state.route && state.route.get('project')) {
             clearView();
-            $('sbuiView').appendChild(panel('当前操作不可用', [hint(msg), link('返回项目列表', { scope: 'mine' })]));
+            $('sbuiView').appendChild(panel('当前操作不可用', [hint(msg), link('返回项目列表', {})]));
         }
     }
     function field(def) {
@@ -406,13 +417,7 @@
         state.route = params;
         $('sbuiView').setAttribute('aria-busy', 'true');
         $('sbuiView').appendChild(el('p', 'sbui-state', '正在加载…'));
-        const key = params.has('rev') ? 'revision' : params.has('notice') ? 'notice' : params.has('task') ? 'task' : params.has('new') ? 'new' : params.has('help') ? 'help' : params.has('todo') ? 'todo' : params.has('project') ? 'project' : 'list';
-        const moduleTab = key === 'help' ? 'help' : ['todo', 'task', 'revision', 'notice'].includes(key) ? 'todo' : 'list';
-        for (const anchor of $('sbuiNav').querySelectorAll('a')) {
-            const route = new URLSearchParams(anchor.hash.slice(1));
-            const tab = route.has('help') ? 'help' : route.has('todo') ? 'todo' : 'list';
-            if (tab === moduleTab) anchor.setAttribute('aria-current', 'page'); else anchor.removeAttribute('aria-current');
-        }
+        const key = params.has('rev') ? 'revision' : params.has('notice') ? 'notice' : params.has('task') ? 'task' : params.has('new') ? 'new' : params.has('project') ? 'project' : 'list';
         const handler = routes.get(key);
         try {
             if (!handler) throw new Error('该页面尚未就绪');
@@ -430,7 +435,7 @@
         state.userId = Number(currentUser.id);
         // C6 通知链接用 query。首次接入后统一成 hash 并移除 query，之后返回列表不会重新打开旧通知。
         if (!location.hash && location.search) history.replaceState(null, '', location.pathname + '#' + location.search.slice(1));
-        $('sbuiNav').replaceChildren(link('项目列表', { scope: 'mine' }), link('等我处理', { todo: '1' }), link('帮助', { help: '1' }));
+        if ($('sbuiNav')) { $('sbuiNav').replaceChildren(); $('sbuiNav').hidden = true; }
         await render();
     }
     window.addEventListener('hashchange', () => {
@@ -481,7 +486,12 @@
         disposeInvalid();
         $('sbuiDialogContent').replaceChildren();
     });
-    window.SysBuildUI = { state, $, el, append, row, text, hint, button, link, panel, table, facts, disclosure, context, valid, assertCurrent, request, fail, errorText, notice, form, dialog, drawer, reserveDialog, closeDialog, guardDialogUnsaved, stageFiles, perform, command, navigate, render, onDispose, releaseUrl,
+    function cleanPersonName(name) {
+        return String(name == null ? '' : name)
+            .replace(/[（(]\s*(?:PM|项目经理|需求方领导|需求方负责人|开发方领导|开发负责人|开发方负责人|只读领导|开发人员|开发成员|业务负责人)\s*[）)]\s*$/i, '')
+            .trim();
+    }
+    window.SysBuildUI = { state, $, el, append, row, text, hint, button, link, panel, table, facts, badge, tag, avatar, disclosure, context, valid, assertCurrent, request, fail, errorText, notice, form, dialog, drawer, reserveDialog, closeDialog, guardDialogUnsaved, stageFiles, perform, command, navigate, render, onDispose, releaseUrl, cleanPersonName,
         registerRoute: (key, fn) => routes.set(key, fn), registerTab: (key, label, fn, visible) => tabs.set(key, { label, render: fn, visible }), tabs,
         objectUrl: (blob) => { const u = URL.createObjectURL(blob); urls.add(u); return u; },
         id: (raw) => { if (!/^[1-9][0-9]*$/.test(String(raw)) || !Number.isSafeInteger(Number(raw))) throw new Error('编号不合法'); return Number(raw); },

@@ -43,12 +43,8 @@ function defineDashboardCases({ test, U, api, sqlRun, sqlGet, addParty, addMembe
     assert.strictEqual(custom.status, 201, custom.text);
     const cancelled = await post(U.pm, '/nodes/' + custom.body.node.id + '/cancel', { reason: '本期无需此阶段' });
     assert.strictEqual(cancelled.status, 200, cancelled.text);
-    for (const id of [initiation, overall]) {
-      const started = await post(U.pm, '/nodes/' + id + '/start');
-      assert.strictEqual(started.status, 200, started.text);
-      const completed = await post(U.pm, '/nodes/' + id + '/close');
-      assert.strictEqual(completed.status, 200, completed.text);
-    }
+    await seedDev(pid);
+    await H.produceEffectiveOverall(pid);
     const beforeDev = find(await cards(U.pm), pid).card;
     assert.strictEqual(beforeDev.current_stage.id, dev, '[stage-order] 开发未开始时当前阶段应为开发');
     const delivery = nodes.filter((node) => node.batch_id !== null).map((node) => node.id);
@@ -58,7 +54,6 @@ function defineDashboardCases({ test, U, api, sqlRun, sqlGet, addParty, addMembe
     assert.strictEqual(updated.status, 200, updated.text);
     assert.deepStrictEqual(updated.body.nodes.map((node) => node.id), [...nodes.map((node) => node.id), custom.body.node.id]);
     assert.deepStrictEqual(updated.body.display_stage_ids, expected, '[stage-order] 左栏使用同一个顺序并排除已取消阶段');
-    await seedDev(pid);
     for (const id of [closing, dev]) {
       const started = await post(U.pm, '/nodes/' + id + '/start');
       assert.strictEqual(started.status, 200, started.text);
@@ -101,7 +96,14 @@ function defineDashboardCases({ test, U, api, sqlRun, sqlGet, addParty, addMembe
     assert.ok(todo.counts.work_task >= 54);
     const response = await cards(U.pm);
     const counted = find(response, pid).card;
-    assert.deepStrictEqual([counted.pending_opinions, counted.waiting.count, response.body.default_view], [1, 55, 'todo']);
+    assert.deepStrictEqual([counted.pending_opinions, counted.waiting.count, response.body.default_view], [1, 55, 'list']);
+    assert.ok(counted.waiting.top_action && counted.waiting.top_action.route, '卡片待办带直达路由');
+    assert.ok(response.body.waiting_summary && response.body.waiting_summary.project_count >= 1 && response.body.waiting_summary.total_count >= 55);
+    const defaultAdminCards = await get(U.admin, '/project-cards');
+    assert.strictEqual(defaultAdminCards.body.scope, 'all', 'admin 缺省查看全部项目');
+    assert.ok(find(defaultAdminCards, pid), 'admin 默认项目卡片包含全平台项目');
+    const defaultPmCards = await get(U.pm, '/project-cards');
+    assert.strictEqual(defaultPmCards.body.scope, 'mine', '非 admin 缺省只看与本人相关的项目');
     const phase = (await get(U.pm, '/projects/' + pid + '/plan')).body.project;
     assert.deepStrictEqual(phase.estimated_completion, counted.estimated_completion);
     const old = await get(U.pm, '/projects?scope=mine');
@@ -170,7 +172,9 @@ function defineDashboardCases({ test, U, api, sqlRun, sqlGet, addParty, addMembe
     const failed = pmTodo.items.send_failed.filter((item) => item.project_id === pid);
     assert.strictEqual(handle.length, 1, '实际被拒的确认进 PM 办理');
     assert.ok(failed.some((item) => item.intent_id === sent.id));
-    assert.deepStrictEqual(find(await cards(U.pm), pid).card.waiting, { count: 55 + handle.length + failed.length, send_failed: true });
+    const pmWaiting = find(await cards(U.pm), pid).card.waiting;
+    assert.deepStrictEqual([pmWaiting.count, pmWaiting.send_failed], [55 + handle.length + failed.length, true]);
+    assert.ok(pmWaiting.top_action && pmWaiting.top_action.route, '待处理卡片带直达动作');
 
     const paused = await post(U.admin, '/projects/' + pid + '/status', { to: 'paused', reason: '暂停时只需显示计划日期' });
     assert.strictEqual(paused.status, 200, paused.text);
@@ -217,8 +221,11 @@ function defineDashboardCases({ test, U, api, sqlRun, sqlGet, addParty, addMembe
     const today = opened.body.node.actual_start;
     await sqlRun("UPDATE sysbuild_node_schedule_records SET actual_date=? WHERE node_id=? AND kind='actual_start'", [addDays(today, -15), dev.id]);
     const mine = await cards(U.x2);
-    assert.strictEqual(find(mine, pid).card.waiting.count, 1);
-    assert.strictEqual(mine.body.default_view, 'todo');
+    const x2Waiting = find(mine, pid).card.waiting;
+    assert.strictEqual(x2Waiting.count, 1);
+    assert.strictEqual(x2Waiting.top_action.kind, 'report_due');
+    assert.strictEqual(mine.body.default_view, 'list');
+    assert.ok(mine.body.waiting_summary.project_count >= 1);
     const me = (await get(U.x2, '/my/todo')).body;
     const due = me.items.report_due.find((row) => row.project_id === pid);
     assert.deepStrictEqual([due.node_id, due.due_on, due.overdue], [dev.id, addDays(today, -1), true]);

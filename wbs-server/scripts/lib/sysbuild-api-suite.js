@@ -118,7 +118,7 @@ async function makeInstanceHarness(fx) { // 调用方已 await fx.ready()（fx =
   for (const u of plain.slice(0, 11)) {
     if (u.role !== 'publisher' && u.role !== 'user') await sql.run("UPDATE users SET role = 'user' WHERE id = ?", [u.id]);
   }
-  for (const role of ['leader', 'representative']) {
+  for (const role of ['leader', 'representative', 'dev-leader', 'dev-representative']) {
     const name = `sysbuild-fixture-${process.pid}-${Date.now()}-${role}`;
     const seeded = await sql.run("INSERT INTO users (username, password, display_name, role, status) VALUES (?, 'fixture-only', ?, 'user', 'active')", [name, name]);
     plain.push({ id: seeded.lastID, role: 'user' });
@@ -211,7 +211,7 @@ async function makeInprocHarness() {
   await seedUser(2, 'admin'); // 普通 admin 角色账号：既有用例里的「admin」都用它（world.adminId）
   for (const id of READONLY_IDS) await seedUser(id, 'user');
   const plain = [];
-  for (let i = 101; i <= 114; i += 1) { await seedUser(i, 'user'); plain.push(i); }
+  for (let i = 101; i <= 116; i += 1) { await seedUser(i, 'user'); plain.push(i); }
   const userInfo = {};
   for (const r of await sql.all('SELECT id, username, display_name, role FROM users', [])) userInfo[r.id] = r;
   const routes = createProjectRoutes({ db, logger, readonlyIds: READONLY_IDS, writeRoles: ['admin', 'publisher', 'user'] }); // 与 server.js 的 WRITE_ALLOWED_ROLES 同值
@@ -243,9 +243,9 @@ async function makeInprocHarness() {
   app.use('/api', planRoutes.router);
   // C3b：内容包端点
   app.use('/api', createPackageRoutes({ db, logger, readonlyIds: READONLY_IDS, writeRoles: ['admin', 'publisher', 'user'] }).router);
-  app.use('/api', require(path.join(MODULE_DIR, 'materials.js')).createMaterialRoutes({ db, logger, readonlyIds: READONLY_IDS, writeRoles: ['admin', 'publisher', 'user'], attachmentHelpers }).router);
+  app.use('/api', require(path.join(MODULE_DIR, 'materials.js')).createMaterialRoutes({ db, logger, readonlyIds: READONLY_IDS, writeRoles: ['admin', 'publisher', 'user'], attachmentHelpers, todayProvider: () => currentToday }).router);
   // C4a：内容包提交确认 / 撤回、确认任务改发 / 浏览 / 决策、待我确认（提交时用真实 attachments.js 的冻结助手）
-  const confirmRoutes = createConfirmRoutes({ db, logger, readonlyIds: READONLY_IDS, writeRoles: ['admin', 'publisher', 'user'], attachmentHelpers });
+  const confirmRoutes = createConfirmRoutes({ db, logger, readonlyIds: READONLY_IDS, writeRoles: ['admin', 'publisher', 'user'], attachmentHelpers, todayProvider: () => currentToday });
   app.use('/api', confirmRoutes.router);
   // C4c R-S1：需求确认单导出（纯读，不需要附件助手与「今天」）
   app.use('/api', createConfirmationSheetRoutes({ db, logger, readonlyIds: READONLY_IDS, writeRoles: ['admin', 'publisher', 'user'] }).router);
@@ -253,7 +253,7 @@ async function makeInprocHarness() {
   const entryRoutes = createEntryRoutes({ db, logger, readonlyIds: READONLY_IDS, writeRoles: ['admin', 'publisher', 'user'], attachmentHelpers, todayProvider: () => currentToday });
   app.use('/api', entryRoutes.router);
   app.use('/api', require(path.join(MODULE_DIR, 'work.js')).createWorkRoutes({
-    db, logger, readonlyIds: READONLY_IDS, writeRoles: ['admin', 'publisher', 'user'], attachmentHelpers,
+    db, logger, readonlyIds: READONLY_IDS, writeRoles: ['admin', 'publisher', 'user'], attachmentHelpers, notifier,
   }).router);
   // C6a：上线交接集合 / 交接确认发起 / 确认试运行结束 / 撤销上线（里程碑节点收口记的实际日期用同一个注入的「今天」）
   app.use('/api', createGoliveRoutes({ db, logger, readonlyIds: READONLY_IDS, writeRoles: ['admin', 'publisher', 'user'], attachmentHelpers, todayProvider: () => currentToday }).router);
@@ -264,6 +264,10 @@ async function makeInprocHarness() {
     myConfirmationItems: confirmRoutes.myConfirmationItems,
   });
   app.use('/api', notifyRoutes.router);
+  app.use('/api', require(path.join(MODULE_DIR, 'initiation-notify.js')).createInitiationNotifyRoutes({
+    db, logger, readonlyIds: READONLY_IDS, writeRoles: ['admin', 'publisher', 'user'], notifier,
+    submitVersion: confirmRoutes.submitVersion, projectParties: routes.projectParties,
+  }).router);
   app.use('/api', require(path.join(MODULE_DIR, 'dashboard.js')).createDashboardRoutes({
     db, logger, projectRoutes: routes, notifyRoutes, todayProvider: () => currentToday,
   }).router);
@@ -338,7 +342,7 @@ function assignUsers() {
   const p = W.plain;
   Object.assign(U, {
     admin: W.adminId, superAdmin: W.superId, ro: W.roId, // admin = 名单外的普通 admin 角色账号；superAdmin = 平台管理员
-    pm: p[0], m1: p[1], m2: p[2], out: p[3], cand: p[4], cand2: p[5], own: p[6], del: p[7], x1: p[8], x2: p[9], x3: p[10], inactive: p[10], fixtureLeader: p[11], fixtureRepresentative: p[12], // inactive 只在单条用例里短暂置为停用再恢复，与 x3 不会同时使用
+    pm: p[0], m1: p[1], m2: p[2], out: p[3], cand: p[4], cand2: p[5], own: p[6], del: p[7], x1: p[8], x2: p[9], x3: p[10], inactive: p[10], fixtureLeader: p[11], fixtureRepresentative: p[12], fixtureDevLeader: p[13], fixtureDevRepresentative: p[14], // inactive 只在单条用例里短暂置为停用再恢复，与 x3 不会同时使用
   });
 }
 const api = (uid, method, urlPath, json) => H.call(uid, method, urlPath, json === undefined ? {} : { json });
@@ -605,6 +609,10 @@ test('列表：scope=mine 只含本人已加入的项目（含 PM）；scope=all
     assert.strictEqual(all.status, 200, all.text);
     const ids = all.body.projects.map((p) => p.id);
     assert.ok(ids.includes(a) && ids.includes(b) && ids.includes(c), `${uid} 应看到全部`);
+    const defAll = await api(uid, 'GET', '/sysbuild/projects');
+    assert.strictEqual(defAll.status, 200, defAll.text);
+    assert.strictEqual(defAll.body.scope, 'all', `${uid} 缺省 scope = all`);
+    assert.deepStrictEqual(defAll.body.projects.map((p) => p.id), ids, `${uid} 缺省看到全部项目`);
   }
   expectErr(await api(U.m1, 'GET', '/sysbuild/projects?scope=everything'), 400, 'SYSBUILD_INVALID_INPUT', '非法 scope');
 });
@@ -1229,7 +1237,7 @@ require('./sysbuild-api-suite-trace-l3').defineTraceL3Cases({
   test, U, api, sqlRun, sqlGet, sqlAll, expectErr,
   getModuleDir: () => MODULE_DIR, confirm: confirmHelpers,
 });
-require('./sysbuild-api-suite-cards').defineCardCases({ test, U, api, sqlGet, sqlAll, sqlRun, expectErr, getModuleDir: () => MODULE_DIR, confirm: confirmHelpers });
+require('./sysbuild-api-suite-cards').defineCardCases({ test, U, api, sqlGet, sqlAll, sqlRun, expectErr, getModuleDir: () => MODULE_DIR, getKit: () => (H && H.notifyKit) || null, confirm: confirmHelpers });
 require('./sysbuild-api-suite-step4').defineStep4Cases({ test, U, api, sqlGet, sqlAll, sqlRun, expectErr, addParty, confirm: confirmHelpers });
 require('./sysbuild-api-suite-work').defineWorkCases({
   test, U, api, upload: (uid, tail, formData) => H.call(uid, 'POST', tail, { formData }),
@@ -1403,7 +1411,7 @@ function runChild(args) {
   });
 }
 // 变异副本复制的模块文件清单（#212 C1b 把原来内联在 copyModuleDir 里的数组原样提成常量，供 sysbuild-step1/mutation-check.js 核「每个 edit 的 file 都在清单内」；清单内容与顺序未变）。
-const COPIED_MODULE_FILES = ['db.js', 'schema.js', 'rules.js', 'events.js', 'membership.js', 'membership-people.js', 'membership-visibility.js', 'projects.js', 'templates.js', 'plan.js', 'packages.js', 'materials.js', 'materials-core.js', 'confirm-core.js', 'confirm.js', 'confirmation-sheet.js', 'entries-core.js', 'entries.js', 'entry-forms.js', 'submission-scope.js', 'scope-plans.js', 'stage-cards.js', 'report-core.js', 'report-recipients.js', 'golive-core.js', 'golive.js', 'node-completion.js', 'notify-core.js', 'notify-schedule.js', 'notify.js', 'attachments.js', 'work-core.js', 'work.js', 'work-notify.js', 'dashboard.js'];
+const COPIED_MODULE_FILES = ['db.js', 'schema.js', 'rules.js', 'events.js', 'membership.js', 'membership-people.js', 'membership-visibility.js', 'projects.js', 'templates.js', 'plan.js', 'packages.js', 'materials.js', 'materials-core.js', 'confirm-core.js', 'confirm.js', 'confirmation-sheet.js', 'entries-core.js', 'entries.js', 'entry-forms.js', 'submission-scope.js', 'scope-plans.js', 'stage-cards.js', 'report-core.js', 'report-recipients.js', 'golive-core.js', 'golive.js', 'node-completion.js', 'notify-core.js', 'notify-schedule.js', 'notify.js', 'initiation-notify.js', 'attachments.js', 'work-core.js', 'work.js', 'work-notify.js', 'dashboard.js'];
 function copyModuleDir(dstDir, transform) {
   const requires = {
     "require('sqlite3')": `require(${JSON.stringify(require.resolve('sqlite3'))})`,

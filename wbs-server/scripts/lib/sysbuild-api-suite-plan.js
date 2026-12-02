@@ -155,6 +155,7 @@ function definePlanCases(T) {
       // C3b 新动作（本测试断言键集合全等，随 OBJECT_OPS 同步；C3b 围栏外的一处改动，见 C3b 报告「偏离」；#212 C7 起模块 / 条目 / 条目集合修订的七个键删除）
       package_create: 'maintain', package_version_create: 'maintain', package_version_edit: 'maintain',
       material_version_create: 'maintain', // C8材料候选版本仍是维护类，不因只追加而允许已终止/结项写入。
+      raw_requirements_create: 'maintain',
       // C4a 新动作（同上：本测试断言键集合全等，随 OBJECT_OPS 同步）
       package_version_submit: 'maintain', package_version_withdraw: 'maintain', confirm_reissue: 'maintain', confirm_decide: 'accept',
       // C5 S-S1a 登记与办理（同上：随 OBJECT_OPS 同步；类别手写：写登记按时段分 register_process / register_supplement，其余办理 = resolve 行）；#212 C6 起办理动作只剩更正与作废，
@@ -162,7 +163,8 @@ function definePlanCases(T) {
       entry_create_process: 'register_process', entry_create_supplement: 'register_supplement',
       opinion_create: 'maintain', opinion_triage: 'maintain', opinion_assess: 'maintain',
       opinion_dispose: 'maintain', opinion_cut_decide: 'accept', opinion_cut_withdraw: 'maintain',
-      work_task_create: 'maintain', work_task_result: 'maintain',
+      opinion_notify_triage: 'maintain',
+      work_task_create: 'maintain', work_task_notify: 'maintain', work_task_result: 'maintain',
       entry_correct: 'resolve', entry_void: 'resolve',
       // C5 S-S1c（同上：随 OBJECT_OPS 同步；类别手写）：写开发方关键事项（C6 后只服务进度汇报登记权限）= accept（已终止 / 已结项否）；挂靠变更 / 建变更 / 变更出新版本三个规则随 C5 删除
       entry_create_dev: 'accept',
@@ -406,8 +408,22 @@ function definePlanCases(T) {
   });
 
   // ── 6 收口前置 ─────────────────────────────────────────────────────────────────────────────
-  test('收口前置：需求调研、范围、立项、验收没有计划和确认前置', async () => {
-    for (const [buildType, keys] of [['procurement', ['b_req', 'p_overall', 'p_initiation']], ['outsource', ['b_uat']]]) {
+  test('收口前置：无必做卡的执行阶段可直接收口，存在未完成必做卡的阶段阻止标为完成', async () => {
+    const pProc = await newProject('procurement');
+    const procBase = await planOf(U.pm, pProc);
+    // 需求调研（b_req）无预设必做卡，开始后可直接收口
+    const reqId = keyOf(procBase, 'b_req').id;
+    assert.deepStrictEqual(keyOf(procBase, 'b_req').close_blockers, []);
+    assert.strictEqual((await startNode(U.pm, reqId)).status, 200);
+    const reqView = keyOf(await planOf(U.pm, pProc), 'b_req');
+    assert.deepStrictEqual(reqView.close_blockers, []);
+    assert.strictEqual(reqView.actions.close, true);
+    assert.strictEqual((await closeNode(U.pm, reqId)).status, 200);
+    assert.strictEqual((await nodeRow(reqId)).status, 'closed');
+    assert.deepStrictEqual((await recordsOf(reqId)).map((row) => row.kind), ['actual_start', 'actual_end']);
+
+    // 立项、范围、验收阶段在必做卡片未完成时，进行中即展示阻塞项且 actions.close = false、收口 409
+    for (const [buildType, keys] of [['procurement', ['p_initiation', 'p_overall']], ['outsource', ['b_uat']]]) {
       const pid = await newProject(buildType);
       const base = await planOf(U.pm, pid);
       for (const key of keys) {
@@ -415,12 +431,12 @@ function definePlanCases(T) {
         assert.deepStrictEqual(keyOf(base, key).close_blockers, []);
         assert.strictEqual((await startNode(U.pm, nid)).status, 200);
         const view = keyOf(await planOf(U.pm, pid), key);
-        assert.deepStrictEqual(view.close_blockers, []);
-        assert.strictEqual(view.actions.close, true);
-        const close = await closeNode(U.pm, nid);
-        assert.strictEqual(close.status, 200, close.text);
-        assert.strictEqual((await nodeRow(nid)).status, 'closed');
-        assert.deepStrictEqual((await recordsOf(nid)).map((row) => row.kind), ['actual_start', 'actual_end']);
+        assert.deepStrictEqual(view.close_blockers.map((b) => b.code), ['REQUIRED_CARDS_INCOMPLETE']);
+        assert.strictEqual(view.actions.close, false);
+        const blocked = await closeNode(U.pm, nid);
+        expectErr(blocked, 409, 'SYSBUILD_CLOSE_BLOCKED', `${key} 必做卡未完成阻止收口`);
+        assert.deepStrictEqual(blocked.body.blockers.map((b) => b.code), ['REQUIRED_CARDS_INCOMPLETE']);
+        assert.strictEqual((await nodeRow(nid)).status, 'in_progress');
       }
     }
   });
@@ -492,8 +508,7 @@ function definePlanCases(T) {
     await planAll(sibling);
     await ensureEffective(sibling, 'overall');
     const sibOverall = await idOf(sibling, 'p_overall');
-    assert.strictEqual((await startNode(U.pm, sibOverall)).status, 200);
-    assert.strictEqual((await closeNode(U.pm, sibOverall)).status, 200);
+    assert.strictEqual((await nodeRow(sibOverall)).status, 'closed', '兄弟项目总体规划生效后 p_overall 已自动完结');
     assert.strictEqual((await startNode(U.pm, earlier)).status, 200);
     assert.strictEqual((await closeNode(U.pm, earlier)).status, 200);
     for (const k of ['b_design', 'b_dev', 'b_test']) {
@@ -501,9 +516,8 @@ function definePlanCases(T) {
       assert.strictEqual((await startNode(U.pm, id(k))).status, 200, k);
       assert.strictEqual((await closeNode(U.pm, id(k))).status, 200, `${k} 收口`);
     }
-    // 项目层：立项已收口（sort 10），用于证明批次层重开不波及项目层
-    assert.strictEqual((await startNode(U.pm, id('p_initiation'))).status, 200);
-    assert.strictEqual((await closeNode(U.pm, id('p_initiation'))).status, 200);
+    // 项目层：立项已随立项确认生效自动收口（sort 10），用于证明批次层重开不波及项目层
+    assert.strictEqual((await nodeRow(id('p_initiation'))).status, 'closed');
     // b_uat 保持未开始：级联只动已收口的
     const r = await reopenNode(U.pm, design, '设计返工');
     assert.strictEqual(r.status, 200, r.text);
@@ -529,9 +543,8 @@ function definePlanCases(T) {
     assert.deepStrictEqual(r2.body.cascaded_node_ids, []);
     assert.strictEqual((await nodeRow(tst)).status, 'closed');
     assert.strictEqual((await nodeRow(design)).status, 'closed', '更早的节点不退回');
-    // 项目层重开：p_overall（sort 30）已收口 → 重开 p_initiation（sort 10）只级联项目层，批次层已收口节点不动
-    assert.strictEqual((await startNode(U.pm, id('p_overall'))).status, 200);
-    assert.strictEqual((await closeNode(U.pm, id('p_overall'))).status, 200);
+    // 项目层重开：p_overall（sort 30）已随总体规划生效自动收口 → 重开 p_initiation（sort 10）只改自身，同层与批次层已收口节点不动
+    assert.strictEqual((await nodeRow(id('p_overall'))).status, 'closed');
     const r3 = await reopenNode(U.pm, id('p_initiation'), '立项补充');
     assert.strictEqual(r3.status, 200, r3.text);
     assert.deepStrictEqual(r3.body.cascaded_node_ids, []);
@@ -585,11 +598,15 @@ function definePlanCases(T) {
     assert.strictEqual(cn.actions.close, false, '卡片缺项正式阻止收口');
     assert.deepStrictEqual(cn.close_blockers.map((b) => b.code), ['REQUIRED_CARDS_INCOMPLETE'], '读接口的阻塞项与收口端点同一个函数');
     assert.strictEqual((await sqlGet('SELECT status FROM sysbuild_projects WHERE id = ?', [pid])).status, 'active', '被拒不结项');
-    // 其他项目层节点（p_initiation）不受影响（收口它的前置：立项包已生效）
+    // 其他项目层节点不受结项阻塞影响：立项包生效自动完结 p_initiation，采购与合同补齐必做材料后照常手工收口
     const init = await idOf(pid, 'p_initiation');
     await ensureEffective(pid, 'initiation');
-    assert.strictEqual((await startNode(U.pm, init)).status, 200);
-    assert.strictEqual((await closeNode(U.pm, init)).status, 200);
+    assert.strictEqual((await nodeRow(init)).status, 'closed', '立项包生效后 p_initiation 自动完结');
+    const contract = await idOf(pid, 'p_contract');
+    const att = await T.confirm.stageAtt(pid, U.pm);
+    assert.strictEqual((await post(U.pm, `/sysbuild/nodes/${contract}/materials/contract-order/versions`, { attachment_ids: [att] })).status, 201);
+    assert.strictEqual((await startNode(U.pm, contract)).status, 200);
+    assert.strictEqual((await closeNode(U.pm, contract)).status, 200);
   });
 
   // ── 9 夹具 live ────────────────────────────────────────────────────────────────────────────
@@ -808,8 +825,7 @@ function definePlanCases(T) {
     await T.confirm.produceEffectiveOverall(pid);
     assert.strictEqual((await recordsOf(design)).filter((x) => x.kind === 'baseline').length, 0);
     await T.confirm.acceptEffective(pid, await defaultBatchId(pid));
-    assert.strictEqual((await startNode(U.pm, acceptance)).status, 200);
-    assert.strictEqual((await closeNode(U.pm, acceptance)).status, 200);
+    assert.strictEqual((await nodeRow(acceptance)).status, 'closed', '验收确认生效后 b_uat 自动完结');
     const designBase = await recordsOf(acceptance);
     assert.deepStrictEqual(designBase.filter((x) => x.kind === 'baseline').map((x) => [x.planned_start, x.planned_end]), [['2026-12-01', '2026-12-09']], '生效时按最后一条草稿计划形成基线');
     expectErr(await setPlan(U.pm, acceptance, '2026-12-02', '2026-12-10'), 409, 'SYSBUILD_STATE', '已收口且有基线改计划');
@@ -856,7 +872,8 @@ function definePlanCases(T) {
     expectErr(await plan('2026-11-01', '2026-11-20', { reason: '需求变化', no_written_evidence: true, no_evidence_reason: '口头电话确认了本次顺延安排' }), 400, 'SYSBUILD_INVALID_INPUT', '与当前计划相同');
     assert.strictEqual((await recordsOf(dev)).length, 2, '被拒的请求不留记录（只有草稿期计划与生效时形成的 baseline）');
     // 开发方来源 409；需求方来源可以；他项目参与方 400
-    const devParty = await addParty(pid, '开发商', 'dev');
+    const existingDev = await sqlGet("SELECT id FROM sysbuild_parties WHERE project_id = ? AND side = 'dev' LIMIT 1", [pid]);
+    const devParty = existingDev ? existingDev.id : await addParty(pid, '开发商', 'dev');
     const demandParty = await addParty(pid, '财务部', 'demand');
     const otherPid = await newProject('inhouse');
     const foreign = await addParty(otherPid, '外部门', 'demand');
@@ -1486,15 +1503,15 @@ function definePlanCases(T) {
       const pid = await newProject('outsource');
       const dev = await idOf(pid, 'b_dev');
       const demandParty = await C.seedParty(pid, '需求部门', U.own, U.del);
-      if (resched) {
-        await planAll(pid);
-        await ensureEffective(pid, 'overall'); // 总体规划生效后进入改期式写入（原因必填、方向类证据）；生效时按各节点当前计划形成基线
-      }
       const devParty = await addParty(pid, '开发商', 'dev');
       const mx1 = await addMember(pid, U.x1, { party: devParty });
       await addAppointment(devParty, mx1, 'active');
       await addMember(pid, U.x3, { party: devParty });
       await addMember(pid, U.m1, { party: demandParty.party });
+      if (resched) {
+        await planAll(pid);
+        await ensureEffective(pid, 'overall'); // 总体规划生效后进入改期式写入（原因必填、方向类证据）；生效时按各节点当前计划形成基线
+      }
       return { pid, dev, demand: demandParty.party, devParty };
     };
     const draft = await mkModeProject(false);
@@ -1534,8 +1551,8 @@ function definePlanCases(T) {
     REC.devEv = (await payloads(rs.pid, 'node_rescheduled')).filter((p) => p.record_id === REC['R2-ctl-resched-dev-nokey'].r.body.record_id); // 193-M1：按 record_id 精确取本格事件，不取项目最后一条（漏发时会误取前一格需求方改期的事件）
     REC.devBeforeN = rsDevBefore;
     // ⑤ kind=actual_correct 带该键同样先被拒（旧值实采 RC12-actual-correct-*）
-    const reqNode = await idOf(rs.pid, 'p_initiation');
-    assert.strictEqual((await startNode(U.pm, reqNode)).status, 200, '夹具：立项节点开工（actual_correct 对照需要已开始的节点）');
+    const reqNode = await idOf(rs.pid, 'p_contract');
+    assert.strictEqual((await startNode(U.pm, reqNode)).status, 200, '夹具：采购与合同节点开工（actual_correct 对照需要已开始的节点）');
     const today0 = await serverToday();
     const ac = (extra) => Object.assign({ kind: 'actual_correct', corrects: 'actual_start', actual_date: addDays(today0, -1), reason: '更正开始日期' }, extra || {});
     await send('RC12-actual-correct-valuekey', rs, U.pm, ac({ dev_key_entry_id: KEY_VAL }), reqNode);

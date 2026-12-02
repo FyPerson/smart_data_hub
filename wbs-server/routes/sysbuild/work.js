@@ -9,10 +9,17 @@ const { readId, readText } = require('./membership-people');
 const { effectiveOverallVersionId } = require('./packages');
 const work = require('./work-core');
 const workNotify = require('./work-notify');
+const notifyCore = require('./notify-core');
 
 const TITLE_MAX = 100;
 const BODY_MAX = 4000;
 const REASON_MAX = 500;
+const REVIEW_TEXT_MAX = 1000;
+const REVIEW_TEXT_MIN = 5;
+const TEST_ENV_URL_MAX = 500;
+const TEST_ENV_GUIDE_MAX = 300;
+const TEST_ENV_NOTE_MAX = 500;
+const TEST_ENV_DATA_STATUSES = Object.freeze(['desensitized', 'synthetic', 'pending_desensitize']);
 const SCREENSHOT_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
 const has = (body, field) => Object.hasOwn(body, field);
 const { invalid, invalidState } = work;
@@ -22,15 +29,57 @@ function hoursOf(value) {
   return value;
 }
 
-function optionalReason(body, field, label) {
+function optionalReason(body, field, label, max = REASON_MAX) {
   const value = body[field];
   if (value === undefined || value === null || (typeof value === 'string' && value.trim() === '')) return null;
-  return readText(value, field, label, REASON_MAX);
+  return readText(value, field, label, max);
+}
+
+function readTestEnvUrl(value) {
+  const url = readText(value, 'url', '测试环境地址', TEST_ENV_URL_MAX);
+  if (!/^https?:\/\/\S+$/i.test(url)) throw invalid('测试环境地址须以 http:// 或 https:// 开头，且不能包含空格', 'url');
+  let parsed = null;
+  try { parsed = new URL(url); } catch (_) { parsed = null; }
+  if (!parsed || (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !parsed.hostname) {
+    throw invalid('请输入有效的测试环境地址（http:// 或 https://）', 'url');
+  }
+  return url;
+}
+
+function readTestEnvInput(body) {
+  work.onlyFields(body, ['url', 'data_status', 'account_guide', 'note']);
+  const url = readTestEnvUrl(body.url);
+  const dataStatus = has(body, 'data_status') && body.data_status !== null && body.data_status !== ''
+    ? body.data_status : 'pending_desensitize';
+  if (!TEST_ENV_DATA_STATUSES.includes(dataStatus)) throw invalid('请选择有效的数据脱敏状态', 'data_status');
+  return {
+    url,
+    data_status: dataStatus,
+    account_guide: optionalReason(body, 'account_guide', '测试账号获取方式', TEST_ENV_GUIDE_MAX),
+    note: optionalReason(body, 'note', '已部署模块与说明', TEST_ENV_NOTE_MAX),
+  };
+}
+
+function emptyTaskReview(notifySummary = null) {
+  return {
+    status: 'none',
+    rounds: 0,
+    latest_submission: null,
+    latest_rejection: null,
+    latest_approval: null,
+    history: [],
+    notify_summary: notifySummary || summarizeIntents([]),
+  };
 }
 
 function opinionTarget(context, opinion, approval) {
+  const pmUserId = context.identity.project?.pm_user_id;
+  const hasPm = pmUserId !== null && pmUserId !== undefined;
   return {
     opinionStatus: opinion?.status,
+    authorUserId: opinion?.author_user_id,
+    hasPm,
+    pmIsSelf: hasPm && Number(pmUserId) === Number(context.identity.userId),
     isDevResponsible: context.developer?.userId === context.identity.userId,
     isCutResponsible: approval?.responsible?.userId === context.identity.userId,
     hasCutResponsible: !!approval?.responsible, // 平台管理员代办表态的前置：该部门有现任负责人
@@ -56,10 +105,44 @@ function opinionActions(context, opinion) {
     assess_mode: assess ? assessModeOf(identity, target) : null,
     dispose: rules.opAllowed('opinion_dispose', identity, identity.project, target),
     cut_withdraw: rules.opAllowed('opinion_cut_withdraw', identity, identity.project, target),
+    notify_triage: rules.opAllowed('opinion_notify_triage', identity, identity.project, target),
   };
 }
 
-function createWorkRoutes({ db, logger, readonlyIds, writeRoles, attachmentHelpers }) {
+function summarizeIntents(rows) {
+  if (!Array.isArray(rows) || rows.length === 0) {
+    return { status: 'none', sent_count: 0, attempt_count: 0, last_sent_at: null, last_attempt_at: null, last_error: null };
+  }
+  const isSkipped = (row) => row.status === 'sent' && typeof row.last_error === 'string' && row.last_error.startsWith('无需发送：');
+  const isDelivered = (row) => row.status === 'sent' && !isSkipped(row);
+  let sentCount = 0;
+  let lastSentAt = null;
+  for (const row of rows) {
+    if (isDelivered(row)) {
+      sentCount += 1;
+      if (lastSentAt === null) lastSentAt = row.updated_at || row.created_at || null;
+    }
+  }
+  const latest = rows[0];
+  const latestStatus = isSkipped(latest) ? 'skipped' : latest.status;
+  return {
+    status: latestStatus,
+    sent_count: sentCount,
+    attempt_count: rows.length,
+    last_sent_at: lastSentAt,
+    last_attempt_at: latest.updated_at || latest.created_at || null,
+    last_error: latestStatus === 'sent' ? null : (latest.last_error || null),
+  };
+}
+
+function readNotifyBody(body) {
+  if (body === undefined || body === null) return { forceResend: false };
+  work.onlyFields(body, ['force_resend']);
+  if (has(body, 'force_resend') && typeof body.force_resend !== 'boolean') throw invalid('force_resend 必须是布尔值', 'force_resend');
+  return { forceResend: body.force_resend === true };
+}
+
+function createWorkRoutes({ db, logger, readonlyIds, writeRoles, attachmentHelpers, notifier }) {
   const router = express.Router();
   const accessOptions = { readonlyIds, writeRoles };
   function sendError(res, error) {
@@ -82,7 +165,9 @@ function createWorkRoutes({ db, logger, readonlyIds, writeRoles, attachmentHelpe
     rules.assertVisible(access);
     const identity = await rules.completeIdentity(q, access, user);
     const developer = await work.developerResponsible(q, id);
-    return { identity, developer };
+    const party = identity.partyId === null ? null
+      : await q.get('SELECT side FROM sysbuild_parties WHERE id = ? AND project_id = ?', [identity.partyId, id]);
+    return { identity, developer, memberSide: party?.side || null };
   }
 
   const loadOpinion = (q, id) => q.get('SELECT * FROM sysbuild_opinions WHERE id = ?', [id]);
@@ -118,7 +203,42 @@ function createWorkRoutes({ db, logger, readonlyIds, writeRoles, attachmentHelpe
     }
     const task = opinion.outcome === 'now'
       ? await q.get('SELECT id, node_id FROM sysbuild_tasks WHERE project_id = ? AND source_opinion_id = ?', [opinion.project_id, opinion.id]) : null;
-    return { ...opinion, assessment_by_admin: assessmentByAdmin, attachments, assessment_attachments: assessmentAttachments, approvals, task: task || null, actions: opinionActions(context, opinion) };
+    const notifyMap = await loadIntentSummaries(q, opinion.project_id, notifyCore.PURPOSES.OPINION_TRIAGE, notifyCore.REF_TYPES.OPINION, opinion.id);
+    const triageNotifySummary = notifyMap[opinion.id] || summarizeIntents([]);
+    return {
+      ...opinion,
+      assessment_by_admin: assessmentByAdmin,
+      attachments,
+      assessment_attachments: assessmentAttachments,
+      approvals,
+      task: task || null,
+      triage_notify_summary: triageNotifySummary,
+      actions: opinionActions(context, opinion),
+    };
+  }
+  async function loadIntentSummaries(q, projectId, purpose, refType, refId = null) {
+    const rows = await q.all(
+      `SELECT id, ref_id, status, attempts, last_error, created_at, updated_at
+         FROM sysbuild_send_intents
+        WHERE project_id = ? AND purpose = ? AND ref_type = ? AND (? IS NULL OR ref_id = ?)
+        ORDER BY id DESC`,
+      [projectId, purpose, refType, refId, refId]
+    );
+    const grouped = Object.create(null);
+    for (const row of rows) {
+      (grouped[row.ref_id] ??= []).push(row);
+    }
+    const out = Object.create(null);
+    for (const key of Object.keys(grouped)) {
+      out[key] = summarizeIntents(grouped[key]);
+    }
+    return out;
+  }
+  async function loadIntentRow(q, intentId) {
+    return q.get(
+      'SELECT id, purpose, ref_type, ref_id, recipient_user_id, status, attempts, last_error, created_at, updated_at FROM sysbuild_send_intents WHERE id = ?',
+      [intentId]
+    );
   }
   // 这条砍需求表态是不是平台管理员代办的：表态人不是所依据授权的那位负责人。
   async function cutDecidedByProxy(q, row) {
@@ -178,13 +298,19 @@ function createWorkRoutes({ db, logger, readonlyIds, writeRoles, attachmentHelpe
     const projectId = readId(req.params.id, 'id', '项目');
     res.json(await db.withRead(async (q) => {
       const context = await projectContext(q, projectId, req.user);
-      const rows = await q.all(`SELECT id, node_id, title, author_name, category, status, outcome, updated_at, ${work.OPINION_PENDING_SQL} AS is_pending
+      const rows = await q.all(`SELECT id, node_id, title, author_user_id, author_name, category, status, outcome, updated_at, ${work.OPINION_PENDING_SQL} AS is_pending
         FROM sysbuild_opinions WHERE project_id = ? ORDER BY id DESC`, [projectId]);
       const waitFor = await opinionWaiters(q, context, rows);
+      const notifyMap = await loadIntentSummaries(q, projectId, notifyCore.PURPOSES.OPINION_TRIAGE, notifyCore.REF_TYPES.OPINION);
+      const emptyNotify = summarizeIntents([]);
       const canCreate = rules.opAllowed('opinion_create', context.identity, context.identity.project);
       return {
         opinions: rows.map((opinion) => ({
-          ...opinion, is_pending: opinion.is_pending === 1, waiting_for: waitFor(opinion), actions: opinionActions(context, opinion),
+          ...opinion,
+          is_pending: opinion.is_pending === 1,
+          waiting_for: waitFor(opinion),
+          triage_notify_summary: notifyMap[opinion.id] || emptyNotify,
+          actions: opinionActions(context, opinion),
         })),
         actions: { create: canCreate, self_assess: canCreate && opinionTarget(context).isDevResponsible },
       };
@@ -197,6 +323,43 @@ function createWorkRoutes({ db, logger, readonlyIds, writeRoles, attachmentHelpe
       const { opinion, context } = await opinionContext(q, id, req.user);
       return { opinion: await opinionDetail(q, context, opinion) };
     }));
+  }));
+
+  router.post('/sysbuild/opinions/:id/notify-triage', parseJson, handle(async (req, res) => {
+    const id = readId(req.params.id, 'id', '意见');
+    const { forceResend } = readNotifyBody(req.body);
+    const user = req.user;
+    const intentId = await db.withWriteTxn(async (q) => {
+      const { opinion, context } = await opinionContext(q, id, user);
+      rules.assertOp('opinion_notify_triage', context.identity, context.identity.project, opinionTarget(context, opinion));
+      const notifyMap = await loadIntentSummaries(q, opinion.project_id, notifyCore.PURPOSES.OPINION_TRIAGE, notifyCore.REF_TYPES.OPINION, opinion.id);
+      const current = notifyMap[opinion.id] || summarizeIntents([]);
+      if (current.status === 'sent' && !forceResend) {
+        throw makeError(409, 'SYSBUILD_ALREADY_NOTIFIED', '已通知过项目 PM，如需再次提醒请确认重发');
+      }
+      return notifyCore.enqueueSendIntent(q, {
+        projectId: opinion.project_id,
+        purpose: notifyCore.PURPOSES.OPINION_TRIAGE,
+        refType: notifyCore.REF_TYPES.OPINION,
+        refId: opinion.id,
+        recipientUserId: Number(context.identity.project.pm_user_id),
+        manual: true,
+      });
+    });
+    const delivery = notifier
+      ? await notifier.deliverIntent(intentId, { operator: user, via: 'manual' })
+      : { id: intentId, outcome: 'pending', reason: 'no_notifier', attempts: 0 };
+    const out = await db.withRead(async (q) => {
+      const { opinion, context } = await opinionContext(q, id, user);
+      const intent = await loadIntentRow(q, intentId);
+      return {
+        ok: delivery.outcome === 'sent',
+        delivery,
+        intent,
+        opinion: await opinionDetail(q, context, opinion),
+      };
+    });
+    res.json(out);
   }));
 
   router.post('/sysbuild/projects/:id/opinions', parseJson, handle(async (req, res) => {
@@ -460,13 +623,205 @@ function createWorkRoutes({ db, logger, readonlyIds, writeRoles, attachmentHelpe
     if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== value) throw bad();
     return value;
   }
-  function taskAction(context, task) {
-    const { identity } = context;
-    return rules.opAllowed('work_task_result', identity, identity.project, taskTarget(task));
+  function canUpdateTestEnvRole(identity, memberSide) {
+    return !!(!identity.isReadonly && (rules.canActAsPm(identity) || identity.isAdmin || (identity.isMember && memberSide === 'dev')));
   }
-  const taskTarget = (task) => ({ taskStatus: task.status, assigneeUserId: task.assignee_user_id });
-  const taskColumnQuery = `SELECT t.*, COALESCE(u.display_name, u.username) AS assignee_name FROM sysbuild_tasks t
-     LEFT JOIN users u ON u.id = t.assignee_user_id`;
+  function canUpdateTestEnv(identity, memberSide) {
+    return canUpdateTestEnvRole(identity, memberSide) && rules.projectAllowsWrite(identity.project.status, 'maintain');
+  }
+  async function loadTestEnv(q, projectId) {
+    const rows = await q.all(
+      `SELECT id, operator_id, operator_name, payload_json, created_at
+         FROM sysbuild_events
+        WHERE project_id = ? AND object_type = 'project' AND object_id = ? AND event_type = 'test_env_updated'
+        ORDER BY id DESC LIMIT 30`,
+      [projectId, projectId]
+    );
+    const history = [];
+    for (const row of rows) {
+      let payload = null;
+      try { payload = JSON.parse(row.payload_json); } catch (_) { payload = null; }
+      if (!payload || typeof payload !== 'object') continue;
+      history.push({
+        event_id: row.id,
+        url: typeof payload.url === 'string' ? payload.url : '',
+        data_status: TEST_ENV_DATA_STATUSES.includes(payload.data_status) ? payload.data_status : 'pending_desensitize',
+        account_guide: typeof payload.account_guide === 'string' && payload.account_guide ? payload.account_guide : null,
+        note: typeof payload.note === 'string' && payload.note ? payload.note : null,
+        updated_by: row.operator_id,
+        updated_by_name: row.operator_name,
+        updated_at: row.created_at,
+      });
+    }
+    return { test_env: history[0] || null, history };
+  }
+
+  router.get('/sysbuild/projects/:id/test-env', handle(async (req, res) => {
+    const projectId = readId(req.params.id, 'id', '项目');
+    res.json(await db.withRead(async (q) => {
+      const context = await projectContext(q, projectId, req.user);
+      const data = await loadTestEnv(q, projectId);
+      return {
+        ...data,
+        actions: { update: canUpdateTestEnv(context.identity, context.memberSide) },
+      };
+    }));
+  }));
+
+  router.put('/sysbuild/projects/:id/test-env', parseJson, handle(async (req, res) => {
+    const projectId = readId(req.params.id, 'id', '项目');
+    const input = readTestEnvInput(req.body);
+    const user = req.user;
+    const out = await db.withWriteTxn(async (q) => {
+      const context = await projectContext(q, projectId, user);
+      const { identity, memberSide } = context;
+      if (!canUpdateTestEnvRole(identity, memberSide)) {
+        throw makeError(403, 'SYSBUILD_FORBIDDEN', '只有开发方成员、项目经理或管理员可以维护测试环境信息');
+      }
+      if (!rules.projectAllowsWrite(identity.project.status, 'maintain')) {
+        throw makeError(409, 'SYSBUILD_PROJECT_READONLY', '当前项目状态不允许维护测试环境信息');
+      }
+      await work.emit(q, user, projectId, 'project', projectId, 'test_env_updated', input);
+      const data = await loadTestEnv(q, projectId);
+      return {
+        ...data,
+        actions: { update: canUpdateTestEnv(identity, memberSide) },
+      };
+    });
+    res.json(out);
+  }));
+
+  function canReviewTaskRole(identity, memberSide, task) {
+    if (identity.isReadonly) return false;
+    if (rules.canActAsPm(identity) || identity.isAdmin) return true;
+    if (Number(identity.userId) === Number(task.assignee_user_id)) return false;
+    return !!(identity.isMember && (memberSide === 'demand' || Number(identity.userId) === Number(task.created_by)));
+  }
+
+  async function loadTaskReviewMap(q, projectId, taskId = null) {
+    const rows = await q.all(
+      `SELECT id, object_id, event_type, operator_id, operator_name, payload_json, created_at
+         FROM sysbuild_events
+        WHERE project_id = ? AND object_type = 'work_task'
+          AND (? IS NULL OR object_id = ?)
+          AND event_type IN ('work_task_review_submitted', 'work_task_review_approved', 'work_task_review_rejected')
+        ORDER BY id ASC`,
+      [projectId, taskId, taskId]
+    );
+    const notifyMap = await loadIntentSummaries(q, projectId, notifyCore.PURPOSES.WORK_TASK_REVIEW_NOTIFY, notifyCore.REF_TYPES.WORK_TASK, taskId);
+    const grouped = Object.create(null);
+    for (const row of rows) {
+      let payload = null;
+      try { payload = JSON.parse(row.payload_json); } catch (_) { payload = {}; }
+      if (!payload || typeof payload !== 'object') payload = {};
+      const type = row.event_type === 'work_task_review_submitted'
+        ? 'submitted'
+        : row.event_type === 'work_task_review_approved' ? 'approved' : 'rejected';
+      (grouped[row.object_id] ??= []).push({
+        event_id: row.id,
+        type,
+        round: Number.isInteger(payload.round) ? payload.round : null,
+        text: typeof payload.text === 'string' && payload.text ? payload.text : null,
+        attachment_ids: Array.isArray(payload.attachment_ids) ? payload.attachment_ids : [],
+        operator_id: row.operator_id,
+        operator_name: row.operator_name,
+        created_at: row.created_at,
+      });
+    }
+    const out = Object.create(null);
+    const keys = new Set([...Object.keys(grouped), ...Object.keys(notifyMap)]);
+    if (taskId !== null) keys.add(String(taskId));
+    for (const key of keys) {
+      const history = grouped[key] || [];
+      let rounds = 0;
+      let latestSubmission = null;
+      let latestRejection = null;
+      let latestApproval = null;
+      for (const item of history) {
+        if (item.type === 'submitted') {
+          rounds += 1;
+          latestSubmission = item;
+        } else if (item.type === 'rejected') {
+          latestRejection = item;
+        } else if (item.type === 'approved') {
+          latestApproval = item;
+        }
+      }
+      const last = history.length ? history[history.length - 1] : null;
+      out[key] = {
+        status: last ? last.type : 'none',
+        rounds,
+        latest_submission: latestSubmission,
+        latest_rejection: latestRejection,
+        latest_approval: latestApproval,
+        history,
+        notify_summary: notifyMap[key] || summarizeIntents([]),
+      };
+    }
+    return out;
+  }
+
+  async function resolveReviewRecipients(q, project, task, senderUserId) {
+    const candidates = new Set();
+    const exclude = new Set([Number(task.assignee_user_id), Number(senderUserId)]);
+    if (task.created_by) candidates.add(Number(task.created_by));
+    const demandParties = await q.all(
+      "SELECT id FROM sysbuild_parties WHERE project_id = ? AND side = 'demand' ORDER BY id",
+      [project.id]
+    );
+    for (const party of demandParties) {
+      const delegate = await work.responsibleUser(q, project.id, party.id);
+      if (delegate?.userId) {
+        candidates.add(Number(delegate.userId));
+        continue;
+      }
+      const owner = await q.get(
+        `SELECT m.user_id FROM sysbuild_appointments a
+           JOIN sysbuild_members m ON m.id = a.member_id
+          WHERE a.party_id = ? AND a.status = 'active' AND ${rules.MEMBER_ACTIVE_SQL}
+          ORDER BY a.id DESC LIMIT 1`,
+        [party.id]
+      );
+      if (owner?.user_id) candidates.add(Number(owner.user_id));
+    }
+    const checkEligible = async (uid) => {
+      if (!Number.isSafeInteger(uid) || uid <= 0 || exclude.has(uid)) return false;
+      const u = await q.get("SELECT id, role FROM users WHERE id = ? AND status = 'active'", [uid]);
+      if (!u) return false;
+      const access = await rules.loadProjectAccess(q, project.id, u, accessOptions);
+      return rules.canViewProject(access) && (access.isMember || access.isAdmin) && !access.isReadonly;
+    };
+    const eligible = [];
+    for (const uid of candidates) {
+      if (await checkEligible(uid)) eligible.push(uid);
+    }
+    if (!eligible.length && project.pm_user_id && await checkEligible(Number(project.pm_user_id))) {
+      eligible.push(Number(project.pm_user_id));
+    }
+    return eligible;
+  }
+
+  function taskActions(context, task, review = emptyTaskReview()) {
+    const { identity, memberSide } = context;
+    const target = taskTarget(task);
+    const writeResult = rules.opAllowed('work_task_result', identity, identity.project, target);
+    const reviewAllowed = canReviewTaskRole(identity, memberSide, task)
+      && rules.projectAllowsWrite(identity.project.status, 'maintain')
+      && task.status === 'pending'
+      && review.status === 'submitted';
+    return {
+      write_result: writeResult,
+      notify: rules.opAllowed('work_task_notify', identity, identity.project, target),
+      submit_review: writeResult,
+      review: reviewAllowed,
+      notify_review: writeResult && review.status === 'submitted',
+    };
+  }
+  const taskTarget = (task) => ({ taskStatus: task.status, assigneeUserId: task.assignee_user_id, creatorUserId: task.created_by });
+  const taskColumnQuery = `SELECT t.*, COALESCE(u.display_name, u.username) AS assignee_name,
+      COALESCE(uc.display_name, uc.username) AS creator_name FROM sysbuild_tasks t
+     LEFT JOIN users u ON u.id = t.assignee_user_id
+     LEFT JOIN users uc ON uc.id = t.created_by`;
   const loadTask = (q, id) => q.get(taskColumnQuery + ' WHERE t.id = ?', [id]);
   async function taskContext(q, id, user) {
     const task = await loadTask(q, id);
@@ -474,7 +829,16 @@ function createWorkRoutes({ db, logger, readonlyIds, writeRoles, attachmentHelpe
     return { task, context: await projectContext(q, task.project_id, user) };
   }
   async function taskDetail(q, context, task) {
-    return { ...task, attachments: await work.attachmentsOf(q, task.project_id, 'work_task', task.id), actions: { write_result: taskAction(context, task) } };
+    const notifyMap = await loadIntentSummaries(q, task.project_id, notifyCore.PURPOSES.WORK_TASK_NOTIFY, notifyCore.REF_TYPES.WORK_TASK, task.id);
+    const reviewMap = await loadTaskReviewMap(q, task.project_id, task.id);
+    const review = reviewMap[task.id] || emptyTaskReview();
+    return {
+      ...task,
+      attachments: await work.attachmentsOf(q, task.project_id, 'work_task', task.id),
+      notify_summary: notifyMap[task.id] || summarizeIntents([]),
+      review,
+      actions: taskActions(context, task, review),
+    };
   }
   async function createTask(q, user, projectId, nodeId, input) {
     const result = await q.run(
@@ -493,9 +857,20 @@ function createWorkRoutes({ db, logger, readonlyIds, writeRoles, attachmentHelpe
       const { identity } = context;
       if (nodeId !== null && !await q.get('SELECT id FROM sysbuild_nodes WHERE id = ? AND project_id = ?', [nodeId, projectId])) throw rules.notFound();
       const tasks = await q.all(taskColumnQuery + ' WHERE t.project_id = ? AND (? IS NULL OR t.node_id = ?) ORDER BY t.id DESC', [projectId, nodeId, nodeId]);
+      const notifyMap = await loadIntentSummaries(q, projectId, notifyCore.PURPOSES.WORK_TASK_NOTIFY, notifyCore.REF_TYPES.WORK_TASK);
+      const reviewMap = await loadTaskReviewMap(q, projectId);
+      const emptyNotify = summarizeIntents([]);
       const canCreate = rules.opAllowed('work_task_create', identity, identity.project);
       return {
-        tasks: tasks.map((t) => ({ ...t, actions: { write_result: taskAction(context, t) } })),
+        tasks: tasks.map((t) => {
+          const review = reviewMap[t.id] || emptyTaskReview();
+          return {
+            ...t,
+            notify_summary: notifyMap[t.id] || emptyNotify,
+            review,
+            actions: taskActions(context, t, review),
+          };
+        }),
         assignees: canCreate ? await assigneesOf(q, identity.project) : [],
         actions: { create: canCreate },
       };
@@ -507,6 +882,177 @@ function createWorkRoutes({ db, logger, readonlyIds, writeRoles, attachmentHelpe
       const { task, context } = await taskContext(q, id, req.user);
       return { task: await taskDetail(q, context, task) };
     }));
+  }));
+  router.post('/sysbuild/tasks/:id/notify', parseJson, handle(async (req, res) => {
+    const id = readId(req.params.id, 'id', '任务');
+    const { forceResend } = readNotifyBody(req.body);
+    const user = req.user;
+    const intentId = await db.withWriteTxn(async (q) => {
+      const { task, context } = await taskContext(q, id, user);
+      const { identity } = context;
+      rules.assertOp('work_task_notify', identity, identity.project, taskTarget(task));
+      const notifyMap = await loadIntentSummaries(q, task.project_id, notifyCore.PURPOSES.WORK_TASK_NOTIFY, notifyCore.REF_TYPES.WORK_TASK, task.id);
+      const current = notifyMap[task.id] || summarizeIntents([]);
+      if (current.status === 'sent' && !forceResend) {
+        throw makeError(409, 'SYSBUILD_ALREADY_NOTIFIED', '已向该负责人发送过钉钉通知，如需再次提醒请确认重发');
+      }
+      return notifyCore.enqueueSendIntent(q, {
+        projectId: task.project_id,
+        purpose: notifyCore.PURPOSES.WORK_TASK_NOTIFY,
+        refType: notifyCore.REF_TYPES.WORK_TASK,
+        refId: task.id,
+        recipientUserId: Number(task.assignee_user_id),
+        manual: true,
+      });
+    });
+    const delivery = notifier
+      ? await notifier.deliverIntent(intentId, { operator: user, via: 'manual' })
+      : { id: intentId, outcome: 'pending', reason: 'no_notifier', attempts: 0 };
+    const out = await db.withRead(async (q) => {
+      const { task, context } = await taskContext(q, id, user);
+      const intent = await loadIntentRow(q, intentId);
+      return {
+        ok: delivery.outcome === 'sent',
+        delivery,
+        intent,
+        task: await taskDetail(q, context, task),
+      };
+    });
+    res.json(out);
+  }));
+  router.post('/sysbuild/tasks/:id/submit-review', parseJson, handle(async (req, res) => {
+    const id = readId(req.params.id, 'id', '任务');
+    const body = req.body;
+    work.onlyFields(body, ['text', 'attachment_ids']);
+    const text = readText(body.text, 'text', '完成情况说明', REVIEW_TEXT_MAX);
+    if (text.length < REVIEW_TEXT_MIN) {
+      throw invalid(`完成情况说明至少填写 ${REVIEW_TEXT_MIN} 个字，请写明改动内容与核对路径`, 'text');
+    }
+    const attachmentIds = work.readAttachmentIds(body.attachment_ids);
+    const user = req.user;
+    const result = await db.withWriteTxn(async (q) => {
+      const { task, context } = await taskContext(q, id, user);
+      const { identity } = context;
+      rules.assertOp('work_task_result', identity, identity.project, taskTarget(task));
+      const reviewMap = await loadTaskReviewMap(q, task.project_id, task.id);
+      const current = reviewMap[task.id] || emptyTaskReview();
+      const round = current.rounds + 1;
+      const bound = await bind(q, user, task.project_id, 'work_task', id, attachmentIds);
+      await work.emit(q, user, task.project_id, 'work_task', id, 'work_task_review_submitted', {
+        round, text, attachment_ids: bound,
+      });
+      return { task: await taskDetail(q, context, await loadTask(q, id)) };
+    });
+    res.json(result);
+  }));
+  router.post('/sysbuild/tasks/:id/review', parseJson, handle(async (req, res) => {
+    const id = readId(req.params.id, 'id', '任务');
+    const body = req.body;
+    work.onlyFields(body, ['decision', 'text', 'attachment_ids']);
+    if (body.decision !== 'approve' && body.decision !== 'reject') {
+      throw invalid('请选择复核结论（确认到位或退回重改）', 'decision');
+    }
+    const note = body.decision === 'reject'
+      ? readText(body.text, 'text', '退回修改说明', REASON_MAX)
+      : optionalReason(body, 'text', '复核备注', REASON_MAX);
+    const attachmentIds = work.readAttachmentIds(body.attachment_ids);
+    const user = req.user;
+    const result = await db.withWriteTxn(async (q) => {
+      const { task, context } = await taskContext(q, id, user);
+      const { identity, memberSide } = context;
+      if (!canReviewTaskRole(identity, memberSide, task)) {
+        const msg = !identity.isReadonly && Number(identity.userId) === Number(task.assignee_user_id)
+          ? '任务办理人本人不可复核自己提交的完成结果，请由需求方、发起人或项目经理复核'
+          : '只有需求方成员、任务发起人、项目经理或管理员可以复核任务';
+        throw makeError(403, 'SYSBUILD_FORBIDDEN', msg);
+      }
+      if (!rules.projectAllowsWrite(identity.project.status, 'maintain')) {
+        throw makeError(409, 'SYSBUILD_PROJECT_READONLY', '当前项目状态不允许复核任务');
+      }
+      if (task.status !== 'pending') throw invalidState('这条任务已有结果，请刷新后查看');
+      const reviewMap = await loadTaskReviewMap(q, task.project_id, task.id);
+      const current = reviewMap[task.id] || emptyTaskReview();
+      if (current.status !== 'submitted') throw invalidState('当前没有待复核的完成提交，请刷新后查看');
+      const bound = await bind(q, user, task.project_id, 'work_task', id, attachmentIds);
+      const round = current.rounds || 1;
+      if (body.decision === 'reject') {
+        await work.emit(q, user, task.project_id, 'work_task', id, 'work_task_review_rejected', {
+          round, text: note, attachment_ids: bound,
+        });
+        return { task: await taskDetail(q, context, await loadTask(q, id)) };
+      }
+      const subText = current.latest_submission?.text || '';
+      const combined = note
+        ? (subText ? `${subText}（复核确认：${note}）` : `复核确认：${note}`)
+        : (subText || '需求方已复核确认到位');
+      const finalText = combined.length > REASON_MAX ? combined.slice(0, REASON_MAX - 1) + '…' : combined;
+      const updated = await q.run(
+        `UPDATE sysbuild_tasks SET status = ?, result_text = ?, resolved_by = ?, resolved_at = datetime('now','localtime')
+          WHERE id = ? AND status = 'pending'`,
+        ['done', finalText, identity.userId, id]
+      );
+      if (updated.changes !== 1) throw invalidState('这条任务已有结果，请刷新后查看');
+      await work.emit(q, user, task.project_id, 'work_task', id, 'work_task_review_approved', {
+        round, text: note, attachment_ids: bound,
+      });
+      await work.emit(q, user, task.project_id, 'work_task', id, 'work_task_resolved', {
+        status: 'done', text: finalText, attachment_ids: bound, via: 'review_approve',
+      });
+      return { task: await taskDetail(q, context, await loadTask(q, id)) };
+    });
+    res.json(result);
+  }));
+  router.post('/sysbuild/tasks/:id/notify-review', parseJson, handle(async (req, res) => {
+    const id = readId(req.params.id, 'id', '任务');
+    const { forceResend } = readNotifyBody(req.body);
+    const user = req.user;
+    const intentIds = await db.withWriteTxn(async (q) => {
+      const { task, context } = await taskContext(q, id, user);
+      const { identity } = context;
+      rules.assertOp('work_task_result', identity, identity.project, taskTarget(task));
+      const reviewMap = await loadTaskReviewMap(q, task.project_id, task.id);
+      const current = reviewMap[task.id] || emptyTaskReview();
+      if (current.status !== 'submitted') {
+        throw invalidState('请先提交完成情况说明，再发送复核提醒');
+      }
+      if (current.notify_summary.status === 'sent' && !forceResend) {
+        throw makeError(409, 'SYSBUILD_ALREADY_NOTIFIED', '已发送过复核提醒，如需再次提醒请确认重发');
+      }
+      const recipients = await resolveReviewRecipients(q, identity.project, task, identity.userId);
+      if (!recipients.length) {
+        throw invalidState('未找到可通知的复核人，请先配置需求方负责人或由项目经理协助复核');
+      }
+      const created = [];
+      for (const recipientUserId of recipients) {
+        created.push(await notifyCore.enqueueSendIntent(q, {
+          projectId: task.project_id,
+          purpose: notifyCore.PURPOSES.WORK_TASK_REVIEW_NOTIFY,
+          refType: notifyCore.REF_TYPES.WORK_TASK,
+          refId: task.id,
+          recipientUserId,
+          manual: true,
+        }));
+      }
+      return created;
+    });
+    const deliveries = [];
+    for (const intentId of intentIds) {
+      deliveries.push(notifier
+        ? await notifier.deliverIntent(intentId, { operator: user, via: 'manual' })
+        : { id: intentId, outcome: 'pending', reason: 'no_notifier', attempts: 0 });
+    }
+    const out = await db.withRead(async (q) => {
+      const { task, context } = await taskContext(q, id, user);
+      const intents = [];
+      for (const intentId of intentIds) intents.push(await loadIntentRow(q, intentId));
+      return {
+        ok: deliveries.some((d) => d.outcome === 'sent'),
+        deliveries,
+        intents,
+        task: await taskDetail(q, context, task),
+      };
+    });
+    res.json(out);
   }));
   router.post('/sysbuild/nodes/:id/tasks', parseJson, handle(async (req, res) => {
     const nodeId = readId(req.params.id, 'id', '阶段');

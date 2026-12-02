@@ -345,6 +345,19 @@ test('暂存：白名单外扩展名 400 UPLOAD_ERROR，无文件残留、无行
   expectErr(await stage(fx, U.M1, fx.P1, TXT, 'noext'), 400, 'UPLOAD_ERROR');
   assert.deepStrictEqual(listFiles(fx.SUB), files);
   assert.strictEqual((await fx.get('SELECT COUNT(*) n FROM sysbuild_attachments')).n, n);
+  // 静态原型页（.html / .htm）允许上传，但按 application/octet-stream + 附件下载 + nosniff 下发，避免同源渲染
+  const htmlBuf = Buffer.from('<!doctype html><html><body><h1>原型</h1></body></html>', 'utf8');
+  for (const fname of ['prototype.html', 'demo.htm']) {
+    const a = await stageOk(fx, U.M1, fx.P1, htmlBuf, fname);
+    assert.strictEqual(a.is_image, 0);
+    assert.strictEqual((await attRow(fx, a.id)).mime_type, 'application/octet-stream');
+    const dl = await download(fx, U.M1, a.id);
+    assert.strictEqual(dl.status, 200);
+    assert.strictEqual(dl.headers.get('x-content-type-options'), 'nosniff');
+    assert.strictEqual(dl.headers.get('content-type'), 'application/octet-stream');
+    assert.ok((dl.headers.get('content-disposition') || '').includes('attachment'));
+    assert.ok(dl.buf.equals(htmlBuf));
+  }
 });
 
 test('暂存：原名 201 码点 400 SYSBUILD_FILENAME_TOO_LONG；200 码点（含 BMP 外字符）通过且原名不截断', async (fx) => {

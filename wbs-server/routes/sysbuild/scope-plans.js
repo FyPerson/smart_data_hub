@@ -62,19 +62,35 @@ async function currentScopePlans(q, projectId, buildType) {
   if (unavailable.length) return planBlocked('范围确认所需阶段缺失、重复或已取消：' + unavailable.join('、'));
   const entries = [];
   const missing = [];
+  const missingNodes = [];
+  const requiredNodes = [];
   for (const { node, roles } of resolved) {
     const dates = await q.get(
       "SELECT planned_start, planned_end FROM sysbuild_node_schedule_records WHERE node_id = ? AND kind IN ('baseline', 'plan_change') ORDER BY id DESC LIMIT 1",
       [node.id]
     );
-    if (!dates || !validDates(dates)) missing.push(node.batch_id === null ? node.name : `${node.name}（${batch.name}）`);
-    else entries.push({
+    const hasDates = !!(dates && validDates(dates));
+    requiredNodes.push({
+      node_id: node.id, name: node.name, template_key: node.template_key,
+      batch_id: node.batch_id, batch_name: node.batch_id === null ? null : batch.name,
+      planned_start: hasDates ? dates.planned_start : null,
+      planned_end: hasDates ? dates.planned_end : null,
+    });
+    if (!hasDates) {
+      missing.push(node.batch_id === null ? node.name : `${node.name}（${batch.name}）`);
+      missingNodes.push({
+        node_id: node.id, name: node.name, template_key: node.template_key,
+        batch_id: node.batch_id, batch_name: node.batch_id === null ? null : batch.name,
+      });
+    } else entries.push({
       node_id: node.id, name: node.name, template_key: node.template_key, layer: node.batch_id === null ? 'project' : 'batch',
       batch_id: node.batch_id, batch_name: node.batch_id === null ? null : batch.name,
       planned_start: dates.planned_start, planned_end: dates.planned_end, roles,
     });
   }
-  return missing.length ? planBlocked('以下阶段还没有有效的计划起止日期：' + missing.join('、')) : { entries, blocked: null };
+  return missing.length
+    ? { entries: null, blocked: '以下阶段还没有有效的计划起止日期：' + missing.join('、'), missing_nodes: missingNodes, required_nodes: requiredNodes }
+    : { entries, blocked: null, missing_nodes: [], required_nodes: requiredNodes };
 }
 
 const sameRoles = (a, b) => Array.isArray(a) && a.length === b.length && a.every((role, i) => role === b[i]);

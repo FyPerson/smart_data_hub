@@ -7,8 +7,83 @@
     const reason = () => ({ name: 'reason', label: '原因', type: 'textarea', required: true, max: 500 });
     const usersOptions = (users) => [['', '请选择平台账号'], ...users.map((user) => [user.id, user.display_name || user.username])];
     const nullableId = (value) => value ? A.id(value) : null;
-    const leaderLabel = (side) => side === 'dev' ? '开发方领导' : '需求方领导';
-    const representativeLabel = (side) => side === 'dev' ? '开发负责人' : '需求方负责人';
+    const leaderLabel = (side) => side === 'dev' ? '开发方负责人' : '需求方领导';
+    const representativeLabel = (side) => side === 'dev' ? '开发方负责人' : '需求方负责人';
+
+    function developerMultiPicker(options, initialIds) {
+        const chosen = [];
+        const optMap = new Map(options.filter(([v]) => v !== '' && v !== null && v !== undefined).map(([v, label]) => [String(v), label]));
+        for (const id of (initialIds || [])) {
+            const key = String(id);
+            if (optMap.has(key) && !chosen.includes(key)) chosen.push(key);
+        }
+        const wrap = A.el('div', 'sbui-dev-picker');
+        const pickerRow = A.el('div', 'sbui-dev-picker-row');
+        const select = A.el('select');
+        select.name = 'dev_developer_picker';
+        select.setAttribute('aria-label', '选择开发人员');
+        const chips = A.el('div', 'sbui-dev-chips');
+
+        function syncSelect() {
+            select.replaceChildren();
+            const blank = A.el('option', '', chosen.length ? '继续添加开发人员（可多选）' : '选择开发人员（可多选，可选填）');
+            blank.value = '';
+            select.appendChild(blank);
+            for (const [val, caption] of options) {
+                if (val === '' || val === null || val === undefined) continue;
+                const key = String(val);
+                if (chosen.includes(key)) continue;
+                const opt = A.el('option', '', caption);
+                opt.value = key;
+                select.appendChild(opt);
+            }
+        }
+        function renderChips() {
+            chips.replaceChildren();
+            if (!chosen.length) {
+                chips.appendChild(A.el('span', 'sbui-muted', '未添加开发人员（可稍后补充）'));
+                return;
+            }
+            for (const key of chosen) {
+                const chip = A.el('span', 'sbui-dev-chip');
+                const rm = A.el('button', 'sbui-dev-chip-rm', '×');
+                rm.type = 'button';
+                rm.setAttribute('aria-label', '移除开发人员 ' + (optMap.get(key) || key));
+                rm.addEventListener('click', () => {
+                    const idx = chosen.indexOf(key);
+                    if (idx >= 0) chosen.splice(idx, 1);
+                    syncSelect();
+                    renderChips();
+                });
+                chip.append(A.el('span', '', optMap.get(key) || ('#' + key)), rm);
+                chips.appendChild(chip);
+            }
+        }
+        function addSelected() {
+            const val = select.value;
+            if (!val || chosen.includes(val)) return;
+            chosen.push(val);
+            syncSelect();
+            renderChips();
+        }
+        select.addEventListener('change', addSelected);
+        pickerRow.append(select);
+        wrap.append(pickerRow, chips);
+        syncSelect();
+        renderChips();
+        return {
+            node: wrap,
+            readIds: () => chosen.map((v) => A.id(v)),
+            removeId(id) {
+                const idx = chosen.indexOf(String(id));
+                if (idx >= 0) {
+                    chosen.splice(idx, 1);
+                    syncSelect();
+                    renderChips();
+                }
+            },
+        };
+    }
 
     async function save(path, values, c, method) {
         await A.request(path, { method: method || 'POST', body: values }, c);
@@ -17,11 +92,13 @@
     function reasonAction(label, path) {
         A.dialog(label, [reason()], (values, c) => save(path, values, c), label);
     }
-    function stamp(label, member) {
-        return A.append(A.el('div', 'sbui-stamp'), [
-            A.el('small', '', label), A.el('strong', '', member ? member.name : '待指定'),
-            member ? A.el('small', '', member.effective_at) : null,
+    function stamp(label, member, side) {
+        const body = A.append(A.el('div', 'sbui-stamp-body'), [
+            A.el('small', '', label),
+            A.row(A.el('strong', '', member ? member.name : '待指定'), member ? A.badge('生效中', 'green') : A.badge('待指定', 'neutral')),
+            member ? A.el('small', '', member.effective_at + ' 生效') : null,
         ]);
+        return A.append(A.el('div', 'sbui-stamp'), [A.avatar(member ? member.name : '待', side === 'dev' ? 'dev' : ''), body]);
     }
     function pairFields(side, options, leader, representative, requireRepresentative = side === 'demand') {
         return [
@@ -105,11 +182,41 @@
             render() {
                 const group = A.el('fieldset', 'sbui-full sbui-party-group');
                 group.name = 'dev_party';
-                const item = partyRow(options, ['dev_name', 'dev_leader_user_id', 'dev_representative_user_id'], ['开发方名称', '开发方领导', '开发负责人'], false);
-                A.append(group, [A.el('legend', '', '开发方'), A.hint('开发方可以稍后填写。填写时请选开发方领导。'), A.append(A.el('div', 'sbui-party-rows'), [item.row])]);
-                return { label: group, control: group, def: this, readValue: () => ({
-                    name: item.name.value, leader_user_id: item.leader.value, representative_user_id: item.representative.value,
-                }) };
+                const row = A.el('div', 'sbui-party-row sbui-dev-party-row');
+                row.setAttribute('role', 'group');
+                const name = A.el('input');
+                name.name = 'dev_name';
+                name.maxLength = 50;
+                name.placeholder = '如：研发中心 / 外部研发团队';
+                const responsible = A.el('select');
+                responsible.name = 'dev_responsible_user_id';
+                for (const [value, caption] of options) {
+                    const option = A.el('option', '', caption);
+                    option.value = String(value);
+                    responsible.appendChild(option);
+                }
+                const devPicker = developerMultiPicker(options, []);
+                responsible.addEventListener('change', () => {
+                    if (responsible.value) devPicker.removeId(responsible.value);
+                });
+                const cell = (caption, control) => A.append(A.el('label'), [A.el('span', 'sbui-label', caption), control]);
+                const devCell = A.append(A.el('div', 'sbui-dev-picker-cell'), [A.el('span', 'sbui-label', '开发人员（可多选）'), devPicker.node]);
+                A.append(row, [cell('开发方名称', name), cell('开发方负责人', responsible), devCell]);
+                A.append(group, [
+                    A.el('legend', '', '开发方（可选）'),
+                    A.hint('开发方可以稍后填写；填写时请指定开发方负责人，开发人员可选择多位。'),
+                    A.append(A.el('div', 'sbui-party-rows'), [row]),
+                ]);
+                return {
+                    label: group,
+                    control: group,
+                    def: this,
+                    readValue: () => ({
+                        name: name.value,
+                        responsible_user_id: responsible.value,
+                        developer_user_ids: devPicker.readIds(),
+                    }),
+                };
             },
         };
     }
@@ -118,11 +225,37 @@
     }
     async function addParty(detail, side, c) {
         const lease = A.reserveDialog(c);
-        const options = usersOptions(await A.request('/users/active', { platform: true }, lease));
+        const users = await A.request('/users/active', { platform: true }, lease);
+        const options = usersOptions(users);
         A.assertCurrent(lease);
         const title = side === 'dev' ? '添加开发方' : '添加需求部门';
+        if (side === 'dev') {
+            let picker = null;
+            const defs = [
+                { name: 'name', label: '开发方名称', required: true, max: 50, full: true },
+                { name: 'responsible_user_id', label: '开发方负责人', required: true, options, full: true },
+                {
+                    name: 'developer_user_ids',
+                    label: '开发人员（可多选）',
+                    render() {
+                        picker = developerMultiPicker(options, []);
+                        const box = A.append(A.el('div', 'sbui-full'), [A.el('span', 'sbui-label', '开发人员（可多选，可选填）'), picker.node]);
+                        return { label: box, control: box, def: this, readValue: () => picker.readIds() };
+                    },
+                },
+            ];
+            const form = A.dialog(title, defs, (values, cc) => save('/projects/' + detail.project.id + '/parties', {
+                side: 'dev',
+                name: values.name,
+                responsible_user_id: nullableId(values.responsible_user_id),
+                developer_user_ids: values.developer_user_ids || [],
+            }, cc), title, lease);
+            const respSelect = form.querySelector('[name="responsible_user_id"]');
+            if (respSelect && picker) respSelect.addEventListener('change', () => { if (respSelect.value) picker.removeId(respSelect.value); });
+            return;
+        }
         A.dialog(title, [
-            { name: 'name', label: side === 'dev' ? '开发方名称' : '需求部门名称', required: true, max: 50 },
+            { name: 'name', label: '需求部门名称', required: true, max: 50 },
             ...pairFields(side, options),
         ], (values, cc) => save('/projects/' + detail.project.id + '/parties', { side, name: values.name, ...pairValues(values) }, cc), title, lease);
     }
@@ -130,9 +263,24 @@
         const lease = A.reserveDialog(c);
         const options = usersOptions(await A.request('/users/active', { platform: true }, lease));
         A.assertCurrent(lease);
+        if (party.side === 'dev') {
+            const currentId = party.delegate?.user_id || party.owner?.user_id || '';
+            const title = party.name + ' · 更换开发方负责人';
+            const form = A.dialog(title, [
+                { name: 'responsible_user_id', label: '开发方负责人', required: true, value: currentId, options, full: true },
+                reason(),
+            ], (values, cc) => save('/parties/' + party.id + '/people', {
+                responsible_user_id: nullableId(values.responsible_user_id),
+                reason: values.reason,
+                expected_appointment_id: party.owner?.appointment_id ?? null,
+                expected_delegation_id: party.delegate?.delegation_id ?? null,
+            }, cc, 'PUT'), '保存开发方负责人', lease);
+            form.prepend(A.hint('更换开发方负责人后，新负责人自动承接需求与计划确认、开发评估及进度汇报职责。'));
+            return;
+        }
         const title = party.name + ' · 指定或更换人员';
         const form = A.dialog(title, [
-            ...pairFields(party.side, options, party.owner?.user_id, party.delegate?.user_id, party.side === 'demand' || !!party.delegate),
+            ...pairFields(party.side, options, party.owner?.user_id, party.delegate?.user_id, true),
             reason(),
         ], (values, cc) => save('/parties/' + party.id + '/people', {
             ...pairValues(values), reason: values.reason,
@@ -162,7 +310,7 @@
             const label = side === 'dev' ? '添加开发方' : '添加需求部门';
             controls.appendChild(A.command(label, () => addParty(detail, side, c), '', c));
         }
-        host.appendChild(A.panel('项目人员', null, controls));
+        host.appendChild(A.panel('项目人员与授权链', [A.hint('需求方由「需求方领导 → 需求方负责人」构成确认资格链；开发方由「开发方负责人 + 开发人员（可多名）」组成。')], controls));
         for (const party of detail.parties) {
             const ops = A.row();
             const act = party.actions || {};
@@ -171,18 +319,60 @@
                 A.dialog('修改参与方名称', [{ name: 'name', label: '名称', value: party.name, required: true, max: 50 }],
                     (values, cc) => save('/parties/' + party.id, values, cc, 'PATCH'));
             }));
-            if (act.assign_people === true) ops.appendChild(A.command('指定或更换人员', () => assignPeople(party, c), '', c));
+            if (act.assign_people === true) ops.appendChild(A.command(party.side === 'dev' ? '更换开发方负责人' : '指定或更换人员', () => assignPeople(party, c), '', c));
             if (party.side === 'dev' && detail.actions.add_member === true) ops.appendChild(A.command('添加开发人员', () => addDeveloper(detail, c, party), '', c));
             const part = A.panel((party.side === 'demand' ? '需求方 · ' : '开发方 · ') + party.name, null, ops);
-            part.appendChild(A.append(A.el('div', 'sbui-chain'), [stamp(leaderLabel(party.side), party.owner), stamp(representativeLabel(party.side), party.delegate)]));
+            if (party.side === 'dev') {
+                const resp = party.delegate || party.owner || null;
+                const devMembers = detail.members.filter((m) => m.party_id === party.id && m.status !== 'removed' && (!resp || m.user_id !== resp.user_id));
+                const devChips = devMembers.length
+                    ? A.append(A.el('div', 'sbui-dev-chips'), devMembers.map((m) => A.append(A.el('span', 'sbui-dev-chip'), [
+                        A.el('span', '', m.name),
+                        m.actions && m.actions.remove
+                            ? (() => {
+                                const rm = A.el('button', 'sbui-dev-chip-rm', '×');
+                                rm.type = 'button';
+                                rm.title = '移出 ' + m.name;
+                                rm.addEventListener('click', () => { A.assertCurrent(c); reasonAction('移出 ' + m.name, '/members/' + m.id + '/remove'); });
+                                return rm;
+                            })()
+                            : null,
+                    ])))
+                    : A.el('span', 'sbui-muted', '暂无其他开发人员（可点右上角「添加开发人员」）');
+                const devBox = A.append(A.el('div', 'sbui-stamp-body'), [
+                    A.el('small', '', '开发人员（' + devMembers.length + ' 人）'),
+                    devChips,
+                ]);
+                part.appendChild(A.append(A.el('div', 'sbui-chain'), [
+                    stamp('开发方负责人', resp, 'dev'),
+                    A.append(A.el('div', 'sbui-stamp'), [devBox]),
+                ]));
+            } else {
+                part.appendChild(A.append(A.el('div', 'sbui-chain'), [
+                    stamp(leaderLabel(party.side), party.owner, party.side),
+                    A.el('span', 'sbui-chain-arrow', '→'),
+                    stamp(representativeLabel(party.side), party.delegate, party.side),
+                ]));
+            }
             const appointments = detail.appointments.filter((row) => row.party_id === party.id);
             const delegations = detail.delegations.filter((row) => row.party_id === party.id);
-            part.appendChild(A.table(['任职 / 授权', '姓名', '状态', '生效 / 结束时间', '操作'], [
-                ...appointments.map((row) => ['领导任职 #' + row.id, row.name, statusText(row.status), historyCell(row, 'ended_at', 'end_reason'),
-                    historyAction(row.actions.end, '结束领导任职', '/appointments/' + row.id + '/end', c)]),
-                ...delegations.map((row) => ['负责人授权 #' + row.id, row.name, statusText(row.status), historyCell(row, 'revoked_at', 'revoke_reason'),
-                    historyAction(row.actions.revoke, '撤销负责人授权', '/delegations/' + row.id + '/revoke', c)]),
-            ]));
+            if (party.side === 'dev') {
+                const rows = delegations.length ? delegations : appointments;
+                part.appendChild(A.table(['角色记录', '姓名', '状态', '生效 / 结束时间', '操作'], rows.map((row) => [
+                    '开发方负责人 #' + row.id, row.name, statusText(row.status),
+                    historyCell(row, row.revoked_at ? 'revoked_at' : 'ended_at', row.revoke_reason ? 'revoke_reason' : 'end_reason'),
+                    row.actions.revoke
+                        ? historyAction(row.actions.revoke, '撤销负责人资格', '/delegations/' + row.id + '/revoke', c)
+                        : historyAction(row.actions.end, '结束负责人任职', '/appointments/' + row.id + '/end', c),
+                ])));
+            } else {
+                part.appendChild(A.table(['任职 / 授权', '姓名', '状态', '生效 / 结束时间', '操作'], [
+                    ...appointments.map((row) => ['领导任职 #' + row.id, row.name, statusText(row.status), historyCell(row, 'ended_at', 'end_reason'),
+                        historyAction(row.actions.end, '结束领导任职', '/appointments/' + row.id + '/end', c)]),
+                    ...delegations.map((row) => ['负责人授权 #' + row.id, row.name, statusText(row.status), historyCell(row, 'revoked_at', 'revoke_reason'),
+                        historyAction(row.actions.revoke, '撤销负责人授权', '/delegations/' + row.id + '/revoke', c)]),
+                ]));
+            }
             host.appendChild(part);
         }
         const partyNames = new Map(detail.parties.map((party) => [party.id, party.name]));

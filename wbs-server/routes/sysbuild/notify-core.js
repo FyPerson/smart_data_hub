@@ -24,15 +24,21 @@ const PURPOSES = Object.freeze({
   OPINION_READY: 'opinion_ready_notice',
   OPINION_RESULT: 'opinion_result_notice',
   OPINION_CUT: 'opinion_cut_notice',
+  OPINION_TRIAGE: 'opinion_triage_notice',
+  WORK_TASK_NOTIFY: 'work_task_notify',
+  WORK_TASK_REVIEW_NOTIFY: 'work_task_review_notify',
+  INITIATION_NOTICE: 'initiation_notice',
 });
 const PURPOSE_LIST = Object.freeze(Object.values(PURPOSES));
-const LEADER_CONFIRMATION_SUBJECTS = Object.freeze({ overall: '范围', batch_accept: '验收', closing: '结项' });
+const LEADER_CONFIRMATION_SUBJECTS = Object.freeze({ overall: '范围', batch_accept: '验收' });
 // 发送意图指向的业务对象类型
 const REF_TYPES = Object.freeze({
   REVISION: 'confirm_revision',
   NOTICE: 'notice',
   OPINION: 'opinion',
   CUT_APPROVAL: 'cut_approval',
+  WORK_TASK: 'work_task',
+  PACKAGE_VERSION: 'package_version',
 });
 const REF_TYPE_LIST = Object.freeze(Object.values(REF_TYPES));
 
@@ -40,9 +46,11 @@ const REF_TYPE_LIST = Object.freeze(Object.values(REF_TYPES));
 const PAGE = '/Sys_Build.html';
 const ROUTES = Object.freeze({
   project: (projectId) => `${PAGE}?project=${projectId}`,
+  initiation: (projectId, nodeId) => (nodeId ? `${PAGE}?project=${projectId}&tab=plan&node=${nodeId}&card=initiation-basis` : `${PAGE}?project=${projectId}&tab=plan&stage=initiation`),
   confirm: (projectId, revisionId) => `${PAGE}?project=${projectId}&rev=${revisionId}`,
   notice: (projectId, noticeId) => `${PAGE}?project=${projectId}&notice=${noticeId}`,
   opinion: (projectId, opinionId) => `${PAGE}?project=${projectId}&tab=opinions&opinion=${opinionId}`,
+  task: (projectId, nodeId, taskId) => `${PAGE}?project=${projectId}&tab=plan&node=${nodeId}&work_task=${taskId}`,
   sendIntents: (projectId) => `${PAGE}?project=${projectId}&view=send-intents`,
 });
 
@@ -65,7 +73,7 @@ async function enqueueSendIntent(q, a) {
     "INSERT INTO sysbuild_send_intents (project_id, purpose, ref_type, ref_id, recipient_user_id, channel, status) VALUES (?, ?, ?, ?, ?, 'dingtalk', 'pending')",
     [a.projectId, a.purpose, a.refType, a.refId, a.recipientUserId]
   );
-  if (Array.isArray(q.sendIntentIds)) q.sendIntentIds.push(ins.lastID);
+  if (a.manual !== true && Array.isArray(q.sendIntentIds)) q.sendIntentIds.push(ins.lastID);
   return ins.lastID;
 }
 

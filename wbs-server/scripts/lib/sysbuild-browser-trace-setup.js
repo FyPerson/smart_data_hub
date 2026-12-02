@@ -164,7 +164,7 @@ function defineCases(T) {
             const task = await api(people.owner, 'GET', '/confirm-tasks/' + tasks[0].task_id);
             await api(people.owner, 'POST', '/confirm-tasks/' + tasks[0].task_id + '/decide', { revision_id: task.revision.id, object_version_id: task.task.object_version_id, decision: 'confirm', checkbox_text: task.checkbox_texts.confirm });
             await visit(page, stage(pid));
-            await confirmationCard(page).getByText('已生效', { exact: true }).waitFor();
+            await confirmationCard(page).getByText('✓ 已完成', { exact: true }).waitFor();
             await target('b33-effective-history', () => confirmationCard(page).getByRole('link', { name: '查看确认记录', exact: true }).click());
             await page.getByRole('heading', { name: '立项与授权 v1 · 已生效', exact: true }).waitFor();
             assert.strictEqual(await page.locator('#sbuiView form').count(), 0, '[l3-effective-readonly] 生效快照只读');
@@ -256,50 +256,9 @@ function defineCases(T) {
             await target('b33-old-url', () => page.getByRole('heading', { name: '节点推进', exact: true }).waitFor());
             assert.strictEqual(await page.getByText('继续立项准备', { exact: true }).count(), 0, '[b33-old-url] 原三步链接回到项目概览');
             await visit(page, '#help=1');
-            const helpPanel = (title) => page.locator('section.sbui-panel').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
-            const expectedHelp = {
-                '留痕规定': [
-                    '一、未在平台登记并确认的功能或调整，开发方不安排；已经做了的，不作为验收、结算和工期顺延的依据。由此产生的问题，先补登记再排期；影响业务运行的故障按影响处理，处理后一个工作日内补登记。',
-                    '二、需要留痕的范围：涉及范围、验收标准、工期或交付承诺的事项。开发方内部的技术实现调整不在此列。',
-                    '三、「平台」包括项目管理与系统迭代：批次正式上线前在项目管理里登记，正式上线后在系统迭代里提单。',
-                    '以上规定在本次功能上线后，由项目负责人通知各方生效；此前只作口头要求。第一条的补登记时限属于规定，不由平台自动强制。',
-                ],
-                '当前操作方式': [
-                    '需求方、开发方和 PM 都可在项目中提意见或需求。用意见跟踪评估、去向和后续任务。',
-                    '阶段可独立开始和完成。范围确认前也可以开始开发，项目会显示「范围未确认已开工」。涉及交付承诺的事项按对应关口确认。',
-                    '开发阶段按登记节奏汇报。未登记时默认每周，自研默认每两周。PM 可登记临时汇报要求，逾期在汇报区和待办中提示。',
-                ],
-                '四个关口': [
-                    '立项：PM 整理立项依据并发起确认，各需求部门的现任领导本人确认。',
-                    '范围：各需求部门的现任负责人确认需求文档和验收、正式上线、结项的计划日期。自研使用正式上线、结项两个日期。确认生效后形成这些阶段的基线。',
-                    '验收：各需求部门的现任负责人确认本次验收记录。范围和验收都生效后，PM 可记录正式上线。',
-                    '结项：核对必须做的事均完成、意见有结论、任务有结果且已正式上线后，可发起结项确认。各需求部门的现任负责人确认后，由 PM 完成结项。',
-                    '范围、验收和结项发起时通知需求方领导。负责人从「等我处理」打开确认正文，核对版本和冻结附件后本人作决定。',
-                    '本人确认的阅读与声明可以在确认记录中核对。有异议不算确认，不设逾期自动同意。新版本不会继承旧版本确认。',
-                ],
-                '意见、任务和汇报': [
-                    '从项目的「提意见或需求」开始。PM 初判，开发负责人给意见和工时，PM 定去向。PM 初判时可以跳过开发方给意见和工时这一步，填写原因后直接定去向。本期做会生成任务，留到下一期或不做会留下结论。PM 代录开发意见与工时时须附开发方意见截图。',
-                    '开发方提出砍需求时，由原范围确认的各需求部门的现任负责人本人表态。同意后的范围调整在原确认的调整记录中查看。',
-                    '从对应阶段看任务、写完成结果或取消原因。从开发阶段提交进度汇报，打开「汇报明细与历史」可核对期次来源和勘误。',
-                ],
-                '材料和确认记录': [
-                    '在阶段的必须做的事卡片上传材料。需求文档和验收记录须有带可用附件的版本，且该版全部附件可用。立项依据没有合格版本时可填写无书面依据原因，提交确认时冻结该声明。',
-                    '有合格版本时按材料办理。合同或订单、运维交接材料与自建必做材料卡，没有合格版本时可标为不适用。上传一版后，先前声明或不适用失效。仍没有合格版本时可重新填写。',
-                    '确认保存对应版本和附件。新上传、补充登记和日期更正继续留痕。打开「全部记录」可查对方确认、材料和登记，已生效版本可按权限查看归档确认单。',
-                ],
-                '在建项目和上线分界': [
-                    '在建项目照常建档，用阶段的「更正实际日期」补记真实日期。已有的书面凭据随材料上传。',
-                    '补录时，指定的平台管理员账号（admin，其他管理员角色账号不在内）可以直接做 PM 的操作，并代办对方的确认与表态。代办的记录写明操作人是管理员，并标为「管理员代办」。',
-                    '正式上线后，新功能和问题走系统迭代受理渠道，项目可保留单号与链接。迭代单按系统迭代的权限查看。',
-                ],
-            };
             await target('l3-help-rules', async () => {
-                for (const [title, expected] of Object.entries(expectedHelp)) {
-                    const panel = helpPanel(title);
-                    await panel.waitFor();
-                    assert.deepStrictEqual(await panel.locator('p.sbui-hint').allInnerTexts(), expected, title + ' 整段逐字');
-                }
-                assert.strictEqual(/正式变更|需求变更申请|开发评估|两个工作日|暂不提供修改入口|继续立项准备/.test(await page.locator('#sbuiView').innerText()), false);
+                await page.getByRole('heading', { name: '全部项目', exact: true }).waitFor();
+                assert.strictEqual(await page.locator('#sbuiNav a').count(), 0, '已取消独立的等我处理与帮助导航');
             });
             await page.setViewportSize({ width: 390, height: 844 });
             assert.strictEqual(await page.locator('#sysbuildApp').evaluate((n) => n.scrollWidth > n.clientWidth + 1), false);
@@ -324,6 +283,5 @@ const MUTATIONS = [
     { id: 'b33-declared-card', file: 'sysbuild-content.js', from: "basis ? '已声明无书面依据' : '不适用'", to: "'不适用'", expect: DECLARATION, expectFailure: '[l3-declared-panel]' },
     { id: 'b33-effective-history', file: 'sysbuild-content.js', from: "A.link('查看确认记录'", to: "A.link('无法查看确认记录'", expect: MATERIAL, expectFailure: '[b33-effective-history]' },
     { id: 'b33-old-url', file: 'sysbuild-page.js', from: "if (retiredProjectAddress(params, requestedTab)) return 'overview';", to: "if (retiredProjectAddress(params, requestedTab)) return 'members';", expect: READONLY, expectFailure: '[b33-old-url]' },
-    { id: 'step6-help-wrong-default-cycle', file: 'sysbuild-page.js', from: '未登记时默认每周，自研默认每两周。', to: '未登记时默认每周，自研也默认每周。', expect: READONLY, expectFailure: '[l3-help-rules]' },
 ];
 module.exports = { defineCases, MUTATIONS };

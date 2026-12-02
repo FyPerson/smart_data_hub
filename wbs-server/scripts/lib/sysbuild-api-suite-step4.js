@@ -46,14 +46,15 @@ function defineStep4Cases(T) {
     const cancelled = dropped.body.node.id;
     assert.strictEqual((await post('/nodes/' + cancelled + '/cancel', { reason: '覆盖结项名单过滤' })).status, 200);
     const ordinary = before.nodes.find((n) => n.template_key === 'p_overall').id;
-    assert.strictEqual((await post('/nodes/' + ordinary + '/start')).status, 200);
+    assert.strictEqual((await keptNode(ordinary)).status, 'closed', '范围确认生效后 p_overall 自动完结');
+    assert.strictEqual((await post('/nodes/' + ordinary + '/reopen', { reason: '复核范围阶段后演示普通收口拒绝跨阶段勾选' })).status, 200);
     const crossClose = await post('/nodes/' + ordinary + '/close', { complete_node_ids: [optional] });
     expectErr(crossClose, 409, 'SYSBUILD_STATE');
     assert.strictEqual(crossClose.body.field, 'complete_node_ids');
     assert.strictEqual((await keptNode(ordinary)).status, 'in_progress');
     assert.strictEqual((await keptNode(optional)).status, 'not_started');
     assert.deepStrictEqual(await actuals(optional), []);
-    assert.deepStrictEqual((await actuals(ordinary)).map((r) => r.kind), ['actual_start']);
+    assert.deepStrictEqual((await actuals(ordinary)).map((r) => r.kind), ['actual_end']);
     const sibling = await H.newProject();
     const otherNode = (await plan(sibling)).nodes.find((n) => n.template_key === 'b_dev').id;
     const go = '/batches/' + batch + '/golive';
@@ -107,6 +108,7 @@ function defineStep4Cases(T) {
     await H.prepareAdditionalClosingCards(pid);
     const closing = before.nodes.find((n) => n.template_key === 'p_closing').id;
     const initiation = before.nodes.find((n) => n.template_key === 'p_initiation').id;
+    assert.strictEqual((await keptNode(initiation)).status, 'closed', '立项确认生效后 p_initiation 已自动完结');
     assert.strictEqual((await post('/nodes/' + closing + '/start')).status, 200);
     const close = '/nodes/' + closing + '/close';
     const pre = await post(close, { complete_node_ids: [dev] });
@@ -116,8 +118,8 @@ function defineStep4Cases(T) {
     assert.strictEqual((await submit(v)).status, 200);
     await H.confirmAll(v);
     const eligible = (await plan(pid)).nodes.find((n) => n.id === closing).completion_candidates.map((n) => n.id);
-    assert.ok(eligible.includes(dev) && eligible.includes(initiation), '结项包含 live 批次的未完成节点和普通项目层节点');
-    assert.ok(!eligible.includes(optional) && !eligible.includes(milestone) && !eligible.includes(closing));
+    assert.ok(eligible.includes(dev) && eligible.includes(ordinary), '结项包含 live 批次的未完成节点和普通项目层节点');
+    assert.ok(!eligible.includes(optional) && !eligible.includes(milestone) && !eligible.includes(closing) && !eligible.includes(initiation));
     for (const bad of [optional, milestone, closing, cancelled, otherNode]) {
       const wrong = await post(close, { complete_node_ids: [dev, bad] });
       expectErr(wrong, 409, 'SYSBUILD_STATE');
@@ -130,14 +132,15 @@ function defineStep4Cases(T) {
     assert.strictEqual(done.status, 200, done.text);
     assert.deepStrictEqual(done.body.completed_node_ids, [dev]);
     assert.strictEqual((await keptNode(dev)).status, 'closed');
-    assert.strictEqual((await keptNode(initiation)).status, 'not_started', '结项未选中的原样归档');
+    assert.strictEqual((await keptNode(ordinary)).status, 'in_progress', '结项未选中的原样归档');
     assert.strictEqual((await plan(pid)).project.status, 'closed');
-    expectErr(await post('/nodes/' + initiation + '/start'), 409, 'SYSBUILD_PROJECT_READONLY');
+    expectErr(await post('/nodes/' + ordinary + '/close'), 409, 'SYSBUILD_PROJECT_READONLY');
   });
 
   test(TEXT, async () => {
     const pid = await H.newProject();
     await H.seedParty(pid, '正文验收部门', U.own, U.del);
+    await H.seedDevParty(pid);
     const batch = (await plan(pid)).batches[0].id;
     for (const type of ['initiation', 'overall', 'batch_accept', 'closing']) {
       if (type === 'overall') await H.planAllNodes(pid);

@@ -3,6 +3,7 @@
 const { makeError } = require('./db');
 const { writeEvent } = require('./events');
 const { ACTIVE_BATCH_STATUSES } = require('./templates');
+const stageCards = require('./stage-cards');
 const ineligibleSelection = () => Object.assign(makeError(409, 'SYSBUILD_STATE', '有阶段已不能一并完成，请刷新后重新选择'), { field: 'complete_node_ids' });
 
 function readCompletionIds(value) {
@@ -14,9 +15,9 @@ function readCompletionIds(value) {
   return value;
 }
 
-// 上线只查本批，结项包括本项目的项目层与已上线批次。
+// 上线只查本批，结项包括本项目的项目层与已上线批次；排除本阶段仍有未完成必做卡片的节点。
 async function completionCandidates(q, projectId, { batchId, excludeId } = {}) {
-  return q.all(
+  const rows = await q.all(
     `SELECT n.id, n.name, n.status FROM sysbuild_nodes n
       LEFT JOIN sysbuild_batches b ON b.id = n.batch_id AND b.project_id = n.project_id
       WHERE n.project_id = ? AND n.status IN ('not_started', 'in_progress') AND n.is_golive_milestone = 0
@@ -25,6 +26,12 @@ async function completionCandidates(q, projectId, { batchId, excludeId } = {}) {
       ORDER BY n.batch_id IS NOT NULL, b.seq, n.sort_order, n.id`,
     [projectId, ...ACTIVE_BATCH_STATUSES, batchId ?? null, batchId ?? null, excludeId ?? null, excludeId ?? null]
   );
+  if (!rows.length) return rows;
+  const project = await q.get('SELECT id, build_type FROM sysbuild_projects WHERE id = ?', [projectId]);
+  if (!project) return rows;
+  const allCards = await stageCards.loadProjectCards(q, project);
+  const incompleteNodeIds = new Set(allCards.filter((card) => card.required && !card.complete).map((card) => card.node_id));
+  return rows.filter((node) => !incompleteNodeIds.has(node.id));
 }
 
 async function completeSelected(q, { projectId, batchId, excludeId, ids, day, operatorId, operatorName, via }) {

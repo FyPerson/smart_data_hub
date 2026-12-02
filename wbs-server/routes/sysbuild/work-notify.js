@@ -3,13 +3,16 @@
 const rules = require('./rules');
 const work = require('./work-core');
 const { PURPOSES, REF_TYPES, ROUTES, enqueueSendIntent } = require('./notify-core');
-const { OPINION_ASSESS, OPINION_READY, OPINION_RESULT, OPINION_CUT } = PURPOSES;
+const { OPINION_ASSESS, OPINION_READY, OPINION_RESULT, OPINION_CUT, OPINION_TRIAGE, WORK_TASK_NOTIFY, WORK_TASK_REVIEW_NOTIFY } = PURPOSES;
 const STRUCTURAL = Object.freeze({ ignoreAccountStatus: true });
 const TITLES = Object.freeze({
   [OPINION_ASSESS]: '意见评估知悉',
   [OPINION_READY]: '开发意见知悉',
   [OPINION_RESULT]: '意见结论知悉',
   [OPINION_CUT]: '砍需求待同意知悉',
+  [OPINION_TRIAGE]: '新意见待初判',
+  [WORK_TASK_NOTIFY]: '阶段任务通知',
+  [WORK_TASK_REVIEW_NOTIFY]: '任务已完成待复核',
 });
 const OUTCOMES = { now: '本期做', next: '留到下一期', no: '不做', cut_agreed: '同意本期移出范围', scope_kept: '维持原范围' };
 const isWorkPurpose = (purpose) => Object.hasOwn(TITLES, purpose);
@@ -48,6 +51,64 @@ async function describe(q, intent, user, readonlyIds) {
   const pid = intent.project_id;
   const purpose = intent.purpose;
   const skip = (reason, route = ROUTES.project(pid)) => ({ skip: reason, route, summary: '' });
+  if (purpose === WORK_TASK_NOTIFY) {
+    if (!user || intent.ref_type !== REF_TYPES.WORK_TASK) return skip('阶段任务通知的收件人或引用对象不符');
+    const project = await q.get('SELECT id, pm_user_id, status FROM sysbuild_projects WHERE id = ?', [pid]);
+    if (!project || !['active', 'paused'].includes(project.status)) return skip('项目当前状态不再需要任务通知');
+    const task = await q.get(
+      `SELECT t.id, t.node_id, t.title, t.assignee_user_id, t.planned_on, t.status,
+              n.name AS node_name, COALESCE(u.display_name, u.username) AS creator_name
+         FROM sysbuild_tasks t
+         LEFT JOIN sysbuild_nodes n ON n.id = t.node_id AND n.project_id = t.project_id
+         LEFT JOIN users u ON u.id = t.created_by
+        WHERE t.id = ? AND t.project_id = ?`,
+      [intent.ref_id, pid]
+    );
+    if (!task) return skip('任务已不存在');
+    const route = ROUTES.task(pid, task.node_id, task.id);
+    if (task.status !== 'pending') return skip('任务已完成或已取消', route);
+    if (Number(task.assignee_user_id) !== Number(user.id)) return skip('收件人已不是该任务负责人', route);
+    const identity = await rules.loadProjectAccess(q, pid, user, { readonlyIds, writeRoles: [] });
+    if (!rules.canViewProject(identity) || (!identity.isMember && !identity.isAdmin) || identity.isReadonly) {
+      return skip('收件人已无该任务办理资格', route);
+    }
+    const lines = [
+      `阶段：${task.node_name || '项目阶段'}`,
+      `任务：${task.title}`,
+      `发起人：${task.creator_name || '项目成员'}`,
+    ];
+    if (task.planned_on) lines.push(`计划完成日：${task.planned_on}`);
+    lines.push('请打开平台查看并办理。');
+    return { route, summary: lines.join('\n'), skip: '' };
+  }
+  if (purpose === WORK_TASK_REVIEW_NOTIFY) {
+    if (!user || intent.ref_type !== REF_TYPES.WORK_TASK) return skip('任务复核提醒的收件人或引用对象不符');
+    const project = await q.get('SELECT id, pm_user_id, status FROM sysbuild_projects WHERE id = ?', [pid]);
+    if (!project || !['active', 'paused'].includes(project.status)) return skip('项目当前状态不再需要复核提醒');
+    const task = await q.get(
+      `SELECT t.id, t.node_id, t.title, t.assignee_user_id, t.status,
+              n.name AS node_name, COALESCE(u.display_name, u.username) AS assignee_name
+         FROM sysbuild_tasks t
+         LEFT JOIN sysbuild_nodes n ON n.id = t.node_id AND n.project_id = t.project_id
+         LEFT JOIN users u ON u.id = t.assignee_user_id
+        WHERE t.id = ? AND t.project_id = ?`,
+      [intent.ref_id, pid]
+    );
+    if (!task) return skip('任务已不存在');
+    const route = ROUTES.task(pid, task.node_id, task.id);
+    if (task.status !== 'pending') return skip('任务已完成或已取消', route);
+    const identity = await rules.loadProjectAccess(q, pid, user, { readonlyIds, writeRoles: [] });
+    if (!rules.canViewProject(identity) || (!identity.isMember && !identity.isAdmin) || identity.isReadonly) {
+      return skip('收件人已无该任务复核资格', route);
+    }
+    const lines = [
+      `阶段：${task.node_name || '项目阶段'}`,
+      `任务：${task.title}`,
+      `提交人：${task.assignee_name || '开发负责人'}`,
+      '开发方已提交完成说明与截图，请前往测试环境核对并在平台确认到位或退回重改。',
+    ];
+    return { route, summary: lines.join('\n'), skip: '' };
+  }
   const expectedType = purpose === OPINION_CUT ? REF_TYPES.CUT_APPROVAL : REF_TYPES.OPINION;
   if (!user || intent.ref_type !== expectedType) return skip('意见知悉的收件人或引用对象不符');
   const project = await q.get('SELECT id, pm_user_id, status FROM sysbuild_projects WHERE id = ?', [pid]);
@@ -73,6 +134,8 @@ async function describe(q, intent, user, readonlyIds) {
     return target(`「${opinion.title}」${OUTCOMES[opinion.outcome]}。\n${opinion.outcome_text}${assessment}`);
   }
   if (!['active', 'paused'].includes(project.status)) return notNeeded();
+  if (purpose === OPINION_TRIAGE) return opinion.status === 'triage' && Number(project.pm_user_id) === Number(user.id)
+    ? target(`提出人：${opinion.author_name}\n标题：「${opinion.title}」\n请打开平台完成 PM 初判。`) : notNeeded();
   if (purpose === OPINION_READY) return opinion.status === 'disposition' && project.pm_user_id === user.id
     ? target('「' + opinion.title + '」的开发意见已提交，请查看。') : notNeeded();
   if (purpose === OPINION_ASSESS) {

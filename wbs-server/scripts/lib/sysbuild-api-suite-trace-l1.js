@@ -22,9 +22,7 @@ function defineTraceL1Cases(T) {
   const detail = async (eid) => { const r = await get(U.pm, `/sysbuild/entries/${eid}`); assert.strictEqual(r.status, 200, r.text); return r.body.entry; };
   async function scene(withDev = true) {
     const pid = await H.newProject();
-    const eff = await H.produceEffectiveOverall(pid);
-    await addMember(pid, U.m1, { party: eff.party });
-    const s = { pid, eff, batch: await H.defaultBatchId(pid) };
+    const s = { pid, batch: await H.defaultBatchId(pid) };
     if (withDev) {
       s.dev = await addParty(pid, '研发方', 'dev');
       s.owner = await addMember(pid, U.x1, { party: s.dev });
@@ -33,6 +31,9 @@ function defineTraceL1Cases(T) {
       await addDelegation(s.dev, s.delegate, s.apt, 'active');
       await addMember(pid, U.x3, { party: s.dev });
     }
+    const eff = await H.produceEffectiveOverall(pid);
+    s.eff = eff;
+    await addMember(pid, U.m1, { party: eff.party });
     return s;
   }
   const scopeMod = () => require(path.join(T.getModuleDir(), 'submission-scope.js'));

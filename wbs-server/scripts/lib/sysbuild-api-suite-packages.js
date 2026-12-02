@@ -84,6 +84,7 @@ function definePackageCases(T) {
   test('C3b 读接口：附件视图的删除信息（夹具软删除）——显示已删除、删除时间、删除人；原名仍可见，只有遮蔽才隐藏原名（预筛 LOW-5；载体：确认任务详情的冻结附件视图）', async () => {
     const pid = await newProject();
     await T.confirm.seedParty(pid, '甲部', U.own, U.del);
+    await T.confirm.seedDevParty(pid);
     await T.confirm.seedEffectiveInitiation(pid);
     const pv = await mkVersion(await mkPackage(pid, 'overall'));
     const attId = await stageAttachment(pid, U.pm);
@@ -263,8 +264,9 @@ function definePackageCases(T) {
     const stillNone = await post(U.pm, `/sysbuild/packages/${pkA}/versions`);
     assert.strictEqual(stillNone.body.version.parent_overall_version_id, null, '总体规划版本还是草稿：不算生效');
     await setVerStatus(stillNone.body.version.id, 'superseded');
-    // C4a 交接 ②：总体规划版本经生产路径生效（补需求部门参与方 + 提交 + 全部确认）
+    // C4a 交接 ②：总体规划版本经生产路径生效（补需求部门参与方 + 开发方 + 提交 + 全部确认）
     await T.confirm.seedParty(pid, '甲部', U.own, U.del);
+    await T.confirm.seedDevParty(pid);
     const { pk: pkI } = await T.confirm.produceEffectiveInitiation(pid); // P37：总体规划包提交前须立项包已生效（同样走生产路径）
     await T.confirm.planAllNodes(pid); // 修订批三 H-1：总体规划包提交前节点计划须齐全
     await T.confirm.prepareBasisVersion(pvO);
@@ -606,8 +608,9 @@ function definePackageCases(T) {
     assert.deepStrictEqual(list.body.packages.map((p) => [p.id, p.type, p.batch_id, p.versions.length, p.actions.new_version]), [[pk, 'overall', null, 1, false], [pkC, 'closing', null, 0, true]]);
     assert.deepStrictEqual(list.body.packages[0].versions.map((v) => [v.id, v.version_no, v.status, v.form]), [[pv, 1, 'draft', 'overall_batch_req']]);
     assert.ok(!Object.prototype.hasOwnProperty.call(list.body.packages[0].versions[0], 'item_count'), '版本行没有 item_count（#212 C7）');
-    // C4a 交接 ②：经生产路径生效（需求部门参与方 + 提交 + 全部确认）
+    // C4a 交接 ②：经生产路径生效（需求部门参与方 + 开发方 + 提交 + 全部确认）
     await T.confirm.seedParty(pid, '甲部', U.own, U.del);
+    await T.confirm.seedDevParty(pid);
     await T.confirm.produceEffectiveInitiation(pid); // P37：总体规划包提交前须立项包已生效
     await T.confirm.planAllNodes(pid); // 修订批三 H-1：总体规划包提交前节点计划须齐全
     const paired = await T.confirm.prepareBasisVersion(pv);
@@ -678,6 +681,7 @@ function definePackageCases(T) {
   test('C7 H-1：材料绑定附件的散列与冻结清单不一致——总体规划包草稿选入带附件的材料版本，附件现值的散列被改动（夹具）后提交 500 SYSBUILD_INTERNAL「内部错误：材料附件与其冻结清单不一致」，版本仍是草稿、没有任务 / 冻结行 / 提交事件；散列一致时同一请求 200（对照）', async () => {
     const pid = await newProject();
     await T.confirm.seedParty(pid, '甲部', U.own, U.del);
+    await T.confirm.seedDevParty(pid);
     await T.confirm.seedEffectiveInitiation(pid);
     const node = await sqlGet("SELECT id FROM sysbuild_nodes WHERE project_id = ? AND template_key = 'p_initiation'", [pid]);
     const att = await T.confirm.stageAtt(pid, U.pm, 'd');

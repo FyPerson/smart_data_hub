@@ -63,7 +63,8 @@ function defineStage8Cases(T) {
         assert.strictEqual(before.object.materials[0].id, material.version.id);
         assert.strictEqual(before.object.materials[0].body, literal);
         assert.strictEqual(before.frozen_attachments.find((a) => a.attachment_id === att).sha256, 'd'.repeat(64));
-        await post(U.pm, '/nodes/' + node.id + '/materials/initiation-basis/versions', { body: '后续候选第二版' }, 201);
+        const att2 = await C.stageAtt(pid, U.pm, 'e');
+        await post(U.pm, '/nodes/' + node.id + '/materials/initiation-basis/versions', { body: '后续候选第二版', attachment_ids: [att2] }, 201);
         const after = await call(U.own, 'GET', '/confirm-tasks/' + tasks[0].task_id);
         assert.strictEqual(after.object.materials[0].body, literal);
         await C.confirmAll(vid);

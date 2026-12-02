@@ -26,24 +26,35 @@ function homeAndDrawerCases({ people, api, project, pageFor, visit, env, sql, su
             };
             holder.page.on('request', track);
             await visit(holder.page, '');
-            await holder.page.getByRole('heading', { name: '我参与的项目', exact: true }).waitFor();
+            await holder.page.getByRole('heading', { name: '我的项目', exact: true }).waitFor();
             holder.page.off('request', track);
             assert.deepStrictEqual(seen, ['/api/sysbuild/project-cards']);
             const card = holder.page.locator('article.sbui-project-card').filter({ hasText: title });
-            await card.getByRole('link', { name: '等我处理 0 件', exact: true }).waitFor();
+            await card.waitFor();
+            assert.strictEqual(await card.locator('.sbui-action-strip').count(), 0);
             const plan = await api(people.pm, 'GET', '/projects/' + pid + '/plan');
             await api(people.pm, 'POST', '/nodes/' + plan.nodes[0].id + '/tasks', { title: '本人待处理实测', assignee_user_id: reader.id }, 201);
             await target('step6-default-view', async () => {
                 await visit(holder.page, '');
-                await holder.page.getByRole('heading', { name: '等我处理', exact: true }).waitFor();
-                await holder.page.getByText('本人待处理实测', { exact: true }).waitFor();
+                await holder.page.getByRole('heading', { name: '我的项目', exact: true }).waitFor();
+                await holder.page.locator('.sbui-guide-banner').getByText('本人待处理实测').waitFor();
+                await card.locator('.sbui-action-strip').getByText('本人待处理实测').waitFor();
             });
             await target('step6-explicit-home', async () => {
-                await holder.page.locator('#sbuiNav').getByRole('link', { name: '项目列表', exact: true }).click();
-                await card.getByRole('link', { name: '等我处理 1 件', exact: true }).waitFor();
+                await card.locator('.sbui-action-strip a').click();
+                await holder.page.locator('.sbui-drawer').getByRole('heading', { name: '本人待处理实测', exact: true }).waitFor();
             });
         } finally {
             await holder.context.close();
+        }
+        const adminHolder = await pageFor(people.admin, options.mutation);
+        try {
+            await visit(adminHolder.page, '');
+            await adminHolder.page.getByRole('heading', { name: '全部项目', exact: true }).waitFor();
+            await adminHolder.page.locator('article.sbui-project-card').filter({ hasText: title }).waitFor();
+            assert.strictEqual(await adminHolder.page.getByRole('link', { name: '我参与的', exact: true }).count(), 0);
+        } finally {
+            await adminHolder.context.close();
         }
     }], [DRAWER, async (page) => {
         const title = '阶段卡片和抽屉走查_' + suffix;
@@ -164,7 +175,7 @@ function homeAndDrawerCases({ people, api, project, pageFor, visit, env, sql, su
         });
         await page.reload({ waitUntil: 'domcontentloaded' });
         const confirmation = card('立项确认');
-        await confirmation.getByText('已生效', { exact: true }).waitFor();
+        await confirmation.getByText('✓ 已完成', { exact: true }).waitFor();
         assert.strictEqual(await confirmation.getByRole('button', { name: '重新发起确认' }).count(), 0);
         await confirmation.getByRole('link', { name: '查看卡片', exact: true }).click();
         await drawer.getByRole('button', { name: '重新发起确认', exact: true }).click();
@@ -179,12 +190,12 @@ function homeAndDrawerCases({ people, api, project, pageFor, visit, env, sql, su
         await call('POST', '/package-versions/' + newId + '/submit', {});
         await visit(page, stageUrl);
         await target('step6-card-effective-state', async () => {
-            await confirmation.getByText('已生效', { exact: true }).waitFor();
-            assert.strictEqual(await confirmation.getByText('待确认', { exact: true }).count(), 0);
+            await confirmation.getByText('✓ 已完成', { exact: true }).waitFor();
+            assert.strictEqual(await confirmation.getByText(/待各方确认/).count(), 0);
         });
         await confirmation.getByRole('link', { name: '查看卡片', exact: true }).click();
-        await drawer.getByText('待确认', { exact: true }).waitFor();
-        await drawer.getByText('已生效', { exact: true }).waitFor();
+        await drawer.getByText(/待各方确认/).waitFor();
+        await drawer.getByText('✓ 已完成', { exact: true }).waitFor();
     }]];
 }
 
@@ -352,7 +363,7 @@ function handoffCases({ people, api, project, assignParty, pageFor, visit, suffi
             });
         } finally { await leader.context.close(); }
         await visit(page, '?invitation=1');
-        await page.getByRole('heading', { name: '我参与的项目', exact: true }).waitFor();
+        await page.getByRole('heading', { name: '我的项目', exact: true }).waitFor();
         await pmCall('POST', '/nodes/' + dev.id + '/cancel', { reason: '用历史地址查取消后的阶段' });
         await visit(page, projectHref(pid, 'tab=plan&node=' + dev.id));
         await page.getByRole('heading', { name: dev.name + ' · 已取消', exact: true }).waitFor();
@@ -433,7 +444,7 @@ function handoffCases({ people, api, project, assignParty, pageFor, visit, suffi
         await pmCall('POST', '/nodes/' + done.milestone.id + '/materials/operations-handover/not-applicable',
             { reason: '演示项目由原值守人员继续维护' }, 201);
         await pmCall('POST', '/nodes/' + done.closing.id + '/start', {});
-        await confirmVersion(await makeVersion(closed, 'closing'), people.delegate);
+        await confirmVersion(await makeVersion(closed, 'closing'), people.owner);
         await pmCall('POST', '/nodes/' + done.closing.id + '/close', {});
         const developer = await pageFor(people.outsider, options.mutation);
         const responsible = await pageFor(people.delegate, options.mutation);
@@ -452,7 +463,7 @@ function handoffCases({ people, api, project, assignParty, pageFor, visit, suffi
                 assert.strictEqual(await archived.locator('.sbui-countdown').count(), 0);
                 const archivedBox = await archived.boundingBox();
                 assert.ok(archivedBox.y + archivedBox.height <= 1050, '首页截图包含紧凑结项行');
-                await page.getByRole('heading', { name: '我参与的项目', exact: true }).click();
+                await page.getByRole('heading', { name: '我的项目', exact: true }).click();
                 const geometry = await page.evaluate(() => {
                     const top = document.querySelector('nav[aria-label="平台导航"]');
                     return { viewport: innerWidth, document: document.documentElement.scrollWidth, top: top.clientWidth, topContent: top.scrollWidth };
@@ -464,7 +475,7 @@ function handoffCases({ people, api, project, assignParty, pageFor, visit, suffi
                 await developer.page.locator('.sbui-report-summary').getByText(/^默认周期：每两周/).waitFor();
                 await developer.page.getByRole('button', { name: '提交进度汇报', exact: true }).waitFor();
                 const head = await findBox(developer.page.locator('.sbui-project-header'), width);
-                assert.ok(head.height < 64, '项目头部须保持一行');
+                assert.ok(head.height < 140, '项目双层头部高度应保持紧凑');
                 await developer.page.locator('.sbui-head-estimate .sbui-countdown.warning').waitFor();
                 await snap(developer.page, width, '阶段-开发负责人');
 
@@ -510,10 +521,10 @@ function defineCases(context) {
 }
 
 const MUTATIONS = [
-    { id: 'step6-ignore-default-todo', file: 'sysbuild-page.js', from: "if (!params.toString() && data.default_view === 'todo')", to: 'if (false)', expect: HOME, expectFailure: '[step6-default-view]' },
-    { id: 'step6-return-home-redirects-again', file: 'sysbuild-ui.js', from: "link('项目列表', { scope: 'mine' })", to: "link('项目列表', {})", expect: HOME, expectFailure: '[step6-explicit-home]' },
+    { id: 'step6-ignore-action-strip', file: 'sysbuild-page.js', from: 'if (info.waiting && info.waiting.count > 0) {', to: 'if (false) {', expect: HOME, expectFailure: '[step6-default-view]' },
+    { id: 'step6-action-strip-wrong-route', file: 'sysbuild-page.js', from: 'const goRoute = top && top.route ? top.route : { project: project.id };', to: 'const goRoute = { project: project.id };', expect: HOME, expectFailure: '[step6-explicit-home]' },
     { id: 'step6-basis-inline', file: 'sysbuild-content.js', from: 'if (basis && cardKey) content.push(materialForm', to: 'if (basis) content.push(materialForm', expect: DRAWER, expectFailure: '[step6-basis-drawer-only]' },
-    { id: 'step6-basis-upload-entry-missing', file: 'sysbuild-content.js', from: 'if (basis && !cardKey) content.push(A.link(', to: 'if (false) content.push(A.link(', expect: DRAWER, expectFailure: '[step6-basis-upload-entry]' },
+    { id: 'step6-basis-upload-entry-missing', file: 'sysbuild-content.js', from: 'if (basis && !cardKey) cardActions.appendChild(A.link(', to: 'if (false) cardActions.appendChild(A.link(', expect: DRAWER, expectFailure: '[step6-basis-upload-entry]' },
     { id: 'step6-drawer-allows-back-during-upload', file: 'sysbuild-ui.js', from: 'if (drawerBusy() && location.hash !== acceptedHash && location.hash !== programmaticHash)', to: 'if (false)', expect: DRAWER, expectFailure: '[step6-drawer-kept]' },
     { id: 'step6-drawer-background-action-enabled', file: 'sysbuild-page.js', from: 'host.inert = true;', to: 'host.inert = false;', expect: DRAWER, expectFailure: '[step6-drawer-focus]' },
     { id: 'step6-drawer-does-not-cycle-tab', file: 'sysbuild-ui.js', from: "if (event.key !== 'Tab') return;", to: "return;", expect: DRAWER, expectFailure: '[step6-drawer-tab-cycle]' },

@@ -12,7 +12,7 @@ const section = (html, id) => {
   return found[0];
 };
 function defineTraceL3Cases(T) {
-  const { test, U, api, sqlGet, sqlAll, expectErr, confirm: H } = T;
+  const { test, U, api, sqlRun, sqlGet, sqlAll, expectErr, confirm: H } = T;
   const post = (url, body) => api(U.pm, 'POST', url, body || {});
   const get = (url) => api(U.pm, 'GET', url);
   const patch = (url, body) => api(U.pm, 'PATCH', url, body);
@@ -106,13 +106,14 @@ function defineTraceL3Cases(T) {
     }
     await sameAsSubmit('项目还没有需求部门参与方，无法确定必需确认人');
     await H.seedParty(pid, '原因核对需求部门', U.own, null);
-    await sameAsSubmit('请选入「立项依据」中带可用附件的一版，或在立项依据卡片填写无书面依据原因（10–500字）');
+    await sameAsSubmit('请先上传带可用附件的「立项依据」，不允许无书面依据立项');
     const own = await api(U.own, 'GET', `/sysbuild/package-versions/${vid}`);
     assert.strictEqual(own.status, 200, own.text);
     assert.strictEqual(own.body.actions.submit, false);
     assert.strictEqual(own.body.submit_block, null, '没有发起权限的账号不给原因');
     await H.declareInitiationBasis(vid);
-    const saved = await patch(`/sysbuild/package-versions/${vid}`, { snapshot_json: { text: '原因核对立项内容' } });
+    const snapNow = JSON.parse((await sqlGet('SELECT snapshot_json FROM sysbuild_package_versions WHERE id=?', [vid])).snapshot_json);
+    const saved = await patch(`/sysbuild/package-versions/${vid}`, { snapshot_json: { ...snapNow, text: '原因核对立项内容' } });
     assert.strictEqual(saved.status, 200, saved.text);
     const ready = await get(`/sysbuild/package-versions/${vid}`);
     assert.strictEqual(ready.body.actions.submit, true);
@@ -123,13 +124,14 @@ function defineTraceL3Cases(T) {
     assert.strictEqual(pending.body.submit_block, null, '非草稿不给原因');
   });
 
-  test(`${P}立项依据声明单独展示——无材料旧版说明且声明转义`, async () => {
+  test(`${P}立项依据声明单独展示——历史无材料旧版说明且声明转义`, async () => {
     const pid = await H.newProject(); await H.seedParty(pid, '口头立项需求部门', U.own, U.del);
     const pk = await H.mkPackage(pid, 'initiation'); const vid = await H.mkVersion(pk);
-    const node = await sqlGet("SELECT id FROM sysbuild_nodes WHERE project_id = ? AND template_key = 'p_initiation'", [pid]);
-    assert.strictEqual((await post(`/sysbuild/nodes/${node.id}/materials/initiation-basis/not-applicable`, { reason: '口头会议 <img src=x> 已批准本次项目建设' })).status, 201);
-    const r = await patch(`/sysbuild/package-versions/${vid}`, { snapshot_json: { text: '口头立项确认内容' } });
-    assert.strictEqual(r.status, 200, r.text); assert.strictEqual((await post(`/sysbuild/package-versions/${vid}/submit`)).status, 200);
+    // 新建流程不再允许无书面依据立项，但确认单仍需正确转义并展示历史无书面依据存量记录。
+    await sqlRun(
+      "UPDATE sysbuild_package_versions SET status = 'pending', snapshot_json = ? WHERE id = ?",
+      [JSON.stringify({ text: '口头立项确认内容', no_written_basis_reason: '口头会议 <img src=x> 已批准本次项目建设' }), vid]
+    );
     const response = await get(`/sysbuild/package-versions/${vid}/confirmation-sheet`); assert.strictEqual(response.status, 200, response.text);
     const basis = section(response.text, 'sec-initiation-basis');
     assert.ok(basis.includes('无书面依据')); assert.ok(basis.includes('口头会议 &lt;img src=x&gt; 已批准本次项目建设'));

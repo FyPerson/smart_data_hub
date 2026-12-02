@@ -9,6 +9,8 @@
 'use strict';
 const { currentScopePlans, submittedNodePlans, snapshotError, validDate } = require('./scope-plans');
 const materialsCore = require('./materials-core');
+const stageCards = require('./stage-cards');
+const { ACCEPTANCE_NODE_KEYS } = require('./templates');
 const { attachmentStateFields } = require('./attachments');
 const rules = require('./rules');
 const schema = require('./schema'); // C5 预筛 L1：终止分类表的加载断言读确认用途枚举
@@ -112,8 +114,8 @@ async function currentDemandLeaderUser(q, projectId, partyId) {
   return user ? user.id : null;
 }
 
-// B3.1：立项由需求方领导确认，其余三个关口由需求方负责人确认。每个需求部门一人。
-const PACKAGE_CONFIRMER_ROLES = Object.freeze({ initiation: 'owner', overall: 'delegate', batch_accept: 'delegate', closing: 'delegate' });
+// 一头一尾：立项与结项由需求方领导确认；上线前验收由需求方负责人确认；需求与计划（overall）由需求方负责人与开发方负责人共同确认。
+const PACKAGE_CONFIRMER_ROLES = Object.freeze({ initiation: 'owner', overall: 'delegate', batch_accept: 'delegate', closing: 'owner' });
 async function resolvePackageConfirmers(q, projectId, packageType) {
   if (!Object.hasOwn(PACKAGE_CONFIRMER_ROLES, packageType)) throw internalError('内容包确认角色未登记');
   const role = PACKAGE_CONFIRMER_ROLES[packageType];
@@ -128,6 +130,18 @@ async function resolvePackageConfirmers(q, projectId, packageType) {
       const dlg = await currentDelegate(q, p.id);
       if (dlg) out.entries.push({ partyId: p.id, kind: role, memberId: dlg.memberId, appointmentId: null, delegationId: dlg.delegationId });
       else out.missing.push(`${p.name}（缺生效负责人）`);
+    }
+  }
+  if (packageType === 'overall') {
+    const devParties = await q.all("SELECT id, name FROM sysbuild_parties WHERE project_id = ? AND side = 'dev' ORDER BY sort_order, id", [projectId]);
+    if (devParties.length === 0) {
+      out.missing.push('开发方（请先在成员页配置开发方及负责人）');
+    } else {
+      for (const dp of devParties) {
+        const dlg = await currentDelegate(q, dp.id);
+        if (dlg) out.entries.push({ partyId: dp.id, kind: 'delegate', memberId: dlg.memberId, appointmentId: null, delegationId: dlg.delegationId });
+        else out.missing.push(`${dp.name}（缺生效负责人）`);
+      }
     }
   }
   return out;
@@ -252,7 +266,9 @@ async function createTaskWithRevision(q, user, o) {
     party_id: o.partyId === undefined ? null : o.partyId, required_member_id: o.requiredMemberId,
     basis_appointment_id: o.basisAppointmentId || null, basis_delegation_id: o.basisDelegationId || null,
   });
-  await notifyCore.enqueueRevisionIntent(q, { projectId: o.projectId, revisionId: r.lastID, requiredMemberId: o.requiredMemberId });
+  if (o.skipAutoIntent !== true) {
+    await notifyCore.enqueueRevisionIntent(q, { projectId: o.projectId, revisionId: r.lastID, requiredMemberId: o.requiredMemberId });
+  }
   return { taskId: t.lastID, revisionId: r.lastID };
 }
 
@@ -362,11 +378,11 @@ async function formBaselines(q, user, projectId, versionId) {
 //   尚有任务未确认时什么也不做。返回 { effective: boolean, superseded: [版本编号], baselineNodes: [节点编号], advancedBatches: [批次编号] }。
 //   登记残余（C4a 修订批）：sysbuild_package_versions.status 有 draft / pending / effective / superseded 四种合法旧状态，放不进 CONDITIONAL_UPDATES 的单片段白名单，
 //   所以本文件与 confirm.js 里每处写 status 的 UPDATE 都自己带旧状态条件（WHERE … AND status = '…'）并核影响行数，静态守卫（S2）不覆盖这几处。
-async function takeEffectIfComplete(q, user, projectId, pkg, ver) {
-  if (!(await allPackageTasksConfirmed(q, ver.id))) return { effective: false, superseded: [], baselineNodes: [], advancedBatches: [] };
-  return applyPackageEffect(q, user, projectId, pkg, ver);
+async function takeEffectIfComplete(q, user, projectId, pkg, ver, day) {
+  if (!(await allPackageTasksConfirmed(q, ver.id))) return { effective: false, superseded: [], baselineNodes: [], advancedBatches: [], autoClosedNodes: [] };
+  return applyPackageEffect(q, user, projectId, pkg, ver, day);
 }
-async function applyPackageEffect(q, user, projectId, pkg, ver) {
+async function applyPackageEffect(q, user, projectId, pkg, ver, day) {
   await materialsCore.assertMaterialFreezes(q, projectId, ver);
   // 先让同包原生效版本退位（库内每包至多一个 effective 版本，uq_sysbuild_package_versions_effective）。
   const olds = await q.all("SELECT id FROM sysbuild_package_versions WHERE package_id = ? AND status = 'effective' AND id <> ? ORDER BY id", [pkg.id, ver.id]);
@@ -383,7 +399,52 @@ async function applyPackageEffect(q, user, projectId, pkg, ver) {
   await emit(q, user, projectId, 'package_version', ver.id, 'package_version_effective', { package_id: pkg.id, version_no: ver.version_no, replaced: olds.map((x) => x.id) });
   const baselineNodes = pkg.type === 'overall' ? await formBaselines(q, user, projectId, ver.id) : [];
   const advancedBatches = pkg.type === 'overall' && ver.form === 'overall_batch_req' ? await advancePlanningBatches(q, user, projectId, ver.id) : [];
-  return { effective: true, superseded: olds.map((x) => x.id), baselineNodes, advancedBatches };
+  const autoClosedNodes = await autoCloseGateNode(q, user, projectId, pkg, ver, day);
+  return { effective: true, superseded: olds.map((x) => x.id), baselineNodes, advancedBatches, autoClosedNodes };
+}
+
+// 门禁阶段确认生效后自动完结（口径 1）：initiation → p_initiation，overall → p_overall，batch_accept → 非上线里程碑验收节点（b_uat / b_training；自研 b_golive 为上线里程碑不自动关闭）。
+//   仅当目标阶段处于 not_started / in_progress、本阶段无未完成必做卡片（含自建卡片）、无 pending 工作任务且实际开始不晚于收口日时自动完结，避免阻断确认生效。
+async function autoCloseGateNode(q, user, projectId, pkg, ver, day) {
+  if (pkg.type !== 'initiation' && pkg.type !== 'overall' && pkg.type !== 'batch_accept') return [];
+  const project = await q.get('SELECT id, build_type, status FROM sysbuild_projects WHERE id = ?', [projectId]);
+  if (!project || project.status !== 'active') return [];
+  const templateKey = pkg.type === 'initiation' ? 'p_initiation' : pkg.type === 'overall' ? 'p_overall' : ACCEPTANCE_NODE_KEYS[project.build_type];
+  if (!templateKey) return [];
+  const batchId = pkg.type === 'batch_accept' ? pkg.batch_id : null;
+  const node = await q.get(
+    'SELECT id, status, is_golive_milestone FROM sysbuild_nodes WHERE project_id = ? AND template_key = ? AND batch_id IS ?',
+    [projectId, templateKey, batchId]
+  );
+  if (!node || node.is_golive_milestone !== 0 || (node.status !== 'not_started' && node.status !== 'in_progress')) return [];
+  const cards = await stageCards.loadProjectCards(q, project);
+  if (cards.some((card) => card.node_id === node.id && card.required && !card.complete)) return [];
+  const pendingTask = await q.get(
+    "SELECT id FROM sysbuild_tasks WHERE project_id = ? AND node_id = ? AND status = 'pending' LIMIT 1",
+    [projectId, node.id]
+  );
+  if (pendingTask) return [];
+  const closeDay = typeof day === 'string' && validDate(day) ? day : localDateString(new Date());
+  const start = await q.get(
+    `SELECT actual_date FROM sysbuild_node_schedule_records WHERE node_id = ?
+      AND (kind = 'actual_start' OR (kind = 'actual_correct' AND corrects_kind = 'actual_start'))
+      ORDER BY id DESC LIMIT 1`,
+    [node.id]
+  );
+  if (start && start.actual_date > closeDay) return [];
+  const done = await q.run(
+    `UPDATE sysbuild_nodes SET status = 'closed', opened_at = COALESCE(opened_at, datetime('now','localtime')),
+      closed_at = datetime('now','localtime'), updated_at = datetime('now','localtime')
+      WHERE id = ? AND project_id = ? AND status = ?`,
+    [node.id, projectId, node.status]
+  );
+  if (done.changes !== 1) throw stateError('节点状态已变化，请刷新后重试');
+  await q.run(
+    "INSERT INTO sysbuild_node_schedule_records (node_id, kind, actual_date, created_by) VALUES (?, 'actual_end', ?, ?)",
+    [node.id, closeDay, Number(user.id)]
+  );
+  await emit(q, user, projectId, 'node', node.id, 'node_closed', { actual_date: closeDay, via: 'package_effective', package_version_id: ver.id });
+  return [node.id];
 }
 
 // 合并包生效推进批次（codex 19 号 M-1）：单批项目的批次需求由总体规划包的合并形态（overall_batch_req，P19）承载，方案「批次需求包生效后批次进入进行中」——

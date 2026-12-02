@@ -306,7 +306,7 @@ async function run(options) {
             assert.strictEqual(await nav.locator('svg').count(), 1, '[platform-nav-icon] 动态项目管理入口内须恰好一个 svg 图标');
             assert.strictEqual(await nav.locator('svg').first().getAttribute('aria-hidden'), 'true', '[platform-nav-icon] 图标须带 aria-hidden="true"');
             await nav.click();
-            await page.getByRole('heading', { name: '我参与的项目', exact: true }).waitFor();
+            await page.getByRole('heading', { name: '我的项目', exact: true }).waitFor();
             // 项目管理页：静态入口。要守的性质是「adjustNavbarForRole() 在本页不会多插一份入口」，所以直接显式调用它再数，不依赖任何加载期信号：
             //   页面自己那次调用（app.js 的 DOMContentLoaded 链，要先 await loadTaskTips() 与 checkAuth()）可能已发生也可能没发生，没有可靠的信号能区分——
             //   sysbuild-ui.js 的 init() 与 app.js 各有一条 checkAuth() 链，头像区在 adjustNavbarForRole 之前就已填好；app.js 顶层还有一次 loadTasks()，/api/pool 同样更早出现。
@@ -384,11 +384,10 @@ async function run(options) {
             });
         }],
         ['只读账号的入口', async (page) => {
-            await visit(page, '#scope=mine');
+            await visit(page, '');
             assert.strictEqual(await page.getByRole('button', { name: '新建项目', exact: true }).count(), 0, '[readonly-create] 只读账号不得出现建项入口');
-            await page.getByRole('link', { name: '全部项目', exact: true }).waitFor();
-            await page.getByRole('link', { name: '全部项目', exact: true }).click();
             await page.getByRole('heading', { name: '全部项目', exact: true }).waitFor();
+            assert.strictEqual(await page.getByRole('link', { name: '我参与的', exact: true }).count(), 0, '取消我参与的切换标签');
             const pid = await project('只读成员说明_' + suffix);
             await addMember(pid, people.readonly);
             await visit(page, '#project=' + pid);
@@ -584,7 +583,8 @@ async function run(options) {
         }],
         ['新内容区窄宽不溢出', async (page) => {
             await page.setViewportSize({ width: 390, height: 844 });
-            await visit(page, '#help=1');
+            await visit(page, '');
+            await page.getByRole('heading', { name: '我的项目', exact: true }).waitFor();
             assert.strictEqual(await page.locator('#sysbuildApp').evaluate((n) => n.scrollWidth > n.clientWidth + 1), false);
         }],
     ];

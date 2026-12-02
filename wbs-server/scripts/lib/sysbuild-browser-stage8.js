@@ -132,7 +132,7 @@ function defineCases(T) {
                 assert.strictEqual(saved.snapshot_json.text, '界面保存的完整总体规划_' + suffix);
                 assert.deepStrictEqual(saved.snapshot_json.material_version_ids, [material.id, requiredMaterial.id], '[material-refs] 保存必须保留明确勾选的两份材料版本');
                 await page.getByRole('button', { name: '发起本版确认', exact: true }).click();
-                await page.getByRole('heading', { name: '总体范围与批次规划 v1 · 待确认', exact: true }).waitFor();
+                await page.getByRole('heading', { name: '需求与计划确认 v1 · 待确认', exact: true }).waitFor();
                 const submitted = await api(people.pm, 'GET', '/package-versions/' + versionId);
                 assert.deepStrictEqual(submitted.snapshot_json, saved.snapshot_json, '发起后保留已保存的正文与材料');
                 const tasks = await api(people.pm, 'GET', '/package-versions/' + versionId + '/confirm-tasks');
@@ -151,7 +151,7 @@ function defineCases(T) {
                 });
                 assert.strictEqual(await viewed(people.delegate.id, versionId), 0, '列表不能预读确认任务');
                 await representative.page.getByRole('link', { name: '打开确认', exact: true }).click();
-                await representative.page.getByRole('heading', { name: '总体范围与批次规划 · v1', exact: true }).waitFor();
+                await representative.page.getByRole('heading', { name: '需求与计划确认 · v1', exact: true }).waitFor();
                 assert.strictEqual(await viewed(people.delegate.id, versionId), 1);
                 await contains(representative.page, literal);
                 let authenticated = false;
@@ -316,8 +316,8 @@ function defineCases(T) {
             assert.strictEqual(bound.length, 1, '[paste-staged-evidence] v2 恰一条新暂存附件绑定');
             assert.strictEqual(bound[0].attachment_id, uploaded[0].id, '[paste-staged-evidence] v2 绑定的就是本次粘贴上传的附件');
             await drawer.getByRole('button', { name: '关闭抽屉', exact: true }).click();
-            await page.getByRole('link', { name: '帮助', exact: true }).click();
-            await page.getByRole('heading', { name: '项目管理帮助', exact: true }).waitFor();
+            await page.getByRole('link', { name: '返回项目列表', exact: true }).click();
+            await page.getByRole('heading', { name: '我的项目', exact: true }).waitFor();
             const stats = await page.evaluate(() => window.c8PasteStats);
             assert.strictEqual(stats.unregistered, stats.registered, '提交成功后旧字段应注销：离开页面注销全部附件区域');
             assert.strictEqual(stats.reset, stats.registered + stats.unregistered, '挂载与注销均重置序号和点击记忆');
@@ -331,7 +331,7 @@ function defineCases(T) {
             await visit(page, '#project=' + s.pid + '&tab=plan&node=' + node.id);
             await target('plan-reschedule-mode', () => page.getByRole('button', { name: '设置草稿计划', exact: true }).click());
             const dialog = page.locator('#sbuiDialog');
-            await target('plan-reschedule-mode', () => contains(page, '保存此次计划。基线随总体规划确认生效形成。'));
+            await target('plan-reschedule-mode', () => contains(page, '保存此次计划。范围确认通过后将锁定为原定计划。'));
             await dialog.locator('[name="planned_start"]').fill('2026-12-01');
             await dialog.locator('[name="planned_end"]').fill('2026-12-05');
             await dialog.getByRole('button', { name: '保存草稿期计划', exact: true }).click();
@@ -344,7 +344,7 @@ function defineCases(T) {
                 const dpid = await project('草稿期排计划_' + suffix);
                 await demand(dpid);
                 const dini = await initiation(dpid); await confirmVersion(dpid, dini.vid);
-                const dnode = (await api(people.pm, 'GET', '/projects/' + dpid + '/plan')).nodes.find((n) => n.plan_write_mode === 'draft');
+                const dnode = (await api(people.pm, 'GET', '/projects/' + dpid + '/plan')).nodes.find((n) => n.plan_write_mode === 'draft' && n.template_key !== 'p_initiation');
                 assert.ok(dnode, '草稿期项目里应有 plan_write_mode = draft 的节点');
                 const draftBodies = [];
                 await page.route('**/api/sysbuild/nodes/' + dnode.id + '/schedule', async (route) => {

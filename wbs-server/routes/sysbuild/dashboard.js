@@ -20,18 +20,55 @@ function todoObjectKey(kind, row) {
   return null;
 }
 
+function actionForTodoItem(kind, row) {
+  const pid = Number(row.project_id);
+  if (kind === 'confirm' && row.task_id) {
+    const route = { task: row.task_id };
+    if (row.revision_id) route.revision_id = row.revision_id;
+    return { kind, label: row.message || row.title || '待本人确认', route };
+  }
+  if (kind === 'handle') {
+    if (row.task_id) {
+      const route = { task: row.task_id };
+      if (row.revision_id) route.revision_id = row.revision_id;
+      return { kind, label: row.message || row.title || '待办理确认', route };
+    }
+    const route = { project: pid, tab: row.entry_id ? 'entries' : 'overview' };
+    if (row.entry_id) route.entry = row.entry_id;
+    return { kind, label: row.message || row.title || '待办理事项', route };
+  }
+  if (kind === 'opinion' && row.opinion_id) {
+    return { kind, label: '意见待办：' + (row.title || ('#' + row.opinion_id)), route: { project: pid, tab: 'opinions', opinion: row.opinion_id } };
+  }
+  if (kind === 'report_due' && row.node_id) {
+    return { kind, label: (row.overdue ? '逾期进度汇报：' : '应交进度汇报：') + (row.due_on || ''), route: { project: pid, tab: 'plan', node: row.node_id } };
+  }
+  if (kind === 'work_task' && row.work_task_id) {
+    return { kind, label: '待完成任务：' + (row.title || ('#' + row.work_task_id)), route: { project: pid, tab: 'plan', node: row.node_id, work_task: row.work_task_id } };
+  }
+  if (kind === 'send_failed') {
+    return { kind, label: '通知发送失败，待核对补发', route: { project: pid, tab: 'notifications' } };
+  }
+  return { kind, label: row.message || row.title || '待处理事项', route: { project: pid } };
+}
+
 function projectTodoCounts(items) {
   const projects = Object.create(null);
   for (const kind of CARD_TODO_KINDS) {
     for (const row of items[kind] || []) {
       const key = todoObjectKey(kind, row);
       if (key === null) continue;
-      const project = projects[row.project_id] ??= { keys: new Set(), send_failed: false };
+      const project = projects[row.project_id] ??= { keys: new Set(), send_failed: false, top_action: null };
       project.keys.add(key);
       if (kind === 'send_failed') project.send_failed = true;
+      if (project.top_action === null) project.top_action = actionForTodoItem(kind, row);
     }
   }
-  return Object.fromEntries(Object.entries(projects).map(([id, value]) => [id, { count: value.keys.size, send_failed: value.send_failed }]));
+  return Object.fromEntries(Object.entries(projects).map(([id, value]) => [id, {
+    count: value.keys.size,
+    send_failed: value.send_failed,
+    top_action: value.top_action,
+  }]));
 }
 
 async function cardFor(q, project, today, roles, waiting) {
@@ -65,7 +102,7 @@ async function cardFor(q, project, today, roles, waiting) {
     range_unconfirmed_started: nodes.some((node) => rangeUnconfirmedStarted(node, perNode[node.id] || [], overall)),
     required: { done: required.filter((card) => card.complete).length, total: required.length },
     pending_opinions: pending.filter((item) => item.kind === 'opinion').length,
-    waiting: waiting || { count: 0, send_failed: false },
+    waiting: waiting || { count: 0, send_failed: false, top_action: null },
   };
 }
 
@@ -97,9 +134,29 @@ function createDashboardRoutes({ db, logger, projectRoutes, notifyRoutes, todayP
           }
           projects.push({ ...row, card });
         }
+        let waitingProjects = 0;
+        let waitingTotal = 0;
+        let topItem = null;
+        for (const row of projects) {
+          const w = row.card && row.card.waiting;
+          if (w && w.count > 0) {
+            waitingProjects += 1;
+            waitingTotal += w.count;
+            if (!topItem && w.top_action) {
+              topItem = {
+                project_id: row.id,
+                system_name: row.system_name,
+                phase_name: row.phase_name,
+                count: w.count,
+                ...w.top_action,
+              };
+            }
+          }
+        }
         return {
           ...base, projects,
-          default_view: DEFAULT_TODO_KINDS.some((kind) => todo.counts[kind] > 0) ? 'todo' : 'list',
+          default_view: 'list',
+          waiting_summary: { project_count: waitingProjects, total_count: waitingTotal, top_item: topItem },
         };
       });
       res.json(result);

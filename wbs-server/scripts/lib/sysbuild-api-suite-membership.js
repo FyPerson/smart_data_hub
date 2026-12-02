@@ -335,7 +335,7 @@ function defineMembershipCases(T) {
   });
 
   test(QUALIFICATION + '：同一负责人随换领导换授权，旧修订不可办理，改发保持历史来源', async () => {
-    const pid = await create();
+    const pid = await create({ dev_party: label('开发方', U.fixtureDevLeader, U.fixtureDevRepresentative) });
     const ini = await H.produceEffectiveInitiation(pid);
     assert.ok(ini);
     const party = (await detail(pid)).parties[0];

@@ -10,6 +10,8 @@ const CUT = 'B5.2 砍需求本人多部门同意';
 const CLOSE = 'B5.2 结项两处未结事项与并发';
 const NOTICES = 'B5.3 知悉、本人待办和任务结果';
 const RETRY = 'B5.3 知悉停用、恢复补发与过期扫描';
+const MANUAL_NOTIFY = 'B5.4 成员共建阶段任务、手动钉钉通知与新意见通知PM';
+const COLLAB_AND_ARCHIVE = 'B5.5 固定测试地址、任务复核退回闭环与历史归档管理员独占锁';
 
 function defineWorkCases({ test, U, api, upload, sqlAll, sqlGet, sqlRun, addParty, addMember, addAppointment, addDelegation, expectErr, getKit, skip, confirm: H }) {
   const get = (user, tail) => api(user, 'GET', '/sysbuild' + tail);
@@ -539,6 +541,273 @@ function defineWorkCases({ test, U, api, upload, sqlAll, sqlGet, sqlRun, addPart
       for (const uid of [U.x2, U.m1, U.del]) await sqlRun("UPDATE users SET status='active' WHERE id=?", [uid]);
       kit.ding.reset();
     }
+  });
+
+  test(MANUAL_NOTIFY, async () => {
+    const kit = getKit();
+    if (kit) kit.ding.reset();
+    const pid = await H.newProject('outsource');
+    await seedDev(pid);
+    const demand = await H.seedParty(pid, '业务协作部', U.own, U.del);
+    await addMember(pid, U.m1, { party: demand.party });
+    const nodes = (await get(U.pm, '/projects/' + pid + '/plan')).body.nodes;
+    const designNode = nodes.find((n) => n.template_key === 'b_design');
+    const devNode = nodes.find((n) => n.template_key === 'b_dev');
+    assert.ok(designNode && devNode, '外包项目具备设计阶段与开发阶段');
+
+    // ① 业务方成员可在设计阶段 / 开发阶段直接建任务；只读 403、项目外 404；建任务绝不自动发钉钉
+    expectErr(await post(U.ro, '/nodes/' + designNode.id + '/tasks', { title: '只读试建任务', assignee_user_id: U.x2 }), 403, 'SYSBUILD_FORBIDDEN');
+    expectErr(await post(U.out, '/nodes/' + designNode.id + '/tasks', { title: '外部试建任务', assignee_user_id: U.x2 }), 404, 'SYSBUILD_NOT_FOUND');
+    const bizTaskRes = await post(U.m1, '/nodes/' + designNode.id + '/tasks', { title: '原型弹窗补充抄送人字段', assignee_user_id: U.x2, planned_on: '2026-12-10' });
+    assert.strictEqual(bizTaskRes.status, 201, bizTaskRes.text);
+    const bizTask = bizTaskRes.body.task;
+    assert.strictEqual(bizTask.created_by, U.m1, '创建人为业务成员');
+    assert.strictEqual(bizTask.creator_name, await personName(U.m1), '创建人姓名');
+    assert.strictEqual(bizTask.actions.notify, true, '创建人具备手动发通知标志');
+    assert.strictEqual(bizTask.notify_summary.status, 'none', '初始未通知');
+    assert.strictEqual((await sqlAll("SELECT id FROM sysbuild_send_intents WHERE project_id=? AND purpose='work_task_notify'", [pid])).length, 0, '建任务不自动推送钉钉');
+
+    // ② 权限边界：非创建人且非 PM 的成员不能发通知；创建人可手动发送
+    expectErr(await post(U.x1, '/tasks/' + bizTask.id + '/notify', {}), 403, 'SYSBUILD_FORBIDDEN');
+    const firstSend = await post(U.m1, '/tasks/' + bizTask.id + '/notify', {});
+    assert.strictEqual(firstSend.status, 200, firstSend.text);
+    assert.strictEqual(firstSend.body.ok, true, '首次任务手动发送结果：' + JSON.stringify(firstSend.body));
+    assert.strictEqual(firstSend.body.delivery.outcome, 'sent');
+    assert.strictEqual(firstSend.body.task.notify_summary.status, 'sent');
+    assert.strictEqual(firstSend.body.task.notify_summary.sent_count, 1);
+    if (kit) {
+      const msg = kit.ding.sends().find((r) => r.title === '【系统建设记录】阶段任务通知' && r.markdown.includes('work_task=' + bizTask.id));
+      assert.ok(msg, '阶段任务钉钉卡片已发送');
+      assert.ok(msg.markdown.includes('设计阶段'), '卡片包含阶段名');
+      assert.ok(msg.markdown.includes('原型弹窗补充抄送人字段'), '卡片包含任务标题');
+      assert.ok(msg.markdown.includes('[查看任务]('), '卡片含直达任务按钮');
+      assert.ok(msg.markdown.includes('/Sys_Build.html?project=' + pid + '&tab=plan&node=' + designNode.id + '&work_task=' + bizTask.id));
+      assert.deepStrictEqual(msg.userIds, ['ding-u' + U.x2]);
+    }
+
+    // ③ 防手抖重复发送：默认 409 SYSBUILD_ALREADY_NOTIFIED；确认重发 force_resend:true 可再次提醒（PM 也可提醒）
+    expectErr(await post(U.m1, '/tasks/' + bizTask.id + '/notify', {}), 409, 'SYSBUILD_ALREADY_NOTIFIED');
+    const secondSend = await post(U.pm, '/tasks/' + bizTask.id + '/notify', { force_resend: true });
+    assert.strictEqual(secondSend.status, 200, secondSend.text);
+    assert.strictEqual(secondSend.body.ok, true, '二次任务提醒结果：' + JSON.stringify(secondSend.body));
+    assert.strictEqual(secondSend.body.task.notify_summary.sent_count, 2);
+
+    // ④ 开发阶段建任务：停用收件人导致失败，恢复后无需 force_resend 直接重试成功，且 send-intents 带 ref_node_id
+    const devTask = (await post(U.m1, '/nodes/' + devNode.id + '/tasks', { title: '补充联调样例数据', assignee_user_id: U.x2 })).body.task;
+    try {
+      await sqlRun("UPDATE users SET status='disabled' WHERE id=?", [U.x2]);
+      const failSend = await post(U.m1, '/tasks/' + devTask.id + '/notify', {});
+      assert.strictEqual(failSend.status, 200, failSend.text);
+      assert.strictEqual(failSend.body.ok, false, '停用收件人应失败');
+      assert.strictEqual(failSend.body.delivery.outcome, 'failed');
+      assert.strictEqual(failSend.body.task.notify_summary.status, 'failed');
+      assert.match(failSend.body.intent.last_error, /停用/);
+      await sqlRun("UPDATE users SET status='active' WHERE id=?", [U.x2]);
+      const retrySend = await post(U.m1, '/tasks/' + devTask.id + '/notify', {});
+      assert.strictEqual(retrySend.status, 200, retrySend.text);
+      assert.strictEqual(retrySend.body.ok, true, '恢复后重试结果：' + JSON.stringify(retrySend.body));
+      assert.strictEqual(retrySend.body.task.notify_summary.status, 'sent');
+      assert.strictEqual(retrySend.body.task.notify_summary.sent_count, 1);
+    } finally {
+      await sqlRun("UPDATE users SET status='active' WHERE id=?", [U.x2]);
+    }
+    const intentList = (await get(U.pm, '/projects/' + pid + '/send-intents')).body.items;
+    const taskIntentItem = intentList.find((row) => row.purpose === 'work_task_notify' && row.ref_id === devTask.id);
+    assert.ok(taskIntentItem && taskIntentItem.ref_node_id === devNode.id, '通知处理列表带任务所属阶段 ref_node_id');
+
+    // ⑤ 任务完成后禁止再发送，只读保留历史通知次数
+    assert.strictEqual((await post(U.x2, '/tasks/' + bizTask.id + '/result', { status: 'done', text: '原型已调整完成' })).status, 200);
+    expectErr(await post(U.m1, '/tasks/' + bizTask.id + '/notify', { force_resend: true }), 409, 'SYSBUILD_STATE');
+    const doneTask = (await get(U.m1, '/tasks/' + bizTask.id)).body.task;
+    assert.strictEqual(doneTask.actions.notify, false);
+    assert.strictEqual(doneTask.notify_summary.sent_count, 2);
+
+    // ⑥ 新意见手动通知 PM 初判：提交不自动发；提出人手动发给 PM；防重与重发；PM 本人提的不发给自己；初判后不可再发
+    const bizOp = (await propose(U.m1, pid, { title: '开发期新增批量导出列配置' })).body.opinion;
+    assert.strictEqual(bizOp.actions.notify_triage, true, '提出人具备通知 PM 标志');
+    assert.strictEqual(bizOp.triage_notify_summary.status, 'none');
+    assert.strictEqual((await sqlAll("SELECT id FROM sysbuild_send_intents WHERE project_id=? AND purpose='opinion_triage_notice'", [pid])).length, 0);
+    expectErr(await post(U.x1, '/opinions/' + bizOp.id + '/notify-triage', {}), 403, 'SYSBUILD_FORBIDDEN');
+    const opSend = await post(U.m1, '/opinions/' + bizOp.id + '/notify-triage', {});
+    assert.strictEqual(opSend.status, 200, opSend.text);
+    assert.strictEqual(opSend.body.ok, true, '新意见通知 PM 结果：' + JSON.stringify(opSend.body));
+    assert.strictEqual(opSend.body.opinion.triage_notify_summary.status, 'sent');
+    assert.strictEqual(opSend.body.opinion.triage_notify_summary.sent_count, 1);
+    if (kit) {
+      const opMsg = kit.ding.sends().find((r) => r.title === '【系统建设记录】新意见待初判' && r.markdown.includes('opinion=' + bizOp.id));
+      assert.ok(opMsg && opMsg.markdown.includes('开发期新增批量导出列配置'), '新意见待初判卡片已发送给 PM');
+      assert.deepStrictEqual(opMsg.userIds, ['ding-u' + U.pm]);
+    }
+    expectErr(await post(U.m1, '/opinions/' + bizOp.id + '/notify-triage', {}), 409, 'SYSBUILD_ALREADY_NOTIFIED');
+    const opResend = await post(U.m1, '/opinions/' + bizOp.id + '/notify-triage', { force_resend: true });
+    assert.strictEqual(opResend.body.ok, true, '再次提醒 PM 结果：' + JSON.stringify(opResend.body));
+    const pmOp = (await propose(U.pm, pid, { title: 'PM自建意见不需通知自己' })).body.opinion;
+    assert.strictEqual(pmOp.actions.notify_triage, false);
+    expectErr(await post(U.pm, '/opinions/' + pmOp.id + '/notify-triage', {}), 409, 'SYSBUILD_STATE');
+    assert.strictEqual((await triage(bizOp.id, { decision: 'no', text: '已有导出列配置入口' })).status, 200);
+    expectErr(await post(U.m1, '/opinions/' + bizOp.id + '/notify-triage', { force_resend: true }), 409, 'SYSBUILD_STATE');
+  });
+
+  test(COLLAB_AND_ARCHIVE, async () => {
+    const kit = getKit();
+    if (kit) kit.ding.reset();
+    const pid = await H.newProject('outsource');
+    await seedDev(pid);
+    const demand = await H.seedParty(pid, '业务协作部', U.own, U.del);
+    await addMember(pid, U.m1, { party: demand.party });
+    const nodes = (await get(U.pm, '/projects/' + pid + '/plan')).body.nodes;
+    const devNode = nodes.find((n) => n.template_key === 'b_dev');
+    assert.ok(devNode, '外包项目具备开发阶段');
+
+    // ① 固定测试环境地址：初始为空；需求方与只读无权维护（403）；非法 URL 400；开发方/PM/管理员可维护并留痕历史
+    const env0 = await get(U.m1, '/projects/' + pid + '/test-env');
+    assert.strictEqual(env0.status, 200, env0.text);
+    assert.strictEqual(env0.body.test_env, null);
+    assert.strictEqual(env0.body.actions.update, false, '需求方不可维护测试地址');
+    expectErr(await api(U.m1, 'PUT', '/sysbuild/projects/' + pid + '/test-env', { url: 'http://172.16.0.192:48081/crmtest' }), 403, 'SYSBUILD_FORBIDDEN');
+    expectErr(await api(U.ro, 'PUT', '/sysbuild/projects/' + pid + '/test-env', { url: 'http://172.16.0.192:48081/crmtest' }), 403, 'SYSBUILD_FORBIDDEN');
+    expectErr(await api(U.x2, 'PUT', '/sysbuild/projects/' + pid + '/test-env', { url: 'javascript:alert(1)' }), 400, 'SYSBUILD_INVALID_INPUT');
+    const env1 = await api(U.x2, 'PUT', '/sysbuild/projects/' + pid + '/test-env', {
+      url: 'http://172.16.0.192:48081/crmtest',
+      data_status: 'pending_desensitize',
+      account_guide: '联系开发方负责人私发账号，严禁公开密码',
+      note: '首版部署人员与工资查询',
+    });
+    assert.strictEqual(env1.status, 200, env1.text);
+    assert.strictEqual(env1.body.test_env.url, 'http://172.16.0.192:48081/crmtest');
+    assert.strictEqual(env1.body.test_env.data_status, 'pending_desensitize');
+    assert.strictEqual(env1.body.history.length, 1);
+    const env2 = await api(U.pm, 'PUT', '/sysbuild/projects/' + pid + '/test-env', {
+      url: 'http://172.16.0.192:48081/crmtest',
+      data_status: 'desensitized',
+      account_guide: '联系开发方负责人私发测试账号',
+      note: '已完成测试数据脱敏并更新导出表头',
+    });
+    assert.strictEqual(env2.status, 200, env2.text);
+    assert.strictEqual(env2.body.test_env.data_status, 'desensitized');
+    assert.strictEqual(env2.body.history.length, 2, '两次更新均留痕');
+
+    // ② 任务提交复核 → 保持 pending → 不可自批 → 手动提醒复核 → 退回重改 → 二轮提交 → 确认到位关闭
+    const task = (await post(U.m1, '/nodes/' + devNode.id + '/tasks', { title: '修正工资导出表头为中文名称', assignee_user_id: U.x2 })).body.task;
+    assert.strictEqual(task.review.status, 'none');
+    assert.strictEqual(task.actions.submit_review, false, '发起人非办理人/PM，不能代提交完成');
+    const devView0 = (await get(U.x2, '/tasks/' + task.id)).body.task;
+    assert.strictEqual(devView0.actions.submit_review, true);
+    assert.strictEqual(devView0.actions.review, false);
+    assert.strictEqual(devView0.actions.notify_review, false, '未提交前不能发复核提醒');
+    expectErr(await post(U.x2, '/tasks/' + task.id + '/submit-review', { text: '太短' }), 400, 'SYSBUILD_INVALID_INPUT');
+
+    const img1 = await (async () => {
+      const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jP0sAAAAASUVORK5CYII=', 'base64');
+      const form = new FormData();
+      form.append('file', new Blob([png], { type: 'image/png' }), '微调截图1.png');
+      const r = await upload(U.x2, '/sysbuild/projects/' + pid + '/attachments/stage', form);
+      assert.strictEqual(r.status, 200, r.text);
+      return r.body.attachment.id;
+    })();
+    const sub1 = await post(U.x2, '/tasks/' + task.id + '/submit-review', {
+      text: '已修正工资查询页面导出表头并部署至固定测试环境，请核对截图。',
+      attachment_ids: [img1],
+    });
+    assert.strictEqual(sub1.status, 200, sub1.text);
+    assert.strictEqual(sub1.body.task.status, 'pending', '提交复核后任务仍为 pending，未关闭');
+    assert.strictEqual(sub1.body.task.review.status, 'submitted');
+    assert.strictEqual(sub1.body.task.review.rounds, 1);
+    assert.strictEqual(sub1.body.task.actions.notify_review, true);
+    assert.strictEqual(sub1.body.task.actions.review, false, '办理人本人不能复核自己提交的结果');
+    expectErr(await post(U.x2, '/tasks/' + task.id + '/review', { decision: 'approve' }), 403, 'SYSBUILD_FORBIDDEN');
+    expectErr(await post(U.x1, '/tasks/' + task.id + '/review', { decision: 'approve' }), 403, 'SYSBUILD_FORBIDDEN');
+    expectErr(await post(U.ro, '/tasks/' + task.id + '/review', { decision: 'approve' }), 403, 'SYSBUILD_FORBIDDEN');
+
+    const revNotify = await post(U.x2, '/tasks/' + task.id + '/notify-review', {});
+    assert.strictEqual(revNotify.status, 200, revNotify.text);
+    assert.strictEqual(revNotify.body.ok, true, '复核提醒发送成功：' + JSON.stringify(revNotify.body));
+    assert.strictEqual(revNotify.body.task.review.notify_summary.status, 'sent');
+    if (kit) {
+      const msg = kit.ding.sends().find((r) => r.title === '【系统建设记录】任务已完成待复核' && r.markdown.includes('work_task=' + task.id));
+      assert.ok(msg, '复核提醒钉钉卡片已发送');
+    }
+    expectErr(await post(U.x2, '/tasks/' + task.id + '/notify-review', {}), 409, 'SYSBUILD_ALREADY_NOTIFIED');
+
+    // 需求方退回重改（必填退回说明）
+    expectErr(await post(U.del, '/tasks/' + task.id + '/review', { decision: 'reject' }), 400, 'SYSBUILD_INVALID_INPUT');
+    const rej1 = await post(U.del, '/tasks/' + task.id + '/review', { decision: 'reject', text: '测试环境导出 Excel 仍缺少部门名称列，请补齐后再提交' });
+    assert.strictEqual(rej1.status, 200, rej1.text);
+    assert.strictEqual(rej1.body.task.status, 'pending');
+    assert.strictEqual(rej1.body.task.review.status, 'rejected');
+    assert.strictEqual(rej1.body.task.review.history.length, 2);
+    expectErr(await post(U.del, '/tasks/' + task.id + '/review', { decision: 'approve' }), 409, 'SYSBUILD_STATE');
+
+    // 开发二轮提交 + 需求方确认到位关闭任务
+    const sub2 = await post(U.x2, '/tasks/' + task.id + '/submit-review', { text: '已补齐部门名称列并重新部署至测试环境，请再次核对。' });
+    assert.strictEqual(sub2.status, 200, sub2.text);
+    assert.strictEqual(sub2.body.task.review.rounds, 2);
+    assert.strictEqual(sub2.body.task.review.status, 'submitted');
+    const app2 = await post(U.m1, '/tasks/' + task.id + '/review', { decision: 'approve', text: '已在测试环境核对导出表头与部门列，确认到位' });
+    assert.strictEqual(app2.status, 200, app2.text);
+    assert.strictEqual(app2.body.task.status, 'done');
+    assert.strictEqual(app2.body.task.review.status, 'approved');
+    assert.strictEqual(app2.body.task.review.history.length, 4);
+    assert.match(app2.body.task.result_text, /确认到位/);
+
+    // ③ 历史归档留痕记录：仅平台管理员可修改/作废/删遮蔽附件，PM 与登记人本人只读；且不破坏 GET /entries/:eid 的 27 键契约
+    const histAtt = await stageImage(pid);
+    const createdHist = await post(U.pm, '/projects/' + pid + '/entries', {
+      type: 'material',
+      purpose: 'general',
+      title: '【历史归档】前期群沟通记录归档',
+      body: '中途纳管前的历史群聊与文档归档，仅作留痕。',
+      attachment_ids: [histAtt],
+      historical_archive: true,
+    });
+    assert.strictEqual(createdHist.status, 201, createdHist.text);
+    const histId = createdHist.body.entry.id;
+
+    // 校验普通登记也可后续调用 archive-lock 转为历史留痕
+    const normalEntry = await post(U.m1, '/projects/' + pid + '/entries', {
+      type: 'note',
+      purpose: 'general',
+      title: '后续再锁定的历史纪要',
+      body: '记录历史会议要点，待锁定留痕。',
+      no_written_evidence: true,
+      no_evidence_reason: '口头历史纪要确无额外书面附件需要补充说明',
+    });
+    assert.strictEqual(normalEntry.status, 201, normalEntry.text);
+    const lockId = normalEntry.body.entry.id;
+    expectErr(await post(U.m1, '/entries/' + lockId + '/archive-lock', {}), 403, 'SYSBUILD_FORBIDDEN');
+    const lockedRes = await post(U.pm, '/entries/' + lockId + '/archive-lock', {});
+    assert.strictEqual(lockedRes.status, 200, lockedRes.text);
+    assert.strictEqual(lockedRes.body.historical_archive, true);
+
+    // 验证历史归档对非管理员（含 PM 与原登记人）严格只读，对管理员可调整
+    const pmHistView = await get(U.pm, '/entries/' + histId);
+    assert.strictEqual(pmHistView.status, 200, pmHistView.text);
+    assert.strictEqual(pmHistView.body.historical_archive, true);
+    assert.strictEqual(pmHistView.body.can_archive_lock, false);
+    assert.strictEqual(pmHistView.body.entry.actions.correct, false, 'PM 对历史留痕归档不可更正');
+    assert.strictEqual(pmHistView.body.entry.actions.void, false, 'PM 对历史留痕归档不可作废');
+    assert.strictEqual(Object.keys(pmHistView.body.entry).length, 27, 'entry 严格保持 27 键契约');
+    expectErr(await post(U.pm, '/entries/' + histId + '/actions', { action: 'correct', text: 'PM 尝试修改历史留痕' }), 403, 'SYSBUILD_FORBIDDEN');
+    expectErr(await post(U.pm, '/entries/' + histId + '/actions', { action: 'void', reason: 'PM 尝试作废历史留痕' }), 403, 'SYSBUILD_FORBIDDEN');
+    expectErr(await post(U.m1, '/entries/' + lockId + '/actions', { action: 'correct', text: '登记人本人尝试修改历史留痕' }), 403, 'SYSBUILD_FORBIDDEN');
+    // 附件同样受历史归档只读保护：PM 不可删除/遮蔽，GET /attachments/:aid 的 mask/delete 也为 false
+    const pmAttView = await get(U.pm, '/attachments/' + histAtt);
+    assert.strictEqual(pmAttView.body.attachment.actions.delete, false, 'PM 不可软删除历史归档附件');
+    assert.strictEqual(pmAttView.body.attachment.actions.mask, false, 'PM 不可遮蔽历史归档附件');
+    expectErr(await post(U.pm, '/attachments/' + histAtt + '/delete', {}), 403, 'SYSBUILD_FORBIDDEN');
+    expectErr(await post(U.pm, '/attachments/' + histAtt + '/mask', { reason: 'PM 尝试遮蔽' }), 403, 'SYSBUILD_FORBIDDEN');
+
+    // 列表返回 historical_archive_ids
+    const listRes = await get(U.m1, '/projects/' + pid + '/entries');
+    assert.ok(listRes.body.historical_archive_ids.includes(histId) && listRes.body.historical_archive_ids.includes(lockId));
+
+    // 管理员可正常查看并调整历史留痕
+    const adminHistView = await get(U.admin, '/entries/' + histId);
+    assert.strictEqual(adminHistView.body.entry.actions.correct, true, '管理员可更正历史留痕');
+    assert.strictEqual(adminHistView.body.entry.actions.void, true, '管理员可作废历史留痕');
+    const adminCorrect = await post(U.admin, '/entries/' + histId + '/actions', { action: 'correct', text: '管理员勘误：补充原始沟通时间节点说明' });
+    assert.strictEqual(adminCorrect.status, 201, adminCorrect.text);
+    assert.strictEqual(adminCorrect.body.entry.has_correction, true);
   });
 }
 

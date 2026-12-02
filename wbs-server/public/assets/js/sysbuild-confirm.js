@@ -3,7 +3,7 @@
     'use strict';
     const A = window.SysBuildUI;
     const purposes = { package_confirm: '内容包确认' };
-    const packageNames = { initiation: '立项与授权', overall: '总体范围与批次规划', batch_accept: '批次验收', closing: '整体验收结项' };
+    const packageNames = { initiation: '立项与授权', overall: '需求与计划确认', batch_accept: '批次验收', closing: '整体验收结项' };
     const states = { pending: '待确认', confirmed: '已确认', objected: '有异议', rejected: '不认可', invalid: '已失效', superseded: '已被替代', draft: '草稿', effective: '已生效' };
     const methods = { platform: '平台本人确认', card: '钉钉卡片' };
     const decisions = { confirm: '确认', object: '有异议', reject: '不认可' };
@@ -41,7 +41,7 @@
             host.appendChild(A.panel(label(packageNames, o.package.type) + ' · v' + o.version.version_no, [snapshotView(o.snapshot_json)]));
             if (o.package.type === 'initiation') host.appendChild(initiationBasis(o, initiationNodeIds, c));
             const roleNames = { acceptance: '验收', golive: '正式上线', closing: '结项' };
-            if ((o.node_plans || []).length) host.appendChild(A.panel('本版提交时的节点计划', [A.table(['节点', '职责', '所属层级', '计划开始', '计划结束'], o.node_plans.map((n) => [n.name, n.roles.map((role) => roleNames[role]).join('和'), n.batch_name || '项目层', n.planned_start, n.planned_end]))]));
+            if ((o.node_plans || []).length) host.appendChild(A.panel(o.package.type === 'overall' ? '本次将锁定的关键节点计划（原定计划）' : '本版提交时的节点计划', [A.table(['阶段', '关键职责', '所属层级', '计划开始', '计划结束'], o.node_plans.map((n) => [n.name, n.roles.map((role) => roleNames[role]).join('和'), n.batch_name || '项目层', n.planned_start, n.planned_end]))]));
             (o.materials || []).forEach((m) => host.appendChild(A.panel('引用材料 · ' + m.name + ' v' + m.version_no, [prose(m.body), A.attachmentList(m.attachments, c)])));
         }
         host.appendChild(A.panel('本版冻结附件', [A.attachmentList(data.frozen_attachments, c)]));
@@ -67,9 +67,9 @@
         const form = A.form([
             { name: 'decision', label: proxy ? '代办的决定' : '本人的决定', required: true, options: [['', '请明确选择'], ...allowed.map((d) => [d, decisions[d]])] },
             { name: 'reason', label: '原因说明', type: 'textarea', max: 500, full: true, hint: '有异议或不认可时必填。' },
-            { name: 'acknowledged', label: '请先选择决定，再阅读并勾选相应声明', type: 'checkbox', required: true, full: true },
+            { name: 'acknowledged', label: '请先选择决定，再阅读并勾选相应声明', type: 'checkbox', required: false, full: true },
         ], async (v, cc) => {
-            if (!allowed.includes(v.decision) || v.acknowledged !== true) throw new Error('请核对本版全文并勾选声明');
+            if (!allowed.includes(v.decision) || (v.decision === 'confirm' && v.acknowledged !== true)) throw new Error('请核对本版全文并勾选声明');
             try {
                 await A.request('/confirm-tasks/' + data.task.id + '/decide', { method: 'POST', body: { revision_id: data.revision.id, object_version_id: data.task.object_version_id, decision: v.decision, checkbox_text: data.checkbox_texts[v.decision], reason: v.reason || null } }, cc);
             } catch (err) {
@@ -81,16 +81,62 @@
         const selection = form.querySelector('[name="decision"]');
         const reason = form.querySelector('[name="reason"]');
         const checkbox = form.querySelector('[name="acknowledged"]');
+        const checkboxWrap = checkbox.closest('label');
         const submit = form.querySelector('button[type="submit"]');
-        const updateSubmit = () => { submit.disabled = !allowed.includes(selection.value) || checkbox.checked !== true; };
+        const cardDesc = {
+            confirm: '认可本版正文、原定计划与冻结附件，全部门确认后生效。',
+            object: '内容或排期需补充修改，退回 PM 调整后再发新版（须填原因）。',
+            reject: '与沟通事实不符，拒绝确认本版本（须填原因）。',
+        };
+        const cardGrid = A.el('div', 'sbui-decision-grid');
+        const cardButtons = new Map();
+        for (const d of allowed) {
+            const opt = A.el('button', 'sbui-decision-opt');
+            opt.type = 'button';
+            A.append(opt, [
+                A.el('span', 'sbui-decision-title', decisions[d]),
+                A.el('span', 'sbui-decision-desc', cardDesc[d] || ''),
+            ]);
+            opt.addEventListener('click', () => {
+                selection.value = d;
+                selection.dispatchEvent(new Event('change', { bubbles: true }));
+            });
+            cardButtons.set(d, opt);
+            cardGrid.appendChild(opt);
+        }
+        form.prepend(cardGrid);
+        const syncCards = () => {
+            for (const [d, btn] of cardButtons.entries()) {
+                btn.className = 'sbui-decision-opt' + (selection.value === d ? ' selected-' + d : '');
+            }
+        };
+        const syncCheckbox = () => {
+            const needsCheck = selection.value === 'confirm';
+            checkboxWrap.hidden = !needsCheck;
+            checkbox.required = needsCheck;
+            if (needsCheck) {
+                checkboxWrap.querySelector('.sbui-label').textContent = data.checkbox_texts.confirm;
+            } else {
+                checkbox.checked = false;
+            }
+        };
+        const updateSubmit = () => {
+            const d = selection.value;
+            if (!allowed.includes(d)) { submit.disabled = true; return; }
+            submit.disabled = d === 'confirm' ? checkbox.checked !== true : !reason.value.trim();
+        };
         checkbox.addEventListener('change', updateSubmit);
+        reason.addEventListener('input', updateSubmit);
         selection.addEventListener('change', () => {
             A.assertCurrent(c);
             checkbox.checked = false;
-            checkbox.closest('label').querySelector('.sbui-label').textContent = data.checkbox_texts[selection.value] || '请先选择决定，再阅读并勾选相应声明';
             reason.required = selection.value !== '' && selection.value !== 'confirm';
+            syncCheckbox();
+            syncCards();
             updateSubmit();
         });
+        syncCheckbox();
+        syncCards();
         updateSubmit();
         return form;
     }
@@ -101,15 +147,15 @@
         let data;
         try { data = await A.request('/confirm-tasks/' + tid + (expected ? '?revision_id=' + expected : ''), null, c); }
         catch (err) {
-            if (expected && err.status === 409) return A.panel('这条通知对应的任务修订已变化', [A.hint('未把这次打开记为阅读新版。请重新核对当前任务后再决定。'), A.link('明确打开当前任务', { task: tid }), A.link('返回「等我处理」', { todo: '1' })]);
+            if (expected && err.status === 409) return A.panel('这条通知对应的任务修订已变化', [A.hint('未把这次打开记为阅读新版。请重新核对当前任务后再决定。'), A.link('明确打开当前任务', { task: tid }), A.link('返回项目列表', {})]);
             throw err;
         }
         const host = A.el('div', 'sbui-confirmation');
         host.appendChild(A.panel(label(purposes, data.task.purpose), [
             A.facts([['项目', data.project && data.project.system_name || '项目 #' + data.task.project_id], ['对象版本', data.object.version && data.object.version.version_no ? 'v' + data.object.version.version_no : '#' + data.task.object_version_id], ['任务修订', '第 ' + data.revision.rev_no + ' 次'], ['必需确认人', data.revision.required_name || '成员 #' + data.revision.required_member_id], ['状态', label(states, data.revision.status)]]),
             assignmentLabel(data.task, data.revision) ? A.hint(assignmentLabel(data.task, data.revision)) : null,
-            A.hint('请核对下方原文、版本和冻结附件后再决定。每次决定固定绑定本页所示修订与对象版本。'),
-            A.row(A.link('返回项目', { project: data.task.project_id }), A.link('返回「等我处理」', { todo: '1' })),
+            A.hint('请核对下方原文、版本和冻结附件后再决定。每次决定固定绑定本页所示修订与对象版本，不设逾期自动同意。'),
+            A.row(A.link('返回项目', { project: data.task.project_id }), A.link('返回项目列表', {})),
         ]));
         // 材料视图已返回固定版本与冻结附件；仅用既有计划读接口定位立项节点，不重新取最新版材料。
         let initiationNodeIds = [];
@@ -120,7 +166,7 @@
         host.appendChild(objectContent(data, c, initiationNodeIds));
         host.appendChild(A.panel('各次修订与确认记录', [confirmationHistory(data, c)]));
         if (data.actions.decide === true && data.actions.decide_mode === 'admin') host.appendChild(A.panel('管理员代办确认', [
-            A.hint('你不是这项确认的必需确认人（' + (data.revision.required_name || '成员 #' + data.revision.required_member_id) + '）。提交后记录的操作人是你，并标为「管理员代办」。'),
+            A.el('div', 'sbui-proxy-banner', '管理员代办模式：你不是这项确认的必需确认人（' + (data.revision.required_name || '成员 #' + data.revision.required_member_id) + '）。提交后记录的操作人是你，并永久标为「管理员代办」。'),
             decisionForm(data, c),
         ]));
         else if (data.actions.decide === true) host.appendChild(A.panel('本人作出决定', [decisionForm(data, c)]));
@@ -141,7 +187,7 @@
     async function revisionPage(params, c) {
         const rid = A.id(params.get('rev'));
         const found = await A.request('/confirm-task-revisions/' + rid, null, c);
-        if (found.is_current !== true) return A.panel('旧通知 · 任务修订已被替代', [A.hint('这条通知指向第 ' + found.rev_no + ' 次修订，不会自动读取或确认当前版本。'), A.link('明确打开当前任务', { task: found.task_id }), A.link('返回「等我处理」', { todo: '1' })]);
+        if (found.is_current !== true) return A.panel('旧通知 · 任务修订已被替代', [A.hint('这条通知指向第 ' + found.rev_no + ' 次修订，不会自动读取或确认当前版本。'), A.link('明确打开当前任务', { task: found.task_id }), A.link('返回项目列表', {})]);
         return taskPage(new URLSearchParams({ task: found.task_id }), c, rid);
     }
     A.snapshotView = snapshotView;

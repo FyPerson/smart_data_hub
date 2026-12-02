@@ -25,6 +25,7 @@ const { createEntryRoutes } = require('./entries');
 const { createWorkRoutes } = require('./work');
 const { createGoliveRoutes } = require('./golive');
 const { createNotifier, createNotifyRoutes } = require('./notify');
+const { createInitiationNotifyRoutes } = require('./initiation-notify');
 const { createDashboardRoutes } = require('./dashboard');
 
 module.exports = (deps) => {
@@ -119,13 +120,18 @@ module.exports = (deps) => {
   // 内容包与版本端点（C3b，草稿期；提交确认与生效是 C4）。
   const packages = createPackageRoutes({ db, logger, readonlyIds: deps.READONLY_LEADER_IDS, writeRoles: deps.WRITE_ALLOWED_ROLES });
   router.use(packages.router);
-  const materials = createMaterialRoutes({ db, logger, readonlyIds: deps.READONLY_LEADER_IDS, writeRoles: deps.WRITE_ALLOWED_ROLES, attachmentHelpers: attachments.helpers });
+  const materials = createMaterialRoutes({
+    db, logger, readonlyIds: deps.READONLY_LEADER_IDS, writeRoles: deps.WRITE_ALLOWED_ROLES,
+    attachmentHelpers: attachments.helpers,
+    todayProvider: typeof deps.todayProvider === 'function' ? deps.todayProvider : undefined,
+  });
   router.use(materials.router);
 
   // 内容包提交确认 / 撤回、确认任务改发 / 浏览 / 决策、待我确认（C4a）：提交时用 attachments.helpers 冻结附件清单。
   const confirm = createConfirmRoutes({
     db, logger, readonlyIds: deps.READONLY_LEADER_IDS, writeRoles: deps.WRITE_ALLOWED_ROLES,
     attachmentHelpers: attachments.helpers,
+    todayProvider: typeof deps.todayProvider === 'function' ? deps.todayProvider : undefined,
   });
   router.use(confirm.router);
 
@@ -146,6 +152,7 @@ module.exports = (deps) => {
   const work = createWorkRoutes({
     db, logger, readonlyIds: deps.READONLY_LEADER_IDS, writeRoles: deps.WRITE_ALLOWED_ROLES,
     attachmentHelpers: attachments.helpers,
+    notifier,
   });
   router.use(work.router);
 
@@ -164,6 +171,11 @@ module.exports = (deps) => {
     myConfirmationItems: confirm.myConfirmationItems,
   });
   router.use(notifyRoutes.router);
+  const initiationNotify = createInitiationNotifyRoutes({
+    db, logger, readonlyIds: deps.READONLY_LEADER_IDS, writeRoles: deps.WRITE_ALLOWED_ROLES,
+    notifier, submitVersion: confirm.submitVersion, projectParties: projects.projectParties,
+  });
+  router.use(initiationNotify.router);
   router.use(createDashboardRoutes({
     db, logger, projectRoutes: projects, notifyRoutes, todayProvider: deps.todayProvider,
   }).router);

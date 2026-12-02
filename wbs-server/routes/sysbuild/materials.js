@@ -46,6 +46,68 @@ function createMaterialRoutes(ctx) {
   const { db, logger, attachmentHelpers } = ctx;
   const router = express.Router();
   const accessOpts = () => ({ readonlyIds: ctx.readonlyIds, writeRoles: ctx.writeRoles });
+  function localDateString(d) {
+    const p = (n) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+  }
+  function today() {
+    const v = typeof ctx.todayProvider === 'function' ? ctx.todayProvider() : new Date();
+    if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)) return v;
+    if (v instanceof Date && !Number.isNaN(v.getTime())) return localDateString(v);
+    return localDateString(new Date());
+  }
+  async function autoCloseContractStageIfReady(q, c, key, user) {
+    if (key !== 'contract-order' || c.node.template_key !== 'p_contract' || c.node.batch_id !== null) return false;
+    if (c.access.project.status !== 'active' || c.node.is_golive_milestone !== 0) return false;
+    if (c.node.status !== 'not_started' && c.node.status !== 'in_progress') return false;
+    const allCards = await cards.loadProjectCards(q, c.access.project);
+    if (allCards.some((card) => card.node_id === c.node.id && card.required && !card.complete)) return false;
+    const pendingTask = await q.get(
+      "SELECT id FROM sysbuild_tasks WHERE project_id = ? AND node_id = ? AND status = 'pending' LIMIT 1",
+      [c.node.project_id, c.node.id]
+    );
+    if (pendingTask) return false;
+    const day = today();
+    const start = await q.get(
+      `SELECT actual_date FROM sysbuild_node_schedule_records WHERE node_id = ?
+        AND (kind = 'actual_start' OR (kind = 'actual_correct' AND corrects_kind = 'actual_start'))
+        ORDER BY id DESC LIMIT 1`,
+      [c.node.id]
+    );
+    if (start && start.actual_date > day) return false;
+    const done = await q.run(
+      `UPDATE sysbuild_nodes SET status = 'closed', opened_at = COALESCE(opened_at, datetime('now','localtime')),
+        closed_at = datetime('now','localtime'), updated_at = datetime('now','localtime')
+        WHERE id = ? AND project_id = ? AND status = ?`,
+      [c.node.id, c.node.project_id, c.node.status]
+    );
+    if (done.changes !== 1) throw makeError(409, 'SYSBUILD_STATE', '节点状态已变化，请刷新后重试');
+    await q.run(
+      "INSERT INTO sysbuild_node_schedule_records (node_id, kind, actual_date, created_by) VALUES (?, 'actual_end', ?, ?)",
+      [c.node.id, day, Number(user.id)]
+    );
+    await writeEvent(q, {
+      projectId: c.node.project_id, objectType: 'node', objectId: c.node.id, eventType: 'node_closed',
+      payload: { actual_date: day, via: 'material_not_applicable', material_key: key },
+      operatorId: Number(user.id), operatorName: operatorNameOf(user),
+    });
+    return true;
+  }
+  async function reopenStageIfClosedForIncompleteCard(q, c, { via, key, reason }, user) {
+    if (c.access.project.status !== 'active' || c.node.status !== 'closed') return false;
+    if (c.node.is_golive_milestone !== 0 || c.target.batchStatus === 'live') return false;
+    const reopened = await q.run(
+      "UPDATE sysbuild_nodes SET status = 'in_progress', closed_at = NULL, updated_at = datetime('now','localtime') WHERE id = ? AND project_id = ? AND status = 'closed'",
+      [c.node.id, c.node.project_id]
+    );
+    if (reopened.changes !== 1) throw makeError(409, 'SYSBUILD_STATE', '节点状态已变化，请刷新后重试');
+    await writeEvent(q, {
+      projectId: c.node.project_id, objectType: 'node', objectId: c.node.id, eventType: 'node_reopened',
+      payload: { reason, via, material_key: key },
+      operatorId: Number(user.id), operatorName: operatorNameOf(user),
+    });
+    return true;
+  }
   function sendError(res, err) {
     if (res.headersSent) return;
     if (err && typeof err.status === 'number' && typeof err.code === 'string' && err.code.startsWith('SYSBUILD_')) {
@@ -70,6 +132,22 @@ function createMaterialRoutes(ctx) {
   }
   function assertWrite(c) {
     rules.assertOp('material_version_create', c.access, c.access.project, c.target);
+  }
+  async function isDemandMember(q, projectId, userId) {
+    const row = await q.get(
+      `SELECT m.id FROM sysbuild_members m JOIN sysbuild_parties p ON p.id = m.party_id
+        WHERE m.project_id = ? AND m.user_id = ? AND p.project_id = ? AND p.side = 'demand' AND ${rules.MEMBER_ACTIVE_SQL} LIMIT 1`,
+      [projectId, Number(userId), projectId]
+    );
+    return !!row;
+  }
+  async function isOverallLocked(q, projectId) {
+    const row = await q.get(
+      `SELECT v.id FROM sysbuild_package_versions v JOIN sysbuild_packages p ON p.id = v.package_id
+        WHERE p.project_id = ? AND p.type = 'overall' AND v.status IN ('pending', 'effective') LIMIT 1`,
+      [projectId]
+    );
+    return !!row;
   }
   function findMaterial(q, nodeId, key) {
     return q.get('SELECT id, name FROM sysbuild_materials WHERE node_id = ? AND material_key = ?', [nodeId, key]);
@@ -108,10 +186,17 @@ function createMaterialRoutes(ctx) {
     const user = req.user;
     const out = await db.withWriteTxn(async (q) => {
       const c = await loadNode(q, nodeId, user);
-      assertWrite(c);
+      if (key === cards.RAW_REQ_KEY) {
+        const demandMember = await isDemandMember(q, c.node.project_id, user.id);
+        rules.assertOp('raw_requirements_create', c.access, c.access.project, { ...c.target, isDemandMember: demandMember });
+        if (await isOverallLocked(q, c.node.project_id)) throw cardError('需求与计划确认已提交或生效，原始需求已锁定');
+      } else {
+        assertWrite(c);
+      }
       let material = await findMaterial(q, nodeId, key);
       const descriptor = cards.classifyMaterial(c.access.project.build_type, c.node, key, material);
       cards.assertPlacement(descriptor);
+      if (descriptor?.custom && await cards.isCustomCardRemoved(q, c.node.project_id, material.id)) throw cardError('该自建材料卡片已删除');
       if (descriptor && !descriptor.custom && name !== null && name !== descriptor.name) throw invalid('预设材料卡片使用固定名称', 'name');
       if (descriptor?.attachments && attachmentIds.length + refIds.length === 0) throw invalid('此材料卡片的每个版本须带至少一个可用附件', 'attachment_ids');
       if (!material) {
@@ -138,7 +223,7 @@ function createMaterialRoutes(ctx) {
   router.post('/sysbuild/nodes/:nid/material-cards', parseJsonBody, handle(async (req, res) => {
     const nodeId = readId(req.params.nid, 'nid');
     const name = readText(inputBody(req, ['name']).name, 'name', 100, true);
-    const material = await db.withWriteTxn(async (q) => {
+    const out = await db.withWriteTxn(async (q) => {
       const c = await loadNode(q, nodeId, req.user);
       assertWrite(c);
       const existing = await q.all('SELECT material_key FROM sysbuild_materials WHERE node_id = ? AND material_key LIKE ?', [nodeId, cards.CUSTOM_PREFIX + '%']);
@@ -147,9 +232,12 @@ function createMaterialRoutes(ctx) {
       while (used.has(cards.CUSTOM_PREFIX + sequence)) sequence += 1;
       const key = cards.CUSTOM_PREFIX + sequence;
       const created = await createMaterial(q, c.node, key, name, req.user);
-      return { ...created, node_id: nodeId, material_key: key };
+      const autoReopened = await reopenStageIfClosedForIncompleteCard(q, c, {
+        via: 'material_card_created', key, reason: '新增自建必做材料卡片：' + name,
+      }, req.user);
+      return { material: { ...created, node_id: nodeId, material_key: key }, auto_reopened_node: autoReopened };
     });
-    res.status(201).json({ material });
+    res.status(201).json(out);
   }));
   router.post('/sysbuild/nodes/:nid/materials/:key/not-applicable', parseJsonBody, handle(async (req, res) => {
     const nodeId = readId(req.params.nid, 'nid');
@@ -161,6 +249,7 @@ function createMaterialRoutes(ctx) {
       let material = await findMaterial(q, nodeId, key);
       const descriptor = cards.classifyMaterial(c.access.project.build_type, c.node, key, material);
       cards.assertPlacement(descriptor);
+      if (descriptor?.custom && await cards.isCustomCardRemoved(q, c.node.project_id, material.id)) throw cardError('该自建材料卡片已删除');
       if (descriptor?.attachments) throw cardError('此卡片须上传带可用附件的材料版本，不能标为不适用');
       if (!descriptor?.declare) throw cardError('此材料不能标为不适用');
       const initiation = key === 'initiation-basis';
@@ -173,7 +262,114 @@ function createMaterialRoutes(ctx) {
         projectId: c.node.project_id, objectType: 'material', objectId: material.id, eventType: 'material_not_applicable',
         payload: { node_id: nodeId, material_key: key, reason }, operatorId: Number(req.user.id), operatorName: operatorNameOf(req.user),
       });
+      const autoClosed = await autoCloseContractStageIfReady(q, c, key, req.user);
+      return { material_id: material.id, event_id: event.lastID, auto_closed_node: autoClosed };
+    });
+    res.status(201).json(out);
+  }));
+  router.post('/sysbuild/nodes/:nid/materials/:key/restore-applicable', parseJsonBody, handle(async (req, res) => {
+    const nodeId = readId(req.params.nid, 'nid');
+    const key = materialKey(req.params.key);
+    const body = inputBody(req, ['reason']);
+    const reason = readText(body.reason, 'reason', 500, false);
+    const out = await db.withWriteTxn(async (q) => {
+      const c = await loadNode(q, nodeId, req.user);
+      assertWrite(c);
+      const material = await findMaterial(q, nodeId, key);
+      const descriptor = cards.classifyMaterial(c.access.project.build_type, c.node, key, material);
+      cards.assertPlacement(descriptor);
+      if (descriptor?.custom && await cards.isCustomCardRemoved(q, c.node.project_id, material.id)) throw cardError('该自建材料卡片已删除');
+      if (!descriptor?.declare) throw cardError('此材料不能变更适用状态');
+      const state = await cards.materialState(q, c.node.project_id, nodeId, descriptor, material || null);
+      if (!material || !state.declaration) throw cardError('该材料当前未标为不适用');
+      const event = await writeEvent(q, {
+        projectId: c.node.project_id, objectType: 'material', objectId: material.id, eventType: 'material_applicable_restored',
+        payload: { node_id: nodeId, material_key: key, reason }, operatorId: Number(req.user.id), operatorName: operatorNameOf(req.user),
+      });
+      const autoReopened = await reopenStageIfClosedForIncompleteCard(q, c, {
+        via: 'material_applicable_restored', key, reason: reason || ((descriptor.name || '材料') + '恢复为适用'),
+      }, req.user);
+      return { material_id: material.id, event_id: event.lastID, auto_reopened_node: autoReopened };
+    });
+    res.status(201).json(out);
+  }));
+  async function materialReferencedByActivePackage(q, projectId, materialId) {
+    const versions = await q.all('SELECT id FROM sysbuild_material_versions WHERE material_id = ?', [materialId]);
+    if (!versions.length) return false;
+    const versionIds = new Set(versions.map((v) => v.id));
+    const pkgVersions = await q.all(
+      `SELECT v.snapshot_json FROM sysbuild_package_versions v JOIN sysbuild_packages p ON p.id = v.package_id
+        WHERE p.project_id = ? AND v.status IN ('pending', 'effective')`,
+      [projectId]
+    );
+    for (const pv of pkgVersions) {
+      const ids = materials.snapshotObject(pv.snapshot_json).material_version_ids || [];
+      if (Array.isArray(ids) && ids.some((id) => versionIds.has(Number(id)))) return true;
+    }
+    return false;
+  }
+  router.post('/sysbuild/nodes/:nid/materials/:key/remove-card', parseJsonBody, handle(async (req, res) => {
+    const nodeId = readId(req.params.nid, 'nid');
+    const key = materialKey(req.params.key);
+    const body = inputBody(req, ['reason']);
+    const reason = readText(body.reason, 'reason', 500, false);
+    const out = await db.withWriteTxn(async (q) => {
+      const c = await loadNode(q, nodeId, req.user);
+      assertWrite(c);
+      const material = await findMaterial(q, nodeId, key);
+      const descriptor = cards.classifyMaterial(c.access.project.build_type, c.node, key, material);
+      cards.assertPlacement(descriptor);
+      if (!descriptor?.custom) throw cardError('仅自建材料卡片可删除');
+      if (await cards.isCustomCardRemoved(q, c.node.project_id, material.id)) throw cardError('该自建材料卡片已删除');
+      if (await materialReferencedByActivePackage(q, c.node.project_id, material.id)) throw cardError('该卡片材料已被待确认或已生效确认单引用，不能删除');
+      const event = await writeEvent(q, {
+        projectId: c.node.project_id, objectType: 'material', objectId: material.id, eventType: 'material_card_removed',
+        payload: { node_id: nodeId, material_key: key, name: material.name, reason }, operatorId: Number(req.user.id), operatorName: operatorNameOf(req.user),
+      });
       return { material_id: material.id, event_id: event.lastID };
+    });
+    res.status(201).json(out);
+  }));
+  router.post('/sysbuild/nodes/:nid/materials/raw-requirements/ack', parseJsonBody, handle(async (req, res) => {
+    const nodeId = readId(req.params.nid, 'nid');
+    const body = inputBody(req, ['note']);
+    const note = readText(body.note, 'note', 500, false);
+    const out = await db.withWriteTxn(async (q) => {
+      const c = await loadNode(q, nodeId, req.user);
+      assertWrite(c);
+      if (c.node.batch_id !== null || c.node.template_key !== 'p_overall') throw cardError('原始需求确认仅适用于需求与范围确认阶段');
+      if (await isOverallLocked(q, c.node.project_id)) throw cardError('需求与计划确认已提交或生效，无需再确认原始需求');
+      const material = await findMaterial(q, nodeId, cards.RAW_REQ_KEY);
+      const latest = material ? await q.get('SELECT id, version_no FROM sysbuild_material_versions WHERE material_id = ? ORDER BY version_no DESC LIMIT 1', [material.id]) : null;
+      if (!material || !latest) throw cardError('尚无已上传的原始需求说明，无法确认收悉');
+      const event = await writeEvent(q, {
+        projectId: c.node.project_id, objectType: 'material', objectId: material.id, eventType: 'raw_requirements_acked',
+        payload: { node_id: nodeId, material_key: cards.RAW_REQ_KEY, version_id: latest.id, version_no: latest.version_no, note },
+        operatorId: Number(req.user.id), operatorName: operatorNameOf(req.user),
+      });
+      return { material_id: material.id, version_id: latest.id, event_id: event.lastID };
+    });
+    res.status(201).json(out);
+  }));
+  router.post('/sysbuild/nodes/:nid/materials/raw-requirements/return', parseJsonBody, handle(async (req, res) => {
+    const nodeId = readId(req.params.nid, 'nid');
+    const body = inputBody(req, ['reason']);
+    const reason = cards.validReason(body.reason);
+    if (!reason) throw invalid('退回补充说明须为 10–500 字且不含控制字符', 'reason');
+    const out = await db.withWriteTxn(async (q) => {
+      const c = await loadNode(q, nodeId, req.user);
+      assertWrite(c);
+      if (c.node.batch_id !== null || c.node.template_key !== 'p_overall') throw cardError('原始需求退回仅适用于需求与范围确认阶段');
+      if (await isOverallLocked(q, c.node.project_id)) throw cardError('需求与计划确认已提交或生效，不能退回原始需求');
+      const material = await findMaterial(q, nodeId, cards.RAW_REQ_KEY);
+      const latest = material ? await q.get('SELECT id, version_no FROM sysbuild_material_versions WHERE material_id = ? ORDER BY version_no DESC LIMIT 1', [material.id]) : null;
+      if (!material || !latest) throw cardError('尚无已上传的原始需求说明，无法退回');
+      const event = await writeEvent(q, {
+        projectId: c.node.project_id, objectType: 'material', objectId: material.id, eventType: 'raw_requirements_returned',
+        payload: { node_id: nodeId, material_key: cards.RAW_REQ_KEY, version_id: latest.id, version_no: latest.version_no, reason },
+        operatorId: Number(req.user.id), operatorName: operatorNameOf(req.user),
+      });
+      return { material_id: material.id, version_id: latest.id, event_id: event.lastID };
     });
     res.status(201).json(out);
   }));
@@ -182,11 +378,15 @@ function createMaterialRoutes(ctx) {
     const out = await db.withRead(async (q) => {
       const access = await rules.loadProjectAccess(q, projectId, req.user, accessOpts());
       rules.assertVisible(access);
+      const overallLocked = await isOverallLocked(q, projectId);
+      const demandMember = await isDemandMember(q, projectId, req.user.id);
       const nodes = await q.all('SELECT id, name FROM sysbuild_nodes WHERE project_id = ? ORDER BY sort_order, id', [projectId]);
       const nodeViews = [];
+      const nodeTargets = Object.create(null);
       const items = [];
       for (const n of nodes) {
         const c = await loadNode(q, n.id, req.user);
+        nodeTargets[n.id] = c.target;
         const canCreate = rules.opAllowed('material_version_create', c.access, c.access.project, c.target);
         nodeViews.push({ id: n.id, name: n.name, actions: { create_version: canCreate, create_card: canCreate } });
         const rows = await q.all('SELECT id, material_key, name FROM sysbuild_materials WHERE node_id = ? ORDER BY id', [n.id]);
@@ -195,17 +395,39 @@ function createMaterialRoutes(ctx) {
           const versionViews = [];
           for (const version of versions) versionViews.push(await materials.materialView(q, await materials.materialVersionRecord(q, version.id)));
           const descriptor = cards.classifyMaterial(access.project.build_type, c.node, m.material_key, m);
-          items.push({ id: m.id, node_id: n.id, material_key: m.material_key, name: descriptor?.name ?? m.name, versions: versionViews, actions: { new_version: canCreate && !descriptor?.invalid } });
+          const removedCustom = descriptor?.custom === true && await cards.isCustomCardRemoved(q, projectId, m.id);
+          if (removedCustom && versionViews.length === 0) continue;
+          const canAddVersion = m.material_key === cards.RAW_REQ_KEY
+            ? (!overallLocked && rules.opAllowed('raw_requirements_create', c.access, c.access.project, { ...c.target, isDemandMember: demandMember }))
+            : canCreate;
+          items.push({ id: m.id, node_id: n.id, material_key: m.material_key, name: descriptor?.name ?? m.name, versions: versionViews, actions: { new_version: canAddVersion && !descriptor?.invalid && !removedCustom } });
         }
       }
       const maintain = new Set(nodeViews.filter((n) => n.actions.create_card).map((n) => n.id));
-      const cardViews = (await cards.loadProjectCards(q, access.project)).map((card) => ({
-        ...card,
-        actions: {
-          upload: card.kind === 'material' && maintain.has(card.node_id),
-          mark_not_applicable: card.declare === true && maintain.has(card.node_id) && card.qualified_version_ids.length === 0,
-        },
-      }));
+      const rawCards = await cards.loadProjectCards(q, access.project);
+      const cardViews = [];
+      for (const card of rawCards) {
+        const canMaintain = maintain.has(card.node_id);
+        const markedNa = card.declare === true && card.key !== 'initiation-basis' && !!card.declaration;
+        const actions = {
+          upload: card.kind === 'material' && canMaintain && !markedNa,
+          mark_not_applicable: card.declare === true && canMaintain && card.qualified_version_ids.length === 0 && !markedNa,
+        };
+        if (card.declare === true && canMaintain && !!card.declaration) actions.restore_applicable = true;
+        if (card.custom === true && canMaintain && !(await materialReferencedByActivePackage(q, projectId, card.material_id))) actions.remove_card = true;
+        const extra = {};
+        if (card.key === 'requirements-document') {
+          const rawReq = await cards.loadRawRequirementsState(q, projectId, card.node_id);
+          const nodeTarget = nodeTargets[card.node_id] || { nodeStatus: 'not_started', batchStatus: undefined };
+          const canUploadRaw = !overallLocked && rules.opAllowed('raw_requirements_create', access, access.project, { ...nodeTarget, isDemandMember: demandMember });
+          const canReviewRaw = !overallLocked && canMaintain && rawReq.latest_version !== null && rawReq.review?.status !== 'acked';
+          extra.raw_requirements = {
+            ...rawReq,
+            actions: { upload: canUploadRaw, ack: canReviewRaw, return_raw: canReviewRaw },
+          };
+        }
+        cardViews.push({ ...card, ...extra, actions });
+      }
       return { project_id: projectId, nodes: nodeViews, materials: items, cards: cardViews };
     });
     res.json(out);
@@ -217,7 +439,17 @@ function createMaterialRoutes(ctx) {
       if (!record) throw rules.notFound();
       const c = await loadNode(q, record.node_id, req.user);
       const descriptor = cards.classifyMaterial(c.access.project.build_type, c.node, record.material_key, record);
-      return { version: await materials.materialView(q, record), actions: { new_version: !descriptor?.invalid && rules.opAllowed('material_version_create', c.access, c.access.project, c.target) } };
+      let canAdd = false;
+      if (!descriptor?.invalid) {
+        if (record.material_key === cards.RAW_REQ_KEY) {
+          const overallLocked = await isOverallLocked(q, record.project_id);
+          const demandMember = await isDemandMember(q, record.project_id, req.user.id);
+          canAdd = !overallLocked && rules.opAllowed('raw_requirements_create', c.access, c.access.project, { ...c.target, isDemandMember: demandMember });
+        } else {
+          canAdd = rules.opAllowed('material_version_create', c.access, c.access.project, c.target);
+        }
+      }
+      return { version: await materials.materialView(q, record), actions: { new_version: canAdd } };
     });
     res.json(out);
   }));

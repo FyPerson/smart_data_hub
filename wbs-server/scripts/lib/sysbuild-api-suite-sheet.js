@@ -109,6 +109,7 @@ function defineSheetCases(T) {
   async function mkPendingScene() {
     const pid = await newProject();
     const A = await seedParty(pid, '甲部', U.own, U.del);
+    await H.seedDevParty(pid);
     await seedEffectiveInitiation(pid);
     const mProp = await addMember(pid, U.m1); // 一般成员（原为条目提出人；用例「参数与可见性」要求一般成员 m1 在本项目里）
     const pk = await mkPackage(pid, 'overall');
@@ -131,6 +132,7 @@ function defineSheetCases(T) {
     const apt = await addAppointment(party, mOwn, 'active');
     const mDel = await addMember(pid, U.del, { party });
     await addDelegation(party, mDel, apt, 'active');
+    await H.seedDevParty(pid);
     await seedEffectiveInitiation(pid);
     const attA = await stageAtt(pid, U.pm, 'a');
     const attB = await stageAtt(pid, U.pm, 'b');
@@ -146,12 +148,15 @@ function defineSheetCases(T) {
     const sub = await post(U.pm, `/sysbuild/package-versions/${pv}/submit`);
     assert.strictEqual(sub.status, 200, sub.text);
     const tasks = await tasksOf(pv);
-    assert.deepStrictEqual(tasks.map((t) => t.user_id), [U.own, U.del]);
+    assert.deepStrictEqual(tasks.map((t) => t.user_id), [U.own, U.del, U.fixtureDevRepresentative]);
     const d1 = await openAndDecide(U.own, tasks[0].task_id, 'confirm');
     assert.strictEqual(d1.status, 200, d1.text);
     const d2 = await openAndDecide(U.del, tasks[1].task_id, 'confirm');
     assert.strictEqual(d2.status, 200, d2.text);
-    assert.strictEqual(d2.body.effective, true);
+    assert.strictEqual(d2.body.effective, false);
+    const d3 = await openAndDecide(U.fixtureDevRepresentative, tasks[2].task_id, 'confirm');
+    assert.strictEqual(d3.status, 200, d3.text);
+    assert.strictEqual(d3.body.effective, true);
     return { pid, party, pk, pv, tasks, attA, attB, attC };
   }
   let mixedMemo = null;
@@ -200,9 +205,8 @@ function defineSheetCases(T) {
     assert.strictEqual(sub.status, 200, sub.text);
     const exported = await sheet(U.pm, pv);
     assert.strictEqual(exported.status, 200, '提交后可导出');
-    // #212 C2f（codex 102 L2）：无引用材料的立项包（没有「引用材料版本全文」节、没有节点计划节）：五节 + 附录，序号连续
-    //   #212 C7：「引用条目」小节随需求条目流程删除，必需确认人前移为第四节（M-SHEET 授权的序号前移）
-    assert.deepStrictEqual(headingsOf(exported.text), ['一、包内容快照', '二、立项依据', '三、冻结附件清单（本包版本）', '四、必需确认人', '附录：修订历史'], '无引用材料的立项包小节序号连续');
+    // 立项必须带书面依据材料版本，因此确认单包含「四、引用材料版本全文」且小节序号连续
+    assert.deepStrictEqual(headingsOf(exported.text), ['一、包内容快照', '二、立项依据', '三、冻结附件清单（本包版本）', '四、引用材料版本全文', '五、必需确认人', '附录：修订历史'], '带书面立项依据的立项包小节序号连续');
   });
 
   // ── 3 响应头与页面安全 ───────────────────────────────────────────────────────────────────────
@@ -279,7 +283,7 @@ function defineSheetCases(T) {
     assert.deepStrictEqual(rows.map((r) => [r.attrs['task-id'], r.attrs['revision-id'], r.attrs.method, r.attrs.decision]), s.tasks.map((t) => [String(t.task_id), String(t.rev_id), 'none', 'none']));
     assert.ok(rows[0].text.includes(await nameOf(U.own)) && rows[0].text.includes('负责人') && rows[0].text.includes('待确认') && rows[0].text.includes('尚无确认记录'), `负责人行：${rows[0].text}`);
     assert.ok(rows[1].text.includes(await nameOf(U.del)) && rows[1].text.includes('代表人'), `代表人行：${rows[1].text}`);
-    assert.ok(rows.every((r) => r.text.includes('甲部') && r.text.includes('内容包确认')), '参与方与用途');
+    assert.ok(rows[0].text.includes('甲部') && rows[1].text.includes('甲部') && rows[2].text.includes('开发部门') && rows.every((r) => r.text.includes('内容包确认')), '参与方与用途');
     assert.ok(!rows.some((r) => r.text.includes('只能代录') || r.text.includes('无平台账号')));
     // #212 C7：页面里没有条目块（原此处核条目的提出人状态、无书面证据声明与承诺批次，随需求条目流程删除）
     assert.ok(!body.includes('data-item-version-id') && !body.includes('data-proposer-status') && !body.includes('承诺批次'), '页面没有任何条目块的痕迹');
@@ -300,7 +304,7 @@ function defineSheetCases(T) {
     const head = strip(sectionOfHeader(body));
     assert.ok(head.includes('已生效') && head.includes(`生效时间 ${eff.slice(0, 16)}`), `已生效徽标与生效时间，实际 ${head}`);
     const rows = rowsBy(sectionOf(body, 'sec-confirmers'), 'data-task-id');
-    assert.deepStrictEqual(rows.map((r) => [r.attrs['task-id'], r.attrs.method, r.attrs.decision]), [[String(s.tasks[0].task_id), 'platform', 'confirm'], [String(s.tasks[1].task_id), 'platform', 'confirm']]);
+    assert.deepStrictEqual(rows.map((r) => [r.attrs['task-id'], r.attrs.method, r.attrs.decision]), [[String(s.tasks[0].task_id), 'platform', 'confirm'], [String(s.tasks[1].task_id), 'platform', 'confirm'], [String(s.tasks[2].task_id), 'platform', 'confirm']]);
     const plat = rows[0].text;
     assert.ok(plat.includes('方式： 平台确认') && !plat.includes('方式： 代录'), `平台确认行的方式文字：${plat}`);
     assert.ok(rows[0].inner.includes('<td>负责人</td>') && !rows[0].inner.includes('<td>代表人</td>'), '平台确认行的身份单元格是负责人');
@@ -341,7 +345,7 @@ function defineSheetCases(T) {
     assert.ok(ha.includes('已被替代 · 未生效（撤回或被新版本替代）'), `撤回版本的徽标，实际 ${ha}`);
     assert.ok(!ha.includes('曾于'), '未生效的版本不写「曾于 … 生效」');
     const rowsA = rowsBy(sectionOf(ba, 'sec-confirmers'), 'data-task-id');
-    assert.ok(rowsA.length === 2 && rowsA.every((r) => r.text.includes('已失效') && r.text.includes('撤回测试原因')), `撤回后任务修订已失效并带原因：${rowsA.map((r) => r.text).join(' | ')}`);
+    assert.ok(rowsA.length === 3 && rowsA.every((r) => r.text.includes('已失效') && r.text.includes('撤回测试原因')), `撤回后任务修订已失效并带原因：${rowsA.map((r) => r.text).join(' | ')}`);
     // (b) 已生效后被新版本替代：立项包 v1 生效 → v2 生效，v1 变 superseded 且保留生效时间
     const pid = await newProject();
     await seedParty(pid, '甲部', U.own, U.del);
@@ -384,6 +388,7 @@ function defineSheetCases(T) {
   test(`${T_MASK}——冻结附件被遮蔽后 data-masked=1 并显示遮蔽原因，页面任何位置不含原文件名（admin 一样）；未遮蔽的附件照常显示原名`, async () => {
     const pid = await newProject();
     await seedParty(pid, '甲部', U.own, U.del);
+    await H.seedDevParty(pid);
     await seedEffectiveInitiation(pid);
     const a1 = await stageAtt(pid, U.pm, 'a');
     const a2 = await stageAtt(pid, U.pm, 'b');
@@ -415,6 +420,7 @@ function defineSheetCases(T) {
   test(`C5 N-SHEET：待确认的总体规划版本导出 200、页头 data-version-status = pending 且含「总体规划包」；附件现值在提交之后被改，冻结附件清单（sec-frozen）仍按冻结的 SHA-256 展示`, async () => {
     const pid = await newProject();
     await seedParty(pid, '甲部', U.own, U.del);
+    await H.seedDevParty(pid);
     await seedEffectiveInitiation(pid);
     const a1 = await stageAtt(pid, U.pm, 'f');
     const pv = await mkVersion(await mkPackage(pid, 'overall'));
@@ -446,6 +452,7 @@ function defineSheetCases(T) {
     const apt = await addAppointment(party, mOwn, 'active');
     const mDel = await addMember(pid, U.del, { party });
     await addDelegation(party, mDel, apt, 'active');
+    await H.seedDevParty(pid);
     await seedEffectiveInitiation(pid);
     const att1 = await stageAtt(pid, U.pm, 'a');
     const att2 = await stageAtt(pid, U.pm, 'b');
@@ -589,7 +596,7 @@ function defineSheetCases(T) {
     await sqlRun("UPDATE sysbuild_confirm_task_revisions SET status = 'confirmed' WHERE id = ?", [t.rev_id]);
     const body = await sheetOk(U.pm, s.pv);
     const rows = rowsBy(sectionOf(body, 'sec-confirmers'), 'data-task-id');
-    assert.deepStrictEqual(rows.map((r) => [r.attrs['task-id'], r.attrs.method, r.attrs.decision]), [[String(t.task_id), 'card', 'confirm'], [String(s.tasks[1].task_id), 'none', 'none']]);
+    assert.deepStrictEqual(rows.map((r) => [r.attrs['task-id'], r.attrs.method, r.attrs.decision]), [[String(t.task_id), 'card', 'confirm'], [String(s.tasks[1].task_id), 'none', 'none'], [String(s.tasks[2].task_id), 'none', 'none']]);
     const card = rows[0].text;
     assert.ok(card.includes('方式： 钉钉卡片') && card.includes('决策：确认') && card.includes('已确认'), `card 行的方式文字：${card}`);
     assert.ok(card.includes(`操作人：${await nameOf(U.own)}`), `card 行有操作人：${card}`);

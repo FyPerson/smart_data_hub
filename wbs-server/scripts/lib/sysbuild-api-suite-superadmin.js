@@ -87,7 +87,7 @@ function defineSuperAdminCases(T) {
     const basis = `/nodes/${nodes.p_initiation.id}/materials/initiation-basis/versions`;
     const cardOf = async (uid) => (await get(uid, `/projects/${pid}/materials`)).body.cards.find((card) => card.key === 'initiation-basis');
     assert.deepStrictEqual((await cardOf(U.admin)).actions, { upload: false, mark_not_applicable: false });
-    assert.deepStrictEqual((await cardOf(U.superAdmin)).actions, { upload: true, mark_not_applicable: true });
+    assert.deepStrictEqual((await cardOf(U.superAdmin)).actions, { upload: true, mark_not_applicable: false });
     denied(await post(U.admin, basis, { body: '线下立项纪要' }), '普通管理员上传材料');
     const att = await H.stageAtt(pid, U.superAdmin);
     const uploaded = await post(U.superAdmin, basis, { body: '线下立项纪要', attachment_ids: [att] });
@@ -630,7 +630,8 @@ function defineSuperAdminCases(T) {
     const goalOf = async () => (await sqlGet('SELECT goal FROM sysbuild_projects WHERE id = ?', [waiting.pid])).goal;
     const versionCount = async () => (await sqlGet('SELECT COUNT(*) AS n FROM sysbuild_material_versions v JOIN sysbuild_materials m ON m.id = v.material_id WHERE m.node_id = ?', [nodes.p_initiation.id])).n;
     const edit = { goal: '只读场景：移出名单后才应写入' };
-    const material = { body: '只读场景：移出名单后才应上传' };
+    const matAtt = await H.stageAtt(waiting.pid, U.superAdmin, 'c');
+    const material = { body: '只读场景：移出名单后才应上传', attachment_ids: [matAtt] };
     const assessment = { action: 'assess', text: '只读场景：移出名单后才应评估', estimated_hours: 1 };
     const [goalBefore, versionsBefore] = [await goalOf(), await versionCount()];
     kit.add(U.superAdmin);

@@ -283,16 +283,16 @@ function defineGoliveCases(T) {
     assert.strictEqual((await tasksOf(pv3)).length, 0, '被拒不生成任务');
   });
 
-  test(`${T_UAT}——普通验收阶段先完成，独立发起验收确认后即可上线`, async () => {
+  test(`${T_UAT}——验收必做卡未完成前阻止收口，验收确认生效后自动完结并可上线`, async () => {
     const s = await mkPlan({ buildType: 'outsource' });
     const uat = await startNode(s.pid, 'b_uat');
-    const ok = await closeNodeReq(uat);
-    assert.strictEqual(ok.status, 200, ok.text);
-    assert.strictEqual((await nodeRow(uat)).status, 'closed');
+    expectErr(await closeNodeReq(uat), 409, 'SYSBUILD_CLOSE_BLOCKED', '验收必做卡未完成阻止收口');
+    assert.strictEqual((await nodeRow(uat)).status, 'in_progress');
     const denied = await goliveReq(U.pm, s.batch1);
     expectErr(denied, 409, 'SYSBUILD_GOLIVE_BLOCKED');
     assert.deepStrictEqual(denied.body.blockers.map((blocker) => blocker.code), ['ACCEPT_NOT_EFFECTIVE']);
     await H.acceptEffective(s.pid, s.batch1);
+    assert.strictEqual((await nodeRow(uat)).status, 'closed', '验收确认生效后 b_uat 自动完结');
     // 外包批次的其余节点收口后可上线；里程碑是「试运行结束」b_trial
     await H.closeBatchNodes(s.pid, s.batch1);
     const g = await post(U.pm, `/sysbuild/batches/${s.batch1}/golive`);
@@ -353,6 +353,7 @@ function defineGoliveCases(T) {
     async function overallDraftProject() {
       const pid = await newProject();
       await seedParty(pid, '甲部', U.own, U.del);
+      await H.seedDevParty(pid);
       await H.seedEffectiveInitiation(pid);
       const vid = await mkVersion(await mkPackage(pid, 'overall'));
       await H.planAllNodes(pid);
@@ -382,8 +383,8 @@ function defineGoliveCases(T) {
     assert.strictEqual(fails.length, 0, fails.join(' ‖ ')); // 单行：变异记录只保留失败信息首行，各标签都要在这一行里
   });
 
-  // ═══════════════════════ 5 结项包提交（§2）═══════════════════════
-  test(`${T_CPKG}——结项包：确认人 = 每个需求部门的生效代表人各一条（不含负责人）；提交前置 = 每个有效批次已正式上线（未上线 409 并列出批次）；缺代表人拒绝并列出参与方；父总体版本取现行版本（建草稿与提交都重写）；草稿期间 parent 过期不拒绝`, async () => {
+  // ═══════════════════════ 5 结项包提交（§2；一头一尾：结项由需求方现任领导确认）═══════════════════════
+  test(`${T_CPKG}——结项包：确认人 = 每个需求部门的现任领导各一条（不含负责人）；提交前置 = 每个有效批次已正式上线（未上线 409 并列出批次）；缺现任领导拒绝并列出参与方；父总体版本取现行版本（建草稿与提交都重写）；草稿期间 parent 过期不拒绝`, async () => {
     const s = await mkPlan({ partyB: true });
     const clPk = await mkPackage(s.pid, 'closing');
     const clV = await mkVersion(clPk);
@@ -393,7 +394,7 @@ function defineGoliveCases(T) {
     expectErr(r0, 409, 'SYSBUILD_STATE', '批次未上线');
     assert.strictEqual(r0.body.message, '不能提交结项：以下批次还没有正式上线：第 1 批');
     assert.strictEqual((await get(U.pm, `/sysbuild/package-versions/${clV}`)).body.actions.submit, false);
-    // ② 上线后：提交成功，确认人只有两个代表人
+    // ② 上线后：提交成功，确认人为两个需求部门的现任领导，不重复发领导知悉
     await ready(s);
     await goLive(s);
     await sqlRun('UPDATE sysbuild_package_versions SET parent_overall_version_id = NULL WHERE id = ?', [clV]); // 夹具：草稿的 parent 丢了
@@ -405,24 +406,25 @@ function defineGoliveCases(T) {
     assert.strictEqual(sheetCl.status, 200, String(sheetCl.text).slice(0, 200)); // 需求确认单导出对结项包不报错
     assert.ok(sheetCl.text.includes('结项包'), '确认单写中文类型名');
     const tasks = await tasksOf(clV);
-    assert.deepStrictEqual(tasks.map((t) => t.user_id).sort((a, b) => a - b), [U.del, U.x2].sort((a, b) => a - b), '结项包确认人 = 每个需求部门的生效代表人，不含负责人');
+    assert.deepStrictEqual(tasks.map((t) => t.user_id).sort((a, b) => a - b), [U.own, U.x1].sort((a, b) => a - b), '结项包确认人 = 每个需求部门的现任领导');
     assert.deepStrictEqual(tasks.map((t) => t.party_id).sort((a, b) => a - b), [s.A, s.B].sort((a, b) => a - b));
     const noticeRows = await sqlAll("SELECT ref_id, recipient_user_id FROM sysbuild_send_intents WHERE purpose = 'leader_confirmation_notice' AND ref_id IN (?, ?) ORDER BY id", tasks.map((t) => t.rev_id));
-    assert.deepStrictEqual(noticeRows.map((row) => [row.ref_id, row.recipient_user_id]), [[tasks[0].rev_id, U.own], [tasks[1].rev_id, U.x1]]);
+    assert.deepStrictEqual(noticeRows, [], '结项由领导本人确认，不再重复发领导知悉');
     assert.strictEqual((await sqlGet('SELECT parent_overall_version_id AS p FROM sysbuild_package_versions WHERE id = ?', [clV])).p, s.eff.pv, '提交时 parent 按现行版本重写');
     const ev = (await payloads(s.pid, 'package_version_submitted')).filter((p) => p.type === 'closing');
     assert.deepStrictEqual([ev[0].parent_from, ev[0].parent_to], [stale, s.eff.pv]);
     await confirmAll(clV);
     assert.strictEqual((await sqlGet('SELECT status FROM sysbuild_package_versions WHERE id = ?', [clV])).status, 'effective');
-    // ③ 缺生效负责人：乙部只有负责人（结项包不要求负责人，所以文案只写缺代表人）
+    // ③ 缺现任领导：乙部无领导任职，结项提交拒绝并列出缺现任领导
     const s2 = await mkPlan();
     await ready(s2);
     await H.productionGolive(s2.batch1);
-    await seedParty(s2.pid, '乙部', U.x1, null); // 上线之后才有的需求部门，只有负责人（验收包提交时它还不存在）
+    const partyB = await addParty(s2.pid, '乙部', 'demand');
+    await addMember(s2.pid, U.x1, { party: partyB });
     const v2 = await mkVersion(await mkPackage(s2.pid, 'closing'));
     const r2 = await post(U.pm, `/sysbuild/package-versions/${v2}/submit`);
-    expectErr(r2, 409, 'SYSBUILD_STATE', '缺代表人');
-    assert.strictEqual(r2.body.message, '以下参与方缺少必需确认人：乙部（缺生效负责人）');
+    expectErr(r2, 409, 'SYSBUILD_STATE', '缺现任领导');
+    assert.strictEqual(r2.body.message, '以下参与方缺少必需确认人：乙部（缺现任领导）');
   });
 
   // 4.3 第 6 条（C5-RC27 / RC29）：旧库遗留的待确认旧变更包版本（夹具直接写库，版本 6 结构）不再挡上线前置（(a)）与排期 / 取消（(b)），也不再挡新建需求部门参与方（(c) P35）；
@@ -501,6 +503,7 @@ function defineGoliveCases(T) {
       // PLAN_PENDING ① 读接口样本走正常入口（C5-RC11）：立项包生效 → 总体规划草稿 → 提交（待确认）→ GET /batches/:bid/handover（批次规划中，没有夹具）
       const pid = await newProject();
       await seedParty(pid, '甲部', U.own, U.del);
+      await H.seedDevParty(pid);
       await H.seedEffectiveInitiation(pid);
       const vid = await mkVersion(await mkPackage(pid, 'overall'));
       const bid = await defaultBatchId(pid);
@@ -824,11 +827,11 @@ function defineGoliveCases(T) {
     assert.ok(r1.body.blockers[0].message.includes('结项 · 结项确认'), r1.body.blockers[0].message);
     assert.deepStrictEqual((await planNodeOf(closingNode)).close_blockers, r1.body.blockers, '读接口 close_blockers 同源');
     assert.strictEqual(await projStatus(s.pid), 'active', '被拒不结项');
-    // ② 结项包：提交（只有代表人确认）→ 生效
+    // ② 结项包：提交（由需求方领导确认）→ 生效
     const clPk = await mkPackage(s.pid, 'closing');
     const clV1 = await mkVersion(clPk);
     assert.strictEqual((await post(U.pm, `/sysbuild/package-versions/${clV1}/submit`)).status, 200);
-    assert.deepStrictEqual((await tasksOf(clV1)).map((t) => t.user_id), [U.del]);
+    assert.deepStrictEqual((await tasksOf(clV1)).map((t) => t.user_id), [U.own]);
     await confirmAll(clV1);
     // ④ 撤销后再上线：结项包须重新确认（P141）。结项包 v1 的生效时刻前移到三小时前，再上线事件回拨到一小时前（晚于结项包生效）
     await sqlRun("UPDATE sysbuild_package_versions SET effective_at = datetime('now','localtime','-3 hours') WHERE id = ?", [clV1]);
@@ -1278,7 +1281,7 @@ const GOLIVE_MUTATIONS = [
   // ── confirm-core.js：确认人范围 ──
   gm('结项包确认人也含负责人', [T_CPKG], 'confirm-core.js', "    if (role === 'owner') {", "    if (packageType === 'closing') {\n      const owner = await currentOwner(q, p.id);\n      if (owner) out.entries.push({ partyId: p.id, kind: 'owner', memberId: owner.memberId, appointmentId: owner.appointmentId, delegationId: null });\n    }\n    if (role === 'owner') {"),
   gm('批次验收包确认人不含代表人', [T_PKG], 'confirm-core.js', "batch_accept: 'delegate'", "batch_accept: 'owner'"),
-  gm('结项包确认人不含代表人', [T_CPKG], 'confirm-core.js', "closing: 'delegate'", "closing: 'owner'"),
+  gm('结项包确认人误用代表人而非领导', [T_CPKG], 'confirm-core.js', "closing: 'owner'", "closing: 'delegate'"),
   // ── packages.js ──
   gm('待确认互斥的事实恒为空', [T_EXCL], 'packages.js', 'facts.otherPendingPackage = other ? other.type : null;', 'facts.otherPendingPackage = null;'),
   gm('结项包提交前置的事实恒为满足', [T_CPKG], 'packages.js', 'facts.closingNotReady = cf.notLive.length === 0', 'facts.closingNotReady = true || cf.notLive.length === 0'),

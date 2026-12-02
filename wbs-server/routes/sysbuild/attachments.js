@@ -41,7 +41,7 @@ const ORIGINAL_NAME_MAX_CODEPOINTS = 200;           // 原文件名上限（按�
 const DISK_NAME_MAX_CODEPOINTS = 60;                // 落盘名里原名片段的截断长度
 const STAGE_TTL_MS = 24 * 3600 * 1000;              // 暂存后 24 小时内可绑定
 const MASK_REASON_MAX = 500;
-const EXTRA_EXTS = ['.zip', '.rar', '.7z'];
+const EXTRA_EXTS = ['.zip', '.rar', '.7z', '.html', '.htm'];
 
 const STAGE_NAME_ATTEMPTS = 5;                      // 暂存文件名撞名（EEXIST）后最多重新起名的次数
 
@@ -527,6 +527,7 @@ function createAttachmentRoutes(ctx) {
       const access = await rules.loadProjectAccess(q, att.project_id, req.user, accessOpts());
       rules.assertCan(access, rules.canViewAttachments);
       const frozen = await isAttachmentFrozen(q, aid);
+      const archivedLocked = await isHistoricalArchiveAttachment(q, aid) && !(access.isAdmin === true || access.isSuper === true);
       const evidence = await q.get("SELECT id FROM sysbuild_attachment_bindings WHERE attachment_id = ? AND owner_type IN ('schedule_record', 'golive_event', 'opinion_assessment') LIMIT 1", [aid]);
       const permitted = (can) => {
         try { rules.assertCan(access, can, { writeKind: 'attachment' }); return true; }
@@ -537,7 +538,7 @@ function createAttachmentRoutes(ctx) {
         attachment_id: att.id, project_id: att.project_id, name: attachmentDisplayName(att), mime_type: att.mime_type, size: att.size, sha256: att.sha256, is_image: att.is_image === 1,
         uploaded_by: att.uploaded_by, uploaded_by_name: att.uploaded_by_name, staged_at: att.staged_at, frozen, evidence_bound: !!evidence,
         ...attachmentStateFields(att),
-        actions: { download: !!readable, preview: !!readable && att.is_image === 1, mask: !att.deleted_at && !att.masked_at && permitted(rules.canMaskAttachment), delete: !att.deleted_at && !frozen && !evidence && permitted(rules.canSoftDeleteAttachment) },
+        actions: { download: !!readable, preview: !!readable && att.is_image === 1, mask: !att.deleted_at && !att.masked_at && !archivedLocked && permitted(rules.canMaskAttachment), delete: !att.deleted_at && !frozen && !evidence && !archivedLocked && permitted(rules.canSoftDeleteAttachment) },
       } };
     });
     res.json(out);
@@ -595,6 +596,9 @@ function createAttachmentRoutes(ctx) {
       if (!att) throw rules.notFound();
       const access = await rules.loadProjectAccess(q, att.project_id, user, accessOpts());
       rules.assertCan(access, rules.canSoftDeleteAttachment, { writeKind: 'attachment' });
+      if (await isHistoricalArchiveAttachment(q, aid) && !(access.isAdmin === true || access.isSuper === true)) {
+        throw makeError(403, 'SYSBUILD_FORBIDDEN', '历史归档留痕记录的附件仅平台管理员可删除或调整');
+      }
       // 已删除放在权限检查之后：有权限的人重复删除得到 409，无权限的人始终是 404 / 403，不借此探测。
       if (att.deleted_at) throw makeError(409, 'SYSBUILD_STATE', '附件已删除');
       if (await isAttachmentFrozen(q, aid)) throw makeError(409, 'SYSBUILD_STATE', '附件已被确认版本引用，不能删除；如需隐藏请由项目经理遮蔽');
@@ -638,6 +642,9 @@ function createAttachmentRoutes(ctx) {
       if (!att) throw rules.notFound();
       const access = await rules.loadProjectAccess(q, att.project_id, user, accessOpts());
       rules.assertCan(access, rules.canMaskAttachment, { writeKind: 'attachment' });
+      if (await isHistoricalArchiveAttachment(q, aid) && !(access.isAdmin === true || access.isSuper === true)) {
+        throw makeError(403, 'SYSBUILD_FORBIDDEN', '历史归档留痕记录的附件仅平台管理员可遮蔽或调整');
+      }
       if (att.deleted_at) throw makeError(409, 'SYSBUILD_STATE', '附件已删除');
       if (att.masked_at) throw makeError(409, 'SYSBUILD_STATE', '附件已遮蔽');
       // 被冻结清单引用的附件可以遮蔽——这正是遮蔽相对软删除的用途。
@@ -654,6 +661,15 @@ function createAttachmentRoutes(ctx) {
   // ── 事务内助手（供 C3 起的记录提交接口在它们自己的 withWriteTxn 回调里调用）─────────────────
   async function isAttachmentFrozen(q, attachmentId) {
     const row = await q.get('SELECT id FROM sysbuild_frozen_attachments WHERE attachment_id = ? LIMIT 1', [attachmentId]);
+    return !!row;
+  }
+  async function isHistoricalArchiveAttachment(q, attachmentId) {
+    const row = await q.get(
+      `SELECT b.id FROM sysbuild_attachment_bindings b
+         JOIN sysbuild_events e ON e.object_type = 'entry' AND e.object_id = b.owner_id AND e.event_type = 'entry_history_archived'
+        WHERE b.attachment_id = ? AND b.owner_type = 'entry' LIMIT 1`,
+      [attachmentId]
+    );
     return !!row;
   }
 

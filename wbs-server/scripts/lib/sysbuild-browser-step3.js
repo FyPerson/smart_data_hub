@@ -98,14 +98,14 @@ function defineCases(T) {
         await pm.locator('#sbuiView[aria-busy="false"]').waitFor();
         await visit(pm, stage(pid, node));
         await panel(pm, '验收记录').getByText('待补材料', { exact: true }).waitFor();
-        await panel(pm, '验收确认').getByText('已生效', { exact: true }).waitFor();
+        await panel(pm, '验收确认').getByText('✓ 已完成', { exact: true }).waitFor();
         await shot(pm, '验收附件遮蔽后');
         const frozen = await api(people.pm, 'GET', '/package-versions/' + vid);
         assert.deepStrictEqual([frozen.version.status, frozen.snapshot_json.material_version_ids], ['effective', [material.id]]);
 
         const replacement = await upload(pm, pid, node, '验收记录', '补传可用验收记录', '替换附件.txt');
         assert.notStrictEqual(replacement.id, material.id);
-        await panel(pm, '验收确认').getByText('已生效', { exact: true }).waitFor();
+        await panel(pm, '验收确认').getByText('✓ 已完成', { exact: true }).waitFor();
         assert.deepStrictEqual((await api(people.pm, 'GET', '/package-versions/' + vid)).snapshot_json.material_version_ids, [material.id]);
         await shot(pm, '验收补传后');
     }
@@ -114,7 +114,7 @@ function defineCases(T) {
         await visit(page, stage(pid, node));
         const box = panel(page, name);
         await T.target('step6-reissue-acceptance-and-closing', async () => {
-            await box.getByText('已生效', { exact: true }).waitFor();
+            await box.getByText('✓ 已完成', { exact: true }).waitFor();
             assert.strictEqual(await box.getByRole('button', { name: '重新发起确认', exact: true }).count(), 0);
             const drawer = await T.openStageCard(page, name);
             await drawer.getByRole('button', { name: '重新发起确认', exact: true }).waitFor();
@@ -123,7 +123,7 @@ function defineCases(T) {
         });
         await visit(reader, stage(pid, node));
         const readOnlyDrawer = await T.openStageCard(reader, name);
-        await readOnlyDrawer.getByText('已生效', { exact: true }).waitFor();
+        await readOnlyDrawer.getByText('✓ 已完成', { exact: true }).waitFor();
         assert.strictEqual(await readOnlyDrawer.getByRole('button', { name: '重新发起确认', exact: true }).count(), 0);
         const data = await api(people.pm, 'GET', '/package-versions/' + vid);
         await api(people.delegate, 'POST', '/packages/' + data.package.id + '/versions', {}, 403);
@@ -161,7 +161,7 @@ function defineCases(T) {
             }
             const demand = await upload(pm, pid, nodes.p_overall, '需求文档', '范围确认原需求文档', '需求文档.txt');
             const overallText = '范围确认正文及本次冻结的职责节点';
-            const overall = await submit(pm, pid, nodes.p_overall, '范围确认', overallText, [demand]);
+            const overall = await submit(pm, pid, nodes.p_overall, '需求与计划确认', overallText, [demand]);
             await notice(pm, leader.page, pid, '范围确认', 1);
             await decide(owner.page, pid, overall, overallText, '范围-负责人');
             console.log('    四关口：PM 带需求文档发起范围，领导只有知悉，负责人确认');
@@ -204,9 +204,8 @@ function defineCases(T) {
             assert.strictEqual(await pm.getByRole('button', { name: '完成阶段', exact: true }).count(), 0);
             const closingText = '结项确认的交接与交付记录';
             const closing = await submit(pm, pid, nodes.p_closing, '结项确认', closingText, []);
-            await notice(pm, leader.page, pid, '结项确认', 3);
-            await decide(owner.page, pid, closing, closingText, '结项-负责人');
-            await assertReissueInDrawer(pm, owner.page, pid, nodes.p_closing, '结项确认', closing);
+            await decide(leader.page, pid, closing, closingText, '结项-领导');
+            await assertReissueInDrawer(pm, leader.page, pid, nodes.p_closing, '结项确认', closing);
             await visit(pm, stage(pid, nodes.p_closing));
             await pm.getByRole('button', { name: '完成阶段', exact: true }).click();
             await dialog.locator('[name="checked"]').check();
