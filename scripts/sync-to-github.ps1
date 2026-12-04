@@ -653,7 +653,12 @@ $excludeDirs = @(
     #   `_demo-*.js` 脚本本身，没人管它们写出来的目录（_demo-badges-shots/ 即本次漏网者，21 张观察单
     #   渲染自本地库）。robocopy /XD 收目录名（非路径），此处按名精确列；.gitignore 侧同批改为
     #   `_demo-*/` 目录通配双保险。⚠️ 通则重申：脚本被排除 ≠ 它的产物被排除，两者要分别登记。
-    "_demo-badges-shots"
+    "_demo-badges-shots",
+    # 2026-12-04 加入（#121 先行同步 GitHub 时清扫 145 个、超阈值 20 被拦）：主工作区根下几个未跟踪
+    #   目录每次被 robocopy 带进镜像、再被 fail-closed 清扫删掉，次次逼出 -SweepForce，真异常反被淹没。
+    #   _temp/（codex 与设计 demo 临时产物，117 个）、_00待办清单/（待办视图生成物，渲染自 PROJECT_STATUS）、
+    #   客户服务平台沟通记录目录（docx 含客户与内部沟通，二进制绕过文本脱敏）。核过 main 树里没有同名目录。
+    "_temp", "_00待办清单", "客户服务平台项目沟通记录及群内附件信息"
 )
 $excludeFiles = @(
     "task_pool.db", "task_pool.db-journal",
@@ -664,6 +669,10 @@ $excludeFiles = @(
     "d3_manual_verify_seed.js", "d3_manual_verify_submit.js",
     "CLAUDE.md", ".mcp.json", "reference.docx",
     "gen_notice.py",
+    # 2026-12-04 加入（同上批）：task_pool.db.pre*（predeploy_* / pre_swclass_final 等库副本，原通配只覆盖
+    #   before_* / backup_*）、*.stackdump（Git Bash 崩溃转储）、本机文档工具 md2docx.py / build_reference.py
+    #   （.gitignore 已忽略）。核过 main 树里没有匹配这些名字的已跟踪文件。
+    "task_pool.db.pre*", "*.stackdump", "md2docx.py", "build_reference.py",
     # 镜像专属文件 — 源目录没有,但镜像必须保留,robocopy /MIR 不能删
     "LICENSE", ".env.example", ".gitignore", "README.md"
 )
