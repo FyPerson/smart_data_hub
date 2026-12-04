@@ -1,0 +1,361 @@
+1		
+2		
+3		
+4		
+5		
+6		
+7		
+8		
+9		
+10		
+11		
+12		
+13		
+14		
+15		
+16		
+17		
+18		
+19		
+20		
+21		
+22		
+23		
+24		
+25		
+26		
+27		
+28		
+29		
+30		
+31		
+32		
+33		
+34		
+35		
+36		
+37		
+38		
+39		
+40		
+41		
+42		
+43		
+44		
+45		
+46		
+47		
+48		
+49		
+50		
+51		
+52		
+53		
+54		
+55		
+56		
+57		
+58		
+59		
+60		
+61		
+62		
+63		
+64		
+65		
+66		
+67		
+68		
+69		
+70		
+71		
+72		
+73		
+74		
+75		
+76		
+77		
+78		
+79		
+80		
+81		
+82		
+83		
+84		
+85		
+86		
+87		
+88		
+89		
+90		
+91		
+92		
+93		
+94		
+95		
+96		
+97		
+98		
+99		
+100		
+101		
+102		
+103		
+104		
+105		
+106		
+107		
+108		
+109		
+110		
+111		
+112		
+113		
+114		
+115		
+116		
+117		
+118		
+119		
+120		
+121		
+122		
+123		
+124		
+125		
+126		
+127		
+128		
+129		
+130		
+131		
+132		
+133		
+134		
+135		
+136		
+137		
+138	field	f:w0001_id
+139	field	f:w0001_code
+140	field	f:w0074_w0001_id
+141	field	f:w0074_w0001_code
+142	field	f:is_w0075
+143	field	f:w0001_type
+144	der	f:w0001_type_std
+145	der	f:w0001_type_std
+146	der	f:w0001_type_std
+147	der	f:w0001_type_std
+148	der	f:w0001_type_std
+149	der	f:w0001_type_std
+150	der	f:w0001_type_std
+151	der	f:w0001_type_std
+152	der	f:w0001_type_std
+153	der	f:w0001_type_std
+154	der	f:w0001_type_std
+155	der	f:w0001_type_std
+156	der	f:w0001_type_std
+157	der	f:w0001_type_std
+158	der	f:w0001_type_std
+159	der	f:w0001_type_std
+160	field	f:w0067_object_id
+161	jf	f:w0067_object_name
+162	field	f:w0072
+163	field	f:w0072_w0073
+164	field	f:w0076_id
+165	field	f:w0001_w0065_type
+166	jf	f:w0001_w0065_type_name
+167	field	f:w0001_name
+168	field	f:w0008_w0021
+169	field	f:w0028_type_id
+170	field	f:w0077_w0073
+171	field	f:w0067_date
+172	field	f:begin_date
+173	field	f:end_date
+174	field	f:w0078_w0079
+175	field	f:w0080_w0081
+176	field	f:w0082_w0083
+177	field	f:w0082_money
+178	field	f:w0080_w0081_w0025
+179	field	f:w0084_w0085
+180	field	f:w0087_w0088_w0025
+181	field	f:w0082_w0089
+182	field	f:w0090_w0089
+183	field	f:w0091_w0092
+184	field	f:w0008_id
+185	jf	f:w0008_name
+186	field	f:w0093
+187	field	f:w0094
+188	field	f:w0008_w0015_id
+189	jf	f:w0008_w0015_name
+190	field	f:w0020
+191	field	f:w0070_type
+192	der	f:w0070_type_std
+193	der	f:w0070_type_std
+194	der	f:w0070_type_std
+195	der	f:w0070_type_std
+196	der	f:w0070_type_std
+197	der	f:w0070_type_std
+198	der	f:w0070_type_std
+199	der	f:w0070_type_std
+200	der	f:w0070_type_std
+201	der	f:w0070_type_std
+202	der	f:w0070_type_std
+203	der	f:w0070_type_std
+204	field	f:w0070_w0071
+205	field	f:w0001_w0095
+206	field	f:w0090_w0014
+207	field	f:w0096
+208	field	f:w0001_w0065
+209	field	f:w0090_w0095
+210	field	f:w0097
+211	field	f:is_w0098
+212	field	f:w0099_date
+213	field	f:status
+214	field	f:w0039_flag
+215	field	f:false_w0039_flag
+216	field	f:w0018
+217	field	f:create_by
+218	field	f:create_time
+219	field	f:w0100
+220	field	f:w0100_w0018
+221	field	f:w0100_date
+222	field	f:w0101_over_by
+223	field	f:w0102_by
+224	field	f:w0102_w0018
+225	field	f:w0102_date
+226	field	f:w0100_w0038
+227	field	f:w0103_w0104
+228	field	f:w0028_w0105_id
+229	field	f:w0106_w0092
+230	field	f:w0107_id
+231	field	f:w0108_end_date
+232	field	f:w0109_id
+233	field	f:w0028_w0110_id
+234	field	f:is_w0111
+235	field	f:is_w0112_w0061
+236	field	f:w0028_field
+237	field	f:w0113_w0114_w0038
+238	field	f:w0115_max_money
+239	field	f:w0001_w0018
+240	field	f:w0092_w0091_name
+241	field	f:w0092_money
+242	field	f:w0092_w0010_w0011
+243	field	f:w0092_w0019
+244	field	f:w0092_w0018
+245	field	f:w0092_w0116_w0117
+246	field	f:is_w0031_union_w0001
+247	field	f:w0118_w0119_time
+248	field	f:is_test_w0028
+249	field	f:is_w0028_w0001
+250	field	f:end_w0109_id
+251	field	f:end_w0001_time
+252	field	f:end_w0001_w0018
+253	field	f:is_w0120_w0065
+254	field	f:is_w0121_change_w0001_w0122
+255	field	f:w0113_w0114_w0079
+256	field	f:is_w0113_w0114_w0079
+257	field	f:w0044_id
+258	jf	f:w0044_name
+259	field	f:w0045_id
+260	jf	f:w0045_name
+261	field	f:w0123_types
+262	field	f:is_w0124
+263	jf	f:w0008_w0021_name
+264	jf	f:w0028_field_name
+265	jf	f:w0072_w0073_name
+266	der	f:w0001_w0015
+267	der	f:status_name
+268	der	f:status_name
+269	der	f:status_name
+270	der	f:status_name
+271	der	f:status_name
+272	der	f:status_name
+273	der	f:status_name
+274	der	f:status_name
+275	der	f:status_name
+276	der	f:status_name
+277	der	f:status_name
+278	der	f:status_name
+279	der	f:w0125_w0070_flag
+280	der	f:w0125_w0070_flag
+281	der	f:w0125_w0070_flag
+282	der	f:w0125_w0070_flag
+283	der	f:w0125_w0070_flag
+284	der	f:w0125_w0070_flag
+285	der	f:w0125_w0070_flag
+286	der	f:w0125_w0070_flag
+287	der	f:is_w0128
+288	der	f:is_w0128
+289	der	f:is_w0128
+290	der	f:is_w0128
+291	der	f:is_w0128
+292	der	f:is_w0128
+293	der	f:is_w0128
+294	der	f:is_w0128
+295	der	f:is_w0128
+296	der	f:is_w0128
+297	der	f:is_w0128
+298	der	f:is_w0128
+299	der	f:is_w0128
+300	der	f:is_w0128_name
+301	der	f:is_w0128_name
+302	der	f:is_w0128_name
+303	der	f:is_w0128_name
+304	der	f:is_w0128_name
+305	der	f:is_w0128_name
+306	der	f:is_w0128_name
+307	der	f:is_w0128_name
+308	der	f:is_w0128_name
+309	der	f:is_w0128_name
+310	der	f:is_w0128_name
+311	der	f:is_w0128_name
+312	der	f:is_w0128_name
+313	der	f:w0070_w0071_name
+314	sys	
+315	sys	
+316	sys	
+317	sys	
+318	sys	
+319	sys	
+320	sys	
+321	src	src:c
+322	join	join:w0063
+323		
+324	join	join:di_w0064
+325		
+326	join	join:di_w0066
+327		
+328	join	join:di_w0068
+329		
+330	join	join:di_w0046
+331		
+332	join	join:di_w0050
+333		
+334	join	join:di_w0069
+335		
+336	join	join:di_w0044
+337		
+338	join	join:di_w0045
+339		
+340	join	join:w0059
+341		
+342	join	join:w0037
+343		
+344		
+345		
+346		
+347		
+348		
+349		
+350		
+351		
+352		
+353		
+354		
+355		
+356		
+357		
+358		
+359		
+360		
+361		

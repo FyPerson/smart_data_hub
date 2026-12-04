@@ -1,0 +1,93 @@
+# rows：序号<TAB>名字<TAB>类别<TAB>dup(1/0)<TAB>类型<TAB>说明<TAB>口径（类型 / 说明 / 口径是 JSON 字符串）
+1	w0037_id	field	0	"int"	"字段说明237ID（字段说明238）"	"src.W0037ID"
+2	w0037_code	field	0	"varchar(8)"	"字段说明239"	"src.W0037Code"
+3	w0037_name	field	0	"nvarchar(32)"	"字段说明240"	"src.W0037Name"
+4	w0037_full_name	field	0	"nvarchar(64)"	"字段说明241"	"src.FullName"
+5	w0037_w0129	field	0	"int"	"字段说明242: 0字段说明243 1字段说明244 2字段说明245 3字段说明246"	"src.W0129"
+6	w0037_type	field	0	"int"	"字段说明247: 0字段说明248 1字段说明237 2字段说明249 3字段说明246"	"src.W0037Type"
+7	w0009_id	field	0	"int"	"字段说明250ID"	"src.W0009ID"
+8	w0120_id	field	0	"int"	"字段说明251ID"	"src.W0120ID"
+9	w0037_id_w0130	field	0	"varchar(128)"	"字段说明252ID字段说明253: 101_102_106"	"src.W0037IDW0130"
+10	w0131	field	0	"nvarchar(32)"	"字段说明254"	"src.W0131"
+11	w0094	field	0	"varchar(32)"	"字段说明22"	"src.W0094"
+12	is_w0077	field	0	"bit"	"字段说明255"	"src.IsW0077"
+13	w0037_w0132	field	0	"int"	"字段说明256: 1字段说明257 2字段说明258"	"src.W0037W0132"
+14	w0016_status	field	0	"int"	"字段说明259: -1字段说明16 0字段说明17 1字段说明15"	"src.W0016"
+15	is_w0133	field	0	"bit"	"字段说明260（字段说明261）"	"src.IsW0133"
+16	w0134_w0037_type	field	0	"varchar(50)"	"字段说明262(字段说明263): 1字段说明264 2字段说明265 3字段说明266 4字段说明267 5字段说明266W0135"	"src.W0134W0037Type"
+17	w0134_w0037_type_str	field	0	"varchar(50)"	"字段说明268(字段说明269)"	"src.W0134W0037TypeStr"
+18	w0018	field	0	"nvarchar(1024)"	"字段说明21"	"src.W0018"
+19	create_time	field	0	"datetime"	"字段说明147"	"src.CreateTime"
+20	w0037_type_name	der	0	"NVARCHAR(10)"	"字段说明270: 字段说明248/字段说明237/字段说明249/字段说明246"	"CASE\n        WHEN src.W0037Type = 0 THEN N'字段说明248'\n        WHEN src.W0037Type = 1 THEN N'字段说明237'\n        WHEN src.W0037Type = 2 THEN N'字段说明249'\n        WHEN src.W0037Type = 3 THEN N'字段说明246'\n        ELSE NULL\n    END"
+21	w0037_w0132_name	der	0	"NVARCHAR(10)"	"字段说明271: 字段说明81/字段说明272"	"CASE WHEN src.W0037W0132 = 1 THEN N'字段说明81' WHEN src.W0037W0132 = 2 THEN N'字段说明272' ELSE NULL END"
+22	w0016_status_name	der	0	"NVARCHAR(10)"	"字段说明273"	"CASE\n        WHEN src.W0016 = 1 THEN N'字段说明15'\n        WHEN src.W0016 = 0 THEN N'字段说明17'\n        WHEN src.W0016 = -1 THEN N'字段说明274'\n        ELSE NULL\n    END"
+23	w0037_status	der	0	"NVARCHAR(10)"	"字段说明275: 字段说明276/字段说明277/字段说明278"	"CASE WHEN src.IsW0133 = 0 THEN N'字段说明276' WHEN src.IsW0133 = 1 AND src.W0016 = 1 THEN N'字段说明277' WHEN src.IsW0133 = 1 AND src.W0016 = 0 THEN N'字段说明278' ELSE N'字段说明221' END"
+24	is_w0136	der	0	"BIT"	"字段说明279（字段说明280）"	"CASE WHEN exp_dt < '9999-12-31' THEN 0 WHEN src.IsW0133 = 1 THEN 0 ELSE 1 END"
+25	is_current_w0137	der	0	"BIT"	"字段说明281（W0037ID>=1001）"	"CASE WHEN src.W0037ID >= 1001 THEN 1 ELSE 0 END"
+26	w0009_name	der	0	"NVARCHAR(32)"	"字段说明282"	"p.W0037Name"
+27	w0120_name	der	0	"NVARCHAR(32)"	"字段说明283"	"w0138.W0037Name"
+28	w0139_w0037_id	der	0	"INT"	"字段说明284ID（W0037IDW0130字段说明285）"	"CAST(LEFT(src.W0037IDW0130, CASE WHEN W0140('_', src.W0037IDW0130) > 0 THEN W0140('_', src.W0037IDW0130) - 1 ELSE LEN(src.W0037IDW0130) END) AS INT)"
+29	w0139_w0037_name	der	0	"NVARCHAR(64)"	"字段说明286"	"w0141.W0037Name"
+30	w0037_name_w0130	der	0	"NVARCHAR(256)"	"字段说明287（字段说明288CTE）: 字段说明68/字段说明289/字段说明290"	"w0142.name_w0130"
+# locate-full：名字<TAB>行号（1 起，0 = 没定位到）<TAB>via
+w0037_id	118	span
+w0037_code	119	span
+w0037_name	120	span
+w0037_full_name	121	span
+w0037_w0129	122	span
+w0037_type	123	span
+w0009_id	124	span
+w0120_id	125	span
+w0037_id_w0130	126	span
+w0131	127	span
+w0094	128	span
+is_w0077	129	span
+w0037_w0132	130	span
+w0016_status	131	span
+is_w0133	132	span
+w0134_w0037_type	133	span
+w0134_w0037_type_str	134	span
+w0018	135	span
+create_time	136	span
+w0037_type_name	137	span
+w0037_w0132_name	144	span
+w0016_status_name	145	span
+w0037_status	151	span
+is_w0136	152	span
+is_current_w0137	153	span
+w0009_name	154	span
+w0120_name	155	span
+w0139_w0037_id	156	span
+w0139_w0037_name	157	span
+w0037_name_w0130	158	span
+# locate-incr：名字<TAB>行号（1 起，0 = 没定位到）<TAB>via
+w0037_id	76	span
+w0037_code	77	span
+w0037_name	78	span
+w0037_full_name	79	span
+w0037_w0129	80	span
+w0037_type	81	span
+w0009_id	82	span
+w0120_id	83	span
+w0037_id_w0130	84	span
+w0131	85	span
+w0094	86	span
+is_w0077	87	span
+w0037_w0132	88	span
+w0016_status	89	span
+is_w0133	90	span
+w0134_w0037_type	91	span
+w0134_w0037_type_str	92	span
+w0018	93	span
+create_time	94	span
+w0037_type_name	95	span
+w0037_w0132_name	102	span
+w0016_status_name	103	span
+w0037_status	109	span
+is_w0136	110	span
+is_current_w0137	111	span
+w0009_name	112	span
+w0120_name	113	span
+w0139_w0037_id	114	span
+w0139_w0037_name	115	span
+w0037_name_w0130	116	span

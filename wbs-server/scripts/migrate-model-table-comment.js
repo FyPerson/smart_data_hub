@@ -51,6 +51,14 @@
 //       回执是不可信输入：发出任何请求之前做完整结构校验（rows / model_id / kind / parent_id / put_sent / before / target / before_meta / after_meta 类型，put_sent 与 already-target 行 model_id 不重复），任一不符整份拒绝；
 //       多份回执：每份 started_at 须可解析且两两不同；按 started_at 逆序；同一模型相邻回执须衔接（较新 before = 较旧 target；较旧行结果不确定〔error / writing / timeout-unknown〕时也接受 = 较旧 before），否则拒绝。
 //       revert 自身也写一份新回执（--revert-receipt，同样独占创建），记录每行结果。
+//       2026-11-29 起的限制（用户裁定取消 comment-split 的「写回历史值」例外）：拆分前原文含换行或控制字符的行不能经本工具回滚——服务端对这类新表描述一律 400。
+//       「因控制字符写不回去」的判定 = HTTP 400 且服务端文案逐字等于「表描述不能包含换行或控制字符」；
+//       这样的行记 skipped-rejected（reason 带服务端回的原因、put_sent 回落为 false、put_rejected = true，库里仍是拆分后的值），不停止、不记 error，别的行照常还原；别的 400 一律记 error 并停止。
+//       原文只由空白类控制字符组成的行走不到写回这一步（清单校验与回执校验都要求表描述去首尾空白后非空，发请求之前整份拒绝）。
+//       每一行按它自己要写回的值判断，不按父子关系推。伴生行写回的是它在拆分时的写前值：planCompanion 只认「父表原文 + 后缀」逐字相等的伴生行来写（认不出的记 skipped-modified、拆分时没写，所以不在本工具的回滚范围里），
+//       因此本工具自己产出的回执里，被写过的伴生行写前值恒为「父表原文 + 后缀」——父表原文含控制字符时它也含、同样被拒；父表原文不含时它也不含、不会被拒。回执是不可信输入，手改过的回执仍按每行自己的值判断。
+//       整体状态 partial（不是 reverted），--allow-skips 可豁免退出码。需要时人工处理。
+//       --dry-run 不预判这一点（只读计划仍会列这些行为 write，实际执行时才被服务端拒绝）。
 //
 // 超时与结果未知
 //   - 所有 HTTP 调用用 AbortController 设总超时（--timeout-ms，默认 30000）。GET 超时 → 报错停止（不写）。
@@ -84,6 +92,7 @@ const sqlite = require('sqlite3');   // 仅 --suggest --db 只读打开库文件
 
 const LIVE_DB = path.resolve(__dirname, '../task_pool.db');
 const COMPANION_SUFFIX = ' - 变更追踪';   // 与 server.js syncCompanionTable 的伴生派生格式一致（(parentModel.table_comment || '') + ' - 变更追踪'）
+const TABLE_COMMENT_CTRL_REJECTED = '表描述不能包含换行或控制字符';   // R4：服务端 comment-split 对含换行 / 控制字符的新表描述回 400 时的 error 文案（与 server.js 逐字相同）
 const REV_IMPACT_NOTE = '方案 §6.1 C2a ⑥：改短名后，生成脚本内嵌的 table_comment 会变，下一次 save-scripts 会递增 config_rev，该模型需重新验收';
 const WRITTEN_FIELDS = new Set(['table_comment', 'impl_note', 'updated_at']);   // 比对规范化字段时排除
 const RECEIPT_FORMAT = 'mc77-table-comment-receipt-v2';   // L5：v2 = 回执行带 before_meta / after_meta / put_rejected（v1 无这些字段，revert 不再接受；尚未上线，无存量回执）
@@ -459,7 +468,12 @@ async function condWrite(ctx, before, fields, label, companionOf, parentOnly, ex
         return { outcome: 'modified', message: `${e.message}；重读既不是目标值也不是旧值`, current: curState };
     }
     if (r.status === 409) return { outcome: 'conflict', current: (r.json && r.json.current) || null };
-    if (r.status !== 200) throw new Error(`${label}: PUT /api/models/${id}/comment-split 返回 ${r.status}: ${r.text.slice(0, 200)}`);
+    if (r.status !== 200) {
+        const err = new Error(`${label}: PUT /api/models/${id}/comment-split 返回 ${r.status}: ${r.text.slice(0, 200)}`);
+        err.httpStatus = r.status;   // R4：revert 据此把「服务端拒绝含换行 / 控制字符的表描述」记成这一行的失败而不是整批停止
+        err.serverError = r.json && typeof r.json.error === 'string' ? r.json.error : null;
+        throw err;
+    }
     const after = await getModel(ctx, id);
     if (!after) throw new Error(`${label}: 写后读不到模型 ${id}`);
     for (const k of ['table_comment', 'impl_note']) {
@@ -877,8 +891,19 @@ async function runRevert(liveDb, options) {
                 const out = rw.kind === 'companion' ? await condWrite(ctx, cur, fields, label, rw.parent_id, undefined, expRev) : await condWrite(ctx, cur, fields, label, undefined, true, expRev);
                 if (applyOutcome(result, r, out, 'reverted')) stop = true;
             } catch (e) {
-                r.state = 'error'; r.error = e.message; result.errors.push(`模型 ${rw.model_id}: ${e.message}`);
-                stop = true;   // X6：任何 error 一律停止
+                // 只认「HTTP 400 且服务端文案逐字等于常量」这一种；别的 400（不管要写回的值是什么）一律走 else：error 并停止——不认识的拒绝不替它找理由。
+                //   R5（codex 136 号提过：原文只由空白类控制字符组成时，服务端先回的是请求形状校验的另一条 400）：这种值走不到这里——清单校验（old_table_comment 去首尾空白后须非空）
+                //   与回执校验（before / target 的 table_comment 须是非空字符串）都在发任何请求之前整份拒绝，验证脚本 R5-3 钉着；所以不为它放宽这里的条件。
+                if (e.httpStatus === 400 && e.serverError === TABLE_COMMENT_CTRL_REJECTED) {
+                    // R4（2026-11-29 用户裁定）：服务端 comment-split 对含换行 / 控制字符的新表描述一律 400（零写入、不写日志）——这一行记 skipped-rejected（带服务端原因），不停止、不记 error，别的行照常还原。
+                    //   每一行按它自己要写回的值判断，不按父子关系推：伴生行写回的是它在拆分时的写前值；planCompanion 只认「父表原文 + 后缀」逐字相等的伴生行来写（认不出的记 skipped-modified、没写，不在回滚范围里），
+                    //   所以回执里被写过的伴生行写前值恒为「父表原文 + 后缀」，与父表同含或同不含控制字符。整体状态因此是 partial，不会是 reverted。
+                    r.state = 'skipped-rejected'; r.put_sent = false; r.put_rejected = true; r.current = pickState(cur);
+                    r.reason = `服务端拒绝写回（400：${e.serverError}）：该行未被改动、仍是拆分后的值；2026-11-29 起拆分前原文含换行或控制字符的行不能经本工具回滚，需人工处理`;
+                } else {
+                    r.state = 'error'; r.error = e.message; result.errors.push(`模型 ${rw.model_id}: ${e.message}`);
+                    stop = true;   // X6：任何 error 一律停止
+                }
             }
             flush();
         }

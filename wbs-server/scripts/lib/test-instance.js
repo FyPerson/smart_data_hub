@@ -337,6 +337,14 @@ function replaceManifest(dataDir, manifest) {
     try { fs.renameSync(tmp, final); } catch (e) { try { fs.unlinkSync(tmp); } catch (_) { /* 尽力 */ } throw e; }
 }
 
+/**
+ * [#121 C1a1 修复批 M1] 模型中心运行时持锁探针的违规日志（routes/model-center/write-lock-probe.js 在测试实例里写 <数据根>/mc-write-probe.jsonl）。
+ *   探针只拒写并记日志，接口往往照常 200，所以没有测试会自己读它——收口点在这里：实例停止时（handle.stop()，进程已退出、数据根删除之前）读一次，
+ *   有任何 kind = 'violation' 的行就让 stop() 失败（TI_PROBE_VIOLATION）。日志里解析不了的行同样算问题（fail-closed）；文件不存在 = 没有记录。
+ *   返回 { violations: [记录…], bad: 解析不了的行数 }。pending 行（待入锁名单内放行）不算违规。
+ */
+const { PROBE_LOG_FILE, readProbeViolations, describeProbeProblems, describeProbeExit } = require('./probe-log');
+
 /** 删数据根：deleteTreeNoFollow 删光内容，再 rmdir 根，lstat 确认。返回 null（成功）或问题文字 */
 function removeDataRoot(dataDir) {
     try {
@@ -840,11 +848,14 @@ async function startOnce(opt, source, envFileKeys) {
         else throw new TestInstanceError('TI_PROC_IDENTITY_FAILED', `取不到服务进程 ${rec.pid} 的创建时间，无法写入可供遗留清理核对的身份`);
 
         let stopPromise = null;
+        let stickyProbe = null;   // stop() 读到过的探针问题文字（粘性，见 stop() 里的说明）
         const handle = {
             baseUrl: `http://127.0.0.1:${port}`,
             port, instance, dbPath: ctx.dbPath, dataDir, jwtSecret, pid: rec.pid, startTime, parent: source.parent,
             version: versionBody, modules: modulesReport, missingResources, resources, isolatedDb,
             logFile: ctx.logFile,
+            serviceLogOffset: rec.logOffset,   // 共用日志可能含同一实例早先的端口重试。
+            get serviceExitCode() { return rec.exitCode; },
             // stop()：并发调用共享同一次清理；失败（进程没退出 / 数据根删不掉）后清空缓存，下一次 stop() 从当前状态继续（进程已退出就直接重试删目录）；成功后缓存成功结果（幂等）。
             stop() {
                 if (stopPromise === null) {
@@ -855,11 +866,19 @@ async function startOnce(opt, source, envFileKeys) {
                             throw new TestInstanceError('TI_CLEANUP_FAILED', `停止未完成：服务进程 ${rec.pid} 没有退出，数据根保留：${dataDir}`, { dataDir, pid: rec.pid, cleanupNotes: t.notes });
                         }
                         liveInstances.delete(rec);
+                        // 探针违规日志：进程已退出（日志不会再增长）、数据根删除之前读（M1）；先读后删，删完再报，现场证据在错误文字里
+                        //   粘性（修复批 2 · LOW-2）：读到的问题记进闭包 stickyProbe——删数据根失败时 TI_CLEANUP_FAILED 的文案带上它；之后重试删成功时仍以 TI_PROBE_VIOLATION 拒绝（日志可能已删，靠闭包而不是重新读）
+                        const probeProblems = describeProbeProblems(readProbeViolations(dataDir));
+                        if (probeProblems && !stickyProbe) stickyProbe = probeProblems;
+                        const probeExit = describeProbeExit(rec.exitCode);   // 修复批 3 · M-3：探针往日志追加失败时服务进程以专用退出码退出，记录没落盘，读日志看不到
+                        if (probeExit && !stickyProbe) stickyProbe = probeExit;
                         const left = removeDataRoot(dataDir);
-                        if (left) throw new TestInstanceError('TI_CLEANUP_FAILED', `停止未完成：${left}`, { dataDir, pid: rec.pid });
+                        if (left) throw new TestInstanceError('TI_CLEANUP_FAILED', `停止未完成：${left}${stickyProbe ? `；另有探针问题（数据根删净后的 stop() 仍会以 TI_PROBE_VIOLATION 拒绝）：${stickyProbe}` : ''}`, { dataDir, pid: rec.pid });
+                        if (stickyProbe) throw new TestInstanceError('TI_PROBE_VIOLATION', stickyProbe, { dataDir, pid: rec.pid });
                     })();
                     stopPromise = run;
-                    run.then(() => {}, () => { if (stopPromise === run) stopPromise = null; });   // 失败：允许重试（返回给调用方的仍是 run 本身，拒绝由调用方处理）
+                    // 失败：允许重试（返回给调用方的仍是 run 本身，拒绝由调用方处理）；探针违规不允许靠重试洗掉（数据根已删、日志已没了，重试会"成功"）：缓存这次拒绝
+                    run.then(() => {}, (e) => { if (stopPromise === run && !(e && e.code === 'TI_PROBE_VIOLATION')) stopPromise = null; });
                 }
                 return stopPromise;
             },
@@ -940,5 +959,5 @@ async function sweepStaleTestInstances(rawOptions) {
 module.exports = {
     startTestInstance, sweepStaleTestInstances, TestInstanceError,
     RESOURCE_NAMES, RESOURCE_ALIASES, STRIPPED_ENV_KEYS, EMPTIED_ENV_KEYS, DIR_PREFIX, MANIFEST_FILE, HEALTH_PATH, VERSION_PATH, DEFAULT_READY_TIMEOUT_MS, DEFAULT_MAX_PORT_ATTEMPTS, DEFAULT_STARTUP_RACE_RETRIES, RESOURCE_REFERENCES,
-    _internals: { planDefaultSource, buildChildEnv, readEnvFileKeyNames, normalResourceDirs, targetResourceDirs, refTargetPath, checkResourceReferences, removeDataRoot, unreadyList, classifyStartupRace, scanRaceEvidence, deriveResourceReferences, terminalModules, _hooks, TERMINATE_WAIT_DEFAULT_MS },
+    _internals: { planDefaultSource, buildChildEnv, readEnvFileKeyNames, normalResourceDirs, targetResourceDirs, refTargetPath, checkResourceReferences, removeDataRoot, readProbeViolations, describeProbeProblems, PROBE_LOG_FILE, unreadyList, classifyStartupRace, scanRaceEvidence, deriveResourceReferences, terminalModules, _hooks, TERMINATE_WAIT_DEFAULT_MS },
 };

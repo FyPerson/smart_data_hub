@@ -1,0 +1,327 @@
+# rows：序号<TAB>名字<TAB>类别<TAB>dup(1/0)<TAB>类型<TAB>说明<TAB>口径（类型 / 说明 / 口径是 JSON 字符串）
+1	w0001_id	field	0	"int"	"字段说明57ID"	"c.W0001ID"
+2	w0001_code	field	0	"varchar(64)"	"字段说明58"	"c.W0001Code"
+3	w0074_w0001_id	field	0	"int"	"字段说明59ID"	"c.W0074W0001ID"
+4	w0074_w0001_code	field	0	"varchar(64)"	"字段说明60"	"c.W0074W0001Code"
+5	is_w0075	field	0	"bit"	"字段说明61:0-false,1-true"	"c.IsW0075"
+6	w0001_type	field	0	"int"	"字段说明62：字段说明63"	"c.W0001Type"
+7	w0067_object_id	field	0	"int"	"字段说明64：字段说明65，字段说明66，字段说明67，字段说明68"	"c.W0067ObjectID"
+8	w0072	field	0	"int"	"字段说明69：字段说明70，字段说明71"	"c.W0072"
+9	w0072_w0073	field	0	"int"	"字段说明72"	"c.W0072W0073"
+10	w0076_id	field	0	"int"	"字段说明73ID：字段说明74ID"	"c.W0076ID"
+11	w0001_w0065_type	field	0	"int"	"字段说明75：字段说明76"	"c.W0001W0065Type"
+12	w0001_name	field	0	"nvarchar(256)"	"字段说明77：字段说明78"	"c.W0001Name"
+13	w0008_w0021	field	0	"int"	"字段说明25：字段说明76"	"c.W0008W0021"
+14	w0028_type_id	field	0	"varchar(256)"	"字段说明79：字段说明80，字段说明76"	"c.W0028TypeID"
+15	w0077_w0073	field	0	"varchar(256)"	"字段说明81：字段说明76，字段说明80"	"c.W0077W0073"
+16	w0067_date	field	0	"datetime"	"字段说明82"	"c.W0067Date"
+17	begin_date	field	0	"datetime"	"字段说明83"	"c.BeginDate"
+18	end_date	field	0	"datetime"	"字段说明84"	"c.EndDate"
+19	w0078_w0079	field	0	"decimal(18,2)"	"字段说明85：字段说明86（字段说明87，字段说明88。）"	"c.W0078W0079"
+20	w0080_w0081	field	0	"decimal(18,2)"	"字段说明89：（字段说明87，字段说明88。）"	"c.W0080W0081"
+21	w0082_w0083	field	0	"decimal(12,2)"	"字段说明90(字段说明91)"	"c.W0082W0083"
+22	w0082_money	field	0	"decimal(10,2)"	"字段说明92：（字段说明87，字段说明88。）"	"c.W0082Money"
+23	w0080_w0081_w0025	field	0	"decimal(7,4)"	"字段说明93：“字段说明94”字段说明95“字段说明96”字段说明97“字段说明98”字段说明99，字段说明100 （%）"	"c.W0080W0081W0025"
+24	w0084_w0085	field	0	"varchar(512)"	"字段说明93：“字段说明101：字段说明1020.W0086"	"c.W0084W0085"
+25	w0087_w0088_w0025	field	0	"decimal(6,2)"	"字段说明103"	"c.W0087W0088W0025"
+26	w0082_w0089	field	0	"int"	"字段说明104：字段说明105"	"c.W0082W0089"
+27	w0090_w0089	field	0	"int"	"字段说明106：字段说明105，字段说明76"	"c.W0090W0089"
+28	w0091_w0092	field	0	"decimal(10,2)"	"字段说明107/字段说明108(字段说明109/字段说明110 - 字段说明111)：字段说明109"	"c.W0091W0092"
+29	w0008_id	field	0	"int"	"字段说明11/字段说明112 ID：字段说明76"	"c.W0008ID"
+30	w0093	field	0	"varchar(64)"	"字段说明8/字段说明113：字段说明76"	"c.W0093"
+31	w0094	field	0	"varchar(64)"	"字段说明22"	"c.W0094"
+32	w0008_w0015_id	field	0	"int"	"字段说明14：字段说明114"	"c.W0008W0015ID"
+33	w0020	field	0	"nvarchar(1024)"	"字段说明115"	"c.W0020"
+34	w0070_type	field	0	"int"	"字段说明116：字段说明76"	"c.W0070Type"
+35	w0070_w0071	field	0	"int"	"字段说明117：字段说明76。字段说明118，字段说明119（字段说明120，字段说明121）"	"c.W0070W0071"
+36	w0001_w0095	field	0	"nvarchar(1024)"	"字段说明122：字段说明123 /字段说明124"	"c.W0001W0095"
+37	w0090_w0014	field	0	"varchar(512)"	"字段说明125：字段说明76"	"c.W0090W0014"
+38	w0096	field	0	"varchar(512)"	"字段说明126"	"c.W0096"
+39	w0001_w0065	field	0	"int"	"字段说明127：字段说明76，字段说明128"	"c.W0001W0065"
+40	w0090_w0095	field	0	"nvarchar(512)"	"字段说明129"	"c.W0090W0095"
+41	w0097	field	0	"varchar(128)"	"W0097"	"c.W0097"
+42	is_w0098	field	0	"bit"	"字段说明130：0-false，1-true"	"c.IsW0098"
+43	w0099_date	field	0	"datetime"	"字段说明131，字段说明128"	"c.W0099Date"
+44	status	field	0	"int"	"字段说明132：0-字段说明133；1-字段说明134；2-字段说明135；3-字段说明136；4-字段说明137；-1字段说明138；"	"c.Status"
+45	w0039_flag	field	0	"int"	"字段说明139：字段说明140。 字段说明141：字段说明142，字段说明143。字段说明144，字段说明145"	"c.W0039Flag"
+46	false_w0039_flag	field	0	"int"	"字段说明146"	"c.FalseW0039Flag"
+47	w0018	field	0	"nvarchar(1024)"	"字段说明21"	"c.W0018"
+48	create_by	field	0	"int"	"字段说明23"	"c.CreateBy"
+49	create_time	field	0	"datetime"	"字段说明147"	"c.CreateTime"
+50	w0100	field	0	"decimal(18,2)"	"字段说明148"	"c.W0100"
+51	w0100_w0018	field	0	"varchar(300)"	"字段说明149"	"c.W0100W0018"
+52	w0100_date	field	0	"datetime"	"字段说明150"	"c.W0100Date"
+53	w0101_over_by	field	0	"int"	"字段说明151"	"c.W0101OverBy"
+54	w0102_by	field	0	"int"	"字段说明152"	"c.W0102By"
+55	w0102_w0018	field	0	"varchar(300)"	"字段说明153 字段说明21"	"c.W0102W0018"
+56	w0102_date	field	0	"datetime"	"字段说明154"	"c.W0102Date"
+57	w0100_w0038	field	0	"bit"	"字段说明155：0-false，1-字段说明156"	"c.W0100W0038"
+58	w0103_w0104	field	0	"text"	"字段说明157json字段说明158"	"c.W0103W0104"
+59	w0028_w0105_id	field	0	"int"	"字段说明159"	"c.W0028W0105ID"
+60	w0106_w0092	field	0	"decimal(18,2)"	"字段说明160"	"c.W0106W0092"
+61	w0107_id	field	0	"int"	"字段说明161ID"	"c.W0107ID"
+62	w0108_end_date	field	0	"datetime"	"字段说明162"	"c.W0108EndDate"
+63	w0109_id	field	0	"varchar(500)"	"字段说明163"	"c.W0109ID"
+64	w0028_w0110_id	field	0	"int"	"字段说明112ID"	"c.W0028W0110ID"
+65	is_w0111	field	0	"bit"	"字段说明164：0-false，1-true"	"c.IsW0111"
+66	is_w0112_w0061	field	0	"bit"	"字段说明165：0-false，1-true"	"c.IsW0112W0061"
+67	w0028_field	field	0	"int"	"字段说明166"	"c.W0028Field"
+68	w0113_w0114_w0038	field	0	"int"	"字段说明167"	"c.W0113W0114W0038"
+69	w0115_max_money	field	0	"decimal(18,2)"	"字段说明168(字段说明169)"	"c.W0115MaxMoney"
+70	w0001_w0018	field	0	"varchar(5000)"	"字段说明170"	"c.W0001W0018"
+71	w0092_w0091_name	field	0	"varchar(500)"	"字段说明171-字段说明172"	"c.W0092W0091Name"
+72	w0092_money	field	0	"varchar(500)"	"字段说明171-字段说明173"	"c.W0092Money"
+73	w0092_w0010_w0011	field	0	"varchar(500)"	"字段说明171-字段说明8"	"c.W0092W0010W0011"
+74	w0092_w0019	field	0	"varchar(500)"	"字段说明171-字段说明22"	"c.W0092W0019"
+75	w0092_w0018	field	0	"varchar(500)"	"字段说明171-字段说明21"	"c.W0092W0018"
+76	w0092_w0116_w0117	field	0	"varchar(5000)"	"字段说明174"	"c.W0092W0116W0117"
+77	is_w0031_union_w0001	field	0	"bit"	"字段说明175"	"c.IsW0031UnionW0001"
+78	w0118_w0119_time	field	0	"datetime"	"字段说明128"	"c.W0118W0119Time"
+79	is_test_w0028	field	0	"bit"	"字段说明176"	"c.IsTestW0028"
+80	is_w0028_w0001	field	0	"bit"	"字段说明177"	"c.IsW0028W0001"
+81	end_w0109_id	field	0	"int"	"字段说明178ID"	"c.EndW0109ID"
+82	end_w0001_time	field	0	"datetime"	"字段说明179"	"c.EndW0001Time"
+83	end_w0001_w0018	field	0	"varchar(MAX)"	"字段说明180"	"c.EndW0001W0018"
+84	is_w0120_w0065	field	0	"bit"	"字段说明181"	"c.IsW0120W0065"
+85	is_w0121_change_w0001_w0122	field	0	"bit"	"字段说明182"	"c.IsW0121ChangeW0001W0122"
+86	w0113_w0114_w0079	field	0	"decimal(18,2)"	"字段说明183(字段说明184)"	"c.W0113W0114W0079"
+87	is_w0113_w0114_w0079	field	0	"bit"	"字段说明185(字段说明184)"	"c.IsW0113W0114W0079"
+88	w0044_id	field	0	"int"	"字段说明13id"	"c.W0035"
+89	w0045_id	field	0	"int"	"字段说明41id"	"c.W0036"
+90	w0123_types	field	0	"varchar(128)"	"字段说明186"	"c.W0123Types"
+91	is_w0124	field	0	"bit"	"字段说明187"	"c.IsW0124"
+92	w0067_object_name	dict	0	"nvarchar(64)"	"字段说明188"	"字典翻译：c.W0067ObjectID → di_w0066.W0004W0047Name"
+93	w0001_w0065_type_name	dict	0	"nvarchar(64)"	"字段说明189"	"字典翻译：c.W0001W0065Type → di_w0064.W0004W0047Name"
+94	w0008_name	jf	0	"nvarchar(128)"	"字段说明11"	"ods_w0006_w0007_w0008_df.W0007W0008Name（经 c.W0008ID = w0059.W0007W0008ID）"
+95	w0008_w0015_name	dict	0	"nvarchar(64)"	"字段说明190"	"字典翻译：c.W0008W0015ID → di_w0068.W0004W0047Name"
+96	w0008_w0021_name	dict	0	"nvarchar(64)"	"字段说明191"	"字典翻译：c.W0008W0021 → di_w0046.W0004W0047Name"
+97	w0028_field_name	dict	0	"nvarchar(64)"	"字段说明192"	"字典翻译：c.W0028Field → di_w0050.W0004W0047Name"
+98	w0072_w0073_name	jf	0	"nvarchar(64)"	"字段说明193"	"ods_w0006_w0037_df.FullName（经 c.W0072W0073 = w0037.W0037ID）"
+99	w0044_name	dict	0	"nvarchar(64)"	"字段说明50"	"字典翻译：c.W0035 → di_w0044.W0004W0047Name"
+100	w0045_name	dict	0	"nvarchar(64)"	"字段说明194"	"字典翻译：c.W0036 → di_w0045.W0004W0047Name"
+101	w0001_w0015	der	0	"NVARCHAR(64)"	"字段说明195: '字段说明196'/'字段说明197'"	"CASE WHEN c.IsW0075 = 1 THEN N'字段说明196' ELSE N'字段说明197' END"
+102	w0001_type_std	der	0	"NVARCHAR(64)"	"字段说明198（字段说明199+字段说明200）"	"CASE\n    WHEN c.IsW0075 = 1 AND c.W0001Type = 3296  THEN N'字段说明196-字段说明201'\n    WHEN c.IsW0075 = 1 AND c.W0001Type = 3297  THEN N'字段说明196-字段说明202'\n    WHEN c.IsW0075 = 1 AND c.W0001Type = 3298  THEN N'字段说明196-字段说明203'\n    WHEN c.IsW0075 = 1 AND c.W0001Type = 3299  THEN N'字段说明196-字段说明204'\n    WHEN c.IsW0075 = 1 AND c.W0001Type = 5000822 THEN N'字段说明196-字段说明205'\n    WHEN c.IsW0075 = 1 AND c.W0001Type = 5001475 THEN N'字段说明196-字段说明206'\n    WHEN c.IsW0075 = 1 AND c.W0001Type = 5002337 THEN N'字段说明196-字段说明207'\n    WHEN c.IsW0075 = 1 AND c.W0001Type = 51    THEN N'字段说明196-字段说明208'\n    WHEN c.IsW0075 = 0 AND c.W0001Type = 5002338 THEN N'字段说明197-字段说明209'\n    WHEN c.IsW0075 = 0 AND c.W0001Type = 5002339 THEN N'字段说明197-字段说明210'\n    WHEN c.IsW0075 = 0 AND c.W0001Type = 5001475 THEN N'字段说明197-字段说明206'\n    WHEN c.IsW0075 = 0 AND c.W0001Type = 3296  THEN N'字段说明197-字段说明201'\n    WHEN c.IsW0075 = 0 AND (c.W0001Type = 0 OR c.W0001Type IS NULL) THEN N'字段说明197-字段说明211'\n    ELSE N'字段说明212'\nEND"
+103	w0070_type_std	der	0	"NVARCHAR(64)"	"字段说明213：字段说明214/字段说明215/字段说明216/字段说明217/字段说明218"	"CASE\n        WHEN c.IsW0075 = 0 THEN N'字段说明218'\n        WHEN c.W0070Type = 3305 THEN N'字段说明214'\n        WHEN c.W0070Type = 3306 THEN N'字段说明215'\n        WHEN c.W0070Type = 163 THEN N'字段说明214'\n        WHEN c.W0070Type = 164 THEN N'字段说明215'\n        WHEN c.W0070Type = 165 THEN N'字段说明216'\n        WHEN c.W0070Type = 166 THEN N'字段说明217'\n        WHEN c.W0070Type = 220 THEN N'字段说明219'\n        WHEN c.W0070Type = 0 THEN N'字段说明220'\n        ELSE N'字段说明221'\n    END"
+104	status_name	der	0	"NVARCHAR(64)"	"字段说明222"	"CASE\n        WHEN c.Status = 0 THEN N'字段说明133'\n        WHEN c.Status = 1 THEN N'字段说明134'\n        WHEN c.Status = 2 THEN N'字段说明135'\n        WHEN c.Status = 3 THEN N'字段说明136'\n        WHEN c.Status = 4 THEN N'字段说明137'\n        WHEN c.Status = 5 THEN N'字段说明223'\n        WHEN c.Status = -1 THEN N'字段说明138'\n        WHEN c.Status = -2 THEN N'字段说明224'\n        WHEN c.Status = -3 THEN N'字段说明225'\n        ELSE N'字段说明221'\n    END"
+105	w0125_w0070_flag	der	0	"NVARCHAR(64)"	"字段说明226"	"CASE\n    WHEN c.IsW0075 = 0 THEN 'N/A'\n    WHEN c.W0070Type IN (164, 3306) AND (c.W0109ID IS NULL OR c.W0109ID = '' OR c.W0109ID = '0') THEN 'A-w0070-no-source'\n    WHEN c.W0070Type IN (163, 3305, 220) AND c.W0109ID IS NOT NULL AND c.W0109ID <> '' AND c.W0109ID <> '0' THEN 'B-new-has-source'\n    WHEN c.W0070Type = 165 AND (c.W0109ID IS NULL OR c.W0109ID = '' OR c.W0109ID = '0') THEN 'C-w0108-no-source'\n    WHEN c.W0070Type = 166 AND (c.W0109ID IS NULL OR c.W0109ID = '' OR c.W0109ID = '0') THEN 'D-w0126-no-source'\n    ELSE 'W0127'\nEND"
+106	is_w0128	der	0	"BIT"	"字段说明227（字段说明228 w0109_id 字段说明229，字段说明230 ods_w0001_w0109_df）"	"CASE\n    WHEN c.IsW0075 = 0 THEN NULL\n    WHEN EXISTS (\n        SELECT 1\n        FROM dbo.ods_w0001_w0109_df o\n        INNER JOIN dbo.ods_w0001_df c2\n            ON o.W0001ID = c2.W0001ID\n        WHERE o.W0109Id = c.W0001ID\n          AND c2.IsW0075 = 1\n          AND c2.Status NOT IN (-1, -2, 5)\n    ) THEN 1\n    ELSE 0\nEND"
+107	is_w0128_name	der	0	"NVARCHAR(64)"	"字段说明231：'字段说明232'/'字段说明233'/'字段说明218'"	"CASE\n    WHEN c.IsW0075 = 0 THEN N'字段说明218'\n    WHEN EXISTS (\n        SELECT 1\n        FROM dbo.ods_w0001_w0109_df o\n        INNER JOIN dbo.ods_w0001_df c2\n            ON o.W0001ID = c2.W0001ID\n        WHERE o.W0109Id = c.W0001ID\n          AND c2.IsW0075 = 1\n          AND c2.Status NOT IN (-1, -2, 5)\n    ) THEN N'字段说明232'\n    ELSE N'字段说明233'\nEND"
+108	w0070_w0071_name	der	0	"NVARCHAR(64)"	"字段说明234"	"di_w0069.W0004W0047Name"
+# locate-full：名字<TAB>行号（1 起，0 = 没定位到）<TAB>via
+w0001_id	138	span
+w0001_code	139	span
+w0074_w0001_id	140	span
+w0074_w0001_code	141	span
+is_w0075	142	span
+w0001_type	143	span
+w0067_object_id	160	span
+w0072	162	span
+w0072_w0073	163	span
+w0076_id	164	span
+w0001_w0065_type	165	span
+w0001_name	167	span
+w0008_w0021	168	span
+w0028_type_id	169	span
+w0077_w0073	170	span
+w0067_date	171	span
+begin_date	172	span
+end_date	173	span
+w0078_w0079	174	span
+w0080_w0081	175	span
+w0082_w0083	176	span
+w0082_money	177	span
+w0080_w0081_w0025	178	span
+w0084_w0085	179	span
+w0087_w0088_w0025	180	span
+w0082_w0089	181	span
+w0090_w0089	182	span
+w0091_w0092	183	span
+w0008_id	184	span
+w0093	186	span
+w0094	187	span
+w0008_w0015_id	188	span
+w0020	190	span
+w0070_type	191	span
+w0070_w0071	204	span
+w0001_w0095	205	span
+w0090_w0014	206	span
+w0096	207	span
+w0001_w0065	208	span
+w0090_w0095	209	span
+w0097	210	span
+is_w0098	211	span
+w0099_date	212	span
+status	213	span
+w0039_flag	214	span
+false_w0039_flag	215	span
+w0018	216	span
+create_by	217	span
+create_time	218	span
+w0100	219	span
+w0100_w0018	220	span
+w0100_date	221	span
+w0101_over_by	222	span
+w0102_by	223	span
+w0102_w0018	224	span
+w0102_date	225	span
+w0100_w0038	226	span
+w0103_w0104	227	span
+w0028_w0105_id	228	span
+w0106_w0092	229	span
+w0107_id	230	span
+w0108_end_date	231	span
+w0109_id	232	span
+w0028_w0110_id	233	span
+is_w0111	234	span
+is_w0112_w0061	235	span
+w0028_field	236	span
+w0113_w0114_w0038	237	span
+w0115_max_money	238	span
+w0001_w0018	239	span
+w0092_w0091_name	240	span
+w0092_money	241	span
+w0092_w0010_w0011	242	span
+w0092_w0019	243	span
+w0092_w0018	244	span
+w0092_w0116_w0117	245	span
+is_w0031_union_w0001	246	span
+w0118_w0119_time	247	span
+is_test_w0028	248	span
+is_w0028_w0001	249	span
+end_w0109_id	250	span
+end_w0001_time	251	span
+end_w0001_w0018	252	span
+is_w0120_w0065	253	span
+is_w0121_change_w0001_w0122	254	span
+w0113_w0114_w0079	255	span
+is_w0113_w0114_w0079	256	span
+w0044_id	257	span
+w0045_id	259	span
+w0123_types	261	span
+is_w0124	262	span
+w0067_object_name	161	span
+w0001_w0065_type_name	166	span
+w0008_name	185	span
+w0008_w0015_name	189	span
+w0008_w0021_name	263	span
+w0028_field_name	264	span
+w0072_w0073_name	265	span
+w0044_name	258	span
+w0045_name	260	span
+w0001_w0015	266	span
+w0001_type_std	144	span
+w0070_type_std	192	span
+status_name	267	span
+w0125_w0070_flag	279	span
+is_w0128	287	span
+is_w0128_name	300	span
+w0070_w0071_name	313	span
+# locate-incr：名字<TAB>行号（1 起，0 = 没定位到）<TAB>via
+w0001_id	20	span
+w0001_code	21	span
+w0074_w0001_id	22	span
+w0074_w0001_code	23	span
+is_w0075	24	span
+w0001_type	25	span
+w0067_object_id	42	span
+w0072	44	span
+w0072_w0073	45	span
+w0076_id	46	span
+w0001_w0065_type	47	span
+w0001_name	49	span
+w0008_w0021	50	span
+w0028_type_id	51	span
+w0077_w0073	52	span
+w0067_date	53	span
+begin_date	54	span
+end_date	55	span
+w0078_w0079	56	span
+w0080_w0081	57	span
+w0082_w0083	58	span
+w0082_money	59	span
+w0080_w0081_w0025	60	span
+w0084_w0085	61	span
+w0087_w0088_w0025	62	span
+w0082_w0089	63	span
+w0090_w0089	64	span
+w0091_w0092	65	span
+w0008_id	66	span
+w0093	68	span
+w0094	69	span
+w0008_w0015_id	70	span
+w0020	72	span
+w0070_type	73	span
+w0070_w0071	86	span
+w0001_w0095	87	span
+w0090_w0014	88	span
+w0096	89	span
+w0001_w0065	90	span
+w0090_w0095	91	span
+w0097	92	span
+is_w0098	93	span
+w0099_date	94	span
+status	95	span
+w0039_flag	96	span
+false_w0039_flag	97	span
+w0018	98	span
+create_by	99	span
+create_time	100	span
+w0100	101	span
+w0100_w0018	102	span
+w0100_date	103	span
+w0101_over_by	104	span
+w0102_by	105	span
+w0102_w0018	106	span
+w0102_date	107	span
+w0100_w0038	108	span
+w0103_w0104	109	span
+w0028_w0105_id	110	span
+w0106_w0092	111	span
+w0107_id	112	span
+w0108_end_date	113	span
+w0109_id	114	span
+w0028_w0110_id	115	span
+is_w0111	116	span
+is_w0112_w0061	117	span
+w0028_field	118	span
+w0113_w0114_w0038	119	span
+w0115_max_money	120	span
+w0001_w0018	121	span
+w0092_w0091_name	122	span
+w0092_money	123	span
+w0092_w0010_w0011	124	span
+w0092_w0019	125	span
+w0092_w0018	126	span
+w0092_w0116_w0117	127	span
+is_w0031_union_w0001	128	span
+w0118_w0119_time	129	span
+is_test_w0028	130	span
+is_w0028_w0001	131	span
+end_w0109_id	132	span
+end_w0001_time	133	span
+end_w0001_w0018	134	span
+is_w0120_w0065	135	span
+is_w0121_change_w0001_w0122	136	span
+w0113_w0114_w0079	137	span
+is_w0113_w0114_w0079	138	span
+w0044_id	139	span
+w0045_id	141	span
+w0123_types	143	span
+is_w0124	144	span
+w0067_object_name	43	span
+w0001_w0065_type_name	48	span
+w0008_name	67	span
+w0008_w0015_name	71	span
+w0008_w0021_name	145	span
+w0028_field_name	146	span
+w0072_w0073_name	147	span
+w0044_name	140	span
+w0045_name	142	span
+w0001_w0015	148	span
+w0001_type_std	26	span
+w0070_type_std	74	span
+status_name	149	span
+w0125_w0070_flag	161	span
+is_w0128	169	span
+is_w0128_name	182	span
+w0070_w0071_name	195	span

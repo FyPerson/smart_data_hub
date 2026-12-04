@@ -57,7 +57,7 @@ Write-Host "[步骤2/6] 检查项目目录..." -ForegroundColor Yellow
 
 $serverJsPath = Join-Path $PROJECT_PATH "wbs-server\server.js"
 $packageJsonPath = Join-Path $PROJECT_PATH "wbs-server\package.json"
-$htmlPath = Join-Path $PROJECT_PATH "Task_Pool.html"
+$htmlPath = Join-Path $PROJECT_PATH "wbs-server\public\login.html"
 
 if (-not (Test-Path $serverJsPath)) {
     Write-Host "  × 未找到 server.js" -ForegroundColor Red
@@ -72,7 +72,7 @@ if (-not (Test-Path $packageJsonPath)) {
 }
 
 if (-not (Test-Path $htmlPath)) {
-    Write-Host "  × 未找到 Task_Pool.html" -ForegroundColor Red
+    Write-Host "  × 未找到 wbs-server\public\login.html" -ForegroundColor Red
     exit 1
 }
 
@@ -201,8 +201,8 @@ Write-Host "  ✓ 部署完成!" -ForegroundColor Green
 Write-Host "=============================================" -ForegroundColor Green
 Write-Host ""
 Write-Host "访问地址:" -ForegroundColor White
-Write-Host "  本地: http://localhost:$SERVER_PORT/Task_Pool.html" -ForegroundColor Cyan
-Write-Host "  局域网: http://192.168.1.100:$SERVER_PORT/Task_Pool.html" -ForegroundColor Cyan
+Write-Host "  本地: http://localhost:$SERVER_PORT/login.html" -ForegroundColor Cyan
+Write-Host "  局域网: http://192.168.1.100:$SERVER_PORT/login.html" -ForegroundColor Cyan
 Write-Host ""
 Write-Host "常用PM2命令:" -ForegroundColor White
 Write-Host "  pm2 list              # 查看服务状态" -ForegroundColor Gray

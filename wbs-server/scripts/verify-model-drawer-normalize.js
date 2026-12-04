@@ -279,7 +279,7 @@ console.log('V. C8 sqlParts（三种生产形态）');
     const none = mk({ type: 'NONE', types: [], applyContent: '残留', cteContent: '残留' });
     expect(none.sqlParts.length === 0, 'C8 type=NONE → 不展示（尊重开关，即使残留内容）', none.sqlParts);
 
-    // 边界：无 advancedSql / 非对象 —— logic 整体为 null 是既有语义（视图层 mdcRenderLogicSection 已有 logic && 守卫）
+    // 边界：无 advancedSql / 非对象时，归一化结果的 logic 为 null。
     expect(mk(null) === null, 'C8 无任何逻辑内容 → logic 整体 null（既有语义未变）', mk(null));
     expect(mk('broken') === null, 'C8 advancedSql 非对象且无其他逻辑 → logic null');
     // 有 filterCondition 撑起 logic 时，单独验 sqlParts 的空值行为

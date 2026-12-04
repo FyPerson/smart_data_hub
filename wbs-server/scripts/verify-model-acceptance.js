@@ -24,7 +24,6 @@ const baselineArg = process.argv.find(a => a.startsWith('--baseline-module='));
 const baselineEvaluate = baselineArg ? require(path.resolve(baselineArg.slice('--baseline-module='.length))).evaluateAcceptance : null;
 
 const STATES = ['companion', 'pass', 'warn', 'fail', 'partial', 'stale', 'none'];
-const SAME_SECOND_TEXT = '验收时间与任务创建时间在同一秒，请重新验收'; // 方案 §4.1.2 规则 1 原文
 
 let checks = 0;
 const failures = [];
@@ -181,34 +180,17 @@ eq(run(model('DWD', 3), [rec(T1, 'pass', 'structure', 3, { id: 1 }), rec(T1, 'fa
 eq(run(model('DWD', 3), [rec(T1, 'fail', 'structure', 3, { id: 2 }), rec(T1, 'pass', 'structure', 3, { id: 9 }), rec(T2, 'pass', 'data', 3, { id: 3 })]).state, 'pass', '同秒 structure 两条，id 大者 pass');
 eq(run(model('ODS', 2), [rec(T1, 'pass', null, 2, { id: 10 }), rec(T1, 'fail', null, 2, { id: 9 })]).state, 'pass', '同秒 id 10 vs 9：数值比较而非字符串比较');
 
-// ================= 9. 任务创建时间（门禁，opts.task，严格大于） =================
-{
-    const tAt = '2026-09-30 10:05:00';
-    const records = [rec(tAt, 'pass', null, 2)];
-    const same = run(model('ODS', 2), records, { task: { created_at: tAt } });
-    eq(same.gatePass, false, '任务创建与验收同秒 => 门禁拒绝（严格大于）');
-    eq(same.reason, SAME_SECOND_TEXT, '同秒被拒 reason 为方案原文');
-    const later = run(model('ODS', 2), [rec('2026-09-30 10:05:01', 'pass', null, 2)], { task: { created_at: tAt } });
-    eq(later.gatePass, true, '验收晚任务创建 1 秒 => 放行');
-    eq(later.state, 'pass', '验收晚任务创建 => pass');
-    const earlier = run(model('ODS', 2), [rec('2026-09-30 10:04:59', 'pass', null, 2)], { task: { created_at: tAt } });
-    eq(earlier.gatePass, false, '验收早于任务创建 => 拒绝（任务创建前的记录）');
-    eq(earlier.reason === SAME_SECOND_TEXT, false, '早于任务创建不是同秒原因');
-    // 无 opts.task：同一批记录只看版本，放行
-    eq(run(model('ODS', 2), records).gatePass, true, '不带 opts.task 时同秒记录不被拒');
-    // 任务删除重建后旧记录：新任务 created_at 晚于旧记录
-    eq(run(model('ODS', 2), [rec('2026-09-29 09:00:00', 'pass', null, 2)], { task: { created_at: '2026-09-30 08:00:00' } }).gatePass, false, '任务删除重建后旧记录不放行');
-    // DIM/DWD：两阶段都要晚于任务创建
-    const dwdTask = { task: { created_at: T2 } };
-    eq(run(model('DWD', 3), [rec(T1, 'pass', 'structure', 3), rec(T3, 'pass', 'data', 3)], dwdTask).state, 'partial', 'DWD 门禁：structure 早于任务、data 晚于任务 => partial');
-    eq(run(model('DWD', 3), [rec(T3, 'pass', 'structure', 3), rec(T4, 'pass', 'data', 3)], dwdTask).gatePass, true, 'DWD 门禁：两阶段都晚于任务 => 放行');
-    const dwdSame = run(model('DWD', 3), [rec(T2, 'pass', 'all', 3)], dwdTask);
-    eq(dwdSame.gatePass, false, 'DWD 门禁：all 与任务同秒 => 拒绝');
-    eq(dwdSame.reason, SAME_SECOND_TEXT, 'DWD 同秒拒绝 reason 为方案原文');
-    // 版本过滤与时间过滤叠加：晚于任务但旧版本 => 不放行
-    eq(run(model('ODS', 3), [rec(T4, 'pass', null, 2)], { task: { created_at: T2 } }).gatePass, false, '晚于任务但版本落后 => 不放行');
-    // 旧 pass 被新 fail 压住
-    eq(run(model('ODS', 2), [rec(T3, 'pass', null, 2), rec(T4, 'fail', null, 2)], { task: { created_at: T2 } }).gatePass, false, '任务后先 pass 再 fail => 不放行');
+// ================= 9. C1e1：旧第三参数不再改变任何判定结果 =================
+for (const layer of ['ODS', 'DIM', 'DWD']) {
+    const ph = layer === 'ODS' ? null : 'all';
+    for (const result of ['pass', 'warn', 'fail']) {
+        const m = model(layer, 3), rs = [rec(T1, result, ph, 3)];
+        for (const task of [{}, { created_at: null }, { created_at: '' }, { created_at: T1 }, { created_at: T4 }]) {
+            eq(JSON.stringify(run(m, rs, { task })), JSON.stringify(run(m, rs)), 'C1e1 同版本结果与任务无关 ' + layer + '/' + result + '/' + JSON.stringify(task));
+        }
+    }
+    const m = model(layer, 3), rs = [rec(T1, 'pass', ph, 2)];
+    eq(run(m, rs, { task: { created_at: T4 } }).state, 'stale', 'C1e1 去任务时间仍保留旧版本stale ' + layer);
 }
 
 // ================= 10. at / rows =================
@@ -274,22 +256,7 @@ for (const layer of ['DIM', 'DWD']) {
 eq(run(model('DWD', 3), [rec(T1, 'pass', 'structure', 3)]).reason, '缺少数据阶段验收', 'partial reason：缺数据阶段');
 eq(run(model('DWD', 3), [rec(T1, 'pass', 'data', 3)]).reason, '缺少结构阶段验收', 'partial reason：缺结构阶段');
 
-// 早于任务创建 / 同秒 reason（手写原文）
-eq(run(model('ODS', 2), [rec('2026-09-30 10:04:59', 'pass', null, 2)], { task: { created_at: '2026-09-30 10:05:00' } }).reason,
-    '当前版本的验收记录早于任务创建时间，请重新验收', '早于任务创建 reason 原文');
-eq(run(model('DWD', 3), [rec(T1, 'pass', 'all', 3)], { task: { created_at: T2 } }).reason,
-    '当前版本的验收记录早于任务创建时间，请重新验收', 'DWD all 早于任务创建 reason 原文');
-eq(run(model('ODS', 2), [rec(T2, 'pass', null, 2)], { task: { created_at: T2 } }).reason, SAME_SECOND_TEXT, '同秒 reason 原文（再核）');
-
-// L4：opts.task 存在但 created_at 为空 => fail-closed
-for (const badTask of [{}, { created_at: null }, { created_at: '' }, { created_at: '   ' }]) {
-    const ev = run(model('ODS', 2), [rec(T4, 'pass', null, 2)], { task: badTask });
-    eq(ev.gatePass, false, `L4 task=${JSON.stringify(badTask)} gatePass=false`);
-    eq(ev.state, 'none', `L4 task=${JSON.stringify(badTask)} state=none`);
-    eq(ev.reason, '任务缺少创建时间，无法判定验收是否晚于任务', `L4 task=${JSON.stringify(badTask)} reason 原文`);
-}
-eq(run(model('DWD', 3), [rec(T3, 'pass', 'all', 3)], { task: { created_at: null } }).gatePass, false, 'L4 DWD 同样 fail-closed');
-eq(run(model('ODS', 2), [rec(T4, 'pass', null, 2)], { task: null }).gatePass, true, 'opts.task=null 视为不带任务条件');
+// C1e1：原任务时间原因 / 缺时间fail-closed用例退役；上方§9明确第三参数全结果不变。
 
 // ================= 11c. codex 20T：混合版本 / semantic 混入 ODS / 字符串 invalidated / 入参不变 / S2 / S4 =================
 // T1 混合版本（期望手写；当前版本 rev=3，旧版本 rev=2）
@@ -456,13 +423,13 @@ eq(run(model('ODS', 2), []).decisiveRecordId, null, 'S2 无记录 decisiveRecord
     P('P13 口径：最近一条旧版本通过记录的结果，不是旧版本的整体判定', model('DIM', 4), [rec(T1, 'warn', 'structure', 3), rec(T2, 'fail', 'data', 3)], 'warn', T1);
     const p14 = P('P14 门禁路径（带 opts.task）同样附带', model('ODS', 3), [rec(T4, 'pass', null, 2)], 'pass', T4, { task: { created_at: T2 } });
     eq(p14.gatePass, false, '11e P14 gatePass 仍为 false（prevResult 不影响门禁）');
-    // P15：stale 分支「原因被改写」子路径（门禁调用 + 当前版本有记录但都不晚于任务创建时间 + 存在旧版本通过记录）。prevResult 只取旧版本那条（warn），不取当前版本早于任务的那条（pass）
-    const p15a = P('P15a 当前版本记录早于任务创建时间 → reason 改写为「早于任务」', model('ODS', 3), [rec(T1, 'pass', null, 3), rec(T1, 'warn', null, 2)], 'warn', T1, { task: { created_at: T2 } });
-    eq(p15a.reason, '当前版本的验收记录早于任务创建时间，请重新验收', '11e P15a reason 为「早于任务」原文');
-    eq(p15a.gatePass, false, '11e P15a gatePass 为 false');
-    const p15b = P('P15b 当前版本记录与任务创建时间同一秒 → reason 改写为「同一秒」', model('ODS', 3), [rec(T2, 'pass', null, 3), rec(T1, 'warn', null, 2)], 'warn', T1, { task: { created_at: T2 } });
-    eq(p15b.reason, SAME_SECOND_TEXT, '11e P15b reason 为「同一秒」原文');
-    eq(p15b.gatePass, false, '11e P15b gatePass 为 false');
+    // C1e1：当前版本pass不再因任务较晚或同秒退回旧版本stale。
+    for (const at of [T1, T4]) {
+        const ev = run(model('ODS', 3), [rec(T1, 'pass', null, 3), rec(T1, 'warn', null, 2)], { task: { created_at: at } });
+        eq(ev.state, 'pass', 'C1e1 当前版本不再被任务时间排除');
+        eq(ev.reason, '', 'C1e1 不再返回任务时间原因');
+        eq('prevResult' in ev, false, 'C1e1 当前pass不带旧版本prevResult');
+    }
     // stages 无键例：ODS pass / ODS fail / DWD stale / DWD none / 伴生 / ADS
     const noStages = (label, ev) => eq('stages' in ev, false, `11e stages 无键：${label}`);
     noStages('ODS pass', run(model('ODS', 2), [rec(T1, 'pass', null, 2)]));
@@ -582,7 +549,7 @@ function finish() {
         console.log(`[FAIL] verify-model-acceptance：${failures.length} 条失败 / ${checks} 条断言；首条：${failures[0]}`);
         process.exit(1);
     }
-    console.log(`[PASS] verify-model-acceptance：${checks} 条断言全绿（16 格真值表 × DIM/DWD、G2、ODS 大小写、stale/NULL、invalidated、semantic、同秒、任务时间、伴生、其他分层、混合版本、取数助手、prevResult / stages 键${baselineEvaluate ? "、对拍模式" : ""}）`);
+    console.log(`[PASS] verify-model-acceptance：${checks} 条断言全绿（16 格真值表 × DIM/DWD、G2、ODS 大小写、stale/NULL、invalidated、semantic、同秒、任务时间无关、伴生、其他分层、混合版本、取数助手、prevResult / stages 键${baselineEvaluate ? "、对拍模式" : ""}）`);
 }
 
 fetchHelperTests().then(finish, err => {

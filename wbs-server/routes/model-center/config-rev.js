@@ -7,7 +7,7 @@
  *   1. bumpConfigRev(db, modelIds)：独立一条 UPDATE；助手本身不开事务（调用方不开事务时自动提交）。
  *      impl-objects 模块在自己的事务内调用它，使递增与关系变更同提交同回滚；
  *   2. CONFIG_REV_BUMP_SQL：SQL 片段，供需要与字段写入并入同一条 UPDATE 的写入点拼接
- *      （PUT 两条 SET、utils/model-restore.js 的恢复 UPDATE）。
+ *      （PUT 两条 SET、routes/model-center/lifecycle.js 的恢复 UPDATE）。
  *
  * 片段约定：`config_rev = config_rev + ?`，调用方传入 0 或 1（PUT 由 JS 判定 A 类字段是否变化；恢复恒传 1）。
  */

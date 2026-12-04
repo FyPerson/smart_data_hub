@@ -2,23 +2,10 @@
 // 方案 §0 回归面第 3 项（四入口负向）+ 第 5 项（合法边界）的纯函数层
 // 运行：node scripts/verify-h0-tablename-validation.js
 
-// 从 server.js 复制的被测逻辑（与 server.js 保持一致；改一处两处同步）
-const MODEL_TABLE_NAME_RE = /^[A-Za-z][A-Za-z0-9_]{0,127}$/;
-function validateModelTableName(name) {
-    return typeof name === 'string' && MODEL_TABLE_NAME_RE.test(name);
-}
-const SOURCE_TABLE_FORBIDDEN_RE = /['"`;\[\]]|--|[\x00-\x1F]/;
-function validateSourceTable(name) {
-    if (typeof name !== 'string' || !name) return { ok: false };
-    if (SOURCE_TABLE_FORBIDDEN_RE.test(name)) return { ok: false };
-    const parts = name.split('.');
-    if (parts.length > 2) return { ok: false };
-    const table = parts.length === 2 ? parts[1] : parts[0];
-    const schema = parts.length === 2 ? parts[0] : null;
-    if (!table || (schema !== null && !schema)) return { ok: false };
-    if (parts.some(p => p.length > 128)) return { ok: false };
-    return { ok: true, schema, table };
-}
+// 被测的三个校验函数用真实实现（routes/model-center/model-names.js，注册 / PUT / 保存 / 验收读源表共用的唯一实现），不再手抄一份。
+//   （R1 / 预筛 LOW-3：原来这里抄了一份 validateSourceTable，注释写「与 server.js 保持一致」，实际是测自己的副本，改了真实实现它也不会红。）
+// quoteSqlServerIdent / validateDimConfigShape 目前只在 server.js 里定义（不导出，不在本轮范围），下面两份仍是手抄，改 server.js 对应函数时同步。
+const { validateModelTableName, validateSourceTable, validateChangeTableName } = require('../routes/model-center/model-names');
 function quoteSqlServerIdent(schema, table) {
     const esc = s => s.replace(/\]/g, ']]');
     return schema ? `[${esc(schema)}].[${esc(table)}]` : `[${esc(table)}]`;
@@ -27,15 +14,6 @@ function isPlainObject(v) { return v !== null && typeof v === 'object' && !Array
 function validateDimConfigShape(dimConfig) {
     if (dimConfig === undefined || dimConfig === null) return { ok: true };
     if (!isPlainObject(dimConfig)) return { ok: false };
-    return { ok: true };
-}
-function validateChangeTableName(dimConfig) {
-    const cts = [dimConfig?.dwdConfig?.changeTracking, dimConfig?.changeTracking];
-    for (const ct of cts) {
-        if (!isPlainObject(ct)) continue;
-        const name = ct.changeTableName;
-        if (name && !validateModelTableName(name)) return { ok: false };
-    }
     return { ok: true };
 }
 
@@ -105,6 +83,12 @@ const SRC_ILLEGAL = [
     "",                              // 空串
 ];
 SRC_ILLEGAL.forEach(n => check(`source非法 ${JSON.stringify(n)}`, validateSourceTable(n).ok, false));
+// R1 / #241：原正则 [\x00-\x1F] 没覆盖的四个码点（DEL / NEL / 行分隔符 / 段分隔符），码点用 fromCharCode 构造；两端点 0x00 / 0x1F 与前后夹中文也各验一次
+[[0x7f, 'DEL 0x7F'], [0x85, 'NEL 0x85'], [0x2028, '行分隔符 0x2028'], [0x2029, '段分隔符 0x2029'], [0x00, 'NUL 0x00'], [0x1f, 'US 0x1F']].forEach(([cp, label]) => {
+    check(`source非法 ${label}（夹在中间）`, validateSourceTable('前' + String.fromCharCode(cp) + '后').ok, false);
+    check(`source非法 ${label}（在 schema 段）`, validateSourceTable('a' + String.fromCharCode(cp) + 'b.tbl').ok, false);
+});
+check('source 合法 0x20 空格以上的普通字符（0x20 / 0x7E / 0xA0 不被误拦）', ['a b', 'a~b', 'a' + String.fromCharCode(0xa0) + 'b'].every(n => validateSourceTable(n).ok === true), true);
 
 console.log('=== SQL Server 分隔标识符 ]]转义 ===');
 check("中文表名括号引用", quoteSqlServerIdent('dbo', '内部交易客户'), '[dbo].[内部交易客户]');

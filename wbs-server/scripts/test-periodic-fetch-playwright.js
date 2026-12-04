@@ -115,8 +115,8 @@ function expect(condition, message) {
         await pageViewer.goto(`${BASE_URL}/login.html`);
         await pageViewer.evaluate((token) => localStorage.setItem('token', token), viewerToken);
         await pageViewer.goto(`${BASE_URL}/Periodic_Fetch.html`);
-        await pageViewer.waitForURL(/Task_Pool\.html/, { timeout: 5000 });
-        expect(pageViewer.url().includes('Task_Pool.html'), '非 admin 访问 Periodic_Fetch.html → 前端重定向到 Task_Pool.html（需要管理员权限）');
+        await pageViewer.waitForURL(/Statistics\.html/, { timeout: 5000 });
+        expect(pageViewer.url().includes('Statistics.html'), '非 admin 访问 Periodic_Fetch.html → 前端重定向到 Statistics.html（需要管理员权限）');
         await ctxViewer.close();
 
         // ============================================================
@@ -149,6 +149,7 @@ function expect(condition, message) {
         const dropdownLinkVisible = await page.isVisible('.dropdown-content a[href="/Periodic_Fetch.html"]');
         expect(dropdownLinkVisible, 'admin profile 下拉菜单含「📅 周期取数推送」入口（全站可发现，未改动任何既有页面导航栏）');
         await page.keyboard.press('Escape');
+        await page.mouse.move(40, 300); // 离开头像的 :hover 区域，收起个人菜单。
 
         // ============================================================
         // 步骤 3：打开「登记新任务」表单 + 提交（只写本地 periodic_tasks 元数据表）

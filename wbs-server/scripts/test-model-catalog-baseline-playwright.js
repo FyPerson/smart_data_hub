@@ -78,7 +78,7 @@
  *   10a. 读法对每个元素先 scrollIntoView({block:'center'}) 再做 elementFromPoint 命中测试（站点的固定 64px 导航栏不得被读法误判成遮挡）；触发按钮本身也做可见性判定。
  *   11a. 契约 11 的 ready 是「列表数据到达并首次成功渲染后」才设；之后的每次重渲染不得清掉它（读法每页读前都会重新等 ready）。
  *   13a. 页面还必须保留全局：viewIterationHistory、getSortedModels、goToPage、highlightModel、loadModels、openModelDrawer、showDesignNotesPopover 与对应表的 12 个处理函数；currentPage / currentSortBy / currentSortDir 必须已声明且可写（读法直接赋值；缺了静态检查报「目录页结构或全局已改」）。
- *   —— 合成页面说明（预筛 L7）：下方「自证段 S」的 HEAD 形态是对真实 model-catalog.js 模板的手写近似，「新旧读法同结果」只在合成页上证明；对真实 HEAD 的闭环要到 C4c-2 在真页面上跑基线（登记命中 + 不允许差异 0）。
+ *   —— 合成页面说明（预筛 L7）：下方「自证段 S」的合成页是对真实 model-catalog.js 模板的手写近似；对真实页面的闭环靠在真页面上跑基线（登记命中 + 不允许差异 0）。（C5b-1 起合成页只剩 data-act 形态；原 HEAD 形态与「新旧读法同结果」证明随旧词表下线已删。）
  *   —— 读法实现位置：下方「C4c-1 新读法」目录。契约第 6 条后半（置灰原因的可见文字）已在 C4c-2 由契约 6a 补上选择器 .model-menu-reason，读法（checkReasons）断言其文本与 title 逐字相同；契约 1「落单伴生组头文字」只有检查代码、没有变异证明（合成夹具没有落单伴生）；12「aria-sort」归 C4d，不在本读法证明范围。
  *   —— 失败文本三种互不相同：「目录页结构或全局已改」（静态节点 / 全局缺失，马上报）/「初始化超时」（等不到 data-catalog-state="ready"）/「结构缺失」（ready 之后条目结构不符）；ready 之后的结构检查另含「初始化失败」（state=error）。
  *
@@ -87,23 +87,29 @@
  *     R.2 DESCRIBE_AND_CLICK_FN（页内同步点击读法：菜外按钮 / 菜单项 / 空白处 / Esc / 相邻菜单 / 渲染后关闭 / data-entry）；
  *     R.3 buildRowMatrixFromDataAct / buildRowExtrasFromDataEntry（复用 cellFromProbe 与 actOfCall，比较口径不变）；
  *     R.4 readRowsFromDataAct（翻页、条目序列 = getCatalogView().pageGroups 展平、跨页不重复）；R.5 readSortDataAct（8 键 + 6 个基线键三态 + 程序方式同页证明）。
- *   [自证段 S]（紧接 selfTestMapping 之后，「主流程」之前）：--self-test-dataact 的合成页面（S.1 手写行数据与期望 / S.2 HEAD 形态 / S.3 data-act 形态 / S.4 页面脚本与变异开关 / S.5 用例）。
+ *   [自证段 S]（紧接 selfTestMapping 之后，「主流程」之前）：--self-test-dataact 的合成页面（S.1 手写行数据与期望 / S.2 已删（原 HEAD 形态）/ S.3 data-act 形态 / S.4 页面脚本与变异开关 / S.5 用例）。
  *   旧读法（readRowsFromHandlers / readSort / assertLegacyStructure / readMatrixFromDataAct 声明读法）原样保留，不删。
  *   node scripts/test-model-catalog-baseline-playwright.js --reading=dataact      新读法（对 C4c-2 之前的页面必然以「目录页结构或全局已改」失败：fail-closed；C4c-2 起它是默认读法；不能与 --record 同用）
  *   node scripts/test-model-catalog-baseline-playwright.js --self-test-dataact    新读法自证（不起服务，起一次浏览器）：等价性 + 手写锚点 + 5 个对照组 + 变异逐个判红
  * ===== 覆盖边界（L2）=====
- *   本基线里所有模型 id、created_by_id 都是数字；P22（ID 类型混用：字符串 / 数字创建者 id）不在覆盖内，由 C4a 的双向用例覆盖。
+ *   本基线里所有模型 id、created_by_id 都是数字；P22（ID 类型混用：字符串 / 数字创建者 id）不在覆盖内，原由旧工作台套件 T13 覆盖，已随它退役（#121 C3g）；目录页侧的浏览器用例在 G4 补。
  *   C4-0 的「0 差异」不能证明 P22 行为没变。
  *
  * 跑法（均在 wbs-server 目录下；不需要先启动任何服务——自己起隔离实例（默认 3377，可 --port=<n>），不碰 3000）：
  *   node scripts/test-model-catalog-baseline-playwright.js                    比较模式（默认，C4c-2 起默认读法 = dataact）：重放 → 与 baseline.json 比较（不加 --allow-changes 时登记的差异也判红）
- *   node scripts/test-model-catalog-baseline-playwright.js --allow-changes    登记键允许与基线不同但必须满足期望新值；每条登记规则必须至少命中一次（C4c-2：6 族共 143 条）
+ *   node scripts/test-model-catalog-baseline-playwright.js --allow-changes    登记键允许与基线不同但必须满足期望新值；每条登记规则必须至少命中一次（C5b-1 起 7 族共 1785 条（R1：原 1781，C5B-DEEPLINK 4→6、C3G-DEEPLINK 4→3 得 1782；R2：C5B-DEEPLINK 6→8 得 1784，新增软删除 #66 与不存在 id 的 validate / dev 深链；R3：C5B-DEEPLINK 8→9 得 1785，新增 ?id=6&edit=1 处理完清参数）：C4B-SORT 34 / C4C-PU1 42 / C5B-MENU 1665 / C4C-ITER 24 / C4C-SORT-RM 8 / C5B-DEEPLINK 9 / C3G-DEEPLINK 3；C4C-D18 与 C4C-DEAD 两族在 C5b-1 删除）
  *   node scripts/test-model-catalog-baseline-playwright.js --record --reading=view|legacy   录制（只在 HEAD 上用；C4c-2 起必须显式写旧读法，默认的 dataact 读法不能录制）；录制守卫见 checkRecordGuard
  *   node scripts/test-model-catalog-baseline-playwright.js --record --reading=view|legacy --out-dir=<dir>   录到临时目录（确定性校验用，守卫照常）
  *   [#106 S4b2] 隔离实例由 scripts/lib/test-env.js 的 ready() 提供（本检出库快照 + 隔离模式 server.js，端口随机，数据根在系统临时目录，teardown 时整体删除）；
  *     `--port=<n>` 与 MC_CATALOG_WORKDIR 随自起服务删除；各模式（含 --self-test-*）都先起实例（裁定 D5）；ready() 之后在实例库里清洗并按夹具造数（原来在库副本上做，终态相同）。
  *   node scripts/test-model-catalog-baseline-playwright.js --reading=legacy|view|dataact   读法（C4c-2 起默认 dataact；legacy / view 在新页面上必然 fail-closed，只用于在 HEAD 检出上复现基线）：legacy = 5883e906 的算式（总页数 = ceil(allModelsData.length / pageSize)、全集 = getSortedModels()）；
  *                                                  view = 经 getCatalogView()（totalPages / orderedIds）。两种读法在同一页面上必须给出逐字节相同的 MC_DUMP（C4b 新旧读法同结果证明）
+ *   node scripts/test-model-catalog-baseline-playwright.js --print-caps         打印（角色 × 模型）的两种能力与模型种类（C5B-MENU 的输入：能力取自旧基线、种类取自夹具），不跑浏览器
+ *   ===== C5b-1 追加（2026-11-29，#121）=====
+ *   行菜单词表改版：新词表 ACTS = open / dev / validate / validate-structure / validate-data / validate-semantic / edit-info / offline / online / delete；旧词 etl / ddl / edit-config / view-config / history 删除。
+ *   baseline.json 仍是旧词表（LEGACY_ACTS）的录制，不重录；新读法的差异全部登记在 C5B-MENU（expectedCells 手写 F2 + 能力取自旧基线 + 种类取自夹具）与 C5B-DEEPLINK（?validate=1 跳验收地址）。
+ *   open / dev / 标准模型的 validate / offline / online 都调同一个 openWorkbench(id, mode, step)：归格按被点元素自己的 data-act，actCallProblem 只核该动作词允许的函数与模式，不从调用参数反推。
+ *   基线夹具覆盖不到的情形（登记实现的 ODS / DWD、OFFLINE 状态、未知分层、ONLINE 的标准 DIM / DWD）由目录页套件 W116 ② 覆盖；本文件不为它们造数据（--self-test-dataact 的合成页覆盖读法对它们的读取）。
  *   node scripts/test-model-catalog-baseline-playwright.js --self-test-compare   比较机制自证（不起服务）
  *   node scripts/test-model-catalog-baseline-playwright.js --self-test-mapping   对应表 / 点击探针自证（不起服务，起一次浏览器）
  *   node scripts/test-model-catalog-baseline-playwright.js --self-test-probe     点击探针自证（H2，起隔离实例，dataact 读法）：菜单没打开 / 结构缺失 / 菜单项不可见 / 菜单未关闭 / Esc 未关闭必须判红
@@ -114,7 +120,7 @@
  * ===== C4b 追加（2026-10-07）=====
  *   读法（view）：readRowsFromHandlers / readRenderedOrder 的总页数取 getCatalogView().totalPages（按组算），readSort / readRenderedOrder 的全集取 getCatalogView().orderedIds；
  *   逐页仍用 currentPage = p; renderModelsPage()。比较口径（sort / sortRendered 数组、矩阵 call / inert / dead）一概不改。
- *   ALLOWED_CHANGES C4B-SORT：伴生紧跟主模型、排序作用于主模型 ⇒ 58 条 sort / sortRendered 序列变化，由 buildAllowedChanges 按规则从 baseline.json 推出（不取自运行结果）；
+ *   ALLOWED_CHANGES C4B-SORT：伴生紧跟主模型、排序作用于主模型 ⇒ sort / sortRendered 序列变化（C4b 当时 58 条；C4c-2 起只保留仍有排序按钮的 6 个键，现为 34 条），由 buildAllowedChanges 按规则从 baseline.json 推出（不取自运行结果）；
  *   运行时（view）硬断言页面里「伴生 → 主」映射 = COMPANION_OF。另有「前端搜索读法」（不进基线，只硬断言与打印）与「组页边界自检」。
  *
  * 不进 FAMILY：与 C3a-0 一致（Playwright 驱动需要浏览器与长耗时）。
@@ -182,7 +188,17 @@ const sha256Lf = (f) => crypto.createHash('sha256').update(fs.readFileSync(f, 'u
 // 动作词表与对应表
 // ---------------------------------------------------------------------------------------------
 const ROLES = ['admin', 'viewer', 'owner', 'nonowner', 'taskowner', 'creator', 'publisher', 'owner_b'];
-const ACTS = ['ddl', 'etl', 'edit-config', 'view-config', 'edit-info', 'history', 'delete', 'validate-structure', 'validate-data', 'validate-semantic', 'validate'];
+/**
+ * 动作词表（#121 C5b-1 起，2026-11-29）：目录页行菜单的新词表，新读法（默认 --reading=dataact）与新族 C5B-MENU 用它。
+ *   open / dev / offline / online 在旧基线里没有格；etl / ddl / edit-config / view-config / history 已随菜单改版删除（旧格由 C5B-MENU 登记为 absent）。
+ */
+const ACTS = ['open', 'dev', 'validate', 'validate-structure', 'validate-data', 'validate-semantic', 'edit-info', 'offline', 'online', 'delete'];
+/** 旧词表（C4 基线录制时的 11 个动作词）：baseline.json 的形状、旧读法（只对 HEAD 检出有效）、旧读法自证用；不得用于新读法 */
+const LEGACY_ACTS = ['ddl', 'etl', 'edit-config', 'view-config', 'edit-info', 'history', 'delete', 'validate-structure', 'validate-data', 'validate-semantic', 'validate'];
+/** 新词表里在基线里从未出现过格的词；旧基线里没有这几个键 */
+const NEW_WORDS = ['open', 'dev', 'offline', 'online'];
+/** 被菜单改版删除的旧词：C5B-MENU 把基线里这些键登记为 absent */
+const REMOVED_WORDS = ['etl', 'ddl', 'edit-config', 'view-config', 'history'];
 // 201 / 202 = 创建者夹具（CREATOR_MODELS）；203-209 = 大写分层 / 权限分支夹具（UPPER_AND_OWNER_MODELS）；都只进本驱动的库副本
 const MODEL_IDS = [6, 8, 50, 52, 53, 55, 58, 59, 60, 62, 65, 201, 202, 203, 204, 205, 206, 207, 208, 209];
 
@@ -390,18 +406,18 @@ function classifyElement(el) {
     if (!Object.prototype.hasOwnProperty.call(LABEL_TO_ACT, label)) throw new Error('无 onclick 的元素按钮文字 ' + JSON.stringify(label) + ' 不在 LABEL_TO_ACT 里');
     act = LABEL_TO_ACT[label];
   }
-  if (!ACTS.includes(act)) throw new Error('动作 ' + act + ' 不在词表里');
+  if (!LEGACY_ACTS.includes(act)) throw new Error('动作 ' + act + ' 不在词表里');
   if (!!el.disabled !== !!el.notAllowed) throw new Error('置灰方式不一致（disabled 属性 ' + !!el.disabled + ' / not-allowed 样式 ' + !!el.notAllowed + '）：' + (el.text || '').trim());
   return { act, enabled: !el.disabled, reason: el.title || '' };
 }
 /** 一行的元素描述列表 → { act: {present,enabled,reason} }（词表全量，缺席的动作 present=false）；同一动作出现两次抛错 */
 function buildRowMatrix(descs, fromDataAct, rowId) {
   const row = {};
-  for (const a of ACTS) row[a] = { present: false, enabled: false, reason: '' };
+  for (const a of LEGACY_ACTS) row[a] = { present: false, enabled: false, reason: '' };
   for (const d of descs) {
     let c;
     if (fromDataAct) {
-      if (!ACTS.includes(d.act)) throw new Error('data-act 值 ' + JSON.stringify(d.act) + ' 不在词表里');
+      if (!LEGACY_ACTS.includes(d.act)) throw new Error('data-act 值 ' + JSON.stringify(d.act) + ' 不在词表里');
       c = { act: d.act, enabled: !d.disabled, reason: d.title || '' };
     } else c = classifyElement(d);
     if (!c) continue;
@@ -434,22 +450,9 @@ const USERS = [
   // 修复批追加：ASCII 显示名的普通用户，用来覆盖负责人比较的去空白 + 大小写归一化（模型 #209 的 tech_owner = ' owner_b '）
   { id: 8, username: 'owner_b_user', display_name: 'Owner_B', role: 'user' },
 ];
-// taskowner（id 5）：关联任务 owner、非模型负责人 / 非创建者（任务种子见 TASK_SEEDS）
+// 冻结基线的 taskowner 曾领取 #8/#59/#60。在 C7 合同中它只是普通非模型负责人。
 const USER_OF_ROLE = { admin: USERS[0], viewer: USERS[1], owner: USERS[2], nonowner: USERS[3], taskowner: USERS[4], creator: USERS[6], publisher: USERS[5], owner_b: USERS[7] };
-/**
- * 本驱动自己的任务种子（不改共享夹具）：
- *   - 3 条进行中任务（CLAIMED，owner_id=5）挂在 ODS#8 / DWD#59 / DIM#60 → latest_active_task_owner_id=5，taskowner 获得验收权限；#65 不挂（对照：同为 DIM 但无权限）
- *   - 归档任务（ARCHIVED，owner_id=1）：#55×2 / #62×1 / #6×1 → archived_task_count 有 0/1/2 三档，让「迭代」列排序有区分度
- */
-const TASK_SEEDS = [
-  { id: 9001, model: 8, status: 'CLAIMED', owner: '测试任务负责人', owner_id: 5, at: '2026-01-10 09:00:00' },
-  { id: 9002, model: 59, status: 'CLAIMED', owner: '测试任务负责人', owner_id: 5, at: '2026-01-10 09:00:01' },
-  { id: 9003, model: 60, status: 'CLAIMED', owner: '测试任务负责人', owner_id: 5, at: '2026-01-10 09:00:02' },
-  { id: 9011, model: 55, status: 'ARCHIVED', owner: '管理员', owner_id: 1, at: '2026-01-05 09:00:00' },
-  { id: 9012, model: 55, status: 'ARCHIVED', owner: '管理员', owner_id: 1, at: '2026-01-06 09:00:00' },
-  { id: 9013, model: 62, status: 'ARCHIVED', owner: '管理员', owner_id: 1, at: '2026-01-05 09:00:00' },
-  { id: 9014, model: 6, status: 'ARCHIVED', owner: '管理员', owner_id: 1, at: '2026-01-05 09:00:00' },
-];
+const LEGACY_TASK_OWNER_MODELS = [8, 59, 60];
 /** 创建者夹具（共享夹具里所有模型 created_by_id=1=admin，admin 短路了「非管理员创建者」分支；这里追加由普通 user#6 创建、技术负责人为他人的 DIM / DWD，脱敏假名） */
 // [#106 S4b2] 顶层不再调用 .map：原始行在 *_RAW 里，补默认值的 .map 挪进 initDerived()（入口函数 ready() 之后调用）。
 const CREATOR_MODELS_RAW = [
@@ -489,7 +492,7 @@ function dbClose(db) { return new Promise((res, rej) => db.close(e => e ? rej(e)
 async function prepareDb(dbPath, opts = {}) {
   const sqlite3 = require('sqlite3');
   const db = await new Promise((res, rej) => { const d = new sqlite3.Database(dbPath, sqlite3.OPEN_READWRITE, e => { if (e) return rej(e); d.configure('busyTimeout', 8000); res(d); }); });
-  for (const t of ['system_configs', 'db_connections', 'periodic_tasks', 'model_change_logs', 'model_test_records', 'task_pool', 'data_models', 'users', 'sys_domains', 'sys_source_systems']) {
+  for (const t of ['system_configs', 'db_connections', 'periodic_tasks', 'model_change_logs', 'model_test_records', 'data_models', 'users', 'sys_domains', 'sys_source_systems']) {
     await dbRun(db, `DELETE FROM ${t}`);
   }
   // C4b（§C-19）：本机库将来若有实现对象登记，对象名会漏进前端搜索命中；表存在才清
@@ -509,11 +512,6 @@ async function prepareDb(dbPath, opts = {}) {
   }
   for (const m of CREATOR_MODELS) await ins(m);
   for (const m of UPPER_AND_OWNER_MODELS) await ins(m);
-  for (const t of TASK_SEEDS) {
-    const m = rows.find(r => r.id === t.model);
-    await dbRun(db, "INSERT INTO task_pool (id, title, status, owner, owner_id, created_by, category, linked_model_id, linked_model_name, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-      [t.id, '种子任务' + t.id, t.status, t.owner, t.owner_id, '管理员', 'DWD_DEV', t.model, m.table_name, t.at]);
-  }
   await dbClose(db);
 }
 
@@ -880,6 +878,72 @@ const ODS_IDS_HAND = [6, 8, 203, 206];
  * 由 baseline.json 推出（不取自运行结果）；推出后硬断言：登记条数 = 58（sort 29 + sortRendered 29），不变的恰为 sort.id.asc / sort.table_name.desc / sortRendered.id.asc / sortRendered.table_name.desc（这两个排序态下伴生本来就紧跟主模型）。
  */
 const C4B_SORT_UNCHANGED = ['sort.id.asc', 'sort.table_name.desc', 'sortRendered.id.asc', 'sortRendered.table_name.desc'];
+/**
+ * 冻结做法 F2 的期望格（#121 C5b-1，2026-11-29 手写；C5B-MENU 的期望由它推出，**不从页面读**）。
+ * 这是 F2 的第二份独立实现（另两份：页面的 catalogActionSpecs、目录页套件 W116 ② 的字面量表）。
+ * kind = { id, layer, companion, custom, tableName }（layer 取大写；companion = companion_of 有值；custom = config_mode === 'custom'）；status = 模型状态；
+ * canEdit = userCanEditModel；canValidate = userCanValidateModel。返回 { <动作词>: 格 }，词表全量（不出现的词是 { present:false, enabled:false, reason:'' }）。
+ *   格的键序与读法产出一致：present / enabled / reason / (call | inert)。viewer 没有操作区，由调用方整行写成 absent，不经本函数。
+ * 种类：伴生表（companion）；登记实现（custom）；其余为标准。分层 ODS / DWD / DIM 之外（ADS 等，不论标准还是登记实现）：验收与开发置灰「暂不支持」，不出现语义确认、下线、重新上线；
+ *   判断先后：伴生表 → 分层不认得 → 其余（F2 18:25 澄清）。伴生表的三处置灰原因（验收、开发、删除）统一为「伴生表随主表管理」，伴生表的编辑信息仍按编辑能力。
+ */
+function expectedCells(kind, status, canEdit, canValidate) {
+  const id = kind.id, L = String(kind.layer).toUpperCase();
+  const none = () => ({ present: false, enabled: false, reason: '' });
+  const on = (fn, args) => ({ present: true, enabled: true, reason: '', call: { fn, args } });
+  const off = (reason) => ({ present: true, enabled: false, reason, inert: true });
+  const gate = (ok, call, reason) => (ok ? call() : off(reason));   // 条件满足 → 可点，否则置灰加原因
+  const known = L === 'ODS' || L === 'DWD' || L === 'DIM';
+  const standard = !kind.companion && !kind.custom;
+  // R1：canValidate 为 null = 基线里读不出（只有伴生行会这样）；凡是要用到「能验收」的分支读到 null 就抛错，不把它当 false 悄悄走下去（伴生行的期望不依赖它，所以现在不会真的抛）
+  const cv = () => { if (canValidate === null) throw new Error('expectedCells：模型 #' + id + ' 的「能验收」读不出（null），但期望分支要用它'); return canValidate; };
+  const out = {};
+  for (const a of ACTS) out[a] = none();
+  const ACCEPT = [id, 'dev', 'accept'];
+  const phaseCall = (phase) => on('openValidationModal', [id, kind.tableName, status, L, phase]);
+  // 打开：总是可点
+  out.open = on('openWorkbench', [id, 'view']);
+  // 开发：伴生表 / 登记实现的 ODS / 其它分层各有原因；其余要求能编辑或能验收
+  if (kind.companion) out.dev = off('伴生表随主表管理');
+  else if (kind.custom && L === 'ODS') out.dev = off('登记实现的 ODS 暂不支持在页面上修改');
+  else if (!known) out.dev = off('暂不支持');
+  else out.dev = gate(canEdit || cv(), () => on('openWorkbench', [id, 'dev']), '无编辑或验收权限');
+  // 行内「验收」
+  if (kind.companion) out.validate = off('伴生表随主表管理');
+  else if (!known) out.validate = off('暂不支持');
+  else if (!cv()) out.validate = off('无验收权限');
+  else if (standard) out.validate = on('openWorkbench', ACCEPT);
+  else if (L === 'ODS') out.validate = on('openValidationModal', [id, kind.tableName, status, 'ODS']);
+  else {   // 登记实现的 DWD / DIM：「验收 ▾」下拉，没有 validate 格；DIM 另有语义
+    out['validate-structure'] = phaseCall('structure');
+    out['validate-data'] = phaseCall('data');
+    if (L === 'DIM') out['validate-semantic'] = phaseCall('semantic');
+  }
+  // 语义确认（P1 默认）：只在标准 DIM（非伴生）的 ⋯ 菜单里
+  if (standard && L === 'DIM') out['validate-semantic'] = gate(cv(), () => phaseCall('semantic'), '无验收权限');
+  // 编辑信息：总是，按能力（伴生表也按能力）
+  out['edit-info'] = gate(canEdit, () => on('openEditModal', [{ $model: id }]), '无编辑权限');
+  // 下线 / 重新上线：只在状态为 ONLINE / OFFLINE 的标准模型上出现
+  if (standard && known && status === 'ONLINE') out.offline = gate(cv(), () => on('openWorkbench', ACCEPT), '无验收权限');
+  if (standard && known && status === 'OFFLINE') out.online = gate(cv(), () => on('openWorkbench', ACCEPT), '无验收权限');
+  // 删除：伴生表随主表管理；否则按能编辑
+  out.delete = kind.companion ? off('伴生表随主表管理') : gate(canEdit, () => on('deleteModel', [id]), '无删除权限');
+  return out;
+}
+/**
+ * 从旧基线读（角色 × 模型）的两种能力（C5b-1 派单 2.2 第 1 条）：这两个量来自录制的旧行为，与页面现在的实现无关。
+ *   能编辑 = 旧基线里该格 edit-info 可点；伴生行旧基线没有 edit-info 格，沿用 C4C-PU1 的做法取同格 delete 的可用态（HEAD 的删除可用 = 有编辑权）。
+ *   能验收 = 旧基线里 validate 或任一 validate-* 可点。伴生行的验收在旧基线里恒置灰（「伴生表无需独立验收」），读不出能力：记 null，F2 的伴生行格不依赖它。
+ * 返回 { canEdit, canValidate, readableEdit, readableValidate }。
+ */
+function capsFromBaseline(base, role, id, companion) {
+  const c = (a) => { const x = base.matrix && base.matrix[role] && base.matrix[role][id] && base.matrix[role][id][a]; if (!x) throw new Error('基线缺格 matrix.' + [role, id, a].join('.')); return x; };
+  const en = (a) => c(a).present === true && c(a).enabled === true;
+  const canEdit = companion ? en('delete') : en('edit-info');
+  if (!companion && en('delete') !== en('edit-info')) throw new Error('基线里 ' + role + ' 在 #' + id + ' 上 edit-info 与 delete 的可用态不一致，能编辑读不准（两处读数应同源）');
+  const anyValidate = en('validate') || en('validate-structure') || en('validate-data') || en('validate-semantic');
+  return { canEdit, canValidate: companion ? null : anyValidate };
+}
 function buildAllowedChanges() {
   if (!fs.existsSync(BASELINE_FILE)) return [];   // 首次录制时还没有基线
   const base = JSON.parse(fs.readFileSync(BASELINE_FILE, 'utf8'));
@@ -911,31 +975,52 @@ function buildAllowedChanges() {
   const tplCell = cellAt('matrix', 'admin', 6, 'edit-info');
   if (!tplCell.call || tplCell.call.fn !== 'openEditModal' || tplCell.call.args.length !== 1 || !(tplCell.call.args[0] && typeof tplCell.call.args[0] === 'object' && '$model' in tplCell.call.args[0])) throw new Error('基线里 matrix.admin.6.edit-info 的 call 形态不是 openEditModal(行副本)，无法作为登记模板');
   const rowCopyCall = (id, fn) => ({ fn, args: tplCell.call.args.map(a => (a && typeof a === 'object' && '$model' in a ? { $model: id } : a)) });
-  // C4C-PU1（方案 P-U1 / Q6 / Q7）：伴生行 delete 一律置灰「伴生表随主模型的变更追踪开关增删」；伴生行 edit-info 开放，按基线同格 delete.enabled（HEAD 的删除可用 = 有编辑权）决定可用或「无编辑权限」
+  // C4C-PU1（方案 P-U1 / Q6 / Q7）：伴生行 delete 一律置灰；伴生行 edit-info 开放，按基线同格 delete.enabled（HEAD 的删除可用 = 有编辑权）决定可用或「无编辑权限」
+  //   2026-11-29 #121 C5b-1 改：伴生行 delete 的置灰原因由「伴生表随主模型的变更追踪开关增删」改为「伴生表随主表管理」（F2 / 方案 §4.2、D19）；edit-info 的登记不变。
+  //   同一个键只由一族登记：C5B-MENU 对这两个动作的伴生行键跳过，并核对 expectedCells 的结果与这里的登记逐字相同。
   const pu1 = [];
   for (const id of Object.keys(COMPANION_OF).map(Number)) for (const role of NONVIEWER) {
-    pu1.push({ pathRe: pre('matrix.' + role + '.' + id + '.delete'), expect: { eq: { present: true, enabled: false, reason: '伴生表随主模型的变更追踪开关增删', inert: true } } });
+    pu1.push({ pathRe: pre('matrix.' + role + '.' + id + '.delete'), expect: { eq: { present: true, enabled: false, reason: '伴生表随主表管理', inert: true } } });
     const canEdit = cellAt('matrix', role, id, 'delete').enabled === true;
     pu1.push({ pathRe: pre('matrix.' + role + '.' + id + '.edit-info'), expect: { eq: canEdit ? { present: true, enabled: true, reason: '', call: rowCopyCall(id, 'openEditModal') } : { present: true, enabled: false, reason: '无编辑权限', inert: true } } });
   }
   if (pu1.length !== 42) throw new Error('C4C-PU1 应推出 42 条登记，实得 ' + pu1.length);
-  // C4C-D18（方案 D-18）：ODS 行 edit-config（HEAD 里不存在）以置灰项出现，「ODS 无平台配置，请用编辑信息」；ODS id 取自夹具（手写常量 ODS_IDS_HAND + 夹具硬断言）
+  // C4C-D18（ODS 的 edit-config 置灰格）与 C4C-DEAD（#6 的 ddl）两族在 2026-11-29 #121 C5b-1 整族删除：它们登记的键 edit-config / ddl 是被菜单改版删掉的旧词，现在归 C5B-MENU 的 absent（同一个键只由一族登记）。
   const fixtureRows = [...loadModelRows(), ...CREATOR_MODELS, ...UPPER_AND_OWNER_MODELS];
   const odsFromFixture = MODEL_IDS.filter(id => { const r = fixtureRows.find(x => x.id === id); return r && String(r.layer).toUpperCase() === 'ODS'; });
   if (JSON.stringify(odsFromFixture) !== JSON.stringify(ODS_IDS_HAND)) throw new Error('夹具里的 ODS 模型应恰为 ' + ODS_IDS_HAND.join(',') + '，实得 ' + odsFromFixture.join(','));
-  const d18 = [];
-  for (const id of ODS_IDS_HAND) for (const role of NONVIEWER) {
-    if (cellAt('matrix', role, id, 'edit-config').present) throw new Error('基线里 ODS #' + id + ' 的 edit-config 应不存在（D-18 登记前提）');
-    d18.push({ pathRe: pre('matrix.' + role + '.' + id + '.edit-config'), expect: { eq: { present: true, enabled: false, reason: 'ODS 无平台配置，请用编辑信息', inert: true } } });
+  // C5B-MENU（#121 C5b-1，2026-11-29）：行菜单词表改版。对每个（角色, 模型, 新词表动作词）：新期望由 expectedCells（F2，手写）给出，与旧基线的格不同或旧基线没有这个键 → 登记 eq；相同 → 不登记；
+  //   旧词（REMOVED_WORDS）的格一律 absent。两种能力从旧基线读（capsFromBaseline），种类从夹具读（不从页面读）。viewer 没有操作区：新词表全部是 absent 形态格。
+  //   伴生行的 edit-info / delete 已由 C4C-PU1 登记：这里跳过，并核对 expectedCells 与 PU1 登记逐字相同（两份独立实现互证）。
+  const pu1ByPath = new Map(pu1.map(r => [r.pathRe, r.expect.eq]));
+  const menuRules = [], capsTable = [];
+  const allNone = {}; for (const a of ACTS) allNone[a] = { present: false, enabled: false, reason: '' };
+  for (const role of ROLES) for (const id of MODEL_IDS) {
+    const row = fixtureRows.find(x => x.id === id);
+    if (!row) throw new Error('夹具里找不到模型 #' + id);
+    const kind = { id, layer: row.layer, companion: row.companion_of != null, custom: row.config_mode === 'custom', tableName: row.table_name };
+    if (kind.companion !== (id in COMPANION_OF)) throw new Error('夹具里 #' + id + ' 的伴生判定与 COMPANION_OF 不一致');
+    let exp, caps = null;
+    if (role === 'viewer') exp = allNone;
+    else {
+      caps = capsFromBaseline(base, role, id, kind.companion);
+      if (role === 'taskowner' && LEGACY_TASK_OWNER_MODELS.includes(id)) {
+        if (caps.canValidate !== true) throw new Error('冻结基线应授予旧任务领取人验收能力 #' + id);
+        caps.canValidate = false;
+      }
+      exp = expectedCells(kind, row.status, caps.canEdit, caps.canValidate);
+    }
+    capsTable.push({ role, id, layer: String(row.layer).toUpperCase(), companion: kind.companion, custom: kind.custom, status: row.status, canEdit: caps && caps.canEdit, canValidate: caps && caps.canValidate });
+    for (const w of REMOVED_WORDS) { cellAt('matrix', role, id, w); menuRules.push({ pathRe: pre('matrix.' + role + '.' + id + '.' + w), expect: { absent: true } }); }
+    for (const a of ACTS) {
+      const p = pre('matrix.' + role + '.' + id + '.' + a);
+      if (pu1ByPath.has(p)) { if (!deepEqual(pu1ByPath.get(p), exp[a])) throw new Error('expectedCells 与 C4C-PU1 的登记不一致：matrix.' + role + '.' + id + '.' + a + ' ' + JSON.stringify(exp[a]) + ' / ' + JSON.stringify(pu1ByPath.get(p))); continue; }
+      const old = base.matrix[role][id][a];
+      if (old !== undefined && deepEqual(old, exp[a])) continue;
+      menuRules.push({ pathRe: p, expect: { eq: exp[a] } });
+    }
   }
-  if (d18.length !== 28) throw new Error('C4C-D18 应推出 28 条登记，实得 ' + d18.length);
-  // C4C-DEAD（方案 D-16）：HEAD 上 onclick 被单引号截断的格（KNOWN_DEAD_CLICKS）在 DOM 构建 + 委托后变成可点，call 与同行 edit-info 同形
-  const dead = [];
-  for (const key of Object.keys(KNOWN_DEAD_CLICKS)) {
-    const [idS, act] = key.split(':'); const id = Number(idS);
-    for (const role of ROLES) { const c = cellAt('matrix', role, id, act); if (c.dead) dead.push({ pathRe: pre('matrix.' + role + '.' + id + '.' + act), expect: { eq: { present: true, enabled: true, reason: '', call: rowCopyCall(id, 'openDDLModal') } } }); }
-  }
-  if (dead.length !== 7) throw new Error('C4C-DEAD 应推出 7 条登记，实得 ' + dead.length);
+  buildAllowedChanges.capsTable = capsTable;
   // C4C-ITER（方案 §3.1：迭代入口挪进抽屉）：基线里 rowExtras 迭代徽章 present 的格全部消失
   const iter = [];
   for (const role of ROLES) for (const id of MODEL_IDS) if (cellAt('rowExtras', role, id, 'iteration-badge').present) iter.push({ pathRe: pre('rowExtras.' + role + '.' + id + '.iteration-badge'), expect: { eq: { present: false, handler: '', enabled: false } } });
@@ -946,17 +1031,37 @@ function buildAllowedChanges() {
   const sortRm = [];
   for (const sec of ['sort', 'sortRendered']) for (const k of removedKeys) { if (!base[sec][k]) throw new Error('基线缺 ' + sec + '.' + k); sortRm.push({ pathRe: pre(sec + '.' + k), expect: { absent: true } }); }
   if (sortRm.length !== 8) throw new Error('C4C-SORT-RM 应推出 8 条登记，实得 ' + sortRm.length);
+  // C7 P1：旧任务动作降为普通目录定位，保留原始查询串。编辑深链仍开编辑弹窗并清地址。
+  const directoryDeepLink = (search, modal = null, target = null) => ({
+    finalPath: 'Model_Center.html', finalSearch: search, urlSearchEmpty: search === '', modal, targetModelId: target, noticeShown: false,
+  });
+  const oldDeveloperLink = id => ({
+    finalPath: 'Model_Workbench.html', finalSearch: '?id=' + id + '&mode=edit', urlSearchEmpty: false, modal: null, targetModelId: id, noticeShown: false,
+  });
+  const retiredLinks = [
+    ...[['dim50_dev', 50], ['dwd52_dev', 52], ['dim58custom_dev', 58], ['dwd53companion_dev', 53]].map(([key, id]) => [key, oldDeveloperLink(id), directoryDeepLink('?id=' + id + '&dev=1')]),
+    ['ods6_dev', directoryDeepLink(''), directoryDeepLink('?id=6&dev=1')],
+    ...[['dim65_validate', 65], ['dim50_validate', 50], ['dim62_validate_created', 62], ['dwd52_validate_created', 52]].map(([key, id]) =>
+      [key, directoryDeepLink('', 'validationModal', id), directoryDeepLink('?id=' + id + '&validate=1')]),
+    ['ods6_edit', directoryDeepLink('?id=6&edit=1', 'registerModal', 6), directoryDeepLink('', 'registerModal', 6)],
+  ];
+  const deeplinks = retiredLinks.map(([key, before, after]) => {
+    if (!deepEqual(base.deepLinks[key], before)) throw new Error('基线深链旧节点不符：' + key);
+    return { pathRe: pre('deepLinks.' + key), expect: { eq: after } };
+  });
   fams.push(
     { id: 'C4C-PU1', source: 'C4c-2：方案 P-U1（伴生行删除一律置灰、伴生行开放编辑信息）/ Q6 / Q7；由基线同格 delete.enabled 推出', title: '伴生行 delete 置灰 + edit-info 开放', rules: pu1 },
-    { id: 'C4C-D18', source: 'C4c-2：方案 D-18（ODS 无平台配置，edit-config 置灰项）', title: 'ODS 行 edit-config 置灰项', rules: d18 },
-    { id: 'C4C-DEAD', source: 'C4c-2：方案 D-16（KNOWN_DEAD_CLICKS 的 onclick 单引号截断，DOM 构建 + 委托后消除）', title: '#6 ODS 行 DDL 由 dead 变可点', rules: dead },
+    { id: 'C5B-MENU', source: 'C5b-1：行菜单词表改版（冻结做法 F1 / F2；期望由 expectedCells 手写、能力取自旧基线、种类取自夹具）', title: '新词表动作格 + 旧词整段下线', rules: menuRules },
     { id: 'C4C-ITER', source: 'C4c-2：方案 §3.1 / 前提更正②（行内迭代入口删除，挪进抽屉足迹区）', title: '行内迭代徽章消失', rules: iter },
     { id: 'C4C-SORT-RM', source: 'C4c-2：方案 §3.4 可排序清单（table_comment / biz_owner / update_cycle / archived_task_count 不再提供排序入口）', title: '四个排序键整段下线', rules: sortRm },
+    { id: 'C7-DEEPLINK', source: 'C7-P1', title: '旧任务动作不执行，编辑深链仍打开并清参数', rules: deeplinks },
   );
-  const FAMILY_COUNTS = { 'C4B-SORT': 34, 'C4C-PU1': 42, 'C4C-D18': 28, 'C4C-DEAD': 7, 'C4C-ITER': 24, 'C4C-SORT-RM': 8 };
+  const FAMILY_COUNTS = { 'C4B-SORT': 34, 'C4C-PU1': 42, 'C5B-MENU': 1666, 'C4C-ITER': 24, 'C4C-SORT-RM': 8, 'C7-DEEPLINK': 10 };
   for (const f of fams) if (f.rules.length !== FAMILY_COUNTS[f.id]) throw new Error('登记族 ' + f.id + ' 条数应为 ' + FAMILY_COUNTS[f.id] + '，实得 ' + f.rules.length);
   const total = fams.reduce((n, f) => n + f.rules.length, 0);
-  if (total !== 143) throw new Error('C4c-2 登记总数应为 143，实得 ' + total);
+  if (total !== 1784) throw new Error('登记总数应为 1784（34 + 42 + 1666 + 24 + 8 + 10），实得 ' + total);
+  // 全部规则路径互不重复（原只在 --self-test-compare 里断言；R1 挪进这里，重复就抛错，每次构造登记都核）
+  { const seenPaths = new Set(); for (const f of fams) for (const r of f.rules) { const key = String(r.pathRe && r.pathRe.source !== undefined ? r.pathRe.source : r.pathRe); if (seenPaths.has(key)) throw new Error('登记规则路径重复：' + key + '（族 ' + f.id + '）'); seenPaths.add(key); } }
   return fams;
 }
 
@@ -1099,7 +1204,13 @@ async function readSort(page, tr) {
 const DATAACT_SORT_KEYS = ['layer', 'table_name', 'status', 'acceptance_at', 'tech_owner', 'updated_at', 'domain', 'id'];
 let DATAACT_BASELINE_SORT_KEYS = [];   // [#106 S4b2] 值 SORT_KEYS.filter(k => DATAACT_SORT_KEYS.includes(k)) 在 initDerived() 里赋；= id / layer / table_name / tech_owner / status / updated_at（6 个，自证里硬断言）
 /** 点击读法要换成记录型替身的全局函数：对应表全部键 + 行内入口函数 + 抽屉（不含旧触发函数 toggleDim*）。页面缺任何一个 → 抛错 */
-let PROBE_NAMES_DATAACT = [];   // [#106 S4b2] 值 [...Object.keys(HANDLER_TO_ACT), ...Object.keys(EXTRA_HANDLER), 'openModelDrawer'] 在 initDerived() 里赋
+/**
+ * 新词表的 10 个动作调用的全局函数（C5b-1）：openWorkbench（open / dev / 标准模型的 validate / offline / online）、openValidationModal（登记实现的验收与标准 DIM 的语义确认）、openEditModal、deleteModel。
+ * 旧词表对应的 openDimETLModal / openDwdScriptModal / openDDLModal / openDimDDLModal / openDwdDDLModal / viewModelChangeLogs 不在这里（动作已删；点击读法不为已删功能换替身）；
+ * openDimConfigViewModal / openDwdConfigViewModal 已从页面删除。
+ */
+const DATAACT_ACTION_FUNCS = ['openWorkbench', 'openValidationModal', 'openEditModal', 'deleteModel'];
+let PROBE_NAMES_DATAACT = [];   // [#106 S4b2] 值 [...DATAACT_ACTION_FUNCS, ...Object.keys(EXTRA_HANDLER), 'openModelDrawer'] 在 initDerived() 里赋
 /** data-entry 值 → 基线入口名（iteration-history 是派单里的叫法，基线入口名是 iteration-badge，两者都接受） */
 const ENTRY_ALIAS = { 'iteration-history': 'iteration-badge' };
 const ENTRY_EXPECT_FN = { 'open-drawer': 'openModelDrawer', 'design-notes': 'showDesignNotesPopover', 'iteration-badge': 'viewIterationHistory' };
@@ -1158,6 +1269,8 @@ async function assertCatalogStructure(page, opts = {}) {
     for (const e of entries) { const outer = e.parentElement && e.parentElement.closest('[data-id]'); if (outer && list.contains(outer)) P.push('嵌套条目：[data-id="' + e.dataset.id + '"] 在 [data-id="' + outer.dataset.id + '"] 里面（条目之间不得嵌套，菜单 / 展开面板等后代不得再带 data-id）'); }
     list.querySelectorAll('[data-group][data-id]').forEach(e => P.push('组包装元素 [data-group="' + e.dataset.group + '"] 带了 data-id（只有条目带 data-id）'));
     list.querySelectorAll('[data-act]').forEach(e => { if (!acts.includes(e.dataset.act)) P.push('data-act 值 ' + JSON.stringify(e.dataset.act) + ' 不在词表里'); });
+    // C5b-1：同一条目里同一个动作词只能出现一次（按动作词读取的契约矩阵与用例才不含糊；「验收」只有行内那一个按钮，菜单里不再放重复项）
+    for (const en of entries) { const seen = {}; en.querySelectorAll('[data-act]').forEach(e => { seen[e.dataset.act] = (seen[e.dataset.act] || 0) + 1; }); for (const k of Object.keys(seen)) if (seen[k] > 1) P.push('条目 ' + en.dataset.id + ' 里 data-act="' + k + '" 出现了 ' + seen[k] + ' 次（同一条目里同一个动作词只能出现一次）'); }
     list.querySelectorAll('[data-entry]').forEach(e => { if (!['open-drawer', 'design-notes', 'iteration-badge', 'iteration-history'].includes(e.dataset.entry)) P.push('data-entry 值 ' + JSON.stringify(e.dataset.entry) + ' 不在入口表里'); });
     list.querySelectorAll('.model-open-btn, [data-entry="open-drawer"]').forEach(b => {
       const en = b.closest('[data-id]');
@@ -1388,7 +1501,7 @@ const DESCRIBE_AND_CLICK_FN = ({ names, normSrc, viewer, checkRender }) => {
   } finally { for (const n of names) window[n] = saved[n]; }
   return out;
 };
-const CLICK_ARG = (viewer, checkRender) => ({ names: PROBE_NAMES_DATAACT, normSrc: normArg.toString(), viewer: !!viewer, checkRender: !!checkRender });
+const CLICK_ARG = (viewer, checkRender, names = PROBE_NAMES_DATAACT) => ({ names, normSrc: normArg.toString(), viewer: !!viewer, checkRender: !!checkRender });
 
 /**
  * node 侧建格：产出与 HEAD 读法（buildRowMatrix 点击路径）同形的格子 { present, enabled, reason, call | inert }。
@@ -1423,9 +1536,14 @@ function rawArgProblem(call) {
   }
   return null;
 }
-const MORE_ORDER = ['etl', 'ddl', 'edit-config', 'view-config', 'edit-info', 'history', 'delete'];   // 契约 4：ETL / DDL / 编辑配置或配置（只读）/ 编辑信息 / 变更历史 / 删除
+// #121 C5b-1（冻结做法 F2）：⋯ 菜单项顺序固定为 open / dev / validate-semantic（有才出现）/ edit-info / offline 或 online（有才出现）/ delete
+const MORE_ORDER = ['open', 'dev', 'validate-semantic', 'edit-info', 'offline', 'online', 'delete'];
 const VALIDATE_ORDER = ['validate-structure', 'validate-data', 'validate-semantic'];
-/** 位置断言（预筛 M1）：validate = .model-row-actions 里菜单外的直接按钮；validate-* 只在 data-menu="validate" 的菜单；其余 7 个词只在 data-menu="more" 的菜单；菜单内顺序是契约顺序的子序列 */
+/**
+ * 位置断言（预筛 M1，C5b-1 按 F2 放宽）：validate = .model-row-actions 里菜单外的直接按钮；validate-structure / validate-data 只在 data-menu="validate" 的「验收 ▾」菜单；
+ * validate-semantic 允许在两处之一（登记实现 DIM 的「验收 ▾」下拉，或标准 DIM 的 ⋯ 菜单）；其余词（open / dev / edit-info / offline / online / delete）只在 data-menu="more" 的菜单；
+ * 菜单内顺序是各自契约顺序的子序列；offline 与 online 不得同时出现（同一条目里只会有一个）。
+ */
 /** 契约 6a：置灰菜单项里的 .model-menu-reason 文本与该项 title 逐字相同 */
 function checkReasons(descs, rowId) {
   for (const d of descs) {
@@ -1442,11 +1560,52 @@ function checkActPositions(descs, rowId) {
     const lab = '行 ' + rowId + ' 的 data-act="' + d.act + '"';
     const got = '实得 where=' + d.where + ' menuKind=' + d.menuKind + ' inActions=' + d.inActions;
     if (d.act === 'validate') { if (d.where !== 'direct' || !d.inActions) throw new Error('位置不符（契约 4 / 5）——' + lab + ' 必须是 .model-row-actions 里菜单外的直接按钮（⋯ 菜单里不放验收），' + got); }
-    else if (VALIDATE_ORDER.includes(d.act)) { if (d.where !== 'menu' || d.menuKind !== 'validate') throw new Error('位置不符（契约 4 / 5）——' + lab + ' 必须在 data-menu="validate" 的验收菜单里（⋯ 菜单里不放验收），' + got); seq.validate.push(d.act); }
+    else if (d.act === 'validate-semantic') {
+      if (d.where !== 'menu' || !(d.menuKind === 'validate' || d.menuKind === 'more')) throw new Error('位置不符（契约 4 / 5，F2）——' + lab + ' 必须在 data-menu="validate" 的验收菜单里或 data-menu="more" 的 ⋯ 菜单里，' + got);
+      (d.menuKind === 'validate' ? seq.validate : seq.more).push(d.act);
+    }
+    else if (VALIDATE_ORDER.includes(d.act)) { if (d.where !== 'menu' || d.menuKind !== 'validate') throw new Error('位置不符（契约 4 / 5）——' + lab + ' 必须在 data-menu="validate" 的验收菜单里（⋯ 菜单里不放结构 / 数据验收），' + got); seq.validate.push(d.act); }
     else { if (d.where !== 'menu' || d.menuKind !== 'more') throw new Error('位置不符（契约 4）——' + lab + ' 必须在 data-menu="more" 的 ⋯ 菜单里，' + got); seq.more.push(d.act); }
   }
   const sub = (arr, order, name) => { let last = -1; for (const a of arr) { const i = order.indexOf(a); if (i <= last) throw new Error('菜单项顺序不符（契约 4）——行 ' + rowId + ' 的 ' + name + ' 菜单项序列 [' + arr.join(',') + '] 不是 [' + order.join(',') + '] 的子序列'); last = i; } };
   sub(seq.more, MORE_ORDER, '⋯'); sub(seq.validate, VALIDATE_ORDER, '验收');
+  if (seq.more.includes('offline') && seq.more.includes('online')) throw new Error('菜单项不符（F2）——行 ' + rowId + ' 的 ⋯ 菜单同时有 offline 与 online（同一条目里只会有一个）');
+  if (seq.more.includes('validate-semantic') && seq.validate.includes('validate-semantic')) throw new Error('位置不符（F2）——行 ' + rowId + ' 的 validate-semantic 同时出现在 ⋯ 菜单与验收菜单里（同一条目只会有一处）');
+}
+/**
+ * 新读法的「点击调用 ↔ data-act」核对（C5b-1）：归格只看被点元素自己的 data-act，**不从调用参数反推**——
+ * open / dev / validate（标准模型）/ offline / online 都调同一个全局函数 openWorkbench(id, mode, step)，同一个调用向量对应多个动作词，所以这里只核「该动作词允许的函数与模式」：
+ *   open → openWorkbench(id, 'view')；dev → openWorkbench(id, 'dev')（两者都不带第三个参数）；offline / online → openWorkbench(id, 'dev', 'accept')；
+ *   validate → openWorkbench(id, 'dev', 'accept')（标准模型）或 openValidationModal(id, 表名, 状态, 'ODS')（登记实现的 ODS，4 个参数）；
+ *   validate-structure / -data / -semantic → openValidationModal(…, 'DIM' | 'DWD', 'structure' | 'data' | 'semantic')（5 个参数）；edit-info → openEditModal(行副本)；delete → deleteModel(id)（1 个参数）。
+ * 返回问题文本或 null。完整的调用向量（表名、状态、分层、参数个数）由期望格逐字比较。
+ */
+function actCallProblem(act, call) {
+  const a = call.args || [];
+  const wb = (mode, step) => {
+    if (call.fn !== 'openWorkbench') return '点击实际调用 ' + call.fn + '，data-act ' + act + ' 应调用 openWorkbench';
+    if (a[1] !== mode) return 'openWorkbench 的模式参数应为 ' + JSON.stringify(mode) + '，实得 ' + JSON.stringify(a[1]) + '（data-act ' + act + '）';
+    if (step === undefined ? !(a.length === 2) : !(a.length === 3 && a[2] === step)) return 'openWorkbench 的参数向量应为 (id, ' + JSON.stringify(mode) + (step === undefined ? '' : ', ' + JSON.stringify(step)) + ')，实得 ' + JSON.stringify(a) + '（data-act ' + act + '）';
+    return null;
+  };
+  const vm = (layers, phase) => {
+    if (call.fn !== 'openValidationModal') return '点击实际调用 ' + call.fn + '，data-act ' + act + ' 应调用 openValidationModal';
+    if (phase === undefined) { if (!(a.length === 4 && a[3] === 'ODS')) return 'openValidationModal 的参数向量应为 (id, 表名, 状态, "ODS")，实得 ' + JSON.stringify(a) + '（data-act ' + act + '）'; return null; }
+    if (!(a.length === 5 && layers.includes(a[3]) && a[4] === phase)) return 'openValidationModal 的参数向量应为 (id, 表名, 状态, ' + layers.map(x => JSON.stringify(x)).join(' | ') + ', ' + JSON.stringify(phase) + ')，实得 ' + JSON.stringify(a) + '（data-act ' + act + '）';
+    return null;
+  };
+  switch (act) {
+    case 'open': return wb('view');
+    case 'dev': return wb('dev');
+    case 'offline': case 'online': return wb('dev', 'accept');
+    case 'validate': return call.fn === 'openWorkbench' ? wb('dev', 'accept') : vm(['ODS']);
+    case 'validate-structure': return vm(['DIM', 'DWD'], 'structure');
+    case 'validate-data': return vm(['DIM', 'DWD'], 'data');
+    case 'validate-semantic': return vm(['DIM'], 'semantic');
+    case 'edit-info': return call.fn === 'openEditModal' && a.length === 1 ? null : '点击实际调用 ' + call.fn + '（参数 ' + JSON.stringify(a) + '），data-act edit-info 应调用 openEditModal(行副本)（1 个参数）';
+    case 'delete': return call.fn === 'deleteModel' && a.length === 1 ? null : '点击实际调用 ' + call.fn + '（参数 ' + JSON.stringify(a) + '），data-act delete 应调用 deleteModel(id)（1 个参数，不得传第 2 个参数 force）';
+    default: return '未知动作词 ' + act;
+  }
 }
 function buildRowMatrixFromDataAct(descs, rowId) {
   const row = {};
@@ -1456,11 +1615,8 @@ function buildRowMatrixFromDataAct(descs, rowId) {
     if (row[d.act].present) throw new Error('同一行内动作 ' + d.act + ' 出现了两次');
     const enabled = !d.disabled && !d.ariaDisabled;
     const cell = { present: true, enabled, reason: d.title || '' };
-    Object.assign(cell, cellFromProbe('动作 ' + d.act + '（行 ' + rowId + '）', enabled, d.calls, rowId, (call) => {
-      if (!Object.prototype.hasOwnProperty.call(HANDLER_TO_ACT, call.fn)) return '点击调用了非动作处理函数 ' + call.fn;
-      const a = actOfCall(call.fn, call.args);
-      return a === d.act ? rawArgProblem(call) : '点击实际调用 ' + call.fn + '（= ' + a + '），与 data-act ' + d.act + ' 不一致';
-    }, null));
+    // C5b-1：归格按被点元素自己的 data-act，不从调用参数反推（actCallProblem 只核「该动作词允许的函数与模式」）
+    Object.assign(cell, cellFromProbe('动作 ' + d.act + '（行 ' + rowId + '）', enabled, d.calls, rowId, (call) => actCallProblem(d.act, call) || rawArgProblem(call), null));
     row[d.act] = cell;
   }
   checkActPositions(descs, rowId);
@@ -1497,7 +1653,7 @@ async function readRowsFromDataAct(page, tr, ids = MODEL_IDS, opts = {}) {
     await page.evaluate((p) => { currentPage = p; renderModelsPage(); }, p);
     await doSettle(page, tr, () => listHash(page), `点击读法翻到第 ${p} 页`);
     await assertCatalogStructure(page, { phase: 'ready', viewer, timeout: opts.timeout });
-    const r = await page.evaluate(DESCRIBE_AND_CLICK_FN, CLICK_ARG(viewer, true));
+    const r = await page.evaluate(DESCRIBE_AND_CLICK_FN, CLICK_ARG(viewer, true, opts.probeNames));
     const exp = await page.evaluate(() => getCatalogView().pageGroups.flat().map(String));
     if (r.dupRows.length) throw new Error('点击读法：第 ' + p + ' 页内同一模型渲染了多次：' + r.dupRows.join(','));
     if (JSON.stringify(r.order) !== JSON.stringify(exp)) throw new Error('结构缺失：第 ' + p + ' 页的条目序列 ' + JSON.stringify(r.order) + ' 与 getCatalogView().pageGroups 展平 ' + JSON.stringify(exp) + ' 不一致');
@@ -1645,7 +1801,8 @@ async function readNavHover(page, tr, what) {
 }
 async function readNav(ctx) {
   const out = {};
-  for (const [name, file, hiSel] of [['Model_Center', 'Model_Center.html', '.nav-dropdown-menu a[href="/Model_Center.html"]'], ['Task_Pool', 'Task_Pool.html', 'a.nav-item[href="/Task_Pool.html"]']]) {
+  // 沿用冻结快照键。统计中心承担已退役页面曾用的顶栏高亮与共享样式探针。
+  for (const [name, file, hiSel] of [['Model_Center', 'Model_Center.html', '.nav-dropdown-menu a[href="/Model_Center.html"]'], ['Task_Pool', 'Statistics.html', 'a.nav-item[href="/Statistics.html"]']]) {
     const page = await ctx.newPage();
     const tr = track(page);
     await page.goto(`${BASE}/${file}`, { waitUntil: 'load' });
@@ -1669,10 +1826,10 @@ async function readNav(ctx) {
 /**
  * 已登记的允许差异。结构照 C3a-0：{ id, source, title, rules:[{ pathRe, expect }] }。
  * 本基线只放行两种期望：{ eq: <精确新值> } 与 { absent: true }（M3：其余类型 notIncludes / sameAsCurrent 等弱期望一律在建规则时抛错）。
- * pathRe 一律按整串匹配（比较时包成 ^(?:…)$）。C4a–C4e 只在这里追加登记（精确值），不重录 baseline.json。当前：C4B-SORT 58 条（buildAllowedChanges 由基线推出）。
+ * pathRe 一律按整串匹配（比较时包成 ^(?:…)$）。C4a–C4e 只在这里追加登记（精确值），不重录 baseline.json。当前共 1785 条（R3 起，C5B-DEEPLINK 8→9；R2 起 1784，R1 起 1782，C5b-1 首版 1781），见 buildAllowedChanges（各族条数在 FAMILY_COUNTS 硬断言；C4B-SORT 34 条由基线推出，C5B-MENU 1665 条由基线 + 夹具 + expectedCells 推出）。
  * --self-test-compare 会对每条登记规则做逐条自证（节点在基线里存在 / 期望新值放行 / 第三个值判红）。
  */
-let ALLOWED_CHANGES = null;   // C4b：C4B-SORT（58 条，由基线按规则推出）；[#106 S4b2] 值 buildAllowedChanges() 在 initDerived() 里赋（它读 baseline.json，路径在 ready 之后才有）
+let ALLOWED_CHANGES = null;   // C4b：C4B-SORT（当时 58 条，现 34 条，由基线按规则推出）；[#106 S4b2] 值 buildAllowedChanges() 在 initDerived() 里赋（它读 baseline.json，路径在 ready 之后才有）
 
 const escRe = (s) => s.replace(/[.+?^${}()|[\]\\]/g, (c) => '\\' + c);
 const exactRe = (p) => '^' + escRe(p) + '$';
@@ -1709,10 +1866,13 @@ function assertExpectAllowed(id, expect) {
   if (ks.length === 1 && (ks[0] === 'eq' || (ks[0] === 'absent' && expect.absent === true))) return;
   throw new Error('登记 ' + id + ' 的期望类型不被允许 ' + JSON.stringify(ks) + '：本基线只放行 { eq: 精确值 } 与 { absent: true }');
 }
+const COMPILED_RULES = new WeakMap();
 const nodeCandidates = (d) => { const c = [d]; for (let i = 0; i < d.length; i++) if (d[i] === '.') c.push(d.slice(0, i)); return c; };
 function compareBaselines(base, cur, allowChanges = ALLOW_CHANGES, allowed0 = ALLOWED_CHANGES) {
   const diffs = deepDiff(cur, base).filter(d => !d.startsWith('meta.') && !d.startsWith('allowedChanges'));
-  const rules = allowed0.flatMap(a => a.rules.map(r => { assertExpectAllowed(a.id, r.expect); return { id: a.id, re: new RegExp('^(?:' + r.pathRe + ')$'), expect: r.expect }; }));   // M3：整串匹配
+  // M3：整串匹配。编译结果按规则表对象缓存（C5b-1：规则 1785 条，自证里每条规则要比较多次，逐次重编译太慢）；规则表在自证里不会被原地改动
+  let rules = COMPILED_RULES.get(allowed0);
+  if (!rules) { rules = allowed0.flatMap(a => a.rules.map(r => { assertExpectAllowed(a.id, r.expect); return { id: a.id, re: new RegExp('^(?:' + r.pathRe + ')$'), expect: r.expect }; })); COMPILED_RULES.set(allowed0, rules); }
   const real = [], allowed = [], cache = new Map(), hitKeys = new Set();
   for (const d of diffs) {
     if (!allowChanges) { real.push(d); continue; }
@@ -1750,7 +1910,7 @@ function selfTestCompare() {
   const noRules = [];
   // 0 基线结构：五段齐全、矩阵规模
   for (const sec of ['matrix', 'rowExtras', 'sort', 'sortRendered', 'deepLinks', 'keyword', 'nav']) check(`基线含顶层段 ${sec}`, base[sec] && typeof base[sec] === 'object');
-  check('矩阵规模 = 角色 × 模型 × 动作', ROLES.every(r => MODEL_IDS.every(id => ACTS.every(a => getAt(base, `matrix.${r}.${id}.${a}`).found))));
+  check('矩阵规模 = 角色 × 模型 × 旧词表 11 个动作（baseline.json 录的是旧词表）', ROLES.every(r => MODEL_IDS.every(id => LEGACY_ACTS.every(a => getAt(base, `matrix.${r}.${id}.${a}`).found))));
   { // H1：每个 present 格要么有 call（可用）要么 inert（置灰），二者互斥；absent 格两者都没有；rowExtras 同理
     let okAll = true;
     const eachCell = (sec, f) => { for (const role of Object.keys(base[sec])) for (const id of Object.keys(base[sec][role])) for (const k of Object.keys(base[sec][role][id])) f(base[sec][role][id][k]); };
@@ -1805,47 +1965,109 @@ function selfTestCompare() {
     check('期望类型 absent:false 被拒绝（抛错）', thrown([A('T-ABF', [E('keyword.dim_', { absent: false })])]));
     check('空期望被拒绝（抛错）', thrown([A('T-EMPTY', [E('keyword.dim_', {})])])); }
   // 7b 逐条登记规则自证（C3a-0 W:603-653 的做法）：规则命中的节点在基线里存在、满足期望的新值放行、第三个值判红
+  const literalOf = (re) => { const m = /^\^((?:[^\\.*+?()[\]{}|^$]|\\\.)*)\$$/.exec(re); return m ? m[1].replace(/\\\./g, '.') : null; };
   const proveRules = (list, tag, chk = check) => {
     const allRules = list.flatMap(a => a.rules.map(r => ({ id: a.id, pathRe: r.pathRe, re: new RegExp('^(?:' + r.pathRe + ')$'), expect: r.expect })));
+    // C5b-1：规则多到 1785 条，逐条扫全部叶子太慢——pathRe 是「整串字面路径」（只含转义的点）时直接还原路径；带捕获组的合成规则仍走叶子扫描。
+    //   新键规则（旧基线里没有这个键，例如新词表的 open / dev / offline / online 格）：路径在基线里找不到，但父节点存在 → 在副本的父节点上加入这个键来证明（放行 / 默认模式判红 / 第三个值判红）。
     for (const r of allRules) {
-      let P = null, m = null;
-      for (const l of leaves) { for (const cnd of nodeCandidates(l)) { const mm = r.re.exec(cnd); if (mm && getAt(base, cnd).found) { P = cnd; m = mm; break; } } if (P) break; }
+      let P = null, m = null, isNew = false;
+      const lit = literalOf(r.pathRe);
+      if (lit !== null) {
+        if (getAt(base, lit).found) { P = lit; m = r.re.exec(lit); }
+        else { const k = lit.lastIndexOf('.'); if (k > 0 && r.expect.eq !== undefined && getAt(base, lit.slice(0, k)).found && typeof getAt(base, lit.slice(0, k)).value === 'object') { P = lit; m = r.re.exec(lit); isNew = true; } }
+      } else for (const l of leaves) { for (const cnd of nodeCandidates(l)) { const mm = r.re.exec(cnd); if (mm && getAt(base, cnd).found) { P = cnd; m = mm; break; } } if (P) break; }
       if (!P) { chk(`${tag}：${r.id} 规则 ${r.pathRe} 在基线里找不到对应节点（登记路径失效）`, false); continue; }
-      const label = `${tag}：${r.id} ${P}`;
+      const label = `${tag}：${r.id} ${P}${isNew ? '（新键）' : ''}`;
+      const put = (o, v) => { if (isNew) { const k = P.lastIndexOf('.'); getAt(o, P.slice(0, k)).value[P.slice(k + 1)] = v; } else setAt(o, P, v); };
       const a = clone(base);
-      if (r.expect.absent) setAt(a, P, null, true); else setAt(a, P, subst(r.expect.eq, m));
+      if (r.expect.absent) setAt(a, P, null, true); else put(a, subst(r.expect.eq, m));
       const ra = run(a, true, list), rd = run(a, false, list);
       chk(`${label}：满足期望的新值在 --allow-changes 下放行`, ra.real.length === 0);
       chk(`${label}：同一改动在默认模式下判红（或无差异）`, rd.real.length === ra.allowed.length);
-      const b = clone(base); setAt(b, P, '__third__');
+      const b = clone(base); put(b, '__third__');
       const rb = run(b, true, list);
       chk(`${label}：第三个值在 --allow-changes 下判红`, rb.real.length >= 1 && rb.allowed.length === 0);
     }
     return allRules.length;
   };
-  const provedReal = proveRules(ALLOWED_CHANGES, 'ALLOWED_CHANGES');   // C4b 起 C4B-SORT，C4c-2 起共 6 族 143 条，每条被逐条自证（节点存在 / 期望新值放行 / 第三个值判红）
-  check('C4c-2 登记共 143 条', provedReal === 143);
-  { const want = { 'C4B-SORT': 34, 'C4C-PU1': 42, 'C4C-D18': 28, 'C4C-DEAD': 7, 'C4C-ITER': 24, 'C4C-SORT-RM': 8 };   // 手写条数（A.4）
-    check('登记族恰为 6 个且各族条数 = 34 / 42 / 28 / 7 / 24 / 8', JSON.stringify(ALLOWED_CHANGES.map(a => a.id + ':' + a.rules.length)) === JSON.stringify(Object.keys(want).map(k => k + ':' + want[k]))); }
+  const provedReal = proveRules(ALLOWED_CHANGES, 'ALLOWED_CHANGES');   // C4b 起 C4B-SORT，C5b-1 起共 6 族（C7），每条被逐条自证（节点存在 / 期望新值放行 / 第三个值判红）
+  check('登记共 1784 条（34 + 42 + 1666 + 24 + 8 + 10）', provedReal === 1784);
+  { const want = { 'C4B-SORT': 34, 'C4C-PU1': 42, 'C5B-MENU': 1666, 'C4C-ITER': 24, 'C4C-SORT-RM': 8, 'C7-DEEPLINK': 10 };
+    check('登记族恰为 6 个且各族条数 = 34 / 42 / 1666 / 24 / 8 / 10', JSON.stringify(ALLOWED_CHANGES.map(a => a.id + ':' + a.rules.length)) === JSON.stringify(Object.keys(want).map(k => k + ':' + want[k]))); }
+  { // C5B-MENU 的条数手算核对（不经推导路径）：旧词 5 个 × 8 角色 × 20 模型 = 800 条 absent；新词 open / dev / offline / online 4 个 × 8 角色 × 20 模型 = 640 条 eq；
+    //   其余 226 条是新旧都有的词里格不同的。C7 #60 的语义确认由可点变置灰，新增一项。
+    const rs = ALLOWED_CHANGES.find(a => a.id === 'C5B-MENU').rules;
+    const wordOf = (r) => r.pathRe.replace(/^\^|\$$/g, '').replace(/\\\./g, '.').split('.')[3];
+    const cnt = (f) => rs.filter(f).length;
+    check('C5B-MENU：旧词 absent 800 条（5 词 × 8 角色 × 20 模型）', cnt(r => REMOVED_WORDS.includes(wordOf(r))) === 800 && cnt(r => r.expect.absent === true) === 800);
+    check('C5B-MENU：新词 eq 640 条（4 词 × 8 角色 × 20 模型），每个新词恰 160 条', NEW_WORDS.every(w => cnt(r => wordOf(r) === w && r.expect.eq !== undefined) === 160) && cnt(r => NEW_WORDS.includes(wordOf(r))) === 640);
+    const per = { validate: 61, 'validate-structure': 30, 'validate-data': 30, 'validate-semantic': 33, 'edit-info': 72, delete: 0 };
+    const observed = Object.fromEntries(Object.keys(per).map(word => [word, cnt(rule => wordOf(rule) === word)]));
+    check('C5B-MENU：保留词登记数与手算表一致，实得 ' + JSON.stringify(observed), deepEqual(observed, per) && Object.values(per).reduce((x, y) => x + y, 0) === 226);
+  }
   { const cs = ALLOWED_CHANGES.find(a => a.id === 'C4B-SORT'); const regPaths = cs.rules.map(r => r.pathRe.replace(/^\^|\$$/g, '').replace(/\\(.)/g, '$1')); check('C4B-SORT 登记的路径恰为 sort / sortRendered 段，不含不变的 4 条', regPaths.every(p => /^(sort|sortRendered)\./.test(p)) && C4B_SORT_UNCHANGED.every(p => !regPaths.includes(p)));
     check('C4B-SORT 只登记仍有排序按钮的 6 个键（不含四个下线键）', regPaths.every(p => !/\.(table_comment|biz_owner|update_cycle|archived_task_count)\./.test(p)) && regPaths.some(p => /\.updated_at\./.test(p)) && regPaths.some(p => /\.status\./.test(p))); }
   { // 手写抽查（不经 buildAllowedChanges 的推导路径）：PU1 / D18 / DEAD / ITER / SORT-RM 的取值
     const find = (fam, p) => { const a = ALLOWED_CHANGES.find(x => x.id === fam); const r = a && a.rules.find(x => x.pathRe === '^' + p.split('.').join('\\.') + '$'); return r ? r.expect : null; };
-    check('PU1：admin 伴生 #53 的 delete → 置灰「伴生表随主模型的变更追踪开关增删」', deepEqual(find('C4C-PU1', 'matrix.admin.53.delete'), { eq: { present: true, enabled: false, reason: '伴生表随主模型的变更追踪开关增删', inert: true } }));
+    check('PU1：admin 伴生 #53 的 delete → 置灰「伴生表随主表管理」（2026-11-29 C5b-1 由「伴生表随主模型的变更追踪开关增删」改）', deepEqual(find('C4C-PU1', 'matrix.admin.53.delete'), { eq: { present: true, enabled: false, reason: '伴生表随主表管理', inert: true } }));
     check('PU1：admin 伴生 #53 的 edit-info → 可用，调用 openEditModal(行副本)', deepEqual(find('C4C-PU1', 'matrix.admin.53.edit-info'), { eq: { present: true, enabled: true, reason: '', call: { fn: 'openEditModal', args: [{ $model: 53 }] } } }));
     check('PU1：nonowner 伴生 #53 的 edit-info → 置灰「无编辑权限」（基线同格删除不可用）', deepEqual(find('C4C-PU1', 'matrix.nonowner.53.edit-info'), { eq: { present: true, enabled: false, reason: '无编辑权限', inert: true } }));
     check('PU1：owner 的伴生 #208 edit-info 可用（owner 负责 #207 / #208）', deepEqual(find('C4C-PU1', 'matrix.owner.208.edit-info'), { eq: { present: true, enabled: true, reason: '', call: { fn: 'openEditModal', args: [{ $model: 208 }] } } }));
-    check('D18：admin ODS #6 的 edit-config → 置灰「ODS 无平台配置，请用编辑信息」', deepEqual(find('C4C-D18', 'matrix.admin.6.edit-config'), { eq: { present: true, enabled: false, reason: 'ODS 无平台配置，请用编辑信息', inert: true } }));
-    check('D18：不登记 viewer 与非 ODS 模型', find('C4C-D18', 'matrix.viewer.6.edit-config') === null && find('C4C-D18', 'matrix.admin.50.edit-config') === null);
-    check('DEAD：owner 的 #6 ddl → 可用，调用 openDDLModal(行副本)', deepEqual(find('C4C-DEAD', 'matrix.owner.6.ddl'), { eq: { present: true, enabled: true, reason: '', call: { fn: 'openDDLModal', args: [{ $model: 6 }] } } }));
+    check('C4C-D18 / C4C-DEAD 两族已整族删除（它们登记的 edit-config / ddl 键归 C5B-MENU 的 absent）', !ALLOWED_CHANGES.some(a => a.id === 'C4C-D18' || a.id === 'C4C-DEAD') && deepEqual(find('C5B-MENU', 'matrix.admin.6.edit-config'), { absent: true }) && deepEqual(find('C5B-MENU', 'matrix.owner.6.ddl'), { absent: true }));
+    // C5B-MENU 手写抽查（字面量，不经 expectedCells）
+    const OPEN = (id) => ({ present: true, enabled: true, reason: '', call: { fn: 'openWorkbench', args: [id, 'view'] } });
+    check('C5B-MENU：admin #6 的 open → 可点，openWorkbench(6, "view")（新键）', deepEqual(find('C5B-MENU', 'matrix.admin.6.open'), { eq: OPEN(6) }));
+    check('C5B-MENU：viewer #55 的 open / dev / offline / online → 全是 absent 形态格（viewer 没有操作区）', ['open', 'dev', 'offline', 'online'].every(w => deepEqual(find('C5B-MENU', 'matrix.viewer.55.' + w), { eq: { present: false, enabled: false, reason: '' } })));
+    check('C5B-MENU：admin ODS #6 的 validate → 可点，openWorkbench(6, "dev", "accept")；的 offline 同向量', deepEqual(find('C5B-MENU', 'matrix.admin.6.validate'), { eq: { present: true, enabled: true, reason: '', call: { fn: 'openWorkbench', args: [6, 'dev', 'accept'] } } }) && deepEqual(find('C5B-MENU', 'matrix.admin.6.offline'), { eq: { present: true, enabled: true, reason: '', call: { fn: 'openWorkbench', args: [6, 'dev', 'accept'] } } }));
+    check('C5B-MENU：nonowner 标准 DIM #50 的 dev → 置灰「无编辑或验收权限」；validate-semantic → 置灰「无验收权限」（旧基线没有这格）', deepEqual(find('C5B-MENU', 'matrix.nonowner.50.dev'), { eq: { present: true, enabled: false, reason: '无编辑或验收权限', inert: true } }) && deepEqual(find('C5B-MENU', 'matrix.nonowner.50.validate-semantic'), { eq: { present: true, enabled: false, reason: '无验收权限', inert: true } }));
+    check('C5B-MENU：admin 标准 DIM #50 的 validate-structure → absent 形态格（验收阶段下拉只在登记实现的 DWD / DIM 上保留）；登记实现 #58 的 validate-structure 不登记（与旧基线相同）', deepEqual(find('C5B-MENU', 'matrix.admin.50.validate-structure'), { eq: { present: false, enabled: false, reason: '' } }) && find('C5B-MENU', 'matrix.admin.58.validate-structure') === null);
+    check('C5B-MENU：admin 伴生 #53 的 dev / validate → 置灰「伴生表随主表管理」', ['dev', 'validate'].every(w => deepEqual(find('C5B-MENU', 'matrix.admin.53.' + w), { eq: { present: true, enabled: false, reason: '伴生表随主表管理', inert: true } })));
+    check('C5B-MENU：非 ODS、非伴生、无编辑权限的 edit-info（nonowner #50）→ 置灰「无编辑权限」（旧基线没有这格）；ODS 无编辑权限（nonowner #6）不登记', deepEqual(find('C5B-MENU', 'matrix.nonowner.50.edit-info'), { eq: { present: true, enabled: false, reason: '无编辑权限', inert: true } }) && find('C5B-MENU', 'matrix.nonowner.6.edit-info') === null);
+    check('C5B-MENU：同一个键只由一族登记（伴生行 edit-info / delete 归 PU1，C5B-MENU 不登记）', find('C5B-MENU', 'matrix.admin.53.delete') === null && find('C5B-MENU', 'matrix.admin.53.edit-info') === null && find('C4C-PU1', 'matrix.admin.53.delete') !== null);
+    { const seen = new Map(); let dupe = null; for (const a of ALLOWED_CHANGES) for (const r of a.rules) { if (seen.has(r.pathRe)) dupe = r.pathRe + '（' + seen.get(r.pathRe) + ' / ' + a.id + '）'; seen.set(r.pathRe, a.id); } check('全部登记规则的路径互不重复', dupe === null, dupe || ''); }
     check('ITER：viewer 的 #55 迭代徽章 → 消失', deepEqual(find('C4C-ITER', 'rowExtras.viewer.55.iteration-badge'), { eq: { present: false, handler: '', enabled: false } }));
     check('SORT-RM：sort.biz_owner 与 sortRendered.update_cycle 整段下线', deepEqual(find('C4C-SORT-RM', 'sort.biz_owner'), { absent: true }) && deepEqual(find('C4C-SORT-RM', 'sortRendered.update_cycle'), { absent: true }));
+    check('C7-DEEPLINK：有效 dev/validate 停在目录，不开弹窗，不转入开发或验收', ['dim50_dev', 'dim65_validate', 'dwd53companion_dev'].every(key => {
+      const { eq } = find('C7-DEEPLINK', 'deepLinks.' + key);
+      return eq.finalPath === 'Model_Center.html' && !eq.urlSearchEmpty && eq.modal === null && eq.targetModelId === null;
+    }));
+    check('C7-DEEPLINK：无目标的旧动作保持冻结基线，编辑仍打开并清空查询串', ['dim66_validate_softdeleted', 'missing_dev', 'missing_plain'].every(key => find('C7-DEEPLINK', 'deepLinks.' + key) === null) && find('C7-DEEPLINK', 'deepLinks.ods6_edit').eq.finalSearch === '' && find('C7-DEEPLINK', 'deepLinks.ods6_edit').eq.modal === 'registerModal');
   }
   { // 对合成规则跑通自证流程本身（证明遍历 + 三段断言在有规则时真的会执行且会判红）
     const synth = [A('SYN', [E(boolLeaf, { eq: !orig }), E('matrix.admin.53.etl', { absent: true }), { pathRe: 'sort\\.(id)\\.desc', expect: { eq: getAt(base, 'sort.id.desc').value.slice().reverse() } }])];
     const before = n; const cnt = proveRules(synth, 'SYN'); check('自证流程对合成规则逐条执行（3 条 × 3 断言）', cnt === 3 && n - before === 9);
     // 自证本身要能判红：期望新值与第三个值判定被劫持（规则 eq 恰好等于 __third__ 时，第三个值会被放行）→ 流程应报失败
     const trap = [A('TRAP', [E(boolLeaf, { eq: '__third__' })])]; let failed = 0; const cnt2 = proveRules(trap, 'TRAP', (_l, ok) => { if (!ok) failed++; }); check('自证流程能判红：期望值 = 第三个值的退化规则被抓出', cnt2 === 1 && failed >= 1); }
+  { // C5b-1：新族的判别力（整体自洽 + 四种变异）。cur = 基线副本套上全部登记规则的期望（absent 删键、eq 写值、新键加入）；它与真登记比较必须 0 个不允许的差异
+    const apply = (o, list) => {
+      for (const a of list) for (const r of a.rules) {
+        const lit = literalOf(r.pathRe);
+        if (lit === null) throw new Error('登记规则 ' + r.pathRe + ' 不是整串字面路径，整体自洽自证无法套用');
+        if (r.expect.absent) { setAt(o, lit, null, true); continue; }
+        if (getAt(o, lit).found) setAt(o, lit, clone(r.expect.eq)); else { const k = lit.lastIndexOf('.'); getAt(o, lit.slice(0, k)).value[lit.slice(k + 1)] = clone(r.expect.eq); }
+      }
+    };
+    const cur = clone(base); apply(cur, ALLOWED_CHANGES);
+    const rAll = run(cur, true, ALLOWED_CHANGES), rDef = run(cur, false, ALLOWED_CHANGES);
+    check('整体自洽：基线副本套上全部登记规则的期望 → --allow-changes 下 0 个不允许的差异，且允许差异数 > 0', rAll.real.length === 0 && rAll.allowed.length > 0, rAll.real.slice(0, 3).join(' | '));
+    check('整体自洽：同一份 cur 在默认模式下全部判红（差异数 = 允许模式下的允许差异数）', rDef.real.length === rAll.allowed.length);
+    const mutated = (fam, path, f) => { const l = JSON.parse(JSON.stringify(ALLOWED_CHANGES)); const rs = l.find(a => a.id === fam).rules; const i = rs.findIndex(r => literalOf(r.pathRe) === path); if (i < 0) throw new Error('找不到登记 ' + fam + ' ' + path); f(rs, i); return l; };
+    check('判别力 ①：C5B-MENU 的某条期望文字改一个字（nonowner #50 dev 的原因「无编辑或验收权限」→「无编辑和验收权限」）→ 判红', run(cur, true, mutated('C5B-MENU', 'matrix.nonowner.50.dev', (rs, i) => { rs[i].expect.eq.reason = '无编辑和验收权限'; })).real.length >= 1);
+    check('判别力 ②：把某个 absent 规则改成不登记（admin #6 的 ddl）→ 判红', run(cur, true, mutated('C5B-MENU', 'matrix.admin.6.ddl', (rs, i) => { rs.splice(i, 1); })).real.length >= 1);
+    check('判别力 ②b：把某个新词的 eq 规则改成不登记（admin #6 的 open，旧基线没有这个键）→ 判红', run(cur, true, mutated('C5B-MENU', 'matrix.admin.6.open', (rs, i) => { rs.splice(i, 1); })).real.length >= 1);
+    { const c = clone(cur); c.matrix.admin['6'].open.call.args = [6]; check('判别力 ③：新词 open 的调用向量少一个参数（[6] 而非 [6, "view"]）→ 判红', run(c, true, ALLOWED_CHANGES).real.length >= 1); }
+    { const c = clone(cur); c.matrix.admin['6'].offline.call.args = [6, 'dev']; check('判别力 ③b：offline 的调用向量少第三个参数（[6, "dev"] 而非 [6, "dev", "accept"]）→ 判红', run(c, true, ALLOWED_CHANGES).real.length >= 1); }
+    { const c = clone(cur); c.matrix.admin['6'].open.call.args = [6, 'dev']; check('判别力 ③c：open 的模式写成 dev（[6, "dev"]）→ 判红（同一个函数、不同模式要分得清）', run(c, true, ALLOWED_CHANGES).real.length >= 1); }
+    { const c = clone(cur); c.matrix.admin['53'].dev.reason = '伴生表随主模型管理'; check('判别力 ④：伴生行 dev 的置灰原因差一个字 → 判红', run(c, true, ALLOWED_CHANGES).real.length >= 1); }
+    { // 旧词格复活成与旧基线逐字相同的格：比较本身没有差异（不会判红），靠「每条登记规则至少命中一次」兜住——这条 absent 规则没有被任何差异命中
+      const c = clone(cur); c.matrix.admin['6'].ddl = clone(base.matrix.admin['6'].ddl);
+      const pr = ALLOWED_CHANGES.find(a => a.id === 'C5B-MENU').rules.find(r => literalOf(r.pathRe) === 'matrix.admin.6.ddl').pathRe;
+      const key = 'C5B-MENU|' + new RegExp('^(?:' + pr + ')$').source;
+      check('判别力 ⑤：旧词格复活成与旧基线逐字相同的格（admin #6 的 ddl）→ 没有差异，但这条 absent 规则不再被命中（--allow-changes 的「每条规则至少命中一次」判红）；未变异的 cur 命中它', run(c, true, ALLOWED_CHANGES).hitKeys.has(key) === false && rAll.hitKeys.has(key) === true);
+    }
+    { const c = clone(cur); c.matrix.viewer['55'].open = clone(cur.matrix.admin['6'].open); check('判别力 ⑥：viewer 的 open 变成可点格（viewer 不该有操作区）→ 判红', run(c, true, ALLOWED_CHANGES).real.length >= 1); }
+  }
   console.log(`[self-test-compare] 登记规则逐条自证：ALLOWED_CHANGES ${provedReal} 条（空表也要走流程）`);
   // 7c 类型替换（codex 32 L1）：number→string、object→标量、array→object，默认模式与 allow-changes 模式都必须判红
   for (const [label, p, v] of [['number→string', 'sort.id.desc.0', 'x'], ['object→标量', 'matrix.admin.50.ddl', 'x'], ['标量→object', boolLeaf, {}], ['array→object', 'sort.id.desc', {}], ['object→array', 'matrix.admin.50.ddl', []], ['number→array', 'sort.id.desc.0', []]]) {
@@ -1928,7 +2150,7 @@ async function selfTestMapping() {
   { const m = throws(() => classifyElement({ onclick: '', text: '未知按钮', disabled: true, notAllowed: true })); check('无 onclick 的未知文字抛错', !!m && /LABEL_TO_ACT/.test(m), m || '未抛错'); }
   { const m = throws(() => classifyElement({ onclick: 'openDimDDLModal(1)', text: 'DDL', disabled: true, notAllowed: false })); check('disabled 属性与置灰样式不一致抛错', !!m && /置灰方式不一致/.test(m), m || '未抛错'); }
   // 5 行矩阵：词表全量、重复动作抛错、缺席动作 present=false
-  { const row = buildRowMatrix([{ onclick: 'openDimDDLModal(1)', text: 'DDL', disabled: false, notAllowed: false }], false); check('行矩阵含词表全量', ACTS.every(a => a in row) && row.ddl.present && !row.etl.present && row.etl.enabled === false); }
+  { const row = buildRowMatrix([{ onclick: 'openDimDDLModal(1)', text: 'DDL', disabled: false, notAllowed: false }], false); check('行矩阵含词表全量', LEGACY_ACTS.every(a => a in row) && row.ddl.present && !row.etl.present && row.etl.enabled === false); }
   { const m = throws(() => buildRowMatrix([{ onclick: 'openDimDDLModal(1)', text: 'DDL' }, { onclick: 'openDwdDDLModal(1)', text: 'DDL' }], false)); check('同一动作重复出现抛错', !!m && /出现了两次/.test(m), m || '未抛错'); }
   // 5b rowExtras 对应表
   check('抽屉入口 → open-drawer', classifyExtra({ drawer: true, onclick: '', disabled: false }).handler === 'open-drawer');
@@ -1939,7 +2161,7 @@ async function selfTestMapping() {
   { const m = throws(() => buildRowExtras([{ onclick: 'viewIterationHistory(1)' }, { onclick: 'viewIterationHistory(1)' }], false)); check('同一行迭代徽章重复抛错', !!m && /出现了两次/.test(m), m || '未抛错'); }
   { const row = buildRowExtras([{ drawer: true }, { drawer: true }], false); check('同一行两个抽屉入口合并为一个，其它入口缺席', row['open-drawer'].present && !row['design-notes'].present && !row['iteration-badge'].present && EXTRA_ENTRIES.every(e => e in row)); }
   { const m = throws(() => buildRowExtras([{ drawer: true }, { drawer: true, disabled: true }], false)); check('多个抽屉入口状态不一致抛错', !!m, m || '未抛错'); }
-  check('EXTRA_HANDLER 与 openModelDrawer 的函数名在页面源码（html + catalog）里出现', Object.keys(EXTRA_HANDLER).concat(['openModelDrawer']).every(fn => readPageSource().includes(fn)));
+  check('真实页保留设计说明与抽屉，迭代历史函数已退役', ['showDesignNotesPopover', 'openModelDrawer'].every(fn => readPageSource().includes(fn)) && !/\bfunction\s+viewIterationHistory\b/.test(readPageSource()));
   // C4c-2：旧下拉函数（TRIGGER_CALLS）已从页面删除；旧读法的常量（TRIGGER_CALLS / IGNORED_CALLS / PROBE_NAMES / LABEL_TO_ACT）只对 HEAD 有效，新读法用 PROBE_NAMES_DATAACT
   check('旧下拉函数名（TRIGGER_CALLS）不再出现在页面源码里（C4c-2 已删除；旧读法只对 HEAD 有效）', [...TRIGGER_CALLS].every(fn => !readPageSource().includes(fn)));
   check('PROBE_NAMES_DATAACT 的函数名都在页面源码里出现，且不含旧下拉函数', PROBE_NAMES_DATAACT.every(fn => readPageSource().includes(fn)) && PROBE_NAMES_DATAACT.every(fn => !TRIGGER_CALLS.has(fn)));
@@ -1953,10 +2175,9 @@ async function selfTestMapping() {
     const swapped = ok.replace('dm.table_comment', 'dm.biz_owner');
     { const m = throws(() => checkBackendSearchFields(swapped)); check('后端搜索字段：换一个字段判红', !!m && /后端搜索字段变了/.test(m), m || '未抛错'); }
     check('后端搜索字段：真实 server.js 通过', throws(() => checkBackendSearchFields(fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8'))) === null);
-    // L2 工作目录规则
-    check('工作目录规则：E:/tmp 下含前缀通过', workdirProblem('E:/tmp/mc-catalog-x') === null);
-    check('工作目录规则：缺前缀拒绝', !!workdirProblem('E:/tmp/other-dir'));
-    check('工作目录规则：不在临时目录下拒绝', !!workdirProblem('E:/data/mc-catalog-x') && !!workdirProblem('C:/Windows/mc-catalog-x'));
+    // 2026-11-29（#121 C5b-1）：原 L2「工作目录规则」三条断言（workdirProblem 对 E:/tmp 前缀 / 缺前缀 / 不在临时目录下的判定）已删除。
+    //   依据：[#106 S4b2] 把自起服务与库副本整段删除，workdirProblem / ensureWorkdir / removeDbFiles / MC_CATALOG_WORKDIR 一并删了（见本文件 prepareDb 前的注释），
+    //   实例数据根改由 test-env 创建和删除；断言的对象已不存在，自证里的调用成了 ReferenceError（在此之前就坏着）。不补空函数。
   }
   // 5c parseCalls：引号内的 word( 不算调用（L3）
   { const names = (t) => parseCalls(t).map(c => c.name).join(',');
@@ -1985,8 +2206,18 @@ async function selfTestMapping() {
     const m9 = throws(() => buildRowExtras([{ onclick: 'viewIterationHistory(5)', calls: [{ fn: 'viewModelChangeLogs', args: [5] }] }], false, 5)); check('迭代徽章接成变更历史抛错', !!m9 && /应调用 viewIterationHistory/.test(m9), m9 || '未抛错');
     const mA = throws(() => cellFromProbe('t', true, [{ fn: 'deleteModel', args: ['$bad'], bad: 'x' }], 5, () => null)); check('无法归一化的参数抛错', !!mA && /无法归一化/.test(mA), mA || '未抛错'); }
   // 6 对应表无陈旧项：每个函数名都在 Model_Center.html 里出现；每个值都在词表里
-  { const html = readPageSource(); for (const fn of Object.keys(HANDLER_TO_ACT)) check(`HANDLER_TO_ACT.${fn} 在页面源码（html + catalog）里出现`, html.includes(fn)); }
-  check('对应表所有取值 ∈ 词表', Object.values(HANDLER_TO_ACT).concat(Object.values(VALIDATE_PHASE_TO_ACT), Object.values(WORKBENCH_MODE_TO_ACT), Object.values(LABEL_TO_ACT)).every(a => ACTS.includes(a)));
+  //   C5b-1：旧对应表只对 HEAD 检出有效。openDimConfigViewModal / openDwdConfigViewModal 已从页面删除（它们只转调 openWorkbench(id, 'view')，被菜单「打开」取代），
+  //   这两个名字在页面源码里只剩一条说明注释：不再要求「出现」，改为要求「不再有函数定义」；其余键仍要求在页面源码里出现。
+  { const html = readPageSource();
+    // 旧基线的映射继续可读，已退役的对应函数在实际目录页为零。
+    const REMOVED_FN = ['openDimConfigViewModal', 'openDwdConfigViewModal', 'openDimETLModal', 'openDwdScriptModal', 'openDDLModal', 'openDimDDLModal', 'openDwdDDLModal', 'viewModelChangeLogs'];
+    for (const fn of Object.keys(HANDLER_TO_ACT)) {
+      if (REMOVED_FN.includes(fn)) check(`HANDLER_TO_ACT.${fn} 已从页面删除（旧对应表只对 HEAD 有效；页面里没有它的函数定义）`, !new RegExp('function\\s+' + fn + '\\b').test(html));
+      else check(`HANDLER_TO_ACT.${fn} 在页面源码（html + catalog）里出现`, html.includes(fn));
+    }
+    for (const fn of DATAACT_ACTION_FUNCS) check(`新读法的动作函数 ${fn} 在页面源码里有函数定义`, new RegExp('function\\s+' + fn + '\\b').test(html));
+  }
+  check('对应表所有取值 ∈ 旧词表（旧读法只对 HEAD 有效）', Object.values(HANDLER_TO_ACT).concat(Object.values(VALIDATE_PHASE_TO_ACT), Object.values(WORKBENCH_MODE_TO_ACT), Object.values(LABEL_TO_ACT)).every(a => LEGACY_ACTS.includes(a)));
   // 7 data-act 读法与 handler 读法同一词表结构（浏览器内读合成 DOM）
   {
     const { chromium } = require('playwright');
@@ -1996,7 +2227,7 @@ async function selfTestMapping() {
       await page.setContent('<table><tr data-id="7"><td><button data-act="ddl" title="t1">DDL</button><button data-act="etl" disabled title="ODS 同步由 FDL 工具管理">ETL</button><div data-act="validate-structure">x</div></td></tr></table>');
       const m = await readMatrixFromDataAct(page, [7]);
       const keys = Object.keys(m[7]);
-      check('data-act 读法：词表全量键序一致', JSON.stringify(keys) === JSON.stringify(ACTS));
+      check('data-act 读法（旧声明读法，旧词表）：词表全量键序一致', JSON.stringify(keys) === JSON.stringify(LEGACY_ACTS));
       check('data-act 读法：present / enabled / reason', m[7].ddl.present && m[7].ddl.enabled && m[7].ddl.reason === 't1' && m[7].etl.present && !m[7].etl.enabled && m[7].etl.reason === 'ODS 同步由 FDL 工具管理' && m[7]['validate-structure'].present && !m[7].history.present);
       const same = buildRowMatrix([{ onclick: 'openDimDDLModal(7)', text: 'DDL', disabled: false, notAllowed: false, title: 't1' }, { onclick: '', text: 'ETL', disabled: true, notAllowed: true, title: 'ODS 同步由 FDL 工具管理' }, { onclick: 'openValidationModal(7,"t","S","DIM","structure")', text: 'x' }], false);
       check('两种读法对同一组元素得到逐字段相同的矩阵', deepEqual(same, m[7]));
@@ -2070,7 +2301,7 @@ async function selfTestMapping() {
 
 // ---------------------------------------------------------------------------------------------
 // [C4c-1 自证段 S] --self-test-dataact：合成页面 + 变异 + 对照组（不起服务，起一次浏览器；页面由 route 提供，INIT_SCRIPT 照常注入以便使用真实 settle）。
-//   S.1 夹具与期望（手写行数据 + 手写期望，不调用任何读法）  S.2 HEAD 形态渲染（行内 onclick + 旧下拉，对应现行页面）
+//   S.1 夹具与期望（手写行数据 + 手写期望，不调用任何读法）  S.2 已删（原 HEAD 形态渲染，C5b-1）
 //   S.3 data-act 形态渲染（契约 §B.3 的 DOM）  S.4 页面脚本（分页 / 排序 / 菜单 / 委托分发，变异开关 MUT）  S.5 用例
 //   同一份行数据渲染两套 DOM：旧读法读 HEAD 形态、新读法读 data-act 形态，逐字段比较；期望格另由手写描述推出（不来自任何读法）。
 //   合成页面里的分发脚本按契约 §B.3 第 8 条经全局名在调用时取函数；HEAD 形态里 design_notes 不含 HTML 特殊字符（HEAD 的 onclick 属性会二次解码实体，
@@ -2081,53 +2312,64 @@ const SYNTH_INJ = "<img src=x onerror=alert(1)> & ' &#39; <b>";
 const SYNTH_INJ_EXPECT = "&lt;img src=x onerror=alert(1)&gt; &amp; ' &amp;#39; &lt;b&gt;";
 const SYNTH_ROWS = [
   { id: 11, layer: 'ods', table_name: 'ods_a_df', table_comment: '甲源表', status: 'ONLINE', companion_of: null, design_notes: '设计说明A', iter: 1, canEdit: true, canValidate: true, tech_owner: '丁', updated_at: '2026-01-05', domain: 'd2', acceptance_at: null },
-  { id: 12, layer: 'ods', table_name: 'ods_b_df', table_comment: '乙源表', status: 'CREATED', companion_of: null, design_notes: null, iter: 0, canEdit: false, canValidate: false, tech_owner: '甲', updated_at: '2026-01-02', domain: 'd1', acceptance_at: '2026-01-03' },
+  { id: 12, layer: 'ods', custom: true, table_name: 'ods_b_df', table_comment: '乙源表', status: 'CREATED', companion_of: null, design_notes: null, iter: 0, canEdit: false, canValidate: false, tech_owner: '甲', updated_at: '2026-01-02', domain: 'd1', acceptance_at: '2026-01-03' },
   { id: 13, layer: 'dim', table_name: 'dim_a', table_comment: '甲维度', status: 'CREATED', companion_of: null, design_notes: null, iter: 2, canEdit: true, canValidate: true, tech_owner: '丙', updated_at: '2026-01-09', domain: 'd1', acceptance_at: '2026-01-08' },
   { id: 14, layer: 'dwd', table_name: 'dwd_a_df', table_comment: '甲明细', status: 'ONLINE', companion_of: null, design_notes: '含"引号"', iter: 0, canEdit: true, canValidate: true, tech_owner: '乙', updated_at: '2026-01-04', domain: 'd3', acceptance_at: null },
   { id: 15, layer: 'dwd', table_name: 'dwd_a_change_di', table_comment: '甲明细变更', status: 'ONLINE', companion_of: 14, design_notes: null, iter: 0, canEdit: true, canValidate: true, tech_owner: '乙', updated_at: '2026-01-04', domain: 'd3', acceptance_at: null },
-  { id: 16, layer: 'dim', table_name: 'dim_b', table_comment: '乙维度', status: 'CREATED', companion_of: null, design_notes: null, iter: 0, canEdit: false, canValidate: false, tech_owner: '甲', updated_at: '2026-01-01', domain: 'd2', acceptance_at: null },
-  { id: 17, layer: 'ODS', table_name: 'ods_c_df', table_comment: '丙源表', status: 'ONLINE', companion_of: null, design_notes: null, iter: 0, canEdit: true, canValidate: true, tech_owner: '丙', updated_at: '2026-01-06', domain: 'd1', acceptance_at: '2026-01-07' },
-  { id: 18, layer: 'DWD', table_name: 'dwd_b_df', table_comment: '乙明细', status: 'ONLINE', companion_of: null, design_notes: null, iter: 1, canEdit: true, canValidate: true, tech_owner: '丁', updated_at: '2026-01-07', domain: 'd3', acceptance_at: null },
+  { id: 16, layer: 'dim', table_name: 'dim_b', table_comment: '乙维度', status: 'OFFLINE', companion_of: null, design_notes: null, iter: 0, canEdit: false, canValidate: false, tech_owner: '甲', updated_at: '2026-01-01', domain: 'd2', acceptance_at: null },
+  { id: 17, layer: 'ODS', custom: true, table_name: 'ods_c_df', table_comment: '丙源表', status: 'ONLINE', companion_of: null, design_notes: null, iter: 0, canEdit: true, canValidate: true, tech_owner: '丙', updated_at: '2026-01-06', domain: 'd1', acceptance_at: '2026-01-07' },
+  { id: 18, layer: 'DWD', custom: true, table_name: 'dwd_b_df', table_comment: '乙明细', status: 'ONLINE', companion_of: null, design_notes: null, iter: 1, canEdit: true, canValidate: true, tech_owner: '丁', updated_at: '2026-01-07', domain: 'd3', acceptance_at: null },
   { id: 19, layer: 'DWD', table_name: 'dwd_b_change_di', table_comment: '乙明细变更', status: 'ONLINE', companion_of: 18, design_notes: null, iter: 0, canEdit: true, canValidate: true, tech_owner: '丁', updated_at: '2026-01-07', domain: 'd3', acceptance_at: null },
-  { id: 20, layer: 'DIM', table_name: 'dim_c', table_comment: '丙维度', status: 'CREATED', companion_of: null, design_notes: null, iter: 0, canEdit: true, canValidate: true, tech_owner: '乙', updated_at: '2026-01-08', domain: 'd2', acceptance_at: null },
-  { id: 21, layer: 'dwd', table_name: 'dwd_c_df', table_comment: '丙明细', status: 'CREATED', companion_of: null, design_notes: null, iter: 0, canEdit: true, canValidate: false, tech_owner: '甲', updated_at: '2026-01-03', domain: 'd1', acceptance_at: null },
-  { id: 22, layer: 'dim', table_name: 'dim_d', table_comment: '丁维度', status: 'CREATED', companion_of: null, design_notes: '说明X', iter: 1, canEdit: false, canValidate: true, tech_owner: '丙', updated_at: '2026-01-10', domain: 'd3', acceptance_at: null },
+  { id: 20, layer: 'DIM', custom: true, table_name: 'dim_c', table_comment: '丙维度', status: 'CREATED', companion_of: null, design_notes: null, iter: 0, canEdit: true, canValidate: true, tech_owner: '乙', updated_at: '2026-01-08', domain: 'd2', acceptance_at: null },
+  { id: 21, layer: 'ads', table_name: 'ads_c_df', table_comment: '丙明细', status: 'CREATED', companion_of: null, design_notes: null, iter: 0, canEdit: true, canValidate: false, tech_owner: '甲', updated_at: '2026-01-03', domain: 'd1', acceptance_at: null },
+  { id: 22, layer: 'dim', table_name: 'dim_d', table_comment: '丁维度', status: 'OFFLINE', companion_of: null, design_notes: '说明X', iter: 1, canEdit: false, canValidate: true, tech_owner: '丙', updated_at: '2026-01-10', domain: 'd3', acceptance_at: null },
   // dataActOnly = 只出现在 data-act 形态（HEAD 的 onclick 属性会二次解码实体 / 行 24 的置灰不是 HEAD 规则）
   { id: 23, layer: 'ods', table_name: 'ods_inj_df', table_comment: '注入样本', status: 'ONLINE', companion_of: null, design_notes: SYNTH_INJ, notesExpected: SYNTH_INJ_EXPECT, dataActOnly: true, iter: 0, canEdit: true, canValidate: true, tech_owner: '丁', updated_at: '2026-01-11', domain: 'd1', acceptance_at: null },
   { id: 24, layer: 'dim', table_name: 'dim_off', table_comment: '全置灰', status: 'CREATED', companion_of: null, design_notes: null, allOff: true, dataActOnly: true, iter: 0, canEdit: true, canValidate: true, tech_owner: '乙', updated_at: '2026-01-12', domain: 'd2', acceptance_at: null },
+  // C5b-1 新增：25 = 登记实现的 DWD、两种能力都没有；26 = 标准 DIM、状态 ONLINE、只能编辑（语义确认 / 下线置灰「无验收权限」）；tech_owner 都是「丁」（排序手写序列依赖它）
+  { id: 25, layer: 'dwd', custom: true, table_name: 'dwd_cust_df', table_comment: '登记实现明细', status: 'CREATED', companion_of: null, design_notes: null, iter: 0, canEdit: false, canValidate: false, tech_owner: '丁', updated_at: '2026-01-13', domain: 'd1', acceptance_at: null },
+  { id: 26, layer: 'dim', table_name: 'dim_edit_only', table_comment: '只能编辑的维度', status: 'ONLINE', companion_of: null, design_notes: null, iter: 0, canEdit: true, canValidate: false, tech_owner: '丁', updated_at: '2026-01-14', domain: 'd2', acceptance_at: null },
   // 填充行（37T M3）：id 101 对应真实库的填充 ODS #101，走完整建格校验（extraIds）
   { id: 101, layer: 'ods', table_name: 'ods_filler_01_df', table_comment: '填充', status: 'ONLINE', companion_of: null, design_notes: null, iter: 0, canEdit: true, canValidate: true, tech_owner: '甲', updated_at: '2026-01-02', domain: 'd1', acceptance_at: null },
 ];
 function initSynthRows() { SYNTH_ROWS.forEach((m, i) => { m.stages = { structure: { ok: i % 2 === 0, rules: [i, i + 1] }, data: i % 3 === 0 ? null : { rows: i * 10 } }; m.deep = { l1: { l2: { l3: { l4: { l5: { l6: { l7: { l8: { v: i } } } } } } } } }; }); }   // 嵌套字段：浅拷贝可被识别；[#106 S4b2] 原为顶层语句，改成函数由 initDerived() 调用
-/** 一行的操作规格（手写规则，与 HEAD 渲染一致：置灰原因 / 调用的函数 / 参数个数）。args 里 {$row:true} = 行副本（归一化后 {$model:id}） */
+/**
+ * 一行的操作规格（C5b-1 手写，冻结做法 F2 的缩影；合成页专用，与 expectedCells 是两份独立写法）。args 里 {$row:true} = 行副本（归一化后 {$model:id}）。
+ * 返回 { direct: 行内「验收」按钮（菜单外）, vmenu: 「验收 ▾」下拉里的项, more: ⋯ 菜单里的项（顺序固定）}。row.custom = 登记实现；row.allOff = ⋯ 菜单全部置灰（合成页独有，用来走 Esc 全置灰路径）。
+ */
 function synthSpec(m) {
   const L = m.layer.toUpperCase(), comp = !!m.companion_of, ROW = { $row: true };
+  const known = L === 'ODS' || L === 'DWD' || L === 'DIM', std = !comp && !m.custom;
   const it = (act, enabled, title, fn, args) => ({ act, enabled, title: title || '', fn: fn || null, args: args || [] });
+  const wb = (act, mode, step) => it(act, true, '', 'openWorkbench', step ? [m.id, mode, step] : [m.id, mode]);
   const vcall = (act, phase) => it(act, true, '', 'openValidationModal', phase ? [m.id, m.table_name, m.status, L, phase] : [m.id, m.table_name, m.status, L]);
-  const s = {};
-  if (comp) { s.validate = [it('validate', false, '伴生表无需独立验收')]; s.vkind = 'disabled'; }
-  else if (m.canValidate) {
-    if (L === 'ODS') { s.validate = [vcall('validate')]; s.vkind = 'direct'; }
-    else if (L === 'DIM') { s.validate = [vcall('validate-structure', 'structure'), vcall('validate-data', 'data'), vcall('validate-semantic', 'semantic')]; s.vkind = 'menu'; }
-    else { s.validate = [vcall('validate-structure', 'structure'), vcall('validate-data', 'data')]; s.vkind = 'menu'; }
-  } else { s.validate = [it('validate', false, '无验收权限')]; s.vkind = 'disabled'; }
-  s.etl = comp ? it('etl', false, '伴生表写入逻辑在主表增量 ETL 的 Step 3 中') : L === 'ODS' ? it('etl', false, 'ODS 同步由 FDL 工具管理') : L === 'DIM' ? it('etl', true, '', 'openDimETLModal', [m.id]) : it('etl', true, '', 'openDwdScriptModal', [m.id]);
-  s.ddl = comp ? it('ddl', false, '请在主表 DDL 弹窗中切换「伴生表 DDL」标签页查看') : L === 'ODS' ? it('ddl', true, '', 'openDDLModal', [ROW]) : L === 'DIM' ? it('ddl', true, '', 'openDimDDLModal', [m.id]) : it('ddl', true, '', 'openDwdDDLModal', [m.id]);
-  if (comp) { s.edit = [it('view-config', true, '伴生表配置由主表自动管理（只读）', 'openDwdConfigViewModal', [m.id])]; s.ekind = 'btn'; }
-  else if ((L === 'DIM' || L === 'DWD') && m.canEdit) { s.edit = [it('edit-config', true, '', 'openWorkbench', [m.id, 'edit']), it('edit-info', true, '', 'openEditModal', [ROW])]; s.ekind = 'menu'; }
-  else if (L === 'DIM' || L === 'DWD') { s.edit = [it('view-config', true, L === 'DIM' ? '查看 DIM 配置（只读）' : '查看 DWD 配置（只读）', L === 'DIM' ? 'openDimConfigViewModal' : 'openDwdConfigViewModal', [m.id])]; s.ekind = 'btn'; }
-  else if (m.canEdit) { s.edit = [it('edit-info', true, '', 'openEditModal', [ROW])]; s.ekind = 'btn'; }
-  else { s.edit = [it('edit-info', false, '无编辑权限')]; s.ekind = 'btn'; }
-  s.history = it('history', true, '查看变更历史', 'viewModelChangeLogs', [m.id]);
-  s.del = m.canEdit ? it('delete', true, '', 'deleteModel', [m.id]) : it('delete', false, '无删除权限');
-  if (m.allOff) { s.etl = it('etl', false, '暂不支持'); s.ddl = it('ddl', false, '暂不支持'); s.edit = s.edit.map(e => it(e.act, false, '暂不支持')); s.history = it('history', false, '暂不支持'); s.del = it('delete', false, '暂不支持'); }   // ⋯ 菜单项全部置灰（Esc 全置灰路径）
+  const s = { direct: null, vmenu: [], more: [] };
+  // 行内「验收」：伴生表 → 分层不认得 → 其余（F2 18:25）
+  if (comp) s.direct = it('validate', false, '伴生表随主表管理');
+  else if (!known) s.direct = it('validate', false, '暂不支持');
+  else if (!m.canValidate) s.direct = it('validate', false, '无验收权限');
+  else if (std) s.direct = wb('validate', 'dev', 'accept');
+  else if (L === 'ODS') s.direct = vcall('validate');
+  else s.vmenu = [vcall('validate-structure', 'structure'), vcall('validate-data', 'data'), ...(L === 'DIM' ? [vcall('validate-semantic', 'semantic')] : [])];
+  // ⋯ 菜单：open / dev / validate-semantic（标准 DIM）/ edit-info / offline 或 online（标准、分层认得）/ delete
+  s.more.push(wb('open', 'view'));
+  if (comp) s.more.push(it('dev', false, '伴生表随主表管理'));
+  else if (!known) s.more.push(it('dev', false, '暂不支持'));
+  else if (m.custom && L === 'ODS') s.more.push(it('dev', false, '登记实现的 ODS 暂不支持在页面上修改'));
+  else s.more.push(m.canEdit || m.canValidate ? wb('dev', 'dev') : it('dev', false, '无编辑或验收权限'));
+  if (std && known && L === 'DIM') s.more.push(m.canValidate ? vcall('validate-semantic', 'semantic') : it('validate-semantic', false, '无验收权限'));
+  s.more.push(m.canEdit ? it('edit-info', true, '', 'openEditModal', [ROW]) : it('edit-info', false, '无编辑权限'));
+  if (std && known && m.status === 'ONLINE') s.more.push(m.canValidate ? wb('offline', 'dev', 'accept') : it('offline', false, '无验收权限'));
+  if (std && known && m.status === 'OFFLINE') s.more.push(m.canValidate ? wb('online', 'dev', 'accept') : it('online', false, '无验收权限'));
+  s.more.push(comp ? it('delete', false, '伴生表随主表管理') : m.canEdit ? it('delete', true, '', 'deleteModel', [m.id]) : it('delete', false, '无删除权限'));
+  if (m.allOff) s.more = s.more.map(e => it(e.act, false, '暂不支持'));   // ⋯ 菜单项全部置灰（Esc 全置灰路径）
   return s;
 }
 const synthNormArgs = (m, args) => args.map(a => (a && a.$row ? { $model: m.id } : a));
 function synthExpectedMatrix(m, viewer) {
   const row = {};
   for (const a of ACTS) row[a] = { present: false, enabled: false, reason: '' };
-  if (!viewer) { const s = synthSpec(m); for (const it of [...s.validate, s.etl, s.ddl, ...s.edit, s.history, s.del]) row[it.act] = it.enabled ? { present: true, enabled: true, reason: it.title, call: { fn: it.fn, args: synthNormArgs(m, it.args) } } : { present: true, enabled: false, reason: it.title, inert: true }; }
+  if (!viewer) { const s = synthSpec(m); for (const it of [...(s.direct ? [s.direct] : []), ...s.vmenu, ...s.more]) row[it.act] = it.enabled ? { present: true, enabled: true, reason: it.title, call: { fn: it.fn, args: synthNormArgs(m, it.args) } } : { present: true, enabled: false, reason: it.title, inert: true }; }
   return row;
 }
 function synthExpectedExtras(m) {
@@ -2140,31 +2382,15 @@ function synthExpectedExtras(m) {
 }
 const synthEsc = (s) => String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const synthEscapeHtml = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');   // 与页面里生效的 DOM 版 escapeHtml 同口径：不转义引号
-const SYNTH_LABEL = { validate: '验收', 'validate-structure': '结构验收', 'validate-data': '数据验收', 'validate-semantic': '语义验收', etl: 'ETL', ddl: 'DDL', 'edit-config': '编辑配置', 'view-config': '配置', 'edit-info': '编辑信息', history: '历史', delete: '删除' };
-/** S.2 HEAD 形态：<tr data-id> + 行内 onclick + .dim-edit-dropdown / .dim-validate-dropdown（与现行 model-catalog.js 同结构） */
-function synthHeadRow(m, viewer) {
-  const s = synthSpec(m);
-  const oc = (it) => synthEsc(it.fn + '(' + it.args.map(a => (a && a.$row ? JSON.stringify(m) : JSON.stringify(a))).join(', ') + ')');
-  const btn = (it, label) => (it.enabled
-    ? '<button type="button" class="btn-secondary" style="padding:4px 8px;" onclick="' + oc(it) + '"' + (it.title ? ' title="' + synthEsc(it.title) + '"' : '') + '>' + label + '</button>'
-    : '<button type="button" class="btn-secondary" style="padding:4px 8px; cursor:not-allowed;" disabled title="' + synthEsc(it.title) + '">' + label + '</button>');
-  const v = s.vkind === 'menu'
-    ? '<div class="dim-validate-dropdown" style="position:relative; display:inline-block;"><button type="button" class="btn-secondary" style="padding:4px 8px;" onclick="event.stopPropagation(); toggleDimValidateDropdown(this)">验收 ▾</button><div class="dim-validate-menu" style="display:none; position:absolute; top:100%; right:0; background:white; border:1px solid #ccc; z-index:100; min-width:120px;">' + s.validate.map(it => '<div style="padding:8px 12px; cursor:pointer;" onclick="event.stopPropagation(); closeDimValidateDropdowns(); ' + oc(it) + '">' + SYNTH_LABEL[it.act] + '</div>').join('') + '</div></div>'
-    : btn(s.validate[0], '验收');
-  const edit = s.ekind === 'menu'
-    ? '<div class="dim-edit-dropdown" style="position:relative; display:inline-block;" data-model="' + synthEsc(JSON.stringify(m)) + '"><button type="button" class="btn-secondary" style="padding:4px 8px;" onclick="toggleDimEditMenu(event, this)">编辑 ▾</button><div class="dim-edit-menu" style="display:none; position:absolute; top:100%; left:0; background:white; border:1px solid #ccc; z-index:100; min-width:120px;"><div style="padding:8px 12px;" onclick="event.stopPropagation(); closeDimEditMenus(); openWorkbench(' + m.id + ', \'edit\')">编辑配置</div><div style="padding:8px 12px;" onclick="event.stopPropagation(); closeDimEditMenus(); openEditModal(JSON.parse(this.closest(\'.dim-edit-dropdown\').dataset.model))">编辑信息</div></div></div>'
-    : btn(s.edit[0], s.edit[0].act === 'view-config' ? '配置' : '编辑');
-  const notes = m.design_notes ? '<button type="button" title="查看设计说明" onclick="event.stopPropagation(); showDesignNotesPopover(this, ' + JSON.stringify(synthEscapeHtml(m.design_notes)).replace(/"/g, '&quot;') + ')">i</button>' : '';
-  const iter = m.iter > 0 ? '<button type="button" title="点击查看迭代历史" onclick="viewIterationHistory(' + m.id + ')">v' + m.iter + '</button>' : '<span>-</span>';
-  return '<tr data-id="' + m.id + '"><td>#' + m.id + '</td><td>' + m.layer.toUpperCase() + '</td><td><button type="button" class="model-open-btn" data-model-id="' + m.id + '">' + m.table_name + '</button></td><td><span><button type="button" class="model-open-btn" data-model-id="' + m.id + '">' + m.table_comment + '</button>' + notes + '</span></td><td>' + iter + '</td>'
-    + (viewer ? '' : '<td class="model-row-actions"><div style="display:flex; gap:4px; align-items:center;">' + [v, btn(s.etl, 'ETL'), btn(s.ddl, 'DDL'), edit, btn(s.history, '历史'), btn(s.del, '删除')].join('') + '</div></td>') + '</tr>';
-}
+const SYNTH_LABEL = { open: '打开', dev: '开发', validate: '验收', 'validate-structure': '结构验收', 'validate-data': '数据验收', 'validate-semantic': '语义确认', 'edit-info': '编辑信息', offline: '下线', online: '重新上线', delete: '删除' };
+// C5b-1：原 S.2「HEAD 形态」（行内 onclick + 旧下拉）与用它做的「旧读法 = 新读法」等价性证明已删除：旧词表（etl / ddl / edit-config / view-config / history）已从页面和读法里下线，两种读法不再读同一份词表，
+//   旧读法只对 HEAD 检出有效（--self-test-mapping 仍用合成元素测旧读法的归类函数）。新读法的正确性由手写期望（synthSpec / synthExpectedMatrix）+ 手写锚点 + 变异证明。
 /** S.3 data-act 形态（契约 §B.3）。cfg.mut = 变异码；cfg.ariaOnly = 置灰只用 aria-disabled；cfg.ctlExtra = 加入不带 data-act 的其它控件；bodyMenus 收集挂到 body 的菜单（变异 l2） */
 function synthEntry(m, cfg, bodyMenus) {
   const mut = cfg.mut || '', viewer = !!cfg.viewer, s = synthSpec(m);
   const ariaOnly = cfg.ariaOnly || mut === 'c' || mut === 'dis';
   const dis = (it) => (it.enabled ? '' : (ariaOnly ? ' aria-disabled="true"' : ' disabled aria-disabled="true"'));
-  const lab = (it) => (cfg.labels === 'alt' ? ({ history: '删除', delete: '历史' }[it.act] || '  ' + SYNTH_LABEL[it.act] + ' ') : SYNTH_LABEL[it.act]);
+  const lab = (it) => (cfg.labels === 'alt' ? ({ 'edit-info': '删除', delete: '编辑信息' }[it.act] || '  ' + SYNTH_LABEL[it.act] + ' ') : SYNTH_LABEL[it.act]);   // 交叉文案：data-act="delete" 的项显示「编辑信息」，data-act="edit-info" 的项显示「删除」，其余加空白
   const reason = (it, menuItem) => (menuItem && !it.enabled && mut !== 'reasonMissing' && mut !== 'emptyTitle' ? '<span class="model-menu-reason">' + synthEsc(it.title) + (mut === 'reasonMismatch' ? '（错）' : '') + '</span>' : '');
   const act = (it, menuItem) => (menuItem && mut === 'menuItemDiv' ? '<div' : '<button type="button"') + (menuItem ? ' role="menuitem"' : '') + ' data-act="' + it.act + '"' + dis(it) + (it.title && !(mut === 'emptyTitle' && !it.enabled) ? ' title="' + synthEsc(it.title) + '"' : '') + (mut === 'editDataset' && it.act === 'edit-info' ? ' data-model="' + synthEsc(JSON.stringify(m)) + '"' : '') + '><span>' + lab(it) + '</span>' + reason(it, menuItem) + (menuItem && mut === 'menuItemDiv' ? '</div>' : '</button>');
   const menu = (kind, items, text) => {
@@ -2176,19 +2402,24 @@ function synthEntry(m, cfg, bodyMenus) {
   };
   let acts = '';
   if (!viewer || mut === 'x') {
-    let moreItems = [s.etl, s.ddl, ...s.edit, s.history, s.del];
-    if (mut === 'valInMore' && s.vkind === 'direct') { moreItems = [s.validate[0], ...moreItems]; }   // M1：ODS 验收放进 ⋯ 菜单
-    else if (mut === 'valMenuInMore' && s.vkind === 'menu') { moreItems = [...s.validate, ...moreItems]; }   // M1：DIM / DWD 的验收阶段项放进 ⋯ 菜单
-    else acts += s.vkind === 'menu' ? menu('validate', s.validate, '验收 ▾') : act(s.validate[0]);
-    if (mut === 'actDirect') { moreItems = moreItems.filter(i => i.act !== 'delete'); acts += act(s.del); }   // M1：删除做成菜单外按钮
+    let moreItems = s.more.slice();
+    const delItem = s.more.find(i => i.act === 'delete');
+    if (mut === 'valInMore' && s.direct && m.id === 11) { moreItems = [s.direct, ...moreItems]; }   // M1：标准 ODS 的验收按钮放进 ⋯ 菜单（「验收」只有行内那一个按钮）
+    else if (mut === 'valMenuInMore' && s.vmenu.length) { moreItems = [...s.vmenu, ...moreItems]; }   // M1：登记实现 DIM / DWD 的验收阶段项放进 ⋯ 菜单（结构 / 数据验收不能在 ⋯ 菜单里）
+    else acts += s.vmenu.length ? menu('validate', s.vmenu, '验收 ▾') : act(s.direct);
+    if (mut === 'actDirect') { moreItems = moreItems.filter(i => i.act !== 'delete'); acts += act(delItem); }   // M1：删除做成菜单外按钮
     if (mut === 'orderRev') moreItems = moreItems.slice().reverse();   // M1：⋯ 菜单顺序颠倒
+    if (mut === 'offOrder' && m.id === 14) { const o = moreItems.find(i => i.act === 'offline'); moreItems = moreItems.filter(i => i !== o); moreItems.splice(moreItems.findIndex(i => i.act === 'edit-info'), 0, o); }   // C5b-1：offline 排到 edit-info 前面
+    if (mut === 'offBoth' && m.id === 14) moreItems.splice(moreItems.length - 1, 0, { act: 'online', enabled: true, title: '', fn: 'openWorkbench', args: [m.id, 'dev', 'accept'] });   // C5b-1：同一条目里下线与重新上线都出现
+    if (mut === 'semBoth' && m.id === 20) moreItems.splice(2, 0, s.vmenu.find(i => i.act === 'validate-semantic'));   // C5b-1：登记实现 DIM 的语义确认在验收下拉里又在 ⋯ 菜单里放了一份
+    if (mut === 'semInMoreCustom' && m.id === 20) { s.vmenu = s.vmenu.filter(i => i.act !== 'validate-semantic'); moreItems.splice(2, 0, { act: 'validate-semantic', enabled: true, title: '', fn: 'openValidationModal', args: [m.id, m.table_name, m.status, 'DIM', 'semantic'] }); acts = ''; acts += menu('validate', s.vmenu, '验收 ▾'); }   // 对照：语义确认只在 ⋯ 菜单里一处（登记实现 DIM 也可以）
     if (!(mut === 'r' && m.id === 13)) acts += menu('more', moreItems, '⋯');
   }
   if (mut === 'm' && m.id === 11) acts += '<button type="button" data-act="frobnicate">?</button>';
   const notes = m.design_notes ? (mut === 'notesDiv' ? '<div data-entry="design-notes" title="查看设计说明"><span>i</span></div>' : '<button type="button" data-entry="design-notes" title="查看设计说明"><span>i</span></button>') : '';
   const iter = m.iter > 0 ? '<button type="button" data-entry="iteration-badge" title="点击查看迭代历史"><span>v' + m.iter + '</span></button>' : '';
   const ex = cfg.ctlExtra ? '<button type="button" data-expand-toggle="1">▸</button><button type="button" data-pane-act="retry">重试</button><span data-rail="x"></span><button type="button" data-catalog-act="x">c</button>' : '';
-  const nested = mut === 'n' && m.id === 11 ? '<div data-id="9999"></div>' : mut === 'actInPanel' && m.id === 11 ? '<div class="expand-panel"><button type="button" data-act="history"><span>历史</span></button></div>' : mut === 'badEntry' && m.id === 11 ? '<button type="button" data-entry="mystery"><span>?</span></button>' : mut === 'viewerMenu' && m.id === 11 ? '<div role="menu" id="stray-menu"><span>stray</span></div>' : '';
+  const nested = mut === 'n' && m.id === 11 ? '<div data-id="9999"></div>' : mut === 'actInPanel' && m.id === 11 ? '<div class="expand-panel"><button type="button" data-act="delete"><span>删除</span></button></div>' : mut === 'badEntry' && m.id === 11 ? '<button type="button" data-entry="mystery"><span>?</span></button>' : mut === 'viewerMenu' && m.id === 11 ? '<div role="menu" id="stray-menu"><span>stray</span></div>' : '';
   const open = '<button type="button" class="model-open-btn" data-entry="open-drawer" data-model-id="' + m.id + '">';
   return '<div class="entry' + (m.companion_of && mut !== 'noCompClass' ? ' is-companion' : '') + '" data-id="' + m.id + '">' + open + '<span>' + m.table_name + '</span></button>' + open + '<span>' + m.table_comment + '</span></button>' + notes + iter + ex + nested
     + (acts ? '<div class="model-row-actions">' + acts + '</div>' : '') + '</div>';
@@ -2208,19 +2439,11 @@ let currentSortDir = 'desc';
 var STATE = { last: null, renders: 0 };
 var LOCAL = { by: null, dir: 'desc' };
 function escapeHtml(s) { var d = document.createElement('div'); d.textContent = s == null ? '' : String(s); return d.innerHTML; }
-var LABEL2ACT = { '验收': 'validate', '结构验收': 'validate-structure', '数据验收': 'validate-data', '语义验收': 'validate-semantic', 'ETL': 'etl', 'DDL': 'ddl', '编辑配置': 'edit-config', '配置': 'view-config', '编辑信息': 'edit-info', '历史': 'history', '删除': 'delete' };
-function openDimETLModal() {} function openDwdScriptModal() {} function openDDLModal() {} function openDimDDLModal() {} function openDwdDDLModal() {}
-function openWorkbench() {} function openEditModal() {} function openDimConfigViewModal() {} function openDwdConfigViewModal() {}
-function viewModelChangeLogs() {} function deleteModel() {} function openValidationModal() {}
+var LABEL2ACT = { '打开': 'open', '开发': 'dev', '验收': 'validate', '结构验收': 'validate-structure', '数据验收': 'validate-data', '语义确认': 'validate-semantic', '编辑信息': 'edit-info', '下线': 'offline', '重新上线': 'online', '删除': 'delete' };
+function openWorkbench() {} function openEditModal() {} function deleteModel() {} function openValidationModal() {}
 function showDesignNotesPopover(btn, html) { var p = document.getElementById('popover'); if (!p) { p = document.createElement('div'); p.id = 'popover'; document.body.appendChild(p); } p.innerHTML = html; }
 function viewIterationHistory() {} function openModelDrawer() {}
 function getSortedModels() {} function goToPage() {} function highlightModel() {} function loadModels() {}
-function toggleDimEditMenu(event, btn) { event.stopPropagation(); var dd = btn.closest('.dim-edit-dropdown'); var menu = dd.querySelector('.dim-edit-menu'); var vis = menu.style.display !== 'none'; closeDimEditMenus(); if (!vis) { var r = btn.getBoundingClientRect(); menu.style.position = 'fixed'; menu.style.top = (r.bottom + 2) + 'px'; menu.style.left = r.left + 'px'; menu.style.display = 'block'; } }
-function closeDimEditMenus() { document.querySelectorAll('.dim-edit-menu').forEach(function (m) { m.style.display = 'none'; }); }
-document.addEventListener('click', function (e) { if (e.target.closest('.dim-edit-dropdown')) return; closeDimEditMenus(); });
-function toggleDimValidateDropdown(btn) { var menu = btn.nextElementSibling; var vis = menu.style.display !== 'none'; closeDimValidateDropdowns(); if (!vis) { var r = btn.getBoundingClientRect(); menu.style.position = 'fixed'; menu.style.width = 'max-content'; menu.style.top = (r.bottom + 2) + 'px'; menu.style.display = 'block'; menu.style.left = Math.max(0, r.right - menu.offsetWidth) + 'px'; } }
-function closeDimValidateDropdowns() { document.querySelectorAll('.dim-validate-menu').forEach(function (m) { m.style.display = 'none'; }); }
-document.addEventListener('click', closeDimValidateDropdowns);
 var list = document.getElementById('modelListBody');
 var cover = null;
 if (CFG.bodyMenus) document.body.insertAdjacentHTML('beforeend', CFG.bodyMenus);
@@ -2287,7 +2510,7 @@ function renderModelsPage() {
   else if (CFG.form === 'dataact' && MUT !== 'q') list.setAttribute('data-catalog-state', 'ready');
 }
 var H = null;
-if (MUT === 'a') H = { openDimETLModal: openDimETLModal, openDwdScriptModal: openDwdScriptModal, openDDLModal: openDDLModal, openDimDDLModal: openDimDDLModal, openDwdDDLModal: openDwdDDLModal, openWorkbench: openWorkbench, openEditModal: openEditModal, openDimConfigViewModal: openDimConfigViewModal, openDwdConfigViewModal: openDwdConfigViewModal, viewModelChangeLogs: viewModelChangeLogs, deleteModel: deleteModel, openValidationModal: openValidationModal, showDesignNotesPopover: showDesignNotesPopover, viewIterationHistory: viewIterationHistory };
+if (MUT === 'a') H = { openWorkbench: openWorkbench, openEditModal: openEditModal, deleteModel: deleteModel, openValidationModal: openValidationModal, showDesignNotesPopover: showDesignNotesPopover, viewIterationHistory: viewIterationHistory };
 function call(name) { var args = Array.prototype.slice.call(arguments, 1); var f = H ? H[name] : window[name]; return f.apply(window, args); }
 function rowOfEl(el) {
   var en = el.closest('[data-id]'); var id = en ? en.dataset.id : null;
@@ -2308,15 +2531,14 @@ function dispatchAct(el, ev) {
   var L = lo ? String(m.layer) : String(m.layer).toUpperCase();
   var isODS = L === (lo ? 'ods' : 'ODS'), isDIM = L === (lo ? 'dim' : 'DIM');
   switch (act) {
-    case 'ddl': if (isODS) call('openDDLModal', MUT === 'ddlStr' ? JSON.stringify(m) : copyRow(m)); else if (isDIM) call('openDimDDLModal', id); else call('openDwdDDLModal', id); break;
-    case 'etl': if (isDIM) call('openDimETLModal', id); else call('openDwdScriptModal', id); break;
-    case 'edit-config': call('openWorkbench', id, 'edit'); break;
-    case 'view-config': if (m.companion_of) call('openDwdConfigViewModal', id); else if (isDIM) call('openDimConfigViewModal', id); else call('openDwdConfigViewModal', id); break;
-    case 'edit-info': call('openEditModal', MUT === 'editDataset' ? el.dataset.model : MUT === 'liveRow' ? m : copyRow(m)); break;
-    case 'history': if (MUT !== 'o') call('viewModelChangeLogs', id); break;
-    case 'delete': if (MUT === 'b') call('deleteModel', id, ev); else call('deleteModel', id); break;
+    // C5b-1：open / dev / 标准模型的 validate / offline / online 都调同一个 openWorkbench，调用向量不同；归格靠被点元素自己的 data-act
+    case 'open': call('openWorkbench', id, MUT === 'openAsDev' ? 'dev' : 'view'); break;
+    case 'dev': if (MUT !== 'o') call('openWorkbench', id, 'dev'); break;
+    case 'validate': if (m.custom && isODS) call('openValidationModal', id, m.table_name, m.status, 'ODS'); else call('openWorkbench', id, 'dev', MUT === 'noStep' ? undefined : 'accept'); break;
     case 'validate-structure': case 'validate-data': case 'validate-semantic': call('openValidationModal', id, m.table_name, m.status, isDIM ? 'DIM' : 'DWD', act.slice(9)); break;
-    case 'validate': call('openValidationModal', id, m.table_name, m.status, 'ODS'); break;
+    case 'edit-info': call('openEditModal', MUT === 'editStr' ? JSON.stringify(m) : MUT === 'editDataset' ? el.dataset.model : MUT === 'liveRow' ? m : copyRow(m)); break;
+    case 'offline': case 'online': call('openWorkbench', id, 'dev', 'accept'); break;
+    case 'delete': if (MUT === 'b') call('deleteModel', id, ev); else call('deleteModel', id); break;
   }
 }
 function dispatchEntry(el) {
@@ -2369,13 +2591,13 @@ renderModelsPage();
 `;
 function synthPage(cfg) {
   const viewer = !!cfg.viewer, bodyMenus = [], html = {};
-  const rows = SYNTH_ROWS.filter(r => cfg.form !== 'head' || !r.dataActOnly);
-  for (const m of rows) html[m.id] = cfg.form === 'head' ? synthHeadRow(m, viewer) : synthEntry(m, cfg, bodyMenus);
+  const rows = SYNTH_ROWS;
+  for (const m of rows) html[m.id] = synthEntry(m, cfg, bodyMenus);
   let menusHtml = bodyMenus.join('');
   if (cfg.ctlWs) { for (const id of Object.keys(html)) html[id] = synthShuffle(html[id]); menusHtml = synthShuffle(menusHtml); }
   const keys = cfg.mut === 'sortKeys' ? DATAACT_SORT_KEYS.slice(1) : DATAACT_SORT_KEYS;
   const sortBar = keys.map(k => '<button type="button" data-sort-by="' + k + '">' + k + '</button>').join('');
-  const listHtml = cfg.form === 'head' ? '<table id="modelListTable"><tbody id="modelListBody"></tbody></table>' : '<div id="modelListBody"' + (cfg.mut === 'roleList' ? '' : ' role="list"') + '></div>';
+  const listHtml = '<div id="modelListBody"' + (cfg.mut === 'roleList' ? '' : ' role="list"') + '></div>';   // C5b-1：HEAD 形态（table#modelListTable）已删，只剩 data-act 形态
   let scriptSrc = SYNTH_SCRIPT();   // [#106 S4b2] 顶层不再调用 String.raw 标签模板：SYNTH_SCRIPT 改成返回脚本文本的箭头函数
   if (cfg.mut === 'readonlySort') scriptSrc = scriptSrc.replace('let currentSortBy = null;', "var __sb = null; Object.defineProperty(window, 'currentSortBy', { get: function () { return __sb; }, set: function () {} });").replace('{ currentSortBy = by; currentSortDir = dir; }', '{ __sb = by; currentSortDir = dir; }');   // 排序全局只读（getter），页面用私有状态排序
   if (cfg.mut === 'stickySort') scriptSrc = scriptSrc.replace('let currentSortBy = null;', "var __sb = null; Object.defineProperty(window, 'currentSortBy', { get: function () { return __sb; }, set: function (v) { if (v !== null) __sb = v; } });");   // 写入有效但无法恢复成 null
@@ -2393,7 +2615,6 @@ async function selfTestDataAct() {
   const IDS = SYNTH_ROWS.map(m => m.id);
   const FILLER = 101;   // 对应真实库的填充 ODS #101：走 extraIds 完整建格
   const BASE_IDS = IDS.filter(id => id !== FILLER);
-  const IDS_EQ = SYNTH_ROWS.filter(m => !m.dataActOnly).map(m => m.id);   // 旧读法能读的行（HEAD 形态里没有 dataActOnly 行）
   const flat = (r) => ({ matrix: { ...r.matrix, ...(r.extra ? r.extra.matrix : {}) }, extras: { ...r.extras, ...(r.extra ? r.extra.extras : {}) } });
   const pick = (o, ids) => Object.fromEntries(ids.map(i => [i, o[i]]));
   const firstLine = (e) => String(e && e.message).split('\n')[0].replace(/^page\.evaluate: (Error: )?/, '');
@@ -2407,26 +2628,38 @@ async function selfTestDataAct() {
       check('建格：同一动作出现两次抛错', /出现了两次/.test(throws(() => buildRowMatrixFromDataAct([{ ...PM, act: 'delete', calls: okCall('deleteModel', [7]) }, { ...PM, act: 'delete', calls: okCall('deleteModel', [7]) }], 7)) || ''));
       check('建格：可用格 0 次调用抛错（不产生 dead）', /恰好收到 1 次/.test(throws(() => buildRowMatrixFromDataAct([{ ...PM, act: 'delete', calls: [] }], 7)) || ''));
       check('建格：置灰格（disabled 或 aria-disabled）收到调用抛错', /置灰格被点击后仍收到调用/.test(throws(() => buildRowMatrixFromDataAct([{ ...PM, act: 'delete', disabled: true, calls: okCall('deleteModel', [7]) }], 7)) || '') && /置灰格被点击后仍收到调用/.test(throws(() => buildRowMatrixFromDataAct([{ ...PM, act: 'delete', ariaDisabled: true, calls: okCall('deleteModel', [7]) }], 7)) || ''));
-      check('建格：调用的函数与 data-act 不一致抛错', /不一致/.test(throws(() => buildRowMatrixFromDataAct([{ ...PM, act: 'delete', calls: okCall('viewModelChangeLogs', [7]) }], 7)) || ''));
+      check('建格：调用的函数与 data-act 不一致抛错（delete 实际调 openEditModal）', /应调用 deleteModel/.test(throws(() => buildRowMatrixFromDataAct([{ ...PM, act: 'delete', calls: okCall('openEditModal', [{ $model: 7 }]) }], 7)) || ''));
       check('建格：目标 id 与所在行不符抛错', /目标 id/.test(throws(() => buildRowMatrixFromDataAct([{ ...PM, act: 'delete', calls: okCall('deleteModel', [8]) }], 7)) || ''));
-      check('建格：验收阶段与 data-act 不符抛错（validate-data 实际调 structure）', /不一致/.test(throws(() => buildRowMatrixFromDataAct([{ ...PM, menuKind: 'validate', act: 'validate-data', calls: okCall('openValidationModal', [7, 't', 'S', 'DIM', 'structure']) }], 7)) || ''));
-      check('建格：reason = title；置灰 → inert', JSON.stringify(buildRowMatrixFromDataAct([{ ...PM, act: 'etl', disabled: true, ariaDisabled: false, title: 'x', reasonText: 'x', calls: [] }], 7).etl) === '{"present":true,"enabled":false,"reason":"x","inert":true}');
+      check('建格：验收阶段与 data-act 不符抛错（validate-data 实际调 structure）', /应为 \(id, 表名, 状态, "DIM" \| "DWD", "data"\)/.test(throws(() => buildRowMatrixFromDataAct([{ ...PM, menuKind: 'validate', act: 'validate-data', calls: okCall('openValidationModal', [7, 't', 'S', 'DIM', 'structure']) }], 7)) || ''));
+      check('建格：reason = title；置灰 → inert', JSON.stringify(buildRowMatrixFromDataAct([{ ...PM, act: 'dev', disabled: true, ariaDisabled: false, title: 'x', reasonText: 'x', calls: [] }], 7).dev) === '{"present":true,"enabled":false,"reason":"x","inert":true}');
+      // C5b-1：归格按 data-act，不从调用参数反推——同一个调用向量 openWorkbench(7, "dev", "accept") 对 validate / offline / online 都可以，对 open / dev 不行；openWorkbench(7, "view") 只对 open 可以
+      const ACC = okCall('openWorkbench', [7, 'dev', 'accept']), VW = okCall('openWorkbench', [7, 'view']), DV = okCall('openWorkbench', [7, 'dev']);
+      check('归格：openWorkbench(7,"dev","accept") 同一个向量被 validate / offline / online 三个动作词各自接受；open / dev 拒绝', ['validate', 'offline', 'online'].every(a => throws(() => buildRowMatrixFromDataAct([a === 'validate' ? { where: 'direct', menuKind: null, inActions: true, act: a, calls: ACC } : { ...PM, act: a, calls: ACC }], 7)) === null) && /模式参数应为/.test(throws(() => buildRowMatrixFromDataAct([{ ...PM, act: 'open', calls: ACC }], 7)) || '') && /参数向量应为/.test(throws(() => buildRowMatrixFromDataAct([{ ...PM, act: 'dev', calls: ACC }], 7)) || ''));
+      check('归格：openWorkbench(7,"view") 只被 open 接受；dev / offline 拒绝（模式不符）；openWorkbench(7,"dev") 只被 dev 接受', throws(() => buildRowMatrixFromDataAct([{ ...PM, act: 'open', calls: VW }], 7)) === null && ['dev', 'offline', 'validate'].every(a => /模式参数应为/.test(throws(() => buildRowMatrixFromDataAct([{ ...PM, act: a, calls: VW }], 7)) || '')) && throws(() => buildRowMatrixFromDataAct([{ ...PM, act: 'dev', calls: DV }], 7)) === null && /参数向量应为/.test(throws(() => buildRowMatrixFromDataAct([{ ...PM, act: 'offline', calls: DV }], 7)) || ''));
+      check('归格：函数名不对也拒绝（open 实际调 openEditModal；edit-info 实际调 openWorkbench；validate-semantic 实际调 openWorkbench）', /应调用 openWorkbench/.test(throws(() => buildRowMatrixFromDataAct([{ ...PM, act: 'open', calls: okCall('openEditModal', [{ $model: 7 }]) }], 7)) || '') && /应调用 openEditModal/.test(throws(() => buildRowMatrixFromDataAct([{ ...PM, act: 'edit-info', calls: VW }], 7)) || '') && /应调用 openValidationModal/.test(throws(() => buildRowMatrixFromDataAct([{ ...PM, act: 'validate-semantic', calls: ACC }], 7)) || ''));
+      check('归格：validate 可以是 openWorkbench 验收向量，也可以是 openValidationModal(id, 表名, 状态, "ODS")（4 个参数）；5 个参数 / 别的分层拒绝', throws(() => buildRowMatrixFromDataAct([{ where: 'direct', menuKind: null, inActions: true, act: 'validate', calls: okCall('openValidationModal', [7, 't', 'S', 'ODS']) }], 7)) === null && /参数向量应为/.test(throws(() => buildRowMatrixFromDataAct([{ where: 'direct', menuKind: null, inActions: true, act: 'validate', calls: okCall('openValidationModal', [7, 't', 'S', 'DIM', 'data']) }], 7)) || ''));
+      check('归格：delete 多传第 2 个参数拒绝；edit-info 缺行副本参数拒绝', /1 个参数/.test(throws(() => buildRowMatrixFromDataAct([{ ...PM, act: 'delete', calls: okCall('deleteModel', [7, '$event']) }], 7)) || '') && /openEditModal\(行副本\)/.test(throws(() => buildRowMatrixFromDataAct([{ ...PM, act: 'edit-info', calls: okCall('openEditModal', []) }], 7)) || ''));
       check('入口：data-entry 表外值抛错 / iteration-history 别名 → iteration-badge', /入口表里/.test(throws(() => buildRowExtrasFromDataEntry([{ entry: 'bogus', calls: [] }], 7)) || '') && buildRowExtrasFromDataEntry([{ entry: 'iteration-history', calls: okCall('viewIterationHistory', [7]) }], 7)['iteration-badge'].handler === 'iteration-history');
       check('入口：open-drawer 的 data-model-id 与所在行不符抛错', /data-model-id/.test(throws(() => buildRowExtrasFromDataEntry([{ entry: 'open-drawer', modelId: '8', calls: okCall('openModelDrawer', [8, '$element']) }], 7)) || ''));
       check('入口：入口调用了别的函数抛错（design-notes 实际调抽屉）', /应调用 showDesignNotesPopover/.test(throws(() => buildRowExtrasFromDataEntry([{ entry: 'design-notes', calls: okCall('openModelDrawer', [7, '$element']) }], 7)) || ''));
-      check('PROBE_NAMES_DATAACT 覆盖对应表 + 入口函数 + 抽屉，且不含旧触发函数', Object.keys(HANDLER_TO_ACT).concat(Object.keys(EXTRA_HANDLER), ['openModelDrawer']).every(f => PROBE_NAMES_DATAACT.includes(f)) && ![...TRIGGER_CALLS].some(f => PROBE_NAMES_DATAACT.includes(f)));
+      check('PROBE_NAMES_DATAACT 覆盖实际使用的行内动作和入口，排除已删除的迭代历史与旧处理函数', deepEqual(PROBE_NAMES_DATAACT, [...DATAACT_ACTION_FUNCS, 'showDesignNotesPopover', 'openModelDrawer']) && ![...TRIGGER_CALLS, 'openDimETLModal', 'openDDLModal', 'viewModelChangeLogs', 'openDimConfigViewModal', 'viewIterationHistory'].some(f => PROBE_NAMES_DATAACT.includes(f)));
       check('基线保留的排序键恰为 6 个：id / layer / table_name / tech_owner / status / updated_at', JSON.stringify(DATAACT_BASELINE_SORT_KEYS) === '["id","layer","table_name","tech_owner","status","updated_at"]' && DATAACT_SORT_KEYS.length === 8, JSON.stringify(DATAACT_BASELINE_SORT_KEYS));
-      check('ACTS 恰为 11 个动作词', ACTS.length === 11);
+      check('ACTS 恰为 10 个动作词（open / dev / validate / validate-structure / validate-data / validate-semantic / edit-info / offline / online / delete），与旧词表 LEGACY_ACTS 的交集恰为 6 个（旧词 11 = 保留 6 + 删除 5；新词 10 = 保留 6 + 新增 4）', JSON.stringify(ACTS) === '["open","dev","validate","validate-structure","validate-data","validate-semantic","edit-info","offline","online","delete"]' && ACTS.filter(a => LEGACY_ACTS.includes(a)).length === 6 && NEW_WORDS.every(a => ACTS.includes(a) && !LEGACY_ACTS.includes(a)) && REMOVED_WORDS.every(a => LEGACY_ACTS.includes(a) && !ACTS.includes(a)));
       // 预筛 H2：原始参数类别
       const rawCall = (raw, args) => ({ fn: 'openDDLModal', args, raw });
       const OKO = { t: 'object', plain: true, live: false, snap: '{"id":7,"a":{"b":[1]}}', rowJson: '{"a":{"b":[1]},"id":7}', shares: false };
       check('原始参数：行副本是字符串 → 抛错；是 allModelsData 原引用 → 抛错；非普通对象 → 抛错；独立普通对象 → 通过', /实得字符串/.test(rawArgProblem(rawCall([{ t: 'string' }], [{ $model: 7 }])) || '') && /原引用/.test(rawArgProblem(rawCall([{ t: 'object', plain: true, live: true }], [{ $model: 7 }])) || '') && /普通对象/.test(rawArgProblem(rawCall([{ t: 'object', plain: false, live: false }], [{ $model: 7 }])) || '') && rawArgProblem(rawCall([OKO], [{ $model: 7 }])) === null);
       check('原始参数：$element 必须是被点击元素', /被点击的那个元素/.test(rawArgProblem({ fn: 'showDesignNotesPopover', args: ['$element', 'x'], raw: [{ t: 'element', isTarget: false }, { t: 'string' }] }) || '') && rawArgProblem({ fn: 'showDesignNotesPopover', args: ['$element', 'x'], raw: [{ t: 'element', isTarget: true }, { t: 'string' }] }) === null);
       check('行副本内容：缺字段 / 字段值不同 → 抛错；共享嵌套引用 → 抛错；找不到对应行 → 抛错；深拷贝通过；deepEq 独立实现（键序无关、数组 / 嵌套区分）', /内容与该行不一致/.test(rawArgProblem(rawCall([{ ...OKO, snap: '{"id":7}' }], [{ $model: 7 }])) || '') && /内容与该行不一致/.test(rawArgProblem(rawCall([{ ...OKO, snap: '{"id":7,"a":{"b":[2]}}' }], [{ $model: 7 }])) || '') && /共享嵌套引用/.test(rawArgProblem(rawCall([{ ...OKO, shares: true }], [{ $model: 7 }])) || '') && /找不到对应行/.test(rawArgProblem(rawCall([{ ...OKO, rowJson: null }], [{ $model: 7 }])) || '') && deepEq({ a: [1, { b: 2 }], c: null }, { c: null, a: [1, { b: 2 }] }) && !deepEq({ a: [1] }, { a: { 0: 1 } }) && !deepEq({ a: 1 }, { a: 1, b: undefined }));
-      check('置灰原因 6a：title 为空 / 缺 .model-menu-reason / 文字与 title 不同 → 抛错；相同、可用项不查', /缺 \.model-menu-reason/.test(throws(() => checkReasons([{ ...PM, act: 'etl', disabled: true, title: 'x' }], 7)) || '') && /不一致/.test(throws(() => checkReasons([{ ...PM, act: 'etl', disabled: true, title: 'x', reasonText: 'y' }], 7)) || '') && /title 为空/.test(throws(() => checkReasons([{ ...PM, act: 'ddl', disabled: true, title: '' }], 7)) || '') && throws(() => checkReasons([{ ...PM, act: 'etl', disabled: true, title: 'x', reasonText: 'x' }, { ...PM, act: 'delete', title: 'z' }], 7)) === null);
+      check('置灰原因 6a：title 为空 / 缺 .model-menu-reason / 文字与 title 不同 → 抛错；相同、可用项不查', /缺 \.model-menu-reason/.test(throws(() => checkReasons([{ ...PM, act: 'dev', disabled: true, title: 'x' }], 7)) || '') && /不一致/.test(throws(() => checkReasons([{ ...PM, act: 'dev', disabled: true, title: 'x', reasonText: 'y' }], 7)) || '') && /title 为空/.test(throws(() => checkReasons([{ ...PM, act: 'offline', disabled: true, title: '' }], 7)) || '') && throws(() => checkReasons([{ ...PM, act: 'dev', disabled: true, title: 'x', reasonText: 'x' }, { ...PM, act: 'delete', title: 'z' }], 7)) === null);
       // 预筛 M1：位置
       const pos = (arr) => throws(() => checkActPositions(arr, 7));
-      check('位置：validate 在菜单里 → 抛错；validate-* 在 ⋯ 菜单 → 抛错；矩阵动作做成菜单外按钮 → 抛错；⋯ 顺序颠倒 → 抛错；合法排列通过', /位置不符/.test(pos([{ act: 'validate', where: 'menu', menuKind: 'more', inActions: true }]) || '') && /位置不符/.test(pos([{ act: 'validate-data', where: 'menu', menuKind: 'more', inActions: true }]) || '') && /位置不符/.test(pos([{ act: 'delete', where: 'direct', menuKind: null, inActions: true }]) || '') && /顺序不符/.test(pos([{ ...PM, act: 'delete' }, { ...PM, act: 'etl' }]) || '') && pos([{ act: 'validate', where: 'direct', menuKind: null, inActions: true }, { ...PM, act: 'etl' }, { ...PM, act: 'edit-info' }, { ...PM, act: 'delete' }]) === null);
+      check('位置：validate 在菜单里 → 抛错；validate-* 在 ⋯ 菜单 → 抛错；矩阵动作做成菜单外按钮 → 抛错；⋯ 顺序颠倒 → 抛错；合法排列通过', /位置不符/.test(pos([{ act: 'validate', where: 'menu', menuKind: 'more', inActions: true }]) || '') && /位置不符/.test(pos([{ act: 'validate-data', where: 'menu', menuKind: 'more', inActions: true }]) || '') && /位置不符/.test(pos([{ act: 'delete', where: 'direct', menuKind: null, inActions: true }]) || '') && /顺序不符/.test(pos([{ ...PM, act: 'delete' }, { ...PM, act: 'dev' }]) || '') && pos([{ act: 'validate', where: 'direct', menuKind: null, inActions: true }, { ...PM, act: 'open' }, { ...PM, act: 'dev' }, { ...PM, act: 'edit-info' }, { ...PM, act: 'delete' }]) === null);
+      // C5b-1：⋯ 菜单顺序 open / dev / validate-semantic / edit-info / offline 或 online / delete；validate-semantic 允许在两处之一（标准 DIM 的 ⋯ 菜单、登记实现 DIM 的验收下拉）
+      const VM = { where: 'menu', menuKind: 'validate', inActions: true };
+      check('位置：validate-semantic 在 ⋯ 菜单里通过（标准 DIM）；在验收下拉里通过（登记实现 DIM）；两处同时出现 → 抛错；在菜单外直接按钮 → 抛错', pos([{ ...PM, act: 'open' }, { ...PM, act: 'validate-semantic' }, { ...PM, act: 'edit-info' }]) === null && pos([{ ...VM, act: 'validate-structure' }, { ...VM, act: 'validate-data' }, { ...VM, act: 'validate-semantic' }, { ...PM, act: 'open' }]) === null && /同时出现在 ⋯ 菜单与验收菜单里/.test(pos([{ ...VM, act: 'validate-semantic' }, { ...PM, act: 'validate-semantic' }]) || '') && /位置不符/.test(pos([{ act: 'validate-semantic', where: 'direct', menuKind: null, inActions: true }]) || ''));
+      check('位置：⋯ 菜单项顺序错 → 抛错（offline 在 edit-info 前；validate-semantic 在 dev 前；delete 在 offline 前；open 不在最前）；offline 与 online 同时出现 → 抛错；合法排列通过', ['offline,edit-info', 'validate-semantic,dev', 'delete,offline', 'dev,open'].every(s => /顺序不符/.test(pos(s.split(',').map(a => ({ ...PM, act: a }))) || '')) && /同时有 offline 与 online/.test(pos(['open', 'offline', 'online', 'delete'].map(a => ({ ...PM, act: a }))) || '') && pos(['open', 'dev', 'validate-semantic', 'edit-info', 'offline', 'delete'].map(a => ({ ...PM, act: a }))) === null && pos(['open', 'dev', 'edit-info', 'online', 'delete'].map(a => ({ ...PM, act: a }))) === null);
+      check('位置：open / dev / offline / online 做成菜单外直接按钮或放进验收下拉 → 抛错', ['open', 'dev', 'offline', 'online'].every(a => /位置不符/.test(pos([{ act: a, where: 'direct', menuKind: null, inActions: true }]) || '') && /位置不符/.test(pos([{ ...VM, act: a }]) || '')));
     }
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
     await ctx.addInitScript(INIT_SCRIPT);
@@ -2442,14 +2675,10 @@ async function selfTestDataAct() {
         await assertCatalogStructure(page, { phase: 'static' });
         await assertCatalogStructure(page, { phase: 'ready', viewer, timeout: TIMEOUT });
         await settle(page, tr, snap(page), 'synth');
-        const res = await readRowsFromDataAct(page, tr, BASE_IDS, { viewer, timeout: TIMEOUT, extraIds: [FILLER] });
+        const res = await readRowsFromDataAct(page, tr, BASE_IDS, { viewer, timeout: TIMEOUT, extraIds: [FILLER], probeNames: [...PROBE_NAMES_DATAACT, 'viewIterationHistory'] });
         if (tr.pageErrors) throw new Error('合成页出现 pageerror ' + tr.pageErrors + ' 个');
         return res;
       } finally { await page.close(); }
-    };
-    const readOld = async (cfg) => {
-      const { page, tr } = await open(cfg);
-      try { await settle(page, tr, snap(page), 'synth-head'); return await readRowsFromHandlers(page, tr, IDS_EQ); } finally { await page.close(); }
     };
     const expectOf = (viewer) => ({ matrix: Object.fromEntries(SYNTH_ROWS.map(m => [m.id, synthExpectedMatrix(m, viewer)])), extras: Object.fromEntries(SYNTH_ROWS.map(m => [m.id, synthExpectedExtras(m)])) });
     const diffExpected = (res0, viewer, form, ids = IDS) => {
@@ -2462,43 +2691,65 @@ async function selfTestDataAct() {
     };
     const runFull = async (cfg) => { const res = await readNew({ form: 'dataact', ...cfg }); const d = diffExpected(res, !!cfg.viewer, 'data-act 形态'); if (d) throw new Error(d); return res; };
 
-    // 1 等价性：同一份行数据，旧读法读 HEAD 形态、新读法读 data-act 形态，格子逐字段相等；两者都与手写期望相等；手写锚点
+    // 1 手写期望 + 手写锚点（C5b-1：HEAD 形态与「旧读法 = 新读法」等价性已随旧词表下线，见 synthEntry 上方的说明）
     {
-      const oldRes = await readOld({ form: 'head' });
       const newRes = await readNew({ form: 'dataact' });
-      const nf = flat(newRes);
-      check('等价性（admin 视角，12 行 × 11 动作 + 3 入口）：旧读法读 HEAD 形态 = 手写期望', diffExpected(oldRes, false, 'HEAD 形态', IDS_EQ) === null, diffExpected(oldRes, false, 'HEAD 形态', IDS_EQ) || '');
-      check('等价性：新读法读 data-act 形态（15 行，含注入样本行 / 全置灰行 / 填充行）= 手写期望', diffExpected(newRes, false, 'data-act 形态') === null, diffExpected(newRes, false, 'data-act 形态') || '');
-      check('等价性：矩阵逐字段相等（含 call.fn / 参数 / 参数个数 / inert / reason；旧读法能读的 13 行）', deepEqual(oldRes.matrix, pick(nf.matrix, IDS_EQ)));
-      check('等价性：rowExtras 逐字段相等', deepEqual(oldRes.extras, pick(nf.extras, IDS_EQ)));
-      check('填充行 #101（extraIds 完整建格）= 手写期望，且不进 matrix', !('101' in newRes.matrix) && JSON.stringify(newRes.extra.matrix[101].ddl) === '{"present":true,"enabled":true,"reason":"","call":{"fn":"openDDLModal","args":[{"$model":101}]}}' && JSON.stringify(newRes.extra.matrix[101].history) === '{"present":true,"enabled":true,"reason":"查看变更历史","call":{"fn":"viewModelChangeLogs","args":[101]}}' && JSON.stringify(newRes.extra.matrix[101].validate) === '{"present":true,"enabled":true,"reason":"","call":{"fn":"openValidationModal","args":[101,"ods_filler_01_df","ONLINE","ODS"]}}');
-      check('设计说明注入样本（行 23）：参数 = 手写转义表结果；全置灰行 #24 的 ⋯ 菜单项全部置灰且读为 inert', JSON.stringify(newRes.extras[23]['design-notes']) === '{"present":true,"handler":"design-notes","enabled":true,"call":{"fn":"showDesignNotesPopover","args":["$element",' + JSON.stringify(SYNTH_INJ_EXPECT) + ']}}' && ['etl', 'ddl', 'edit-config', 'edit-info', 'history', 'delete'].every(a => newRes.matrix[24][a].present && !newRes.matrix[24][a].enabled && newRes.matrix[24][a].inert === true), JSON.stringify(newRes.extras[23]['design-notes']));
+      check('手写期望：读法读合成页（17 行，含注入样本行 / 全置灰行 / 登记实现 / 其它分层 / OFFLINE / 填充行）= synthExpectedMatrix 与 synthExpectedExtras 的逐格结果', diffExpected(newRes, false, 'data-act 形态') === null, diffExpected(newRes, false, 'data-act 形态') || '');
       const j = JSON.stringify;
+      const ABS = '{"present":false,"enabled":false,"reason":""}';
+      const OK = (fn, args) => '{"present":true,"enabled":true,"reason":"","call":{"fn":"' + fn + '","args":' + j(args) + '}}';
+      const NO = (reason) => '{"present":true,"enabled":false,"reason":' + j(reason) + ',"inert":true}';
+      const M = newRes.matrix;
       const anchors = [
-        [oldRes.matrix[13].delete, '{"present":true,"enabled":true,"reason":"","call":{"fn":"deleteModel","args":[13]}}', '#13 delete：deleteModel 只有 1 个参数'],
-        [oldRes.matrix[11].ddl, '{"present":true,"enabled":true,"reason":"","call":{"fn":"openDDLModal","args":[{"$model":11}]}}', '#11 ODS ddl：行副本归一化'],
-        [oldRes.matrix[13]['validate-data'], '{"present":true,"enabled":true,"reason":"","call":{"fn":"openValidationModal","args":[13,"dim_a","CREATED","DIM","data"]}}', '#13 DIM validate-data：5 个参数'],
-        [oldRes.matrix[18]['validate-structure'], '{"present":true,"enabled":true,"reason":"","call":{"fn":"openValidationModal","args":[18,"dwd_b_df","ONLINE","DWD","structure"]}}', '#18 大写 DWD validate-structure'],
-        [oldRes.matrix[11].validate, '{"present":true,"enabled":true,"reason":"","call":{"fn":"openValidationModal","args":[11,"ods_a_df","ONLINE","ODS"]}}', '#11 ODS validate：4 个参数'],
-        [oldRes.matrix[15].validate, '{"present":true,"enabled":false,"reason":"伴生表无需独立验收","inert":true}', '#15 伴生 validate 置灰'],
-        [oldRes.matrix[12].delete, '{"present":true,"enabled":false,"reason":"无删除权限","inert":true}', '#12 无权限 delete 置灰'],
-        [oldRes.matrix[14].history, '{"present":true,"enabled":true,"reason":"查看变更历史","call":{"fn":"viewModelChangeLogs","args":[14]}}', '#14 history：title 与 1 个参数'],
-        [oldRes.matrix[14].etl, '{"present":true,"enabled":true,"reason":"","call":{"fn":"openDwdScriptModal","args":[14]}}', '#14 DWD etl：openDwdScriptModal 只传 1 个参数'],
-        [oldRes.matrix[20].etl, '{"present":true,"enabled":true,"reason":"","call":{"fn":"openDimETLModal","args":[20]}}', '#20 大写 DIM etl'],
-        [oldRes.matrix[16]['view-config'], '{"present":true,"enabled":true,"reason":"查看 DIM 配置（只读）","call":{"fn":"openDimConfigViewModal","args":[16]}}', '#16 无编辑权限 DIM view-config'],
-        [oldRes.extras[11]['design-notes'], '{"present":true,"handler":"design-notes","enabled":true,"call":{"fn":"showDesignNotesPopover","args":["$element","设计说明A"]}}', '#11 设计说明入口'],
-        [oldRes.extras[14]['design-notes'], '{"present":true,"handler":"design-notes","enabled":true,"call":{"fn":"showDesignNotesPopover","args":["$element","含\\"引号\\""]}}', '#14 设计说明（含引号）'],
-        [oldRes.extras[13]['iteration-badge'], '{"present":true,"handler":"iteration-history","enabled":true,"call":{"fn":"viewIterationHistory","args":[13]}}', '#13 迭代入口'],
+        [M[11].open, OK('openWorkbench', [11, 'view']), '#11 标准 ODS open：openWorkbench(id, "view") 两个参数'],
+        [M[11].dev, OK('openWorkbench', [11, 'dev']), '#11 dev：openWorkbench(id, "dev") 两个参数'],
+        [M[11].validate, OK('openWorkbench', [11, 'dev', 'accept']), '#11 标准 ODS validate：openWorkbench 三个参数（验收地址）'],
+        [M[11].offline, OK('openWorkbench', [11, 'dev', 'accept']), '#11 ONLINE 标准 ODS offline：同一个向量，另一个动作词'],
+        [M[11]['edit-info'], OK('openEditModal', [{ $model: 11 }]), '#11 edit-info：行副本归一化'],
+        [M[11].delete, OK('deleteModel', [11]), '#11 delete：deleteModel 只有 1 个参数'],
+        [M[13]['validate-semantic'], OK('openValidationModal', [13, 'dim_a', 'CREATED', 'DIM', 'semantic']), '#13 标准 DIM 的语义确认（⋯ 菜单里）：5 个参数'],
+        [M[13]['validate-structure'], ABS, '#13 标准 DIM 没有结构验收（下拉只在登记实现的 DWD / DIM 上保留）'],
+        [M[20]['validate-structure'], OK('openValidationModal', [20, 'dim_c', 'CREATED', 'DIM', 'structure']), '#20 登记实现 DIM 的结构验收（验收下拉里）'],
+        [M[20]['validate-semantic'], OK('openValidationModal', [20, 'dim_c', 'CREATED', 'DIM', 'semantic']), '#20 登记实现 DIM 的语义确认（验收下拉里，与 #13 在 ⋯ 菜单里是两个位置）'],
+        [M[20].validate, ABS, '#20 登记实现 DIM 没有 validate 直接按钮'],
+        [M[18]['validate-data'], OK('openValidationModal', [18, 'dwd_b_df', 'ONLINE', 'DWD', 'data']), '#18 登记实现 DWD 的数据验收（大写分层）'],
+        [M[18]['validate-semantic'], ABS, '#18 登记实现 DWD 没有语义确认'],
+        [M[18].offline, ABS, '#18 登记实现的模型不显示下线'],
+        [M[17].validate, OK('openValidationModal', [17, 'ods_c_df', 'ONLINE', 'ODS']), '#17 登记实现 ODS 的验收：4 个参数'],
+        [M[17].dev, NO('登记实现的 ODS 暂不支持在页面上修改'), '#17 登记实现 ODS 的 dev 置灰'],
+        [M[12].validate, NO('无验收权限'), '#12 登记实现 ODS 无能力：validate 置灰'],
+        [M[12].dev, NO('登记实现的 ODS 暂不支持在页面上修改'), '#12 登记实现 ODS 无能力：dev 的原因是登记实现而不是无权限（判断先后）'],
+        [M[12].delete, NO('无删除权限'), '#12 无权限 delete 置灰'],
+        [M[15].validate, NO('伴生表随主表管理'), '#15 伴生 validate 置灰'],
+        [M[15].dev, NO('伴生表随主表管理'), '#15 伴生 dev 置灰'],
+        [M[15].delete, NO('伴生表随主表管理'), '#15 伴生 delete 置灰（有编辑能力也一样）'],
+        [M[15]['edit-info'], OK('openEditModal', [{ $model: 15 }]), '#15 伴生 edit-info 仍按编辑能力'],
+        [M[21].validate, NO('暂不支持'), '#21 其它分层（ads）：validate 置灰「暂不支持」'],
+        [M[21].dev, NO('暂不支持'), '#21 其它分层：dev 置灰「暂不支持」'],
+        [M[21]['edit-info'], OK('openEditModal', [{ $model: 21 }]), '#21 其它分层的 edit-info 不受分层限制'],
+        [M[22].online, OK('openWorkbench', [22, 'dev', 'accept']), '#22 OFFLINE 标准 DIM 的重新上线'],
+        [M[22].offline, ABS, '#22 OFFLINE 的模型没有下线'],
+        [M[22]['edit-info'], NO('无编辑权限'), '#22 无编辑权限：edit-info 置灰（非 ODS 也总出现）'],
+        [M[16].online, NO('无验收权限'), '#16 OFFLINE 无能力：重新上线置灰'],
+        [M[16].dev, NO('无编辑或验收权限'), '#16 无能力：dev 置灰「无编辑或验收权限」'],
+        [M[16]['validate-semantic'], NO('无验收权限'), '#16 标准 DIM 无验收能力：语义确认置灰'],
+        [M[25].validate, NO('无验收权限'), '#25 登记实现 DWD 无能力：validate 置灰'],
+        [M[25]['validate-structure'], ABS, '#25 登记实现 DWD 无能力：没有验收下拉'],
+        [M[26].dev, OK('openWorkbench', [26, 'dev']), '#26 只有编辑能力：dev 可点'],
+        [M[26].offline, NO('无验收权限'), '#26 ONLINE 标准 DIM 只有编辑能力：下线置灰'],
+        [M[14].offline, OK('openWorkbench', [14, 'dev', 'accept']), '#14 ONLINE 标准 DWD 的下线'],
       ];
-      for (const [cell, lit, what] of anchors) check('手写锚点（旧读法读 HEAD 形态）' + what, j(cell) === lit, j(cell));
-      // 新读法读到的同位置格子与锚点相同
-      const newAnchors = [[newRes.matrix[13].delete, anchors[0][1]], [newRes.matrix[11].ddl, anchors[1][1]], [newRes.matrix[13]['validate-data'], anchors[2][1]], [newRes.matrix[18]['validate-structure'], anchors[3][1]], [newRes.matrix[11].validate, anchors[4][1]], [newRes.matrix[15].validate, anchors[5][1]], [newRes.matrix[12].delete, anchors[6][1]], [newRes.matrix[14].history, anchors[7][1]], [newRes.matrix[14].etl, anchors[8][1]], [newRes.matrix[20].etl, anchors[9][1]], [newRes.matrix[16]['view-config'], anchors[10][1]], [newRes.extras[11]['design-notes'], anchors[11][1]], [newRes.extras[14]['design-notes'], anchors[12][1]], [newRes.extras[13]['iteration-badge'], anchors[13][1]]];
-      check('手写锚点：新读法读 data-act 形态在同 14 处与锚点逐字相同', newAnchors.every(([c, lit]) => j(c) === lit));
-      check('伴生行 #15 / #19 的 present 集合（词表序）= ddl,etl,view-config,history,delete,validate，无 edit-config / edit-info', [15, 19].every(id => ACTS.filter(a => newRes.matrix[id][a].present).join() === 'ddl,etl,view-config,history,delete,validate'), ACTS.filter(a => newRes.matrix[15][a].present).join());
-      const oldV = await readOld({ form: 'head', viewer: true });
+      for (const [cell, lit, what] of anchors) check('手写锚点（新读法读合成页）' + what, j(cell) === lit, j(cell));
+      check('手写锚点：同一个调用向量对应三个动作词（#11 的 validate / offline 与 #22 的 online 都是 openWorkbench(id,"dev","accept")），格由各自的 data-act 决定', j(M[11].validate.call.args) === '[11,"dev","accept"]' && j(M[11].offline.call.args) === '[11,"dev","accept"]' && j(M[22].online.call.args) === '[22,"dev","accept"]' && M[11].validate.call.fn === 'openWorkbench' && M[11].offline.call.fn === 'openWorkbench' && M[22].online.call.fn === 'openWorkbench');
+      check('填充行 #101（extraIds 完整建格）= 手写期望，且不进 matrix', !('101' in newRes.matrix) && j(newRes.extra.matrix[101].open) === OK('openWorkbench', [101, 'view']) && j(newRes.extra.matrix[101].validate) === OK('openWorkbench', [101, 'dev', 'accept']) && j(newRes.extra.matrix[101].offline) === OK('openWorkbench', [101, 'dev', 'accept']) && j(newRes.extra.matrix[101].delete) === OK('deleteModel', [101]));
+      check('设计说明注入样本（行 23）：参数 = 手写转义表结果；全置灰行 #24 的 ⋯ 菜单项（open / dev / validate-semantic / edit-info / delete）全部置灰且读为 inert，行内 validate 仍可点', j(newRes.extras[23]['design-notes']) === '{"present":true,"handler":"design-notes","enabled":true,"call":{"fn":"showDesignNotesPopover","args":["$element",' + j(SYNTH_INJ_EXPECT) + ']}}' && ['open', 'dev', 'validate-semantic', 'edit-info', 'delete'].every(a => M[24][a].present && !M[24][a].enabled && M[24][a].inert === true) && M[24].validate.enabled === true, j(newRes.extras[23]['design-notes']));
+      check('手写锚点：设计说明 / 迭代入口', j(newRes.extras[11]['design-notes']) === '{"present":true,"handler":"design-notes","enabled":true,"call":{"fn":"showDesignNotesPopover","args":["$element","设计说明A"]}}' && j(newRes.extras[14]['design-notes']) === '{"present":true,"handler":"design-notes","enabled":true,"call":{"fn":"showDesignNotesPopover","args":["$element","含\\"引号\\""]}}' && j(newRes.extras[13]['iteration-badge']) === '{"present":true,"handler":"iteration-history","enabled":true,"call":{"fn":"viewIterationHistory","args":[13]}}');
+      const presentOf = (id) => ACTS.filter(a => M[id][a].present).join();
+      check('present 集合（词表序）：伴生行 #15 / #19 = open,dev,validate,edit-info,delete（无 offline / online / 语义确认）', [15, 19].every(id => presentOf(id) === 'open,dev,validate,edit-info,delete'), presentOf(15));
+      check('present 集合：标准 ONLINE 的 #26 DIM = open,dev,validate,validate-semantic,edit-info,offline,delete；登记实现 DIM #20 = open,dev,validate-structure,validate-data,validate-semantic,edit-info,delete', presentOf(26) === 'open,dev,validate,validate-semantic,edit-info,offline,delete' && presentOf(20) === 'open,dev,validate-structure,validate-data,validate-semantic,edit-info,delete', presentOf(26) + ' / ' + presentOf(20));
       const newV = await readNew({ form: 'dataact', viewer: true });
       const nvf = flat(newV);
-      check('等价性（viewer 视角）：矩阵全 absent、rowExtras 逐字段相等且等于手写期望', deepEqual(oldV.matrix, pick(nvf.matrix, IDS_EQ)) && deepEqual(oldV.extras, pick(nvf.extras, IDS_EQ)) && diffExpected(newV, true, 'data-act viewer') === null && IDS.every(id => ACTS.every(a => !nvf.matrix[id][a].present)));
+      check('viewer 视角：新词表全部是 absent 形态格、入口读法与手写期望一致', diffExpected(newV, true, 'data-act viewer') === null && IDS.every(id => ACTS.every(a => !nvf.matrix[id][a].present)));
     }
     // 1b 替身恢复：读完后页面上的全局函数是原函数；缺全局函数时抛错且不留半拉子替身
     {
@@ -2506,9 +2757,9 @@ async function selfTestDataAct() {
       try {
         const orig = await page.evaluate(() => deleteModel.toString());
         await assertCatalogStructure(page, { phase: 'ready', timeout: TIMEOUT });
-        await page.evaluate(DESCRIBE_AND_CLICK_FN, CLICK_ARG(false, false));
+        await page.evaluate(DESCRIBE_AND_CLICK_FN, CLICK_ARG(false, false, [...PROBE_NAMES_DATAACT, 'viewIterationHistory']));
         check('点击读法结束后全局函数已恢复（替身没有残留）', (await page.evaluate(() => deleteModel.toString())) === orig && !(await page.evaluate(() => deleteModel.toString())).includes('calls.push'));
-        let err = null; try { await page.evaluate(DESCRIBE_AND_CLICK_FN, { ...CLICK_ARG(false, false), names: [...PROBE_NAMES_DATAACT, 'noSuchGlobalFn'] }); } catch (e) { err = e; }
+        let err = null; try { await page.evaluate(DESCRIBE_AND_CLICK_FN, { ...CLICK_ARG(false, false), names: [...PROBE_NAMES_DATAACT, 'viewIterationHistory', 'noSuchGlobalFn'] }); } catch (e) { err = e; }
         check('页面缺全局函数 → 抛「没有全局函数」且不留半拉子替身', !!err && /没有全局函数 noSuchGlobalFn/.test(err.message) && (await page.evaluate(() => deleteModel.toString())) === orig);
       } finally { await page.close(); }
     }
@@ -2523,8 +2774,9 @@ async function selfTestDataAct() {
     await green('G4 置灰只用 aria-disabled 且分发检查 aria-disabled（读为 inert）', { ariaOnly: true });
     await green('G5 viewer 视角（无触发按钮、无 data-act）', { viewer: true });
     await green('G6 固定 64px 页头 + 长列表（每页高于视口，翻页时上一页已滚到底；按契约写对的页面不得被判被遮挡）', { tall: true });
-    await green('G7 交叉文案（data-act="delete" 的项显示「历史」、data-act="history" 的项显示「删除」，其余加空白；data-act 不变），按 data-act 分发的正确实现', { labels: 'alt' });
+    await green('G7 交叉文案（data-act="delete" 的项显示「编辑信息」、data-act="edit-info" 的项显示「删除」，其余加空白；data-act 不变），按 data-act 分发的正确实现', { labels: 'alt' });
     await green('G8 单页 13 个条目（相邻触发按钮互斥检查覆盖全部对）', { pageSize: 12 });
+    await green('G9 登记实现 DIM 的语义确认放在 ⋯ 菜单里（而不是验收下拉里）：位置按 F2 放宽，两处之一都通过（G1 里标准 DIM #13 在 ⋯ 菜单、登记实现 DIM #20 在验收下拉）', { mut: 'semInMoreCustom' });
     // 2b 设计说明气泡：页面真实的 showDesignNotesPopover 在点击后不得生成 img 节点；噪声样本显示为字面文本
     for (const [mut, expectImg] of [['', 0], ['noEscape', 1]]) {
       const { page } = await open({ form: 'dataact', mut });
@@ -2545,7 +2797,7 @@ async function selfTestDataAct() {
       redRows.push([code, label, err ? msg : '(未判红)']);
     };
     await red('a', '分发脚本加载时缓存处理函数引用', { mut: 'a' }, /恰好收到 1 次/);
-    await red('b', 'deleteModel(id, ev) 多传第 2 个参数', { mut: 'b' }, /动作 delete 与期望格不等/);
+    await red('b', 'deleteModel(id, ev) 多传第 2 个参数', { mut: 'b' }, /deleteModel\(id\)（1 个参数，不得传第 2 个参数 force）/);
     await red('c', '置灰只用 aria-disabled 且分发不检查', { mut: 'c' }, /置灰格被点击后仍收到调用/);
     await red('d', '点菜单项后菜单不关闭', { mut: 'd' }, /点菜单项后菜单未关闭/);
     await red('e', '点空白处菜单不关闭', { mut: 'e' }, /点空白处后菜单未关闭/);
@@ -2563,7 +2815,7 @@ async function selfTestDataAct() {
     await red('p', '菜单打开了但 aria-expanded 没更新', { mut: 'p' }, /aria-expanded 与菜单可见性不一致/);
     await red('q', '永远不设 ready', { mut: 'q' }, /初始化超时/);
     await red('r', '设了 ready 但条目缺 ⋯ 触发按钮', { mut: 'r' }, /结构缺失.*缺 ⋯ 触发按钮/);
-    await red('s', '分发用小写比较分层（大写行走兜底分支）', { mut: 's' }, /与期望格不等/);
+    await red('s', '分发用小写比较分层（大写行走兜底分支）', { mut: 's' }, /参数向量应为|与期望格不等/);
     await red('t', 'Esc 处理在冒泡阶段且不 stopPropagation', { mut: 't' }, /没有在 capture 阶段 stopPropagation/);
     await red('u', 'renderModelsPage 之后菜单仍保持打开', { mut: 'u' }, /渲染后仍有菜单打开/);
     await red('v', '打开一个菜单时不关闭其他已打开的菜单', { mut: 'v' }, /打开另一个菜单时已打开的菜单没有关闭/);
@@ -2573,14 +2825,20 @@ async function selfTestDataAct() {
     await red('pg', '第 2 页少渲染一个条目（与 getCatalogView().pageGroups 不一致）', { mut: 'pgMismatch' }, /条目序列/);
     // 预筛修复批新增（H1 / H2 / M1 / M2 / M5 / LOW）
     await red('k2', 'H1：固定页头 + 长列表下覆盖层遮挡仍须判红', { mut: 'k', tall: true }, /菜单项不可见.*被遮挡/);
-    await red('ddlStr', 'H2：openDDLModal(JSON.stringify(row)) 行副本传成 JSON 串', { mut: 'ddlStr' }, /行副本必须是对象，第 1 个参数实得字符串/);
+    await red('editStr', 'H2：openEditModal(JSON.stringify(row)) 行副本传成 JSON 串', { mut: 'editStr' }, /行副本必须是对象，第 1 个参数实得字符串/);
     await red('editDataset', 'H2：openEditModal 收到 dataset 字符串（漏 JSON.parse）', { mut: 'editDataset' }, /行副本必须是对象，第 1 个参数实得字符串/);
     await red('liveRow', 'H2：openEditModal 收到 allModelsData 里的原引用', { mut: 'liveRow' }, /行副本不得是 allModelsData 里的原引用/);
     await red('notesEl', 'H2：设计说明气泡传了条目而不是被点的按钮', { mut: 'notesEl' }, /元素参数必须就是被点击的那个元素/);
-    await red('valInMore', 'M1：ODS 验收放进 ⋯ 菜单', { mut: 'valInMore' }, /位置不符（契约 4 \/ 5）——行 11 的 data-act="validate"/);
-    await red('valMenuInMore', 'M1：DIM 验收阶段项放进 ⋯ 菜单', { mut: 'valMenuInMore' }, /位置不符（契约 4 \/ 5）——行 13 的 data-act="validate-structure"/);
+    await red('valInMore', 'M1：标准 ODS 的验收放进 ⋯ 菜单（「验收」只有行内那一个按钮）', { mut: 'valInMore' }, /位置不符（契约 4 \/ 5）——行 11 的 data-act="validate"/);
+    await red('valMenuInMore', 'M1：登记实现 DWD / DIM 的结构验收放进 ⋯ 菜单（结构 / 数据验收只能在验收下拉里）', { mut: 'valMenuInMore' }, /位置不符（契约 4 \/ 5）——行 18 的 data-act="validate-structure"/);
     await red('actDirect', 'M1：删除做成菜单外的直接按钮', { mut: 'actDirect' }, /位置不符（契约 4）——行 11 的 data-act="delete"/);
     await red('orderRev', 'M1：⋯ 菜单顺序颠倒', { mut: 'orderRev' }, /菜单项顺序不符（契约 4）/);
+    // C5b-1 新增：新词表的位置 / 顺序 / 重复 / 调用向量
+    await red('offOrder', 'C5b-1：⋯ 菜单里 offline 排到 edit-info 前面', { mut: 'offOrder' }, /菜单项顺序不符（契约 4）——行 14 的 ⋯ 菜单项序列/);
+    await red('offBoth', 'C5b-1：同一个条目的 ⋯ 菜单里下线与重新上线都出现', { mut: 'offBoth' }, /同时有 offline 与 online/);
+    await red('semBoth', 'C5b-1：登记实现 DIM 的语义确认在验收下拉里又在 ⋯ 菜单里放了一份（同一个条目里同一个动作词出现两次 = 结构错误）', { mut: 'semBoth' }, /结构缺失.*条目 20 里 data-act="validate-semantic" 出现了 2 次/);
+    await red('openAsDev', 'C5b-1：open 调成 openWorkbench(id, "dev")（同一个函数、模式错）', { mut: 'openAsDev' }, /openWorkbench 的模式参数应为 "view"，实得 "dev"（data-act open）/);
+    await red('noStep', 'C5b-1：标准模型的 validate 调成 openWorkbench(id, "dev", undefined)（漏了 "accept"）', { mut: 'noStep' }, /参数向量应为 \(id, "dev", "accept"\)/);
     await red('escOnMenu', 'M2：Esc 监听只绑在菜单元素上（焦点在触发按钮时不关）', { mut: 'escOnMenu' }, /Esc 后菜单未关闭（焦点在触发按钮上）/);
     await red('noToggle', 'M2：再点 ⋯ 不收起', { mut: 'noToggle' }, /再点触发按钮后菜单未收起/);
     await red('outsideBodyOnly', 'M2：点空白只认 body', { mut: 'outsideBodyOnly' }, /点空白处后菜单未关闭（目标 h1#pageTitle/);
@@ -2604,7 +2862,7 @@ async function selfTestDataAct() {
     await red('rogueAct', '37 M3：列表外有一个 data-act 控件', { mut: 'rogueAct' }, /结构缺失.*列表外、不在任何条目里或位置不合法的控件.*button\[data-act="delete"\]/);
     await red('reasonMismatch', '37 M4：置灰原因可见文字与 title 不同', { mut: 'reasonMismatch' }, /置灰原因可见文字与 title 不一致（契约 6a）/);
     await red('reasonMissing', '37 M4：置灰菜单项缺 .model-menu-reason', { mut: 'reasonMissing' }, /置灰菜单项缺 \.model-menu-reason（契约 6a）/);
-    await red('textDispatch', '37T H1：分发按 textContent 映射（映射表完整；G7 交叉文案下调错处理函数）', { mut: 'textDispatch', labels: 'alt' }, /点击实际调用 (deleteModel（= delete），与 data-act history|viewModelChangeLogs（= history），与 data-act delete) 不一致/);
+    await red('textDispatch', '37T H1：分发按 textContent 映射（映射表完整；G7 交叉文案下调错处理函数）', { mut: 'textDispatch', labels: 'alt' }, /点击实际调用 (deleteModel（参数 \[\d+\]），data-act edit-info 应调用 openEditModal|openEditModal（参数 \[\{"\$model":\d+\}\]），data-act delete 应调用 deleteModel)/);
     await red('noEscape', '37T M2：设计说明文本不转义', { mut: 'noEscape' }, /行 23 入口 design-notes 与期望格不等/);
     await red('fillerWrongId', '37T M3：填充行分发到错误 id', { mut: 'fillerWrongId' }, /目标 id .* 与所在行 101 不一致/);
     await red('menuItemDiv', '37T L1：菜单项是 div[role=menuitem] 而不是 button', { mut: 'menuItemDiv' }, /结构缺失.*必须是 button\[role="menuitem"\]/);
@@ -2615,7 +2873,7 @@ async function selfTestDataAct() {
     // 37-R 收口批
     await red('deepShared', '37-R M1：行副本第 7 层共享引用（老深度上限 6 会漏）', { mut: 'deepShared' }, /共享嵌套引用/);
     await red('emptyTitle', '37-R M3：置灰项 title 为空且无 .model-menu-reason', { mut: 'emptyTitle' }, /置灰菜单项 title 为空（契约 6a/);
-    await red('actInPanel', '37-R M4：条目内但不在动作区 / 菜单里的 data-act', { mut: 'actInPanel' }, /结构缺失.*位置不合法的控件.*button\[data-act="history"\]|结构缺失.*位置不合法的控件.*button/);
+    await red('actInPanel', '37-R M4：条目内但不在动作区 / 菜单里的 data-act', { mut: 'actInPanel' }, /结构缺失.*位置不合法的控件.*button\[data-act="delete"\]|结构缺失.*位置不合法的控件.*button/);
     await red('badEntry', '37-R M4：未登记的 data-entry 值', { mut: 'badEntry' }, /结构缺失.*data-entry 值 "mystery" 不在入口表里/);
     await red('viewerMenu', '37-R L2：viewer 页面上有可见的 [role=menu]', { mut: 'viewerMenu', viewer: true }, /viewer 渲染后页面上仍有可见的 \[role=menu\]/);
     await red('escItemOnly', '37 L1：Esc 在菜单容器（全置灰菜单）上不处理', { mut: 'escItemOnly' }, /Esc 后菜单未关闭（焦点在菜单容器上，菜单项全部置灰）/);
@@ -2623,10 +2881,10 @@ async function selfTestDataAct() {
     {
       const sortRun = async (cfg) => { const { page, tr } = await open({ form: 'dataact', ...cfg }); try { await assertCatalogStructure(page, { phase: 'static' }); await assertCatalogStructure(page, { phase: 'ready', timeout: TIMEOUT }); await settle(page, tr, snap(page), 'synth-sort'); return await readSortDataAct(page, tr); } finally { await page.close(); } };
       const honest = await sortRun({});
-      const idDesc = [101, 24, 23, 22, 21, 20, 18, 19, 17, 16, 14, 15, 13, 12, 11], idAsc = [11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 101];
+      const idDesc = [101, 26, 25, 24, 23, 22, 21, 20, 18, 19, 17, 16, 14, 15, 13, 12, 11], idAsc = [11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 101];   // C5b-1：合成页多了 #25 / #26 两个主模型，共 17 个条目（15 个旧的 + 2 个）
       check('排序读法（诚实页面）：default / id.desc / id.asc / id.cleared 等于手写序列（伴生紧跟主模型）', deepEqual(honest.sort.default, idAsc) && deepEqual(honest.sort.id.desc, idDesc) && deepEqual(honest.sort.id.asc, idAsc) && deepEqual(honest.sort.id.cleared, idAsc), JSON.stringify(honest.sort.id.desc));
-      check('排序读法：键集 = 6 个基线保留键 + default；渲染序列 = orderedIds；每个键三态都读到', Object.keys(honest.sort).join() === ['default', ...DATAACT_BASELINE_SORT_KEYS].join() && deepEqual(honest.sort, honest.sortRendered) && DATAACT_BASELINE_SORT_KEYS.every(k => ['desc', 'asc', 'cleared'].every(d => honest.sort[k][d].length === 15)));
-      check('排序读法：tech_owner.desc 手写序列（甲 > 乙 > 丙 > 丁 按码点降序，同值保持原序，伴生紧跟）', deepEqual(honest.sort.tech_owner.desc, [12, 16, 21, 101, 14, 15, 20, 24, 13, 17, 22, 11, 18, 19, 23]), JSON.stringify(honest.sort.tech_owner.desc));
+      check('排序读法：键集 = 6 个基线保留键 + default；渲染序列 = orderedIds；每个键三态都读到', Object.keys(honest.sort).join() === ['default', ...DATAACT_BASELINE_SORT_KEYS].join() && deepEqual(honest.sort, honest.sortRendered) && DATAACT_BASELINE_SORT_KEYS.every(k => ['desc', 'asc', 'cleared'].every(d => honest.sort[k][d].length === 17)));
+      check('排序读法：tech_owner.desc 手写序列（甲 > 乙 > 丙 > 丁 按码点降序，同值保持原序，伴生紧跟）', deepEqual(honest.sort.tech_owner.desc, [12, 16, 21, 101, 14, 15, 20, 24, 13, 17, 22, 11, 18, 19, 23, 25, 26]), JSON.stringify(honest.sort.tech_owner.desc));
       for (const [code, label, cfg, re] of [['sortSplit', '点击不写 currentSortBy / currentSortDir（渲染用私有状态）', { mut: 'sortSplit' }, /渲染序列 ≠ orderedIds|点击读到/], ['sortKeys', '排序按钮只有 7 个键', { mut: 'sortKeys' }, /目录页结构或全局已改.*button\[data-sort-by\]/], ['sortKeyMap', 'M3：点 layer 键实际按 status 排（全局同步写错）', { mut: 'sortKeyMap' }, /点击读到的 orderedIds ≠ 程序方式/], ['sortDirFlip', 'M3：第一次点得 asc（方向反了）', { mut: 'sortDirFlip' }, /点击读到的 orderedIds ≠ 程序方式/], ['noSortGlobal', 'M3：页面没有 currentSortBy 全局', { mut: 'noSortGlobal' }, /目录页结构或全局已改.*currentSortBy/], ['stickySort', '37-R M2：currentSortBy 写入有效但无法恢复成原值', { mut: 'stickySort' }, /currentSortBy 恢复后回读不等/], ['readonlySort', '37 H2：currentSortBy 是只读 getter（页面用私有状态排序）', { mut: 'readonlySort' }, /目录页结构或全局已改.*currentSortBy（须可写/]]) {
         let err = null; try { await sortRun(cfg); } catch (e) { err = e; }
         const msg = err ? firstLine(err) : '';
@@ -2694,13 +2952,14 @@ const FILLER_ID = 101;
 function fillerExpected(id, tableName) {
   const row = {};
   for (const a of ACTS) row[a] = { present: false, enabled: false, reason: '' };
-  row.ddl = { present: true, enabled: true, reason: '', call: { fn: 'openDDLModal', args: [{ $model: id }] } };
-  row.etl = { present: true, enabled: false, reason: 'ODS 同步由 FDL 工具管理', inert: true };
-  row['edit-config'] = { present: true, enabled: false, reason: 'ODS 无平台配置，请用编辑信息', inert: true };   // C4c-2 D-18：ODS 行 ⋯ 菜单里的「编辑配置」置灰（与 C4C-D18 登记同源，这里对填充行独立手写）
-  row['edit-info'] = { present: true, enabled: true, reason: '', call: { fn: 'openEditModal', args: [{ $model: id }] } };
-  row.history = { present: true, enabled: true, reason: '查看变更历史', call: { fn: 'viewModelChangeLogs', args: [id] } };
-  row.delete = { present: true, enabled: true, reason: '', call: { fn: 'deleteModel', args: [id] } };
-  row.validate = { present: true, enabled: true, reason: '', call: { fn: 'openValidationModal', args: [id, tableName, 'ONLINE', 'ODS'] } };
+  // C5b-1（2026-11-29）：填充 ODS 是标准 ODS、状态 ONLINE、admin 能编辑也能验收：F2 给出 open / dev / 验收（跳验收地址）/ 编辑信息 / 下线 / 删除六格，语义确认、结构 / 数据验收、重新上线不出现
+  const on = (fn, args) => ({ present: true, enabled: true, reason: '', call: { fn, args } });
+  row.open = on('openWorkbench', [id, 'view']);
+  row.dev = on('openWorkbench', [id, 'dev']);
+  row.validate = on('openWorkbench', [id, 'dev', 'accept']);
+  row['edit-info'] = on('openEditModal', [{ $model: id }]);
+  row.offline = on('openWorkbench', [id, 'dev', 'accept']);
+  row.delete = on('deleteModel', [id]);
   const ex = {};
   for (const e of EXTRA_ENTRIES) ex[e] = { present: false, handler: '', enabled: false };
   ex['open-drawer'] = { present: true, handler: 'open-drawer', enabled: true, call: { fn: 'openModelDrawer', args: [id, '$element'] } };
@@ -2745,15 +3004,24 @@ async function mainRecordOrCompare(dbPath) {
       if (ctx !== admin) await ctx.close();
     }
     // 自检：admin 视角词表里每个动作至少出现过一次（防读法静默失效）
-    for (const a of ACTS) if (!MODEL_IDS.some(id => out.matrix.admin[id][a].present)) throw new Error('矩阵自检失败：admin 视角下动作 ' + a + ' 一次都没读到');
+    //   C5b-1：新词表里 online（重新上线）在基线夹具里一次都不会出现——夹具没有 OFFLINE 状态的模型（覆盖在目录页套件 W116 ②），显式豁免；其余词必须读到过
+    const NEVER_IN_FIXTURE = ['online'];
+    if (READING === 'dataact' && ROLES.some(r => MODEL_IDS.some(id => out.matrix[r][id].online.present))) throw new Error('矩阵自检失败：夹具里没有 OFFLINE 状态的标准模型，却读到了 online 格（夹具或页面变了，先核再改豁免）');
+    for (const a of READING === 'dataact' ? ACTS : LEGACY_ACTS) {
+      if (READING === 'dataact' && NEVER_IN_FIXTURE.includes(a)) continue;
+      if (!MODEL_IDS.some(id => out.matrix.admin[id][a].present)) throw new Error('矩阵自检失败：admin 视角下动作 ' + a + ' 一次都没读到');
+    }
     // 自检：creator 的创建者分支确实生效（#201 / #202 可编辑配置与删除；nonowner 不行）
     for (const id of [201, 202]) {
-      if (!out.matrix.creator[id]['edit-config'].present || !out.matrix.creator[id].delete.enabled || out.matrix.nonowner[id]['edit-config'].present || out.matrix.nonowner[id].delete.enabled) throw new Error('矩阵自检失败：创建者夹具 #' + id + ' 的创建者分支未按预期生效');
+      const m = out.matrix.creator[id], n = out.matrix.nonowner[id];
+      const ok = READING === 'dataact' ? (m['edit-info'].enabled && m.delete.enabled && m.dev.enabled && !n['edit-info'].enabled && !n.delete.enabled && !n.dev.enabled) : (m['edit-config'].present && m.delete.enabled && !n['edit-config'].present && !n.delete.enabled);
+      if (!ok) throw new Error('矩阵自检失败：创建者夹具 #' + id + ' 的创建者分支未按预期生效');
     }
     // 自检：publisher 的 canValidate 分支生效（验收可用、编辑类不可用）；rowExtras 三类入口都读到过
     for (const id of [50, 55, 60, 201]) {
       const m = out.matrix.publisher[id];
-      if (!m['validate-structure'].present || !m['validate-structure'].enabled || m['edit-config'].present || m['edit-info'].present || m.delete.enabled) throw new Error('矩阵自检失败：publisher 在 #' + id + ' 上应验收可用、编辑 / 删除不可用');
+      const ok = READING === 'dataact' ? (m.validate.enabled && m.dev.enabled && m['validate-semantic'].enabled && m['edit-info'].present && !m['edit-info'].enabled && !m.delete.enabled) : (m['validate-structure'].present && m['validate-structure'].enabled && !m['edit-config'].present && !m['edit-info'].present && !m.delete.enabled);
+      if (!ok) throw new Error('矩阵自检失败：publisher 在 #' + id + ' 上应验收可用、编辑 / 删除不可用');
     }
     // C4c-2（C4C-ITER）：dataact 读法下行内迭代入口已删除（挪进抽屉），改为断言它在所有角色 × 所有模型上都读不到；其余读法（HEAD 复现）仍要求读到
     for (const e of EXTRA_ENTRIES) {
@@ -2762,14 +3030,15 @@ async function mainRecordOrCompare(dbPath) {
       else if (!seen) throw new Error('rowExtras 自检失败：入口 ' + e + ' 一次都没读到');
     }
     if (!out.rowExtras.viewer[201]['design-notes'].present || (READING !== 'dataact' && !out.rowExtras.viewer[55]['iteration-badge'].present) || !out.rowExtras.viewer[50]['open-drawer'].present) throw new Error('rowExtras 自检失败：viewer 应能看到抽屉入口 / 设计说明' + (READING === 'dataact' ? '' : ' / 迭代徽章'));
-    // 自检：taskowner 的验收权限确由任务种子产生（#60 可验收、#65 不可）
-    if (!out.matrix.taskowner[60]['validate-structure'].present || out.matrix.taskowner[65]['validate-structure'].present) throw new Error('矩阵自检失败：taskowner 的任务种子未按预期生效（#60 应可验收、#65 应不可）');
+    const vAct = READING === 'dataact' ? 'validate' : 'validate-structure';
+    if ([...LEGACY_TASK_OWNER_MODELS, 65].some(id => out.matrix.taskowner[id][vAct].enabled)) throw new Error('矩阵自检失败：旧任务领取人仍可验收');
 
     // 自检（H2）：admin 视角下，大写分层的 ODS / DWD / 伴生行与同层同形态的小写行逐字段相同（每个动作的 present / enabled / reason / call.fn / 参数个数 / inert）
     const cellSig = (c) => JSON.stringify({ present: c.present, enabled: c.enabled, reason: c.reason, inert: !!c.inert, fn: c.call && c.call.fn, argc: c.call && c.call.args.length });
     for (const [upper, lower, what] of [[203, 206, '大写 ODS'], [204, 59, '大写 DWD'], [205, 53, '大写 DWD 伴生行']]) {
-      for (const a of ACTS) if (cellSig(out.matrix.admin[upper][a]) !== cellSig(out.matrix.admin[lower][a])) throw new Error(`矩阵自检失败：${what} #${upper} 在动作 ${a} 上与小写同形态行 #${lower} 不同（${cellSig(out.matrix.admin[upper][a])} / ${cellSig(out.matrix.admin[lower][a])}）`);
-      if (!ACTS.some(a => out.matrix.admin[upper][a].present && out.matrix.admin[upper][a].enabled)) throw new Error('矩阵自检失败：' + what + ' #' + upper + ' 一个可用动作都没有（夹具未生效？）');
+      const AV = READING === 'dataact' ? ACTS : LEGACY_ACTS;
+      for (const a of AV) if (cellSig(out.matrix.admin[upper][a]) !== cellSig(out.matrix.admin[lower][a])) throw new Error(`矩阵自检失败：${what} #${upper} 在动作 ${a} 上与小写同形态行 #${lower} 不同（${cellSig(out.matrix.admin[upper][a])} / ${cellSig(out.matrix.admin[lower][a])}）`);
+      if (!AV.some(a => out.matrix.admin[upper][a].present && out.matrix.admin[upper][a].enabled)) throw new Error('矩阵自检失败：' + what + ' #' + upper + ' 一个可用动作都没有（夹具未生效？）');
     }
     // 自检（M4）：非 admin 的 ODS 编辑者 / 伴生行负责人分支 / 创建者的 ODS 分支 / 负责人去空白 + 大小写
     { const M = out.matrix;
@@ -2779,8 +3048,10 @@ async function mainRecordOrCompare(dbPath) {
       const compOwnerOk = READING === 'dataact'
         ? (M.owner[208]['edit-info'].enabled && !M.nonowner[208]['edit-info'].enabled && !M.creator[208]['edit-info'].enabled && !M.owner[208].delete.enabled && !M.admin[208].delete.enabled)
         : (M.owner[208].delete.enabled && !M.nonowner[208].delete.enabled && !M.creator[208].delete.enabled);
-      if (!M.owner[207]['edit-config'].present || !M.owner[207]['edit-config'].enabled || !compOwnerOk) throw new Error('矩阵自检失败：owner 负责的 DWD #207 / 伴生行 #208 的负责人分支未按预期生效');
-      if (!M.owner_b[209]['edit-config'].present || !M.owner_b[209]['edit-config'].enabled || !M.owner_b[209].delete.enabled || !M.owner_b[209]['edit-info'].enabled) throw new Error('矩阵自检失败：owner_b 在其负责的 #209（tech_owner=" owner_b "）上应有编辑权（去空白 + 大小写归一化）');
+      const devAct = READING === 'dataact' ? 'dev' : 'edit-config';   // 新词表里「开发」可点 = 能编辑或能验收；owner / owner_b 在自己的模型上两者都有
+      // R1：「开发」可点 = 能编辑或能验收，单看它判不出「能编辑」；同一处补上 #207 的编辑信息与删除（只由能编辑决定）
+      if (!M.owner[207][devAct].present || !M.owner[207][devAct].enabled || !M.owner[207]['edit-info'].enabled || !M.owner[207].delete.enabled || !compOwnerOk) throw new Error('矩阵自检失败：owner 负责的 DWD #207 / 伴生行 #208 的负责人分支未按预期生效');
+      if (!M.owner_b[209][devAct].present || !M.owner_b[209][devAct].enabled || !M.owner_b[209].delete.enabled || !M.owner_b[209]['edit-info'].enabled) throw new Error('矩阵自检失败：owner_b 在其负责的 #209（tech_owner=" owner_b "）上应有编辑权（去空白 + 大小写归一化）');
       for (const id of [50, 55, 65, 203, 207]) if (M.owner_b[id].delete.enabled || M.owner_b[id]['edit-info'].enabled) throw new Error('矩阵自检失败：owner_b 在别人的 #' + id + ' 上不应有编辑权');
       if (M.owner[209].delete.enabled || M.nonowner[209].delete.enabled) throw new Error('矩阵自检失败：#209 对 owner / nonowner 不应可删除');
     }
@@ -2808,7 +3079,7 @@ async function mainRecordOrCompare(dbPath) {
     out.nav = await readNav(admin);
 
     out.allowedChanges = [];
-    out.meta = { schema: 2, fillerRows: FILLER_COUNT, frozenInstant: FIXED_ISO, timezoneId: TIMEZONE, roles: ROLES, modelIds: MODEL_IDS, extraEntries: EXTRA_ENTRIES, acts: ACTS, sortKeys: SORT_KEYS, keywords: KEYWORDS.map(k => k[0]), keywordWildcardExceptions: Object.keys(KEYWORD_WILDCARD_EXCEPTIONS), note: '基线只存语义（动作矩阵 / 排序 id 序列 / 深链落点 / 搜索命中 id / 导航计算样式），不含列表 DOM 形状；夹具读自 C3a-0 models.json（脱敏）；任务种子见 TASK_SEEDS。' };
+    out.meta = { schema: 2, fillerRows: FILLER_COUNT, frozenInstant: FIXED_ISO, timezoneId: TIMEZONE, roles: ROLES, modelIds: MODEL_IDS, extraEntries: EXTRA_ENTRIES, acts: READING === 'dataact' ? ACTS : LEGACY_ACTS, sortKeys: SORT_KEYS, keywords: KEYWORDS.map(k => k[0]), keywordWildcardExceptions: Object.keys(KEYWORD_WILDCARD_EXCEPTIONS), note: '基线只存语义（动作矩阵 / 排序 id 序列 / 深链落点 / 搜索命中 id / 导航计算样式），不含列表 DOM 形状；夹具读自 C3a-0 models.json（脱敏）；任务种子见 TASK_SEEDS。' };
   } finally {
     await browser.close();
   }
@@ -2975,7 +3246,7 @@ function writeOutputs(cur) {
     modelCenterSha256Lf: sha256Lf(MC_HTML),
     modelsFixtureSha256Lf: sha256Lf(MODELS_FILE),
     baselineSha256Lf: sha256Lf(bf),
-    counts: { roles: ROLES.length, models: MODEL_IDS.length, acts: ACTS.length, matrixCells: ROLES.length * MODEL_IDS.length * ACTS.length, rowExtrasCells: ROLES.length * MODEL_IDS.length * EXTRA_ENTRIES.length, sortKeys: SORT_KEYS.length, renderedSequences: 1 + SORT_KEYS.length * 3, deepLinks: Object.keys(cur.deepLinks).length, keywords: Object.keys(cur.keyword).length, ...callCounts(cur) },
+    counts: { roles: ROLES.length, models: MODEL_IDS.length, acts: LEGACY_ACTS.length, matrixCells: ROLES.length * MODEL_IDS.length * LEGACY_ACTS.length, rowExtrasCells: ROLES.length * MODEL_IDS.length * EXTRA_ENTRIES.length, sortKeys: SORT_KEYS.length, renderedSequences: 1 + SORT_KEYS.length * 3, deepLinks: Object.keys(cur.deepLinks).length, keywords: Object.keys(cur.keyword).length, ...callCounts(cur) },
   };
   fs.writeFileSync(path.join(dir, 'MANIFEST.json'), JSON.stringify(man, null, 1) + '\n');
   return { dir, bf, size: fs.statSync(bf).size };
@@ -2989,7 +3260,8 @@ function initDerived() {
   PROBE_NAMES = [...Object.keys(HANDLER_TO_ACT), ...Object.keys(EXTRA_HANDLER), 'openModelDrawer', ...TRIGGER_CALLS];
   PROBE_ARG = { names: PROBE_NAMES, normSrc: normArg.toString(), triggers: [...TRIGGER_CALLS] };
   DATAACT_BASELINE_SORT_KEYS = SORT_KEYS.filter(k => DATAACT_SORT_KEYS.includes(k));
-  PROBE_NAMES_DATAACT = [...Object.keys(HANDLER_TO_ACT), ...Object.keys(EXTRA_HANDLER), 'openModelDrawer'];
+  // #121 C5c：真实页的迭代历史入口已退役，合成页仍单独测试旧基线的读法。
+  PROBE_NAMES_DATAACT = [...DATAACT_ACTION_FUNCS, 'showDesignNotesPopover', 'openModelDrawer'];
   ALLOWED_CHANGES = buildAllowedChanges();
   initSynthRows();
 }
@@ -3003,6 +3275,12 @@ function initDerived() {
   initDerived();
   process.on('uncaughtException', (e) => { console.error(e && e.stack || e); process.exit(1); });
   process.on('unhandledRejection', (e) => { console.error(e && e.stack || e); process.exit(1); });
+  if (ARGS.includes('--print-caps')) {   // C5b-1：打印（角色 × 模型）的两种能力与模型种类（旧基线 + 夹具推出，C5B-MENU 的输入），核一眼用
+    const t = buildAllowedChanges.capsTable;
+    console.log('[print-caps] 角色 模型 分层 伴生 登记实现 状态 能编辑 能验收（null = 读不出；viewer 无操作区不列能力）');
+    for (const r of t) console.log([r.role.padEnd(9), String(r.id).padEnd(4), r.layer, r.companion ? '伴生' : '主', r.custom ? '登记实现' : '标准', r.status, r.canEdit === null ? '-' : r.canEdit, r.canValidate === null ? '-' : r.canValidate].join(' '));
+    await testEnv.teardown(); testEnv.finish(0); return;
+  }
   if (ARGS.includes('--self-test-compare')) { const c = selfTestCompare(); await testEnv.teardown(); testEnv.finish(c); return; }
   if (ARGS.includes('--self-test-mapping')) { const c = await selfTestMapping(); await testEnv.teardown(); testEnv.finish(c); return; }
   if (ARGS.includes('--self-test-settle')) { const c = await selfTestSettle(); await testEnv.teardown(); testEnv.finish(c); return; }

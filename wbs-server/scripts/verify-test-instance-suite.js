@@ -639,6 +639,9 @@ function buildResourceRoot() {
 }
 /** 往来源库（模板拷贝）里种引用资源文件的行：有的在、有的缺 */
 async function seedResourceRefs(d) {
+    // 这些是旧库资源诊断的合成夹具。当前启动流程不再创建旧任务表。
+    await dbExec(d, 'CREATE TABLE IF NOT EXISTS task_pool (id INTEGER PRIMARY KEY, title TEXT, status TEXT, file_path TEXT)');
+    await dbExec(d, 'CREATE TABLE IF NOT EXISTS task_attachments (id INTEGER PRIMARY KEY, task_id INTEGER, attachment_type TEXT, file_name TEXT, original_name TEXT)');
     await dbExec(d, "INSERT INTO task_attachments (task_id, attachment_type, file_name, original_name) VALUES (1, 'sql', 'ti-owner/1_title/a.sql', 'a.sql'), (1, 'sql', 'ti-owner/1_标题 空格/报告 一.xlsx', '报告 一.xlsx'), (1, 'sql', 'ti-owner/1_title/gone.sql', 'gone.sql')");
     const run = (file) => `INSERT INTO periodic_task_runs (task_id, rendered_script, task_name_snapshot, source_connection_snapshot, template_version_snapshot, triggered_by, date_range_start, date_range_end, started_at, status, result_file_path, file_status) VALUES (1, 's', 'n', 'c', 1, 1, '2026-01-01', '2026-02-01', '2026-02-01 00:00:00', 'success', '${file}', 'present')`;
     await dbExec(d, run('D:\\\\old-checkout\\\\periodic-results\\\\aaa.xlsx'));
@@ -726,7 +729,7 @@ async function captureStderr(fn) {
 let TEMPLATE = null;
 let SRC_FULL = null;          // 完整合成来源库（模板拷贝 + 种子）
 let SRC_BROKEN = null;        // 同上但 issues 表被造成「有数据 + 缺关键列」→ issue 模块 INIT_FAILED、issue_v1750 NOT_READY
-let SRC_COREIDX = null;       // 同 SRC_FULL 但 task_pool 唯一索引被删且数据违反它 → initTable 里建索引失败（只记日志后继续）→ core 不就绪
+let SRC_COREIDX = null;       // 撤掉合成来源的实现对象唯一索引并放重复行，验证启动索引失败汇入 core。
 let SRC_MINI = null;
 
 async function setup() {
@@ -734,7 +737,7 @@ async function setup() {
     SRC_MINI = path.join(PRIV, '来源 目录 mini', 'mini.db');
     fs.mkdirSync(path.dirname(SRC_MINI), { recursive: true });
     await buildMiniSource(SRC_MINI);
-    if (!(want('A') || want('B') || want('X') || want('E'))) return;
+    if (!(want('A') || want('B') || want('P') || want('X') || want('E'))) return;
     buildCheckout();
     // 预热：空库首启让 initTable 建完全部表（空库首启有既有竞态会触发 process.exit(1)，预加载 noExit 吞掉它，与 verify-instance-startup 同做法）
     const emptySrc = path.join(PRIV, '来源 目录 empty', 'empty.db');
@@ -746,7 +749,7 @@ async function setup() {
         //   （首启之后留下的模板库里表都已建好，后面所有用例都从模板拷贝出发，不再有这些失败）
         warm = await startReal('预热', Object.assign({ sourceDbPath: emptySrc, sourceEncryptionKey: null, readyTimeoutMs: 90000, modules: EXPECTED_MODULES.filter((m) => m !== 'core') }, realServerOpts(), { nodeArgs: [...GUARD_ARGS, '--require', NOEXIT] }));
         startedHandles.push(warm);
-        check('S.1', '预热：空来源库经启动器起真服务（合成检出里的 server.js），除 core 外的 11 个模块全部就绪（空库首启的既有竞态让 core 如实报未就绪，不影响模板建表）', warm.modules && Object.keys(warm.modules).length === 12 && Object.entries(warm.modules).every(([n, m]) => n === 'core' || m.ready === true), warm.modules);
+        check('S.1', '预热：空来源库经启动器起真服务（合成检出里的 server.js），除 core 外的 12 个模块全部就绪（空库首启的既有竞态让 core 如实报未就绪，不影响模板建表）', warm.modules && Object.keys(warm.modules).length === 13 && Object.entries(warm.modules).every(([n, m]) => n === 'core' || m.ready === true), warm.modules);
         TEMPLATE = path.join(PRIV, 'template.db');
         await withDb(warm.dbPath, RO, (d) => new Promise((res, rej) => d.run('VACUUM INTO ?', [TEMPLATE], (e) => (e ? rej(e) : res()))));
         let warmStopErr = null;
@@ -783,8 +786,8 @@ async function setup() {
         fs.mkdirSync(path.dirname(SRC_COREIDX), { recursive: true });
         fs.copyFileSync(SRC_FULL, SRC_COREIDX);
         await withDb(SRC_COREIDX, undefined, async (d) => {
-            await dbExec(d, 'DROP INDEX IF EXISTS idx_task_pool_one_active_per_model');
-            await dbExec(d, "INSERT INTO task_pool (title, status, linked_model_id) VALUES ('dup-a', 'OPEN', 9001), ('dup-b', 'OPEN', 9001)");
+            await dbExec(d, 'DROP INDEX IF EXISTS idx_impl_obj_identity');
+            await dbExec(d, "INSERT INTO model_impl_objects (obj_type, schema_name, obj_name, is_deleted) VALUES ('VIEW', 'dbo', 'duplicate_object', 0), ('VIEW', 'dbo', 'duplicate_object', 0)");
         });
     }
 }
@@ -814,7 +817,7 @@ async function sectionG() {
 }
 
 // ---------------------------------------------------------------- 节 A：正常启动 / 就绪接口 / 实例库 / 资源 / 停止
-const EXPECTED_MODULES = ['collab_dualcheck', 'core', 'correction', 'issue', 'issue_lite', 'issue_v1750', 'it_ledger', 'legacy_archive', 'periodic', 'quick_log', 'sys_iteration', 'sysbuild'];
+const EXPECTED_MODULES = ['collab_dualcheck', 'core', 'correction', 'issue', 'issue_lite', 'issue_v1750', 'it_ledger', 'legacy_archive', 'periodic', 'quick_log', 'sys_iteration', 'sysbuild', 'uploads_guard'];
 
 async function sectionA() {
     console.log('\n== 节 A：正常启动 / 汇总就绪接口 / 实例库 / 资源复制 / 停止 ==');
@@ -849,9 +852,9 @@ async function sectionA() {
     const h = await httpJson(A.port, 'GET', '/api/health/ready');
     const names = h.json && h.json.modules ? Object.keys(h.json.modules).sort() : [];
     check('A2.1', '/api/health/ready 未登录 200，结构 { ok, instance, mode, modules }', h.status === 200 && h.json && JSON.stringify(Object.keys(h.json).sort()) === JSON.stringify(['instance', 'mode', 'modules', 'ok']) && h.json.instance === A.instance && h.json.mode === 'isolated' && h.json.ok === true, h);
-    check('A2.2', '模块名全集（12 个）', JSON.stringify(names) === JSON.stringify(EXPECTED_MODULES), names);
-    check('A2.3', '每个模块 { ready: true, code: null } 且 ok 与各模块一致（含 core：正常启动时 ALTER 的 duplicate column 幂等失败不算失败）', names.length === 12 && names.every((n) => h.json.modules[n].ready === true && h.json.modules[n].code === null && JSON.stringify(Object.keys(h.json.modules[n]).sort()) === '["code","ready"]') && h.json.ok === names.every((n) => h.json.modules[n].ready));
-    check('A2.4', '启动器返回的 modules 就是就绪时的汇总（全部 ready）', A.modules && Object.keys(A.modules).length === 12 && Object.values(A.modules).every((m) => m.ready === true));
+    check('A2.2', '模块名全集（13 个）', JSON.stringify(names) === JSON.stringify(EXPECTED_MODULES), names);
+    check('A2.3', '每个模块ready/code与ok一致；仅uploads_guard精确增加迁移清单三项元数据', names.length === 13 && names.every((n) => h.json.modules[n].ready === true && h.json.modules[n].code === null && JSON.stringify(Object.keys(h.json.modules[n]).sort()) === (n === 'uploads_guard' ? '["code","entries","expected","migrated","ready"]' : '["code","ready"]')) && h.json.ok === names.every((n) => h.json.modules[n].ready));
+    check('A2.4', '启动器返回的 modules 就是就绪时的汇总（全部 ready）', A.modules && Object.keys(A.modules).length === 13 && Object.values(A.modules).every((m) => m.ready === true));
 
     // ---- A3 实例库
     const idc = await instanceDb.checkInstanceIdentity(A.dbPath, { expectedInstance: A.instance, expectedParent: EXPECTED_PARENT });
@@ -977,6 +980,88 @@ async function sectionB() {
     check('B7', '实例已停止、数据根已删、守卫未触发', lstatOrNull(B.dataDir) === null && !alive(B.pid) && !fs.existsSync(GUARD_MARKER));
 }
 
+// ---------------------------------------------------------------- 节 P：模型中心探针日志的停止收口（#121 C1a1 修复批 2 · MED-2）
+//   probe-log.js / test-instance.js 的 stop() 在进程退出之后、删数据根之前读 <数据根>/mc-write-probe.jsonl：有 kind = violation 的行 → stop() 以 TI_PROBE_VIOLATION 拒绝（同一错误被缓存，重试洗不掉）；
+//   只有 pending 行 → stop() 成功。P4/P5 还在临时服务器副本里验证真实请求经过探针。
+async function sectionP() {
+    console.log('\n== 节 P：探针日志的停止收口（TI_PROBE_VIOLATION）==');
+    const probeFile = 'mc-write-probe.jsonl';   // 手写期望的文件名（刻意不从探针模块 / probe-log.js 取值：任一侧改名，这里的用例必须变红）
+    const rec = (kind) => JSON.stringify({ t: new Date().toISOString(), kind, key: 'POST /api/suite-injected', table: 'data_models', verb: 'UPDATE', sql: 'UPDATE data_models SET suite_injected = 1', stack: 'at suite (verify-test-instance-suite.js:1:1)', until: 'C1a2' }) + '\n';
+    const P1 = await startReal('P1', Object.assign({ sourceDbPath: SRC_FULL, sourceEncryptionKey: TEST_KEY, readyTimeoutMs: 60000 }, realServerOpts()));
+    startedHandles.push(P1);
+    fs.appendFileSync(path.join(P1.dataDir, probeFile), rec('pending'));
+    let eP1 = null;
+    try { await P1.stop(); } catch (e) { eP1 = e; }
+    check('P1', '日志里只有 pending 行 → stop() 成功，数据根已删、进程已退出', eP1 === null && lstatOrNull(P1.dataDir) === null && !alive(P1.pid), eP1 && eP1.message);
+    const P2 = await startReal('P2', Object.assign({ sourceDbPath: SRC_FULL, sourceEncryptionKey: TEST_KEY, readyTimeoutMs: 60000 }, realServerOpts()));
+    startedHandles.push(P2);
+    fs.appendFileSync(path.join(P2.dataDir, probeFile), rec('pending') + rec('violation') + rec('pending'));
+    let e1 = null, e2 = null;
+    try { await P2.stop(); } catch (e) { e1 = e; }
+    try { await P2.stop(); } catch (e) { e2 = e; }
+    check('P2', '日志里有一行 violation → stop() 以 TI_PROBE_VIOLATION 拒绝，文案点名请求键 / 动词 / 表；数据根仍被删除（证据在错误文字里）、进程已退出', !!e1 && e1.code === 'TI_PROBE_VIOLATION' && /POST \/api\/suite-injected UPDATE data_models/.test(e1.message) && lstatOrNull(P2.dataDir) === null && !alive(P2.pid), e1 && { code: e1.code, m: e1.message });
+    check('P3', '第二次 stop() 仍以同一个 TI_PROBE_VIOLATION 拒绝（拒绝被缓存，重试洗不掉；此时日志已随数据根删除，靠缓存而不是重新读）', !!e2 && e2.code === 'TI_PROBE_VIOLATION' && e2 === e1, e2 && { code: e2.code });
+
+    // 修复批 4 · M-1：日志追加失败 ⇒ 服务进程立即以退出码 86 退出（没有延迟窗口）⇒ 紧接着的 stop() 以 TI_PROBE_VIOLATION 拒绝。
+    //   「仍可读但追加会失败」的做法（Windows 实测）：把探针日志文件设成只读属性（fs.chmodSync(file, 0o444)）——appendFileSync 抛 EPERM，readFileSync 照常成功。
+    // 临时源码增加一条受鉴权的锁外写。主线服务入口没有测试路由，真实模型注册用于持锁对照。
+    //   这条路径下日志里没有任何 violation 行（追加失败了），所以 stop() 的拒绝只能来自退出码 86。
+    const fixtureServer = path.join(path.dirname(treeServerJs()), 'server-c7-probe.js');
+    const fixtureRoute = '/api/suite-probe-write';
+    const source = fs.readFileSync(treeServerJs(), 'utf8').replace(/\r\n/g, '\n');
+    const anchor = 'app.use((req, res, next) => {\n    // 静态文件请求交给express.static处理，API请求返回404';
+    if (source.split(anchor).length !== 2) throw new Error('探针夹具路由注册锚点不唯一');
+    const routeSource = `app.post(${JSON.stringify(fixtureRoute)}, authenticateToken, async (req, res) => {
+        try {
+            await dbRunAsync('UPDATE data_models SET table_comment = ? WHERE id = ?', ['probe would write', req.body.id]);
+            res.status(200).json({ ok: true });
+        } catch (e) {
+            res.status(409).json({ code: e.code });
+        }
+    });
+
+`;
+    fs.writeFileSync(fixtureServer, source.replace(anchor, () => routeSource + anchor), { flag: 'wx' });
+    const options = Object.assign({ sourceDbPath: SRC_FULL, sourceEncryptionKey: TEST_KEY, readyTimeoutMs: 60000 }, realServerOpts(), { serverJs: fixtureServer });
+    const P4 = await startReal('P4', options);
+    startedHandles.push(P4);
+    const p4Log = path.join(P4.dataDir, probeFile);
+    check('P4.0', '前提：实例就绪后探针日志文件已存在；设成只读后 appendFileSync 抛错而 readFileSync 仍成功（"可读但追加失败"的状态）', (() => {
+        if (!fs.existsSync(p4Log)) return false;
+        fs.chmodSync(p4Log, 0o444);
+        let appendErr = null, readOk = false;
+        try { fs.appendFileSync(p4Log, ''); } catch (e) { appendErr = e; }
+        try { fs.readFileSync(p4Log, 'utf8'); readOk = true; } catch (_) { /* 读不了 */ }
+        return appendErr !== null && readOk;
+    })());
+    const p4Tok = jwt.sign({ id: 1, username: 'admin', role: 'admin', display_name: '管理员' }, P4.jwtSecret, { expiresIn: '10m' });
+    const p4Reg = await httpJson(P4.port, 'POST', '/api/models', { layer: 'DWD', table_name: 'suite_probe_append_fail', table_comment: 'suite' }, p4Tok);
+    check('P4.0b', '日志只读时，正常持锁注册成功、服务继续运行', p4Reg.status === 200 && p4Reg.json && Number.isInteger(p4Reg.json.id) && alive(P4.pid), p4Reg);
+    const p4Req = await httpJson(P4.port, 'POST', fixtureRoute, { id: p4Reg.json?.id }, p4Tok);
+    let p4e1 = null, p4e2 = null;
+    try { await P4.stop(); } catch (e) { p4e1 = e; }
+    try { await P4.stop(); } catch (e) { p4e2 = e; }
+    check('P4.1', '追加失败当场退出：写请求没有收到任何响应（连接被切断，status 0——有延迟窗口的实现这里会先收到 HTTP 响应）', p4Req.status === 0, p4Req);
+    check('P4.2', '紧接着的 stop() 以 TI_PROBE_VIOLATION 拒绝，文案点名退出码 86；日志里没有任何 violation 行（追加失败了），拒绝来自退出码；数据根已删、进程已退出', !!p4e1 && p4e1.code === 'TI_PROBE_VIOLATION' && /退出码 86/.test(p4e1.message) && lstatOrNull(P4.dataDir) === null && !alive(P4.pid), p4e1 && { code: p4e1.code, m: p4e1.message });
+    check('P4.3', '重复 stop() 以同一个 TI_PROBE_VIOLATION 拒绝（拒绝被缓存，重试洗不掉）', !!p4e2 && p4e2.code === 'TI_PROBE_VIOLATION' && p4e2 === p4e1, p4e2 && { code: p4e2.code });
+
+    const P5 = await startReal('P5', options);
+    startedHandles.push(P5);
+    const p5Tok = jwt.sign({ id: 1, username: 'admin', role: 'admin', display_name: '管理员' }, P5.jwtSecret, { expiresIn: '10m' });
+    const p5Reg = await httpJson(P5.port, 'POST', '/api/models', { layer: 'DWD', table_name: 'suite_probe_blocked', table_comment: 'suite' }, p5Tok);
+    check('P5.0', '临时实例正常持锁写成功', p5Reg.status === 200 && Number.isInteger(p5Reg.json?.id), p5Reg);
+    const p5Log = path.join(P5.dataDir, probeFile);
+    const off = fs.statSync(p5Log).size;
+    const p5Req = await httpJson(P5.port, 'POST', fixtureRoute, { id: p5Reg.json?.id }, p5Tok);
+    const p5After = await httpJson(P5.port, 'GET', '/api/models/' + p5Reg.json?.id, undefined, p5Tok);
+    const lines = fs.readFileSync(p5Log).subarray(off).toString('utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
+    check('P5.1', '真实 HTTP 锁外写返回探针错误、原行不变', p5Req.status === 409 && p5Req.json?.code === 'MC_WRITE_LOCK_PROBE' && p5After.status === 200 && p5After.json?.table_comment === 'suite', { p5Req, p5After });
+    check('P5.2', '真实探针日志恰一条，对应请求键、目标表、动词', lines.length === 1 && lines[0].kind === 'violation' && lines[0].key === 'POST ' + fixtureRoute && lines[0].table === 'data_models' && lines[0].verb === 'UPDATE', lines);
+    let p5Error = null;
+    try { await P5.stop(); } catch (e) { p5Error = e; }
+    check('P5.3', 'stop() 对真实违规拒绝且实例已清理', p5Error?.code === 'TI_PROBE_VIOLATION' && p5Error.message.includes('POST ' + fixtureRoute) && lstatOrNull(P5.dataDir) === null && !alive(P5.pid), p5Error?.message);
+}
+
 // ---------------------------------------------------------------- 节 E：.env 回灌（合成检出 + 合成 .env + 真 server.js；所有真服务测试都走这棵合成检出，本节专门观测子进程里的实际生效值）
 async function sectionE() {
     console.log('\n== 节 E：.env 白名单（合成检出的合成 .env，真 server.js 启动后观测子进程里的实际值）==');
@@ -987,7 +1072,7 @@ async function sectionE() {
     check('E1.2', '.env 里的 SYS_TEST_HOOKS=1 / WEBHOOK_SECRET / DB_ENCRYPTION_KEY 没有回灌：子进程里三个键存在且实际值为空串；.env 里其余**每个**非白名单键（TI_ENV_FILE_MARKER / DINGTALK_APP_SECRET / GITHUB_TOKEN …）同样存在且为空串（观测的是子进程 process.env，不是 buildChildEnv 的返回对象）',
         late && late.own && Object.values(late.own).every((x) => x === true) && Object.values(late.e3).every((v) => v === '') && late.nonwl && ENV_NONWL_KEYS.filter((k) => k !== 'JWT_SECRET').every((k) => late.nonwl[k] === ''), late);
     check('E1.3', 'JWT_SECRET 仍是启动器给的（.env 里的不生效）：晚探针哈希 = 返回的 jwtSecret 的哈希', late && late.jwtSha === sha256(E.jwtSecret));
-    check('E1.4', 'DB_ENCRYPTION_KEY 为空串时隔离模式 server.js 正常启动：全部 12 个模块就绪，/api/version 为隔离模式', E.modules && Object.keys(E.modules).length === 12 && Object.values(E.modules).every((m) => m.ready === true) && (await httpJson(E.port, 'GET', '/api/version')).json.mode === 'isolated', E.modules);
+    check('E1.4', 'DB_ENCRYPTION_KEY 为空串时隔离模式 server.js 正常启动：全部 13 个模块就绪，/api/version 为隔离模式', E.modules && Object.keys(E.modules).length === 13 && Object.values(E.modules).every((m) => m.ready === true) && (await httpJson(E.port, 'GET', '/api/version')).json.mode === 'isolated', E.modules);
     const snapE = serverSnap(E.dataDir, E.pid);
     const leaksE = envValueLeaks(snapE);
     check('E1.5', '子进程快照与日志里没有 .env 的合成密钥；全部环境值的 sha256 里没有来源键 / 钉钉真值 / 外部库口令 / 合成 .env 非白名单值（含 .env 里 Path / TEMP / TMP / tz 的值）', leaksE !== null && leaksE.length === 0 && !JSON.stringify(readSnapshots(E.dataDir)).includes(ENV_FILE_KEY) && !fs.readFileSync(E.logFile, 'utf8').includes(ENV_FILE_KEY), leaksE);
@@ -1011,7 +1096,19 @@ async function sectionX() {
     check('X2', '有模块未就绪时 503，body 同形：ok=false，issue 的 code = INIT_FAILED（状态里是中文长句，非对象 code），issue_v1750 = NOT_READY，其余 ready', h.status === 503 && h.json && h.json.ok === false && h.json.modules.issue.ready === false && h.json.modules.issue.code === 'INIT_FAILED' && h.json.modules.issue_v1750.code === 'NOT_READY'
         && others.every((m) => h.json.modules[m].ready === true && h.json.modules[m].code === null), h);
     const raw = h.raw;
-    check('X3', '响应体里没有任何错误原文：搜不到「缺列」「各表计数」「issues=」「需人工迁移」，每个模块只有 ready / code 两个键', !/缺列|各表计数|issues=|需人工迁移|raw_requirement|主表结构/.test(raw) && Object.values(h.json.modules).every((m) => JSON.stringify(Object.keys(m).sort()) === '["code","ready"]') && Object.values(h.json.modules).every((m) => m.code === null || /^[A-Z][A-Z0-9_]{0,63}$/.test(m.code)), raw);
+    const publicShape = modules => Object.entries(modules).every(([name, m]) => {
+        const expected = name === 'uploads_guard' ? ['code', 'entries', 'expected', 'migrated', 'ready'] : ['code', 'ready'];
+        return JSON.stringify(Object.keys(m).sort()) === JSON.stringify(expected) && typeof m.ready === 'boolean'
+            && (m.code === null || /^[A-Z][A-Z0-9_]{0,63}$/.test(m.code))
+            && (name !== 'uploads_guard' || (m.migrated === false && m.entries === 0 && m.expected === null));
+    });
+    check('X3', '响应体不含错误原文；原模块仅ready/code，uploads_guard仅冻结的5个公开字段且未迁移值准确', !/缺列|各表计数|issues=|需人工迁移|raw_requirement|主表结构/.test(raw) && publicShape(h.json.modules), raw);
+    check('X3b', '公开字段硬门反例：原模块加私有字段、清单加路径、数量错值、删migrated均拒绝', [
+        { ...h.json.modules, core: { ...h.json.modules.core, secret: 'synthetic' } },
+        { ...h.json.modules, uploads_guard: { ...h.json.modules.uploads_guard, paths: ['synthetic'] } },
+        { ...h.json.modules, uploads_guard: { ...h.json.modules.uploads_guard, entries: 1 } },
+        { ...h.json.modules, uploads_guard: Object.fromEntries(Object.entries(h.json.modules.uploads_guard).filter(([key]) => key !== 'migrated')) }
+    ].every(modules => !publicShape(modules)));
     const h2 = await httpJson(X1.port, 'GET', '/api/health/ready');
     check('X4', '未登录即可读，且读它不改变状态（两次读取一致）', h2.status === 503 && JSON.stringify(h2.json) === JSON.stringify(h.json));
     // 原有模块行为不变：需求跟踪的 503 中间件仍返回原有 code（不被汇总接口影响）
@@ -1044,14 +1141,14 @@ async function sectionX() {
         const body = r2.json;
         const okShape = body && body.modules && body.modules.core && body.modules.core.ready === false && body.modules.core.code === expectCode && body.ok === false && r2.status === 503
             && EXPECTED_MODULES.filter((m) => m !== 'core').every((m) => body.modules[m].ready === true && body.modules[m].code === null);
-        const noRaw = !/injected|UNIQUE constraint|idx_task_pool|task_pool|duplicate/i.test(r2.raw);
+        const noRaw = !/injected|UNIQUE constraint|idx_impl_obj_identity|model_impl_objects|duplicate/i.test(r2.raw);
         check(tag, `core 前序失败 (${label}) → /api/health/ready 的 core 为未就绪（code = ${expectCode}）、整体 503、其余模块照常就绪、响应里没有错误原文；进程照旧运行`, settle !== null && okShape && noRaw && alive(H.pid), { settle: settle && settle.status, status: r2.status, core: body && body.modules && body.modules.core, raw: r2.raw.slice(0, 300) });
         await H.stop();
         return H;
     };
-    await coreCase('task_pool 唯一索引建不出（数据违反）', SRC_COREIDX, null, 'SQLITE_CONSTRAINT', 'X10');
+    await coreCase('实现对象唯一索引建不出（合成重复行）', SRC_COREIDX, null, 'SQLITE_CONSTRAINT', 'X10');
     await coreCase('safeAlterAddColumn 失败（注入 ALTER TABLE users ADD COLUMN phone）', SRC_FULL, { TI_INJECT_PATTERN: 'ALTER TABLE users ADD COLUMN phone' }, 'SQLITE_ERROR', 'X11');
-    await coreCase('空回调 ALTER 失败（注入 ALTER TABLE task_pool ADD COLUMN hold_reason）', SRC_FULL, { TI_INJECT_PATTERN: 'ALTER TABLE task_pool ADD COLUMN hold_reason' }, 'SQLITE_ERROR', 'X12');
+    await coreCase('空回调 ALTER 失败（注入 ALTER TABLE data_models ADD COLUMN impl_note）', SRC_FULL, { TI_INJECT_PATTERN: 'ALTER TABLE data_models ADD COLUMN impl_note' }, 'SQLITE_ERROR', 'X12');
 
     // ---- verifyV2CollabSchema（启动后结构巡检）的失败也汇入 core（修复批 2 第 7 项）：经 INJECT 预加载按 SQL 片段改写 db.all / db.get 的结果（TI_INJECT_QUERY 规则），
     //   每条规则的每次命中都写进数据根的 inject-hits.log，**每条规则至少命中一次**才认这个用例（注入没生效就不能把「没失败」当成「没汇入」）。
@@ -1720,9 +1817,10 @@ async function sectionU() {
         quick_log: 'healthReady.summarizeState(QUICK_LOG_SCHEMA_STATE)', collab_dualcheck: 'healthReady.summarizeState(COLLAB_QUALITY_DUALCHECK_SCHEMA_STATE)',
         correction: 'correctionModule.getReadiness()', sys_iteration: 'sysIterModule.getReadiness()', periodic: 'periodicFetchModule.getReadiness()', legacy_archive: 'legacyArchiveModule.getReadiness()', it_ledger: 'itLedgerModule.getReadiness()',
         sysbuild: 'sysbuildModule.getReadiness()',
+        uploads_guard: 'uploadsReadiness',
     };
     const wiringBad = Object.keys(wiring).filter((n) => !handler.includes(`${n}: () => ${wiring[n]},`));
-    check('U4.3', '汇总的 12 个模块各自接对来源（名字 → 自己的状态对象 / 自己模块的 getReadiness），一个不多一个不少', wiringBad.length === 0 && (handler.match(/^\s{12}[a-z_0-9]+: \(\) =>/gm) || []).length === 12, wiringBad);
+    check('U4.3', '汇总的 13 个模块各自接对来源（名字 → 自己的状态对象 / 自己模块的 getReadiness），一个不多一个不少', wiringBad.length === 0 && (handler.match(/^\s{12}[a-z_0-9]+: \(\) =>/gm) || []).length === 13, wiringBad);
     const modFiles = {
         'routes/corrections.js': 'CORRECTION_SCHEMA_STATE', 'routes/sys-iteration/index.js': 'SYS_SCHEMA_STATE', 'routes/periodic-fetch/index.js': 'PERIODIC_SCHEMA_STATE', 'routes/legacy-archive/index.js': 'LEGACY_ARCHIVE_SCHEMA_STATE',
     };
@@ -1839,7 +1937,7 @@ async function sectionU() {
     })();
     check('U4.6', `initTable 的失败汇入完整（静态）：${wired.total} 个带回调的 sqlite 调用（排除三个有自己就绪标志的段）回调全部汇入 core（其中 ${wired.viaAlter} 个是 ALTER 的空回调改成 coreAlterDone），没有漏网的；safeAlterAddColumn 的失败分支也汇入；`
         + `扫描面扩到 initTable 直接调用的本文件函数（${wired.calledExpect.join(' / ')}，各自归类或显式豁免）：verifyV2CollabSchema 的 ${wired.v2Seen} 个回调调用，汇入次数与登记表全等（缺列 / 缺表 / 查询错误各一处），没有未归类的调用`,
-        wired.rangeOk && wired.total >= 80 && wired.bad.length === 0 && wired.safeAlterOk && wired.calledOk && wired.v2Found && wired.v2Bad.length === 0 && wired.v2Missing.length === 0 && wired.v2Seen === 8, wired.bad.length ? wired.bad : wired);
+        wired.rangeOk && wired.total === 57 && wired.viaAlter === 34 && wired.bad.length === 0 && wired.safeAlterOk && wired.calledOk && wired.v2Found && wired.v2Bad.length === 0 && wired.v2Missing.length === 0 && wired.v2Seen === 8, wired.bad.length ? wired.bad : wired);
 }
 
 // ================================================================ 入口
@@ -1852,6 +1950,7 @@ async function sectionU() {
         if (want('U')) await sectionU();
         if (want('A')) await sectionA();
         if (want('B')) await sectionB();
+        if (want('P')) await sectionP();
         if (want('X')) await sectionX();
         if (want('E')) await sectionE();
         if (want('F')) await sectionF();

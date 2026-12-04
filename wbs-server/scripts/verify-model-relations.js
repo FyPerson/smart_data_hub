@@ -59,9 +59,12 @@ const MUTATIONS = [
     from: 'await modelRelationsModule.attachRelCounts(rows, { startedAt: listStartedAt });', to: 'await modelRelationsModule.attachRelCounts(rows, {});' },
   { id: 'list-started-at-zero', label: 'R-14 列表接口传给 attachRelCounts 的起点恒为 0', expectPrefix: '列表起点', file: ['server.js'],
     from: 'await modelRelationsModule.attachRelCounts(rows, { startedAt: listStartedAt });', to: 'await modelRelationsModule.attachRelCounts(rows, { startedAt: 0 });' },
-  { id: 'list-started-at-reuse-prev', label: 'R-19 列表接口把上一次请求的起点当作本次起点（陈旧 1-5ms，跨进程容差内）', expectPrefix: '列表起点', file: ['server.js'],
+  { id: 'list-started-at-reuse-prev', label: 'R-19 列表接口把上一次请求的起点当作本次起点', expectPrefix: '列表起点（第二次请求）', file: ['server.js'],
     from: 'await modelRelationsModule.attachRelCounts(rows, { startedAt: listStartedAt });',
     to: 'await modelRelationsModule.attachRelCounts(rows, { startedAt: ((prev) => { globalThis.__relPrevStart = listStartedAt; return prev === undefined ? listStartedAt : prev; })(globalThis.__relPrevStart) });' },
+  { id: 'list-started-at-after-query', label: 'R-20 列表起点在查询结束后才取，遗漏查询耗时', expectPrefix: '列表起点（第一次请求）', file: ['server.js'],
+    from: 'await modelRelationsModule.attachRelCounts(rows, { startedAt: listStartedAt });',
+    to: 'await modelRelationsModule.attachRelCounts(rows, { startedAt: Date.now() });' },
   { id: 'down-sort-layer-only', label: 'R-15 下游排序只按 layer（去掉 table_name 次键，同层按 id）', expectPrefix: 'GET /downstream：', file: REL,
     from: 'cmpBinary(x.layer, y.layer) || cmpBinary(x.table_name, y.table_name) || (x.id - y.id)', to: 'cmpBinary(x.layer, y.layer) || (x.id - y.id)' },
   // 注：「对象明细只按 sort_no 排（去掉 o.id 次键）」是等价变异——SQLite 按 (model_id, object_id) 主键索引扫描 model_impl_links，同 sort_no 的并列行天然按对象 id 出现，任何用例都无法令其变红，故不列入。
@@ -144,6 +147,31 @@ const UP_FIX = [
   { key: 'u9', layer: 'DWD', dim_config: null, expect: [] },
 ];
 
+// 序列化进临时 server.js 的观察器。只给列表处理器的 Date.now 和观察点提供同一时钟；
+// 每次读取至少前进一个刻度，因此紧接着的两次请求也能区分。其余服务代码继续用原时钟。
+function createListProbe(file) {
+  let tick = 0;
+  class ListDate extends globalThis.Date {
+    static now() {
+      tick = Math.max(globalThis.Date.now(), tick + 1);
+      return tick;
+    }
+  }
+  function record(event, startedAt) {
+    const line = JSON.stringify({ event, at: ListDate.now(), startedAt });
+    require('node:fs').appendFileSync(file, line + '\n');
+  }
+  function enter(res) {
+    record('entry');
+    const sendJson = res.json;
+    res.json = function (...args) {
+      record('response');
+      return sendJson.apply(this, args);
+    };
+  }
+  return { ListDate, record, enter };
+}
+
 async function main() {
   let pass = 0, fail = 0;
   const check = (name, cond, detail) => { if (cond) pass++; else { fail++; console.log(`FAIL ${name}${detail === undefined ? '' : '\n  ' + detail}`); } };
@@ -151,15 +179,23 @@ async function main() {
 
   const runDir = H.makeRunDir('rel');
   const { copyRoot } = H.copyCode(H.ROOT, path.join(runDir, 'svc'), 'after', { withPublic: true });
-  // 观察钩子（只改临时目录里的副本，不改被测逻辑）：包一层 attachRelCounts，把每次调用收到的 startedAt 与调用时刻追加写入观察文件，供「列表起点」用例核对
+  // 只在临时副本观察入口、发起查询、attach 收到的实参和回包。取起点及传参仍走真实处理器。
   const obsFile = path.join(runDir, 'attach-calls.jsonl');
   const failFlag = path.join(runDir, 'inject-fail.flag');   // 该文件存在时，副本里 countObjectsByModel / listModelObjects 一律抛错（L4 出错路径用例）
-  H.replaceExactlyOnce(path.join(copyRoot, 'server.js'), 'const modelRelationsModule = createModelRelations({ db, logger, authenticateToken, implObjects: implObjectsModule });',
+  const serverFile = path.join(copyRoot, 'server.js');
+  H.replaceExactlyOnce(serverFile, 'const modelRelationsModule = createModelRelations({ db, logger, authenticateToken, implObjects: implObjectsModule });',
     ['const modelRelationsModule = createModelRelations({ db, logger, authenticateToken, implObjects: implObjectsModule });',
+      'const __listProbe = (' + createListProbe.toString() + ')(' + JSON.stringify(obsFile) + ');',
       'const __origAttach = modelRelationsModule.attachRelCounts;',
       "const __failFlag = " + JSON.stringify(failFlag) + ";",
       "for (const __fn of ['countObjectsByModel', 'listModelObjects']) { const __o = implObjectsModule[__fn]; implObjectsModule[__fn] = (...a) => (require('fs').existsSync(__failFlag) ? Promise.reject(new Error('injected ' + __fn)) : __o(...a)); }",
-      "modelRelationsModule.attachRelCounts = async (rows, opts) => { require('fs').appendFileSync(" + JSON.stringify(obsFile) + ", JSON.stringify({ startedAt: opts ? opts.startedAt : null, calledAt: Date.now() }) + String.fromCharCode(10)); return __origAttach(rows, opts); };"].join('\n'), '观察钩子');
+      "modelRelationsModule.attachRelCounts = async (rows, opts) => { __listProbe.record('attach', opts && opts.startedAt); return __origAttach(rows, opts); };"].join('\n'), '观察钩子');
+  const listRoute = "app.get('/api/models', authenticateToken, (req, res) => {";
+  H.replaceExactlyOnce(serverFile, listRoute,
+    listRoute + '\n    const Date = __listProbe.ListDate;\n    __listProbe.enter(res);', '列表入口观察');
+  const listQuery = '    db.all(sql, params, async (err, rows) => {';
+  H.replaceExactlyOnce(serverFile, listQuery,
+    "    __listProbe.record('query');\n" + listQuery, '列表查询观察');
   if (MUTATION) H.replaceExactlyOnce(path.join(copyRoot, ...MUTATION.file), MUTATION.from, MUTATION.to, MUTATION.label);
   process.env.NODE_PATH = path.join(H.ROOT, 'node_modules');
   require('node:module')._initPaths();
@@ -409,28 +445,25 @@ async function main() {
 
     // ── 列表 rel 三计数 ──
     {
+      const readObs = () => fs.existsSync(obsFile) ? fs.readFileSync(obsFile, 'utf8').trimEnd().split('\n').filter(Boolean).map((line) => JSON.parse(line)) : [];
+      const beforeFirst = readObs().length;
       const list = await GET('/api/models');
       check('列表：200 且每行都有 rel { obj, up, down }', list.status === 200 && Array.isArray(list.json) && list.json.length > 0
         && list.json.every((r) => r.rel && Object.keys(r.rel).sort().join() === 'down,obj,up' && ['obj', 'up', 'down'].every((k) => Number.isInteger(r.rel[k]) && r.rel[k] >= 0)), list.text.slice(0, 200));
       {
-        const readObs = () => (fs.existsSync(obsFile) ? fs.readFileSync(obsFile, 'utf8').split(String.fromCharCode(10)).filter(Boolean).map((l) => JSON.parse(l)) : []);
-        const obsBefore = readObs();
-        const before = obsBefore.length;
-        const prevCall = obsBefore[before - 1];   // 29T H2：上一条调用记录 = 上面第一次列表请求的那条（同一服务进程时钟）
-        const tReq = Date.now();
+        const beforeSecond = readObs();
+        const first = beforeSecond.slice(beforeFirst);
         const again = await GET('/api/models');
-        const tResp = Date.now();
-        const calls = readObs().slice(before);
-        const c = calls[0];
-        // tReq / tResp 取自测试进程，startedAt / calledAt 取自服务进程：跨进程毫秒时钟可差 1ms（段 3 实测偶发红），
-        // 跨进程两处比较留 SKEW 容差；服务进程内部的 startedAt ≤ calledAt 仍严格。陈旧起点会早于请求远超 SKEW，判别力不变
-        const SKEW = 5;
-        check('列表起点：一次列表请求恰好调用 attachRelCounts 一次，收到的 startedAt 是处理起点（请求发出时刻 ≤ startedAt ≤ 调用时刻 ≤ 响应时刻，跨进程比较容差 5ms）',
-          again.status === 200 && calls.length === 1 && Number.isFinite(c.startedAt) && tReq - SKEW <= c.startedAt && c.startedAt <= c.calledAt && c.calledAt <= tResp + SKEW, J({ calls, tReq, tResp }));
-        // 29T H2：服务进程内部的严格比较（同一时钟、无容差）。本次起点必须严格晚于上一次请求的调用时刻，
-        // 否则起点是复用上一次请求的值（1-5ms 的陈旧值能穿过上面的跨进程容差）。上一条记录不存在 ⇒ 判红
-        check('列表起点（服务进程时钟）：本次 startedAt 严格大于上一条调用记录（第一次列表请求）的 calledAt',
-          !!prevCall && Number.isFinite(prevCall.calledAt) && calls.length === 1 && c.startedAt > prevCall.calledAt, J({ prevCall, calls }));
+        const second = readObs().slice(beforeSecond.length);
+        function hasOwnStart(events) {
+          if (events.map((e) => e.event).join(',') !== 'entry,query,attach,response') return false;
+          const [entry, query, attach, response] = events;
+          return Number.isFinite(attach.startedAt) && entry.at < attach.startedAt && attach.startedAt < query.at
+            && query.at < attach.at && attach.at < response.at;
+        }
+        check('列表起点（第一次请求）：attach 恰调用一次，收到的起点在进入处理器之后、发起查询之前', list.status === 200 && hasOwnStart(first), J(first));
+        check('列表起点（第二次请求）：attach 收到本次查询之前的起点，两次请求的区间严格分开',
+          again.status === 200 && hasOwnStart(second) && first.length === 4 && first[3].at < second[0].at, J({ first, second }));
       }
       const byKey = (key) => (list.json || []).find((r) => r.id === ids[key]);
       const wantRel = {

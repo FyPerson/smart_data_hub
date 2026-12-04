@@ -459,6 +459,47 @@
         return s.slice(0, cut).trim();
     }
 
+    // ---- 提醒规则（#121 C5d-1：模型页页头提醒与目录页抽屉速览共用同一份，只写这一处）----
+    // 两种「取首句」切法不同，不合并：
+    //   firstSentence       列表行的实现说明用：在第一个「。」或「；」之前截断，不含句号，空返回 ''（页面显示「（未填写实现说明）」）。
+    //   scopeFirstSentence  范围说明（scope_note）用，模型页页头提醒与抽屉速览一致：到第一个句号为止并保留句号；分号（全角、半角）、换行处截断；空返回 null。
+    //                       与 model-page-core.js 原有的 firstSentence 逐字同一个行为；model-page-core.js 的 firstSentence 现在调用本函数。
+    // 「有值」的判法与 model-page-core.js 的 hasValue 一致：不是 null / undefined 且 trim 之后非空。
+    var ALERT_TEXT_STALE = '当前版本需复验';
+    var ALERT_TEXT_NONE = '当前版本未验收';
+    function hasText(v) { return v !== null && v !== undefined && String(v).trim() !== ''; }
+    function scopeFirstSentence(text) {
+        var s = String(text === null || text === undefined ? '' : text).trim();
+        var m = s.match(/^[^。；;\n\r]*。?/);
+        var out = m ? m[0].trim() : '';
+        return out || null;
+    }
+    /** 范围说明提醒：首句有值 → { text, need: false }，否则 null。 */
+    function scopeNoteAlert(model) {
+        var text = scopeFirstSentence(model.scope_note);
+        return text ? { text: text, need: false } : null;
+    }
+    /** 验收状态提醒：stale 与 none 各有一句固定文字（上面两个常量，都是 need: true），其余状态（含非字符串）返回 null。 */
+    function recheckAlertByState(state) {
+        if (state === 'stale') return { text: ALERT_TEXT_STALE, need: true };
+        if (state === 'none') return { text: ALERT_TEXT_NONE, need: true };
+        return null;
+    }
+    /**
+     * 抽屉速览的一条提醒（最多一条）：先范围说明首句；再验收状态——不是伴生表（companion_of 无值）且分层转大写后是 ODS / DWD / DIM 才有这一条
+     * （与模型页 hasAcceptMark 同一口径：登记实现的 ODS 也有；伴生表与分层不认得的没有），状态取 model.acceptance.state。
+     * 模型页页头另两条（表描述已改、迁移旧文件）要多发一个请求，抽屉不显示。
+     */
+    function quickAlert(model) {
+        var scope = scopeNoteAlert(model);
+        if (scope) return scope;
+        if (hasText(model.companion_of)) return null;
+        var layer = String(model.layer === null || model.layer === undefined ? '' : model.layer).toUpperCase();
+        if (layer !== 'ODS' && layer !== 'DWD' && layer !== 'DIM') return null;
+        var acc = model.acceptance;
+        return recheckAlertByState(acc && typeof acc === 'object' ? acc.state : null);
+    }
+
     /** MM-DD：取 at 的第 6–10 个字符；at 缺失为 '' */
     function monthDay(at) { return at === null || at === undefined ? '' : String(at).slice(5, 10); }
 
@@ -778,6 +819,10 @@
         VIEW_VALUES: VIEW_VALUES,
         railCounts: railCounts,
         firstSentence: firstSentence,
+        scopeFirstSentence: scopeFirstSentence,
+        scopeNoteAlert: scopeNoteAlert,
+        recheckAlertByState: recheckAlertByState,
+        quickAlert: quickAlert,
         acceptanceView: acceptanceView,
         IMPL_BADGE_LABELS: IMPL_BADGE_LABELS,
         IMPL_BADGE_TONE: IMPL_BADGE_TONE,

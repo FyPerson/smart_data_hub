@@ -10,7 +10,8 @@
  * 解析方式：acorn 解析页面每个内联脚本 + eslint-scope 做作用域分析（仓库先例：verify-badge-alias.js 同款；eslint-scope 是 eslint 的传递依赖，
  *   package.json 只显式列了 acorn / eslint 两个 devDependencies）。不再用正则剥注释（字符串里含 `/*` 会让正则失明），也不用正则找定义。
  *
- * 判据（对 Model_Center.html）：
+ * #121 C5c（2026-11-30）：目录页删除脚本生成与编辑入口。默认校验目录页无生成器脚本、无解构、无使用或重新定义。
+ * 对 --page 指定的其他页面沿用下列消费页判据，自检时用独立夹具核对：
  *   ① 引用了 assets/js/model-script-gen.js（先剔除 HTML 注释 <!-- -->，被注释掉的 <script src> 不算），查询串恰为 ?v=auto（W4 起不再与库内 KIT_VERSION 同步），
  *      且位于解构该库的内联脚本之前；
  *   ② 页面任何内联脚本里都不得再定义库导出名（任意作用域的 function 声明 / const|let|var / 隐式全局赋值 / window.名 = …）；
@@ -43,8 +44,9 @@ const LIB_REL = 'assets/js/model-script-gen.js';
 const DEAD_NAMES = ['generateDimETLFromConfig', 'generateSCD1ETL', 'generateSCD2ETL'];
 // 29T M1：KIT_VERSION 不是函数导出，但页面若直接引用它同样要先解构（允许显式解构）；纳入 ④ 的检查集合
 const KIT_NAME = 'KIT_VERSION';
-// 默认检查的页面清单（C3b 起加入 Model_Workbench.html；check() 本身按单个页面检查）
-const PAGES = [PAGE, path.join(ROOT, 'public', 'Model_Workbench.html')];
+// 默认检查的页面清单：只有目录页。C3b 起曾加入旧配置台 Model_Workbench.html；#121 C3g 起该文件名是新模型页（没有内联脚本、不解构生成器库，只用库里的函数），旧配置台已删除，故收回。
+// 新模型页「只用库、不自己定义生成器」改由外壳的运行时依赖检查（model-page-shell.js）、模型页套件 U21、verify-model-page-sql.js ① 接防；check() 本身仍按单个页面检查，--page 仍可指定别的页面。
+const PAGES = [PAGE];
 const ECMA = 2022;
 
 function readLibExports() {
@@ -97,15 +99,16 @@ function findDestructures(ast) {
 }
 
 /** 返回问题列表（空 = 全绿） */
-function check(html, lib) {
+function check(html, lib, usesGenerator = true) {
   const probs = [];
   if (lib.bad.length) probs.push(`库导出里这些名字不是函数：${lib.bad.join(', ')}`);
   const scripts = scanScripts(html);
   const inline = scripts.filter(s => s.src === null);
   // ① script 引用（HTML 注释已被 scanScripts 跳过）+ 缓存串
-  const libTag = scripts.find(s => s.src !== null && s.src.split('?')[0] === LIB_REL);
-  if (!libTag) probs.push(`① 页面没有引用 ${LIB_REL}（被 HTML 注释掉的不算）`);
-  else {
+  const libTag = scripts.find(s => s.src !== null && s.src.split('?')[0].replace(/^(?:\.\/|\/)/, '') === LIB_REL);
+  if (!usesGenerator && libTag) probs.push('① 目录页仍引用脚本生成器');
+  if (usesGenerator && !libTag) probs.push('① 页面没有引用 ' + LIB_REL + '（被 HTML 注释掉的不算）');
+  if (usesGenerator && libTag) {
     const q = libTag.src.includes('?') ? libTag.src.slice(libTag.src.indexOf('?')) : '';
     // #106 W4 / S6b：缓存串不再与库内 KIT_VERSION 同步（引用一律 ?v=auto，由服务端按文件内容注入指纹）；KIT_VERSION 只是库的版本标识（页面没有运行时比对）
     if (q !== '?v=auto') probs.push(`① 引用的查询串 ${JSON.stringify(q)} 不是 ?v=auto`);
@@ -128,7 +131,8 @@ function check(html, lib) {
     if (!d.topLevel) probs.push(`③ 内联脚本 #${a.i + 1} 第 ${d.decl.loc.start.line} 行的解构不在脚本顶层（嵌套作用域里的解构不会绑定顶层引用）`);
     d.names.forEach(n => destructuredNames.push(n));
   }
-  if (nDestruct !== 1) probs.push(`③ 解构 window.ModelScriptGen 的语句应恰好 1 条且位于脚本顶层，实得 ${nDestruct}`);
+  if (usesGenerator && nDestruct !== 1) probs.push('③ 解构 window.ModelScriptGen 的语句应恰好 1 条且位于脚本顶层，实得 ' + nDestruct);
+  if (!usesGenerator && nDestruct !== 0) probs.push('③ 目录页仍解构 window.ModelScriptGen');
   if (libTag && firstDestructScript && libTag.index > firstDestructScript.index) probs.push('① script 引用位于解构语句所在的内联脚本之后');
   // ③ 解构名 ⊆ 库导出
   for (const n of destructuredNames) if (!lib.names.includes(n) && n !== KIT_NAME) probs.push(`③ 页面解构了库里不存在的名字：${n}`);
@@ -154,6 +158,9 @@ function check(html, lib) {
     }
     (function walk(n) {
       if (!n || typeof n.type !== 'string') return;
+      if (!usesGenerator && ((n.type === 'Identifier' && n.name === 'ModelScriptGen') || (n.type === 'Literal' && n.value === 'ModelScriptGen'))) {
+        probs.push('④ 目录页仍引用 ModelScriptGen（第 ' + n.loc.start.line + ' 行）');
+      }
       if (n.type === 'AssignmentExpression' && n.left.type === 'MemberExpression' && !n.left.computed && n.left.object.type === 'Identifier' && n.left.object.name === 'window' &&
           n.left.property.type === 'Identifier' && libSet.has(n.left.property.name)) probs.push(`② 内联脚本 #${a.i + 1} 里 window.${n.left.property.name} = …（挂到 window，第 ${n.loc.start.line} 行）`);
       for (const k of Object.keys(n)) { const v = n[k]; if (Array.isArray(v)) v.forEach(walk); else if (v && typeof v.type === 'string') walk(v); }
@@ -258,8 +265,32 @@ function main() {
   let code = 0;
   for (const pageFile of pageFiles) {
     const html = fs.readFileSync(pageFile, 'utf8');
-    if (args.includes('--self-test')) { console.log('[self-test] 页面 ' + path.basename(pageFile)); code |= selfTest(html, lib); continue; }
-    const probs = check(html, lib);
+    const usesGenerator = path.resolve(pageFile).toLowerCase() !== PAGE.toLowerCase();
+    if (args.includes('--self-test')) {
+      console.log('[self-test] 页面 ' + path.basename(pageFile));
+      if (usesGenerator) code |= selfTest(html, lib);
+      else {
+        const dirChecks = [
+          ['目录页原文', '', []],
+          ['目录页又引用生成器脚本', '<script src="/assets/js/model-script-gen.js?v=auto"></script>', ['①']],
+          ['目录页又直接使用生成器', '<script>window["ModelScriptGen"].generateODSDDL({});</script>', ['④']],
+          ['目录页又解构生成器', '<script>const { generateODSDDL } = window.ModelScriptGen;</script>', ['③', '④']],
+          ['目录页重建生成器函数', '<script>function generateODSDDL() {}</script>', ['②']],
+          ['目录页直接调用生成器导出', '<script>generateODSDDL({});</script>', ['④']],
+        ];
+        for (const [label, extra, expected] of dirChecks) {
+          const problems = check(html + extra, lib, false);
+          const actual = [...new Set(problems.map(problem => problem[0]))].sort().join('');
+          const ok = actual === expected.join('');
+          console.log('[self-test] ' + (ok ? 'OK   ' : 'FAIL ') + label + (problems.length ? '：' + problems.join('；') : '：问题 0'));
+          if (!ok) code = 1;
+        }
+        const consumer = '<script src="assets/js/model-script-gen.js?v=auto"></script><script>const { generateSyncScript } = window.ModelScriptGen; void generateSyncScript;</script>';
+        code |= selfTest(consumer, lib);
+      }
+      continue;
+    }
+    const probs = check(html, lib, usesGenerator);
     probs.forEach(p => console.log('[FAIL] ' + p));
     console.log(`[single-source] ${path.basename(pageFile)}：库导出 ${lib.names.length} 个名字；问题 ${probs.length}`);
     if (probs.length) code = 1;

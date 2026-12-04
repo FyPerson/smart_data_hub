@@ -15,7 +15,7 @@
  *   失败截图写 os.tmpdir() 下的 sys-playwright-shots（仅断言失败时才创建，保留供查阅，不在收尾删除）。
  *
  * 覆盖：
- *   T1  admin-only 守卫：非 admin 直接访问 Quick_Log.html 被拒（alert+跳转 Task_Pool.html）+ 全程零
+ *   T1  admin-only 守卫：非 admin 直接访问 Quick_Log.html 被拒（alert+跳转 My_Workspace.html）+ 全程零
  *       /api/quick-logs 请求；admin 正常进入（不跳转，列表加载）；全局导航 admin 头像下拉含「零星事项」
  *       → /Quick_Log.html 入口，非 admin 下拉不含
  *   T2  新建：前端校验拦截（描述必填/结果说明必填）+ 成功建单后列表出现（标题=描述首行）
@@ -244,12 +244,12 @@ async function main() {
         await naPage.waitForLoadState('networkidle');
         await naPage.waitForTimeout(500);
         const naFinalUrl = naPage.url();
-        await shotOnFail(naPage, naFinalUrl.includes('/Task_Pool.html'), 't1a-na-redirected', `T1a 非 admin 访问 Quick_Log.html 被拒并跳转 Task_Pool.html（实得落地=${naFinalUrl}）`);
+        await shotOnFail(naPage, naFinalUrl.includes('/My_Workspace.html'), 't1a-na-redirected', `T1a 非 admin 访问 Quick_Log.html 被拒并跳转 My_Workspace.html（实得落地=${naFinalUrl}）`);
         await shotOnFail(naPage, naPage._dialogMessages.some(m => m.includes('需要管理员权限')), 't1a-na-alert', `T1a 弹出「需要管理员权限」提示（实得=${JSON.stringify(naPage._dialogMessages)}）`);
         const naHitQuickLog = naRequests.some(u => u.includes('/api/quick-logs'));
         await shotOnFail(naPage, naHitQuickLog === false, 't1a-na-no-request', `T1a 非 admin 全程零 /api/quick-logs 请求（实得命中=${naHitQuickLog}，请求数=${naRequests.length}）`);
         // T1c：全局导航 admin 下拉含「零星事项」入口（app.js·置于周期取数下方）；非 admin 下拉不含
-        // （naPage 此刻已因跳转落地在 Task_Pool.html，同样渲染共享 navbar+下拉，检查点位置不影响判定）。
+        // （naPage 此刻已因跳转落地在 My_Workspace.html，同样渲染共享 navbar+下拉，检查点位置不影响判定）。
         const naMenuCnt = await naPage.locator('.dropdown a[href="/Quick_Log.html"]').count();
         await shotOnFail(naPage, naMenuCnt === 0, 't1c-na-no-menu', `T1c 非 admin 下拉菜单不含「零星事项」入口（实得=${naMenuCnt}）`);
 
@@ -485,15 +485,8 @@ async function main() {
         //   非 admin page：Quick_Log.html 的 admin-only 守卫在 DOMContentLoaded 最前面拦截（isAdmin()
         //   判定早于任何业务调用即 alert+跳转），没有 Sys_Iteration.html 那种"无条件预热探测调用"的
         //   历史包袱（旧版 siLoadIntakeLiaisons() 403 噪音是 Sys_Iteration.html 专属根因，与独立页无关）
-        //   ——但实测发现另一类与本次改动完全无关的既有噪音：跳转落地页 Task_Pool.html 本身在 app.js
-        //   顶层 DOMContentLoaded 里无条件调用 loadTasks()/loadPendingTransfers()（app.js L712-713，
-        //   任意已登录用户、任意页面都会触发，非 admin/Task_Pool 专属逻辑，均经 authFetch 发起），实测
-        //   两者都可能报 TypeError: Failed to fetch（网络层中止，非 4xx/5xx）——推断是"Quick_Log.html 用
-        //   window.location.href 脚本内跳转 → Task_Pool.html 落地"这一路径下、落地页自身发起的请求与
-        //   浏览器导航收尾时序竞争，与零星事项台账改动无关、也不是本次引入的回归。按"经 authFetch 发起
-        //   + TypeError: Failed to fetch"这一共同签名精确豁免整类（非按每个调用点各自的错误前缀逐条列
-        //   关键词——那样以后 app.js 顶层再挂新的无条件 fetch 调用又要照猫画虎加一条），其余任何报错
-        //   （不满足这两个条件同时成立）仍一律计入失败。
+        //   C6 后工作台不再预取任务，Quick_Log 来源页的共享初始化仍可能在本页拒绝前发出这类请求。
+        //   保留原有条件：只有确认回跳成功，且错误同时带 authFetch 调用栈与 Failed to fetch 时才豁免。
         // ═══════════════════════════════════════════════════════════
         const l2InducedErrors = page._consoleErrors.filter(e =>
             /\/api\/quick-logs\/.*\/attachments/.test(e.url) && (/500/.test(e.text) || /Failed to load resource/i.test(e.text)));
@@ -505,16 +498,16 @@ async function main() {
         await shotOnFail(page, adminUnexpectedErrors.length === 0, 't9-console-clean-admin',
             `T9 admin page（T1-T8 全流程，已按内容精确匹配扣除 ${l2InducedErrors.length} 条 L2 500 噪音）无意外 JS 报错（实得=${adminUnexpectedErrors.length}，原始总数=${page._consoleErrors.length}${adminUnexpectedErrors.length ? '：' + adminUnexpectedErrors.map(e => e.text).slice(0, 3).join(' | ') : ''}）`);
 
-        // codex 231 M 采纳：豁免加落地时序限定——仅当非 admin 确已被守卫跳转落地 Task_Pool.html 时，
+        // codex 231 M 采纳：豁免加落地时序限定——仅当非 admin 确已被守卫跳转落地 My_Workspace.html 时，
         //   该页 app.js 全局初始化与跳转竞争产生的 authFetch TypeError 才可豁免；守卫未生效/未跳转的
         //   场景下同款报错照常计入失败，防豁免规则吞掉「守卫坏了但报错形状相同」的真实回归。
-        const naLandedOnTaskPool = /Task_Pool\.html/.test(naPage.url());
+        const naLandedOnWorkspace = /My_Workspace\.html/.test(naPage.url());
         const naAllowlistedErrors = naPage._consoleErrors.filter(e =>
-            naLandedOnTaskPool &&
+            naLandedOnWorkspace &&
             /at authFetch \(.*\/assets\/js\/app\.js/.test(e.text) && /TypeError: Failed to fetch/.test(e.text));
         const naUnexpectedErrors = naPage._consoleErrors.filter(e => !naAllowlistedErrors.includes(e));
         await shotOnFail(naPage, naUnexpectedErrors.length === 0, 't9-console-clean-nonadmin',
-            `T9 非 admin page（守卫拦截 + 跳转 Task_Pool.html 全流程，已豁免 Task_Pool.html 落地页既有噪音 ${naAllowlistedErrors.length} 条：${naAllowlistedErrors.map(e => e.text.split('\n')[0]).join(' | ')}）无意外 JS 报错（实得=${naUnexpectedErrors.length}，原始总数=${naPage._consoleErrors.length}${naUnexpectedErrors.length ? '：' + naUnexpectedErrors.map(e => e.text).slice(0, 3).join(' | ') : ''}）`);
+            `T9 非 admin page（守卫拦截 + 跳转 My_Workspace.html 全流程，已豁免既有共享请求噪音 ${naAllowlistedErrors.length} 条：${naAllowlistedErrors.map(e => e.text.split('\n')[0]).join(' | ')}）无意外 JS 报错（实得=${naUnexpectedErrors.length}，原始总数=${naPage._consoleErrors.length}${naUnexpectedErrors.length ? '：' + naUnexpectedErrors.map(e => e.text).slice(0, 3).join(' | ') : ''}）`);
 
         await page.close();
         await naPage.close();

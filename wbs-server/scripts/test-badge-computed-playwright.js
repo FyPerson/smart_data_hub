@@ -52,15 +52,6 @@ const SEM = {
     legacy: { bg: '#f8fafc', fg: '#94a3b8', bd: '#e2e8f0', bds: 'solid', dot: '#cbd5e1', deco: 'none' },
 };
 
-// S4 两页的旧 direct 底色（style.css 遗留徽章族 + app.js 两处内联色）。
-//   ⚠️ badge-open / badge-claimed / TRANSFERRING 三处旧观感是**线性渐变**，渐变落在
-//   background-image 上、backgroundColor 报 transparent，这张表抓不到它们——
-//   那一半由 `background-image === 'none'` 的断言负责，两条合起来才覆盖完整。
-const TASK_LEGACY_DIRECT = [
-    'rgb(217, 119, 6)',     // --color-accent（旧 .badge-done 与抽屉段 base 的底色）
-    'rgb(229, 62, 62)',     // 旧 .badge-hold
-    'rgb(203, 213, 224)',   // 旧 ARCHIVED 卡片内联色 #cbd5e0
-];
 
 // ── 逐页抽样配置（与 verify-badge-alias.js 的 PAGE_ALIAS_SPECS 同一份映射真相）──────────
 //   classToTier：徽章修饰类 → 期望语义层。脚本会取页面上**第一个**能识别修饰类的徽章做断言，
@@ -219,117 +210,46 @@ const PAGES = [
         },
         classToTier: {
             'sem-wait': 'wait', 'sem-active': 'active', 'sem-review': 'review',
-            'sem-done': 'done', 'sem-archived': 'archived',
+            'sem-done': 'done',   // #121 C3a-1（2026-11-19）：OFFLINE 改 sem-wait 后本页不再输出 sem-archived，与 PAGE_ALIAS_SPECS 同步删掉这一项
+        },
+        legacyDirect: ['rgb(209, 250, 229)', 'rgb(241, 245, 249)'],
+    },
+    {
+        // #121 C3a-3（2026-11-19）：新模型页（C3g 切换提交之前叫临时文件 Model_Workbench_next.html，现为 Model_Workbench.html，key / file / 取样地址已同步改）。
+        //   本页要带 ?id= 才渲染页头：pathFn 在当前页面里用已注入的令牌取列表里第一个模型的编号，返回「登记的 file + 查询串」。
+        //     · 取数失败（非成功状态码 / 抛错 / 返回的不是数组）→ { verdict: 'fail', why }：不把「接口坏了」读成「库里没有」；
+        //     · 列表是空数组（库里一个模型都没有）→ null：照常打开不带 id 的地址，根元素是 data-mode="new"、listSelector 命中 0 → EMPTY_TABLE。
+        //       本页**没有**登记 SKIP_ALLOWED，所以这种情况照样判红（与目录页空库时的结果一致）；
+        //     · 第一条记录的 id 不是正整数 → { verdict: 'fail', why }：这是数据不合约，不是空库。
+        //   listSelector 只命中「已经有结果」的根元素（已渲染出页面 data-kind、模型接口出错 data-state=error、依赖缺失 data-state=broken）：
+        //     没带 id 的新建态与还在加载的根元素都不命中，套件现有的「等 listSelector 出现」就成了有界等待；有 id 却没渲染出状态徽章 → 走「有行却抽不到徽章」判红。
+        //   只取模型状态徽章 [data-mp="status"]：它才是 PAGE_ALIAS_SPECS.expectStatuses 管的对象；同在页头的验收标记（类来自 MP_ACCEPT_CLASS）由本页自己的套件 test-model-page-playwright.js 的 U9 断言。
+        key: 'Model_Workbench',
+        file: 'Model_Workbench.html',
+        pathFn: async (page) => {
+            const got = await page.evaluate(async () => {
+                try {
+                    const r = await fetch('/api/models', { headers: { Authorization: 'Bearer ' + localStorage.getItem('token') } });
+                    if (!r.ok) return { err: 'HTTP ' + r.status };
+                    const list = await r.json();
+                    if (!Array.isArray(list)) return { err: '返回的不是数组' };
+                    return list.length ? { id: list[0] && list[0].id } : { empty: true };
+                } catch (e) { return { err: String(e && e.message) }; }
+            });
+            if (got.err) return { verdict: 'fail', why: `取模型列表失败（${got.err}）——无法确定取样对象` };
+            if (got.empty) return null;
+            if (!(Number.isSafeInteger(got.id) && got.id >= 1)) return { verdict: 'fail', why: `模型列表第一条记录的 id 不是正整数（${JSON.stringify(got.id)}）——数据不合约，不是空库` };
+            return `Model_Workbench.html?id=${got.id}`;
+        },
+        listSelector: '[data-mp="root"][data-kind], [data-mp="root"][data-state="error"], [data-mp="root"][data-state="broken"]',
+        badgeSelector: '[data-mp="root"] [data-mp="status"]',
+        classToTier: {
+            'sem-wait': 'wait', 'sem-active': 'active', 'sem-review': 'review',
+            'sem-done': 'done',
         },
         legacyDirect: ['rgb(209, 250, 229)', 'rgb(241, 245, 249)'],
     },
 
-    // ══ S4 收编的两页（遗留渐变层 → sem 模式）══════════════════════════════════
-    //   两页的徽章全部来自共享的 app.js（Task_Pool 页面自身零徽章代码）。
-    //   旧观感是 style.css 的**渐变**徽章族——渐变走 background-image，computed 的
-    //   backgroundColor 会是透明，legacyDirect 那套"旧底色不再命中"根本抓不到它；
-    //   故另加一条全页通用的 background-image === 'none' 断言（见下方抽样断言段）。
-    {
-        key: 'Task_Pool',
-        file: 'Task_Pool.html',
-        // 卡片区三个 .task-grid（存疑 / 进行中 / 待确认）。OPEN 与 ARCHIVED 在本页走表格，
-        //   不产出卡片徽章，故它们的覆盖靠抽屉（本地库 44 条 ARCHIVED 都在归档表里）。
-        listSelector: '.task-grid .task-card',
-        // 卡片徽章 + 抽屉徽章一起抽：ARCHIVED 在本页走归档表格（不产出卡片徽章），
-        //   不把抽屉那一层纳进来，本机库里数量最多的状态反而永远零覆盖。
-        badgeSelector: '.task-grid .task-card .u-status-badge, #drawerStatus .u-status-badge',
-        openFn: async (page, ctx) => {
-            // 〔B11〕no-target（"库里就是没有对象"）必须携带网络证据才许发放——与 23-H2 四证据同源。
-            //   没有这条，一次接口 500 导致列表空白，会被读成"数据依赖"而记 SKIP，
-            //   真故障就此被一行灰字盖过去。有失败请求 → 判红并列出来。
-            // 〔B11·S4-fix3〕ctx 或其数组缺失**一律 fail**，不再当成"网络干净"。
-            //   ⚠️〔24D 残余·登记接受〕仍有一个够不着的角落：监听器 `page.on(...)` 注册本身失败时，
-            //   数组是初始化好的空数组，形态检查过得去、内容也确实是空 —— 这种情况下"网络干净"
-            //   是个没有来源的结论。要堵得引入"监听器确实挂上了"的正向证据（如每页至少观测到
-            //   1 个 response 事件）。当前不修：本 harness 每页都要 goto，零 response 事件本身
-            //   就会让页面加载失败进而在别处红，剩余风险很薄。
-            //   `!ctx || …` 那种写法把"没有证据"读成了"证据显示没问题"——恰恰是本项目一路在防的
-            //   「没看见 ≠ 没问题」。取不到网络快照时我们对这一页的健康一无所知，只能判红。
-            const noTargetVerdict = (where) => {
-                if (!ctx || !Array.isArray(ctx.failedRequests) || !Array.isArray(ctx.badResponses)) {
-                    return { verdict: 'fail', why: `${where}为空，且**拿不到网络快照**（ctx 缺失或结构变了）——无证据可依，不发放 no-target 豁免` };
-                }
-                if (ctx.failedRequests.length || ctx.badResponses.length) {
-                    return { verdict: 'fail', why: `${where}为空，但采集期间有失败请求（failed ${ctx.failedRequests.length} / 4xx+ ${ctx.badResponses.length}：${[...ctx.failedRequests, ...ctx.badResponses].slice(0, 2).join(' | ')}）——空列表更可能是接口坏了而不是库里没数据` };
-                }
-                return 'no-target';
-            };
-            // 本页四个标签页（待认领/进行中/已提交/已归档）默认停在「待认领」，卡片区在别的标签下
-            //   **在 DOM 里但不可见**——直接 click 会因 actionability 超时，然后被 catch 吞掉，
-            //   openFn 照样返回 true = 一次静默的空动作。故先点标签页把目标切出来，再点行。
-            const clickTab = async (tab) => {
-                const btn = await page.$(`.tab-btn[onclick*="'${tab}'"]`);
-                if (!btn) return false;
-                await btn.click();
-                await page.waitForTimeout(400);
-                return true;
-            };
-            // 优先打开一条**已归档**任务的抽屉：ARCHIVED 在本页走归档表格不产出卡片徽章，
-            //   不走这一步，本机库里数量最多的状态永远零覆盖。
-            if (await clickTab('archived')) {
-                const row = await page.$('#archivedTableBody tr');
-                if (row) {
-                    await row.click();
-                    await page.waitForSelector('#drawerStatus .u-status-badge', { timeout: 8000 });
-                    await page.waitForTimeout(300);
-                    return true;
-                }
-            }
-            // 归档表为空 → 退到「进行中」标签点卡片标题开抽屉（同一个抽屉，状态随卡片）
-            await clickTab('claimed');
-            const cardTitle = await page.$('#claimedTasks .task-card .task-title');
-            if (!cardTitle) return noTargetVerdict('归档表与卡片区都');   // 交下游 rows 判定（须网络干净）
-            await cardTitle.click();
-            await page.waitForSelector('#drawerStatus .u-status-badge', { timeout: 8000 });
-            await page.waitForTimeout(300);
-            return true;
-        },
-        classToTier: {
-            'sem-wait': 'wait', 'sem-active': 'active', 'sem-hold': 'hold',
-            'sem-staging': 'staging', 'sem-review': 'review', 'sem-archived': 'archived',
-        },
-        legacyDirect: TASK_LEGACY_DIRECT,
-        checkOverflow: true,
-        // 〔B12·S4-fix3〕页级宿主选择器**显式登记**（实测得来）：卡片徽章的约束容器是任务卡本身，
-        //   抽屉徽章的是抽屉正文区。通用祖先探测降级为诊断输出——它是"猜"，登记的才是判据。
-        overflowHosts: ['.task-card', '.drawer-body'],
-    },
-    {
-        key: 'My_Workspace',
-        file: 'My_Workspace.html',
-        // 本页列表状态是纯文字，徽章**只在详情抽屉里**（页内那份抽屉副本，乙3）。
-        listSelector: '.task-item',
-        badgeSelector: '#drawerStatus .u-status-badge',
-        openFn: async (page, ctx) => {
-            const title = await page.$('.task-item .task-title');
-            if (!title) {
-                // 〔B11〕同 Task_Pool：no-target 必须有网络证据支撑；证据本身取不到也判红
-                if (!ctx || !Array.isArray(ctx.failedRequests) || !Array.isArray(ctx.badResponses)) {
-                    return { verdict: 'fail', why: '任务列表为空，且拿不到网络快照（ctx 缺失或结构变了）——无证据可依，不发放 no-target 豁免' };
-                }
-                if (ctx.failedRequests.length || ctx.badResponses.length) {
-                    return { verdict: 'fail', why: `任务列表为空，但采集期间有失败请求（failed ${ctx.failedRequests.length} / 4xx+ ${ctx.badResponses.length}）——空列表更可能是接口坏了` };
-                }
-                return 'no-target';
-            }
-            await title.click();
-            await page.waitForSelector('#drawerStatus .u-status-badge', { timeout: 10000 });
-            await page.waitForTimeout(300);
-            return true;
-        },
-        classToTier: {
-            'sem-wait': 'wait', 'sem-active': 'active', 'sem-hold': 'hold',
-            'sem-staging': 'staging', 'sem-review': 'review', 'sem-archived': 'archived',
-        },
-        legacyDirect: TASK_LEGACY_DIRECT,
-        checkOverflow: true,
-        overflowHosts: ['.drawer-body'],   // 本页徽章只在详情抽屉里
-    },
 ];
 
 // ============================================================
@@ -450,7 +370,19 @@ async function main() {
         page.on('requestfailed', onFailed);
         page.on('response', onResp);
         try {
-            await page.goto(`${BASE_URL}/${pc.file}`, { waitUntil: 'networkidle', timeout: 20000 });
+            // 可选的 pathFn：页面要带查询串才有徽章时，由它给出「登记的 file + '?…'」。只许加查询串，不许换页面（file 仍是与守卫 spec 互校的键）。
+            let target = pc.file;
+            if (pc.pathFn) {
+                const p = await pc.pathFn(page);
+                if (p && p.verdict === 'fail') { check(false, `${pc.key}：取样对象可确定`, p.why); continue; }
+                if (p !== null) {
+                    const okShape = typeof p === 'string' && p.startsWith(pc.file + '?') && p.length > pc.file.length + 1 && !p.includes('#');
+                    check(okShape, `${pc.key}：pathFn 返回的地址是登记的 file 加非空查询串（不含 #）`, okShape ? '' : `返回了 ${JSON.stringify(p)}`);
+                    if (!okShape) continue;
+                    target = p;
+                }
+            }
+            await page.goto(`${BASE_URL}/${target}`, { waitUntil: 'networkidle', timeout: 20000 });
             await page.waitForSelector(pc.listSelector, { timeout: 10000 }).catch(() => null);
             await page.waitForTimeout(300);
 

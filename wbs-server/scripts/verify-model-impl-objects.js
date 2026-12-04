@@ -60,9 +60,11 @@ function rawTcp(port, payload, timeoutMs = 6000) {
 
 // ───────────────────────────── 变异表（只改临时目录里的源码副本）─────────────────────────────
 const MOD = ['routes', 'model-center', 'impl-objects.js'];
+const LOCK = ['routes', 'model-center', 'write-lock.js'];   // #121 C1a1：互斥量 / 事务边界映射抽到共用写锁模块，相关变异改锚到这里
+const LIFECYCLE = ['routes', 'model-center', 'lifecycle.js'];   // #121 C1b2：模型删除 / 恢复的单事务（原 server.js 回调链与 utils/model-restore.js），相关变异改锚到这里
 const BS = String.fromCharCode(92);
 const MUTATIONS = [
-  { id: 'no-mutex', label: 'M-1 去掉模块互斥锁（等锁改成空操作，BEGIN IMMEDIATE 并发撞车）', expectPrefix: 'Y2', file: MOD, from: 'release = await implWriteMutex.acquire(5000);', to: 'release = () => {};' },
+  { id: 'no-mutex', label: 'M-1 去掉模块互斥锁（等锁改成空操作，BEGIN IMMEDIATE 并发撞车）', expectPrefix: 'Y2', file: LOCK, from: 'release = await mutex.acquire(waitTimeoutMs);', to: 'release = () => {};' },
   { id: 'links-no-bump', label: 'M-2 挂接集合变化不再 bumpConfigRev', expectPrefix: '挂接集合变化：mA 的 config_rev +1', file: MOD, from: '                    await bumpConfigRev(conn, [modelId]);\n                    const hashOf', to: '                    const hashOf' },
   { id: 'role-bumps', label: 'M-3 role / sort_no 变化也算集合变化（递增）', expectPrefix: '只改 role / sort_no ⇒ 200', file: MOD, from: 'const setChanged = delN > 0 || insN > 0;', to: 'const setChanged = delN > 0 || insN > 0 || kept.some((w) => { const c = curMap.get(w.object_id); return c.role !== w.role || c.sort_no !== w.sort_no; });' },
   { id: 'first-reg-bumps', label: 'M-4 首次登记源码也递增', expectPrefix: '首次登记源码', file: MOD, from: 'if (!isBlank(oldHash) && oldHash !== newHash) {', to: 'if (oldHash !== newHash) {' },
@@ -71,7 +73,8 @@ const MUTATIONS = [
   { id: 'bytes-as-chars', label: 'M-7 源码上限按字符数而不是 UTF-8 字节数', expectPrefix: '登记源码：349526 个', file: MOD, from: "const bytes = Buffer.byteLength(v, 'utf8');", to: 'const bytes = v.length;' },
   { id: 'ctx-fail-open', label: 'M-8 连接上下文缺失时放行（fail-open）', expectPrefix: 'fail-closed：', file: MOD, from: "ctx.connection === undefined) return fail('CTX_MISSING', 'db_connection_id', '缺少连接行上下文，拒绝（fail-closed）');", to: 'ctx.connection === undefined) return okv(null);' },
   { id: 'external-allowed', label: 'M-9 连接类型校验改成只拒 mysql（外部源占位行放行）', expectPrefix: '连接 type=', file: MOD, from: "if (c.type !== 'sqlserver') return fail(", to: "if (c.type === 'mysql') return fail(" },
-  { id: 'model-delete-keeps-links', label: 'M-10 模型软删除后不再删关系', expectPrefix: '模型软删除：该模型的关系行被删除', file: ['server.js'], from: 'implObjectsModule.removeLinksForDeletedModel(model.id)', to: 'Promise.resolve()' },
+  // #121 C1b2：删除改为 lifecycle.js 的单事务，删关系是事务内的 removeLinksForDeletedModelTx(run, m.id)（行数核对 = 预检读到的 L）；变异把它换成「假装删了 L 条」，关系行就留下了
+  { id: 'model-delete-keeps-links', label: 'M-10 模型软删除后不再删关系', expectPrefix: '模型软删除：该模型的关系行被删除', file: LIFECYCLE, from: 'const cleared = await removeLinksForDeletedModelTx(run, m.id);', to: 'const cleared = { changes: pre.linkCount };' },
   { id: 'object-delete-keeps-links', label: 'M-11 对象软删除不再删关系', expectPrefix: '对象软删除 ⇒ 200', file: MOD, from: "await run('DELETE FROM model_impl_links WHERE object_id = ?', [id]);", to: '/* 变异：不删关系 */' },
   { id: 'perm-bypass', label: 'M-12 挂接权限不再校验 canEditModel', expectPrefix: '挂接 403：', file: MOD, from: 'if (!canEditModel(req.user, model)) throw new ApiError(403', to: 'if (false) throw new ApiError(403' },
   { id: 'identity-update-allowed', label: 'M-13 PUT 对象不再拒绝身份字段', expectPrefix: 'PUT summary 400：携带', file: MOD, from: "if (hasOwn(body, k)) return sendError(res, 'summary'", to: "if (false) return sendError(res, 'summary'" },
@@ -85,13 +88,14 @@ const MUTATIONS = [
   { id: 'pf-delete-no-txn', label: 'PF-2 对象软删除不开事务', expectPrefix: 'W3 对象删除失败后', file: MOD, from: "withWriteLock('delete', true,", to: "withWriteLock('delete', false," },
   { id: 'pf-source-no-txn', label: 'PF-2b 登记源码不开事务', expectPrefix: 'W3 源码变化失败后', file: MOD, from: "withWriteLock('source', true,", to: "withWriteLock('source', false," },
   { id: 'pf-no-recheck', label: 'PF-3 去掉锁内模型复核（只信锁外预检）', expectPrefix: 'Y2 PF-3', file: MOD, from: 'const model = await assertEditable();\n                if (wanted.length) {\n                    const ids', to: "const model = await get('SELECT * FROM data_models WHERE id = ?', [modelId]);\n                if (wanted.length) {\n                    const ids" },
-  { id: 'restore-no-purge', label: 'M-17 POST restore 前不再清关系', expectPrefix: 'W2 恢复带历史残留关系', file: ['server.js'], from: 'await implObjectsModule.purgeLinksOfModel(modelId, { onlyIfDeleted: true });', to: '/* 变异：不清 */' },
+  // #121 C1b2：恢复不再「先在锁外单独清关系」，改为同一事务里恢复主表后清其残留关系（purgeLinksOfModelTx，行数核对 = 预检读到的 LP）；变异把它换成「假装清了 LP 条」
+  { id: 'restore-no-purge', label: 'M-17 POST restore 不再清主表残留关系', expectPrefix: 'W2 恢复带历史残留关系', file: LIFECYCLE, from: 'const cleared = await purgeLinksOfModelTx(run, p.id);', to: 'const cleared = { changes: pre.parentLinks };' },
   { id: 'companion-linkable', label: 'M-18 伴生表可挂接', expectPrefix: 'W2 伴生表挂接', file: MOD, from: "if (model.companion_of != null) throw new ApiError(400, 'COMPANION_NOT_LINKABLE'", to: "if (false) throw new ApiError(400, 'COMPANION_NOT_LINKABLE'" },
-  { id: 'purge-unconditional', label: 'M-19 purge 的 onlyIfDeleted 条件失效（对存活模型也清）', expectPrefix: 'W2 对已处于恢复状态的模型', file: MOD, from: "sql = 'DELETE FROM model_impl_links WHERE model_id = ? AND EXISTS (SELECT 1 FROM data_models WHERE id = ? AND is_deleted = 1)'", to: "sql = 'DELETE FROM model_impl_links WHERE model_id = ? AND ? IS NOT NULL'" },
-  { id: 'companion-restore-no-purge', label: 'M-20 companion-restore 前不再清关系', expectPrefix: 'W2 companion-restore', file: ['server.js'], from: 'implObjectsModule.purgeLinksOfModel(existing.id, { onlyIfDeleted: true }).then(() => {', to: 'Promise.resolve().then(() => {' },
+  { id: 'purge-unconditional', label: 'M-19 purge 的 onlyIfDeleted 条件失效（对存活模型也清）', expectPrefix: 'W2 purge onlyIfDeleted 对存活模型', file: MOD, from: "sql = 'DELETE FROM model_impl_links WHERE model_id = ? AND EXISTS (SELECT 1 FROM data_models WHERE id = ? AND is_deleted = 1)'", to: "sql = 'DELETE FROM model_impl_links WHERE model_id = ? AND ? IS NOT NULL'" },
+  { id: 'companion-restore-no-purge', label: 'M-20 伴生恢复不清关系', expectPrefix: 'W2 companion-restore', file: LIFECYCLE, from: 'const cleared = await purgeLinksOfModelTx(run, row.id, guard ? { saveLinksSnapshot: JSON.stringify(guard.state.links) } : undefined);', to: 'const cleared = { changes: linkCount };' },
   { id: 'cancel-no-purge', label: 'M-21 取消变更追踪不再清伴生表关系', expectPrefix: 'W2 取消变更追踪', file: ['server.js'], from: 'implObjectsModule.purgeLinksOfModel(parentId, { companionsOnly: true })', to: 'Promise.resolve()' },
   { id: 'batch-rollback-uncond', label: 'M-22 模型批量导入改回无条件 ROLLBACK（会滚掉本模块事务）', expectPrefix: 'Y8 静态核对', file: ['server.js'], from: 'console.error("Model batch import error:", e.message);\n        if (transactionActive) {', to: 'console.error("Model batch import error:", e.message);\n        if (true) {' },
-  { id: 'begin-busy-unmapped', label: 'M-23 BEGIN 失败不映射成 503 IMPL_TX_BUSY', expectPrefix: 'Y8 他模块先开事务', file: MOD, from: '/within a transaction|SQLITE_BUSY|database is locked/i', to: '/zzz_never_matches/' },
+  { id: 'begin-busy-unmapped', label: 'M-23 BEGIN 失败不映射成 503 IMPL_TX_BUSY', expectPrefix: 'Y8 他模块先开事务', file: LOCK, from: '/within a transaction|SQLITE_BUSY|database is locked/i', to: '/zzz_never_matches/' },
   { id: 'nocase-off', label: 'M-24 身份唯一改回区分大小写（索引与预检都去 NOCASE）', expectPrefix: 'Y9', edits: [
     { file: ['server.js'], from: "IFNULL(schema_name,'') COLLATE NOCASE, obj_name COLLATE NOCASE)", to: "IFNULL(schema_name,''), obj_name)" },
     { file: MOD, from: "IFNULL(?,'') COLLATE NOCASE AND obj_name = ? COLLATE NOCASE", to: "IFNULL(?,'') AND obj_name = ?" }] },
@@ -101,15 +105,18 @@ const MUTATIONS = [
   // ── 修复 3 新增 ──
   { id: 'doc-bumps', label: 'M-32 文档上报对已挂接模型也递增 config_rev（Y1）', expectPrefix: 'Y1 文档上报不递增', file: MOD, from: "不能上报文档（只限 PROC / VIEW / TRIGGER）`, { field: 'doc_source' });", to: "不能上报文档（只限 PROC / VIEW / TRIGGER）`, { field: 'doc_source' });\n                for (const m of await liveModelsOfObject(id)) { await bumpConfigRev(conn, [m.id]); }" },
   { id: 'links-limit-off', label: 'M-33 去掉 500 条挂接上限（Y4）', expectPrefix: 'Y4 挂接校验器：501 条', file: MOD, from: 'const MAX_LINKS_PER_REPLACE = 500;', to: 'const MAX_LINKS_PER_REPLACE = 100000;' },
-  { id: 'creator-branch-off', label: 'M-34 canEditModel 去掉创建者分支（Y5）', expectPrefix: 'Y5 模型创建者', file: ['server.js'], from: 'if (model.created_by_id && user.id && model.created_by_id === user.id) return true;', to: 'if (false) return true;' },
+  { id: 'creator-branch-off', label: 'M-34 canEditModel 去掉创建者分支（Y5）', expectPrefix: 'Y5 模型创建者', file: ['server.js'], from: 'if (user.id && model.created_by_id != null && String(model.created_by_id) === String(user.id)) return true;', to: 'if (false) return true;' },
   { id: 'gate-doc-summary-skip', label: 'M-35 请求体媒体类型门放行 /doc 与 PUT /:id（Y6；用 originalUrl 判，router 内 req.path 已被裁剪）', expectPrefix: 'Y6 /doc：x-www-form-urlencoded', file: ['server.js'], from: 'implBodyGate.use(IMPL_OBJECT_BODY_PATHS, (req, res, next) => {', to: 'implBodyGate.use(IMPL_OBJECT_BODY_PATHS, (req, res, next) => {\n    if (req.method === \'PUT\' && /^' + BS + '/api' + BS + '/model-impl-objects' + BS + '/' + BS + 'd+(' + BS + '/doc)?$/.test(req.originalUrl)) return next();' },
   { id: 'account-off', label: 'M-36 转伴生的清理不带记账（X1）', expectPrefix: 'P52 purge-account：目标不是该主表', file: MOD, from: 'if (o.account) {', to: 'if (false) {' },
   { id: 'index-nocase-off', label: 'M-37 唯一索引只去 obj_name 的 NOCASE（Y9）', expectPrefix: 'Y9', file: ['server.js'], from: "IFNULL(schema_name,'') COLLATE NOCASE, obj_name COLLATE NOCASE)", to: "IFNULL(schema_name,'') COLLATE NOCASE, obj_name)" },
-  { id: 'v1-block-off', label: 'M-27 去掉「转伴生前阻断有关系的独立模型」', expectPrefix: 'V1 带有效关系', file: ['server.js'], from: 'if (targetRow.is_deleted != 1) {', to: 'if (false) {' },
-  { id: 'companion-restore-purge-fail-open', label: 'M-28 companion-restore 清理失败时仍继续恢复（fail-open）', expectPrefix: 'V4 companion-restore 清理关系失败', file: ['server.js'], from: 'implObjectsModule.purgeLinksOfModel(existing.id, { onlyIfDeleted: true }).then(() => {', to: 'implObjectsModule.purgeLinksOfModel(existing.id, { onlyIfDeleted: true }).catch(() => {}).then(() => {' },
+  { id: 'v1-block-off', label: 'M-27 关闭转换目标的有效关系前检（SQL原子保护仍独立生效）', expectPrefix: 'V1 带有效关系', file: ['routes', 'model-center', 'companion-plan.js'], from: 'if (state.links.some(l => l.object_deleted === 0)) reject(', to: 'if (false) reject(' },
+  { id: 'companion-restore-purge-fail-open', label: 'M-28 伴生恢复吞清关系错误且关闭写后清洁校验', expectPrefix: 'V4 companion-restore 清理关系失败', edits: [
+    { file: LIFECYCLE, from: 'await purgeLinksOfModelTx(run, row.id, guard ? { saveLinksSnapshot: JSON.stringify(guard.state.links) } : undefined);', to: 'await purgeLinksOfModelTx(run, row.id, guard ? { saveLinksSnapshot: JSON.stringify(guard.state.links) } : undefined).catch(() => ({ changes: linkCount }));' },
+    { file: LIFECYCLE, from: 'if (links.n !== 0) throw bad();', to: 'if (links.n !== 0 && plan.kind !== KIND.restore) throw bad();' }] },
   { id: 'rereg-no-purge', label: 'M-29 同名重注册物理删除后不再清关系', expectPrefix: 'V4 同名重注册：旧行已物理删除', file: ['server.js'], from: 'implObjectsModule.purgeLinksOfModel(existingModel.id)', to: 'Promise.resolve()' },
-  { id: 'tx-lost-commit-unmapped', label: 'M-30 COMMIT 报 no transaction is active 不映射成 IMPL_TX_LOST', expectPrefix: 'V4 COMMIT', file: MOD, from: 'if (/no transaction is active/i.test(commitErr && commitErr.message)) {', to: 'if (false) {' },
-  { id: 'tx-lost-rollback-unmapped', label: 'M-31 ROLLBACK 报 no transaction is active 不映射成 IMPL_TX_LOST', expectPrefix: 'V4 事务体语句失败后', file: MOD, from: 'if (/no transaction is active/i.test(rbErr && rbErr.message)) {', to: 'if (false) {' },
+  { id: 'tx-lost-commit-unmapped', label: 'M-30 COMMIT 报 no transaction is active 不映射成 IMPL_TX_LOST', expectPrefix: 'V4 COMMIT', file: LOCK, from: 'if (/no transaction is active/i.test(commitErr && commitErr.message)) {', to: 'if (false) {' },
+  // C1f2 A3 后「no transaction」与「其他 ROLLBACK 失败」两支都映射 txLost、只差日志文字，原变异（该分支改 if (false)）成了等价变异；改为「ROLLBACK 失败后仍抛原错误」
+  { id: 'tx-lost-rollback-unmapped', label: 'M-31 ROLLBACK 报 no transaction is active 时不改抛 IMPL_TX_LOST（仍抛原错误）', expectPrefix: 'V4 事务体语句失败后', file: LOCK, from: 'err = lost;', to: ';' },
   // ── P52 = C：锁内预检（业务失败全部在 BEGIN 之前）──
   // 「预检挪回事务体」：预检 lambda 改成返回一个函数（预检阶段什么都不检查），事务体开头再执行它——即旧实现的次序 BEGIN → 检查
   { id: 'p52-source-in-tx', label: 'P52-1 登记源码的预检挪回事务体（BEGIN 之后才检查）', expectPrefix: 'P52 source：对象不存在', edits: [
@@ -121,15 +128,15 @@ const MUTATIONS = [
   { id: 'p52-links-in-tx', label: 'P52-3 整组替换的预检（模型复核 + 对象存在性）挪回事务体', expectPrefix: 'P52 links：OBJECT_NOT_FOUND', edits: [
     { file: MOD, from: "withWriteLock('links', true, async (model) => {", to: "withWriteLock('links', true, async (__pre) => { const model = await __pre();" },
     { file: MOD, from: "}, async () => {\n                // 锁内预检（BEGIN 之前）：按最新的行重做一次", to: "}, async () => async () => {\n                // 锁内预检（BEGIN 之前）：按最新的行重做一次" }] },
-  { id: 'p52-purge-in-tx', label: 'P52-4 转伴生清理的目标状态复核挪回事务体（skip 也开事务）', expectPrefix: 'P52 purge-account：目标不是该主表', edits: [
-    { file: MOD, from: "withWriteLock('purge-account', true, async (pre) => {", to: "withWriteLock('purge-account', true, async (__pre) => { const pre = await __pre(); if (pre && pre[SKIP_TXN] === true) return pre.value;" },
-    { file: MOD, from: "}, async () => {\n                // 锁内预检（BEGIN 之前）：目标状态复核", to: "}, async () => async () => {\n                // 锁内预检（BEGIN 之前）：目标状态复核" }] },
+  { id: 'p52-purge-in-tx', label: 'P52-4 purge-account 前检挪回事务体', expectPrefix: 'P52 purge-account：目标不是该主表', edits: [
+    { file: LIFECYCLE, from: "return withAccountLock('purge-account', true, async pre => {", to: "return withAccountLock('purge-account', true, async thunk => { const pre = await thunk(); if (pre && pre[require('./write-lock').SKIP_TXN]) return pre.value;" },
+    { file: LIFECYCLE, from: "}, async () => purgeAccountPrecheck(targetId, expectedParentId));", to: "}, async () => async () => purgeAccountPrecheck(targetId, expectedParentId));" }] },
   { id: 'p52-precheck-after-begin', label: 'P52-5 预检失败仍发 BEGIN（预检整体挪到 BEGIN 之后才执行，失败时 ROLLBACK）', expectPrefix: 'P52 source：对象不存在', edits: [
-    { file: MOD, from: "                pre = await precheck();", to: "                pre = precheck;" },
-    { file: MOD, from: "            const out = await fn(pre);", to: "            const out = await fn(typeof pre === 'function' ? await pre() : pre);" }] },
+    { file: LOCK, from: "pre = await precheck();", to: "pre = precheck;" },
+    { file: LOCK, from: "const out = await fn(pre);", to: "const out = await fn(typeof pre === 'function' ? await pre() : pre);" }] },
   // ── P57①（codex 49A-astra HIGH）：写语句自带目标状态条件 ──
-  { id: 'p57-purge-no-cond', label: 'P57-1 purge-account 的 DELETE 去掉「目标仍是该主表的未删除伴生表」条件（只信预检）', expectPrefix: 'P57 purge-account 翻转（改回独立模型）：预检通过后目标被改', file: MOD,
-    from: "AND EXISTS (SELECT 1 FROM data_models WHERE id = ? AND companion_of = ? AND ${liveModelPred('')})`,", to: 'AND ? IS NOT NULL AND ? IS NOT NULL`,' },
+  { id: 'p57-purge-no-cond', label: 'P57-1 purge-account 移除原子目标保护', expectPrefix: 'P57 purge-account 翻转（改回独立模型）：预检通过后目标被改', file: LIFECYCLE,
+    from: "AND EXISTS (SELECT 1 FROM data_models WHERE id = ? AND companion_of = ? AND (is_deleted = 0 OR is_deleted IS NULL))", to: 'AND ? IS NOT NULL AND ? IS NOT NULL' },
   { id: 'p57-links-insert-no-cond', label: 'P57-2 impl-links 的 INSERT 去掉模型状态条件', expectPrefix: 'P57 links 翻转·INSERT（模型被软删除（BEGIN 之后首条写语句之前））：⇒ 409', file: MOD,
     from: "SELECT ?, ?, ?, ?, datetime('now','localtime'), ? WHERE ${MODEL_STATE_OK}`", to: "SELECT ?, ?, ?, ?, datetime('now','localtime'), ? WHERE ? IS NOT NULL`" },
   { id: 'p57-links-delete-no-cond', label: 'P57-3 impl-links 的 DELETE 去掉模型状态条件', expectPrefix: 'P57 links 翻转·DELETE（预检通过后模型被软删除）', file: MOD,
@@ -239,14 +246,17 @@ async function main() {
       && V.validateSummary('a\nb').ok === true && V.validateSummary('a' + String.fromCharCode(0x2066)).ok === false);
   }
 
-  // Y8 静态核对：两个批量导入的 catch 必须是「BEGIN 成功才 ROLLBACK」（BEGIN 撞上他模块事务失败时无条件 ROLLBACK 会滚掉本模块的事务）。
-  //   这条性质不依赖时序：直接核副本里 server.js 两个处理器的源码
+  // Y8：旧任务导入已退役。模型批量注册继续逐行取写锁，防止误回滚其他模块事务。
   {
     const srvText = fs.readFileSync(path.join(copyRoot, 'server.js'), 'utf8');
-    for (const [label, startMark] of [['POST /api/create/batch', "app.post('/api/create/batch'"], ['POST /api/models/batch', "app.post('/api/models/batch'"]]) {
-      const a = srvText.indexOf(startMark); const b = srvText.indexOf('\napp.', a + 10);
+    check('Y8 旧任务批量导入不再注册', !srvText.includes("app.post('/api/create/batch'"));
+    // #121 C1b1：POST /api/models/batch 入共用写锁、逐行事务，处理器里不再有整批的 BEGIN / COMMIT / ROLLBACK，所以原来锚定 `transactionActive` 的核对失效；
+    //   改锚点（不放宽）：核处理器里**没有**任何直接的事务语句（整批事务回潮会让本模块的事务被撞），且逐行走 registerModule.registerBatchRow（取锁与事务由 routes/model-center/register.js 的共用写锁负责）。
+    {
+      const label = 'POST /api/models/batch'; const startMark = "app.post('/api/models/batch'";
+      const a = srvText.indexOf(startMark); const b = srvText.indexOf('\n});', a + 10);   // 处理器结尾（顶层 `});` 单独一行）；不用「下一个 app.」——两者之间隔着别的模块的长注释
       const seg = a >= 0 ? srvText.slice(a, b > a ? b : undefined) : '';
-      check(`Y8 静态核对：${label} 的 catch 为「if (transactionActive) { try { ROLLBACK … } }」（BEGIN 成功才 ROLLBACK）`, a >= 0 && /let transactionActive = false;/.test(seg) && /if \(transactionActive\) \{\s*try \{ await dbRunAsync\("ROLLBACK"\)/.test(seg), seg.slice(-300));
+      check(`Y8 静态核对：${label} 处理器内没有直接的 BEGIN / COMMIT / ROLLBACK（不再有整批事务），逐行走 registerModule.registerBatchRow（共用写锁、逐行事务）`, a >= 0 && !/\b(BEGIN|COMMIT|ROLLBACK)\b/.test(seg) && !/transactionActive/.test(seg) && /await registerModule\.registerBatchRow\(/.test(seg), seg.slice(0, 300));
     }
   }
 
@@ -390,6 +400,7 @@ async function main() {
     const adm = admin.token;
     const call = (token, method, p, body) => api(method, p, { token, body });
     const rev = async (id) => (await rd.get('SELECT config_rev FROM data_models WHERE id = ?', [id])).config_rev;
+    const saveCompanion = async (token, id, cfg) => call(token, 'POST', `/api/models/${id}/save-version`, { expected_config_rev: await rev(id), config: { dim_config: cfg, config_mode: 'custom' }, scripts: { 'fixture.sql': 'SELECT 1' } });
     const objRow = (id) => rd.get('SELECT * FROM model_impl_objects WHERE id = ?', [id]);
     const linkRows = (mid) => rd.all('SELECT object_id, role, sort_no, created_by FROM model_impl_links WHERE model_id = ? ORDER BY object_id', [mid]);
     const countAll = async () => ({
@@ -780,21 +791,24 @@ async function main() {
     check('W2 恢复后：unowned=1 列出该对象', (r.json || []).some((o) => o.id === oHist));
     const revFail0 = await rev(mFail);
     r = await call(adm, 'POST', `/api/models/${mFail}/restore`);
-    check('W2 清理关系失败（注入）时恢复 ⇒ 500 MODEL_RESTORE_LINK_PURGE_FAILED，拒绝恢复', r.status === 500 && r.json && r.json.code === 'MODEL_RESTORE_LINK_PURGE_FAILED', `${r.status} ${JSON.stringify(r.json || r.text)}`);
-    check('W2 恢复被拒后：模型仍为已删除、config_rev 不变、历史关系仍在（未半恢复）', (await rd.get('SELECT is_deleted FROM data_models WHERE id = ?', [mFail])).is_deleted === 1 && (await rev(mFail)) === revFail0 && (await linkRows(mFail)).length === 1);
+    // #121 C1b2：恢复与「清关系」同在一个事务里（不再先在锁外单独清关系、清完才恢复）——清关系语句失败（触发器注入）⇒ 整个事务 ROLLBACK，恢复一并撤销 ⇒ 500 MODEL_RESTORE_FAILED。
+    //   原用例的「500 MODEL_RESTORE_LINK_PURGE_FAILED，拒绝恢复」在新结构下等价为「清关系失败 ⇒ 恢复整体回滚」：码换成通用的 MODEL_RESTORE_FAILED，其余断言不放宽（仍已删除 / config_rev 不变 / 关系仍在），并新增「没有 RESTORE 日志」
+    check('W2 清理关系失败（注入）时恢复 ⇒ 500 MODEL_RESTORE_FAILED（恢复与清关系同一事务，整体回滚），拒绝恢复', r.status === 500 && r.json && r.json.code === 'MODEL_RESTORE_FAILED', `${r.status} ${JSON.stringify(r.json || r.text)}`);
+    check('W2 恢复被拒后：模型仍为已删除、config_rev 不变、历史关系仍在、没有 RESTORE 日志（未半恢复，恢复 UPDATE 随事务一并回滚）', (await rd.get('SELECT is_deleted FROM data_models WHERE id = ?', [mFail])).is_deleted === 1 && (await rev(mFail)) === revFail0 && (await linkRows(mFail)).length === 1
+      && (await rd.get("SELECT COUNT(*) AS c FROM model_change_logs WHERE model_id = ? AND action = 'RESTORE'", [mFail])).c === 0);
     r = await putLinks(adm, mAlive, { links: [{ object_id: oOnly, role: '有效关系' }] });
     r = await call(adm, 'POST', `/api/models/${mAlive}/restore`);
-    check('W2 对已处于恢复状态的模型重复 restore ⇒ already_restored，其有效关系不被清掉（onlyIfDeleted）', r.status === 200 && r.json.already_restored === true && (await linkRows(mAlive)).length === 1, `${r.status} ${JSON.stringify(r.json || r.text)}`);
+    check('W2 对已处于恢复状态的模型重复 restore ⇒ already_restored，其有效关系不被清掉（C1b2 起预检直接回 already_restored、零写入）', r.status === 200 && r.json.already_restored === true && (await linkRows(mAlive)).length === 1, `${r.status} ${JSON.stringify(r.json || r.text)}`);
     // 伴生表 companion-restore：P2 未启用追踪、C2 已软删除且带历史关系 ⇒ PUT 启用追踪走 companion-restore，关系不复活
-    r = await call(adm, 'PUT', `/api/models/${cmp.p2.p}`, { dim_config: cmp.p2.cfgOn });
+    r = await saveCompanion(adm, cmp.p2.p, cmp.p2.cfgOn);
     const c2ok = await H.waitFor(async () => (await rd.get('SELECT is_deleted FROM data_models WHERE id = ?', [cmp.p2.c])).is_deleted === 0, 8000, 100);
     check('W2 companion-restore：伴生表被恢复（is_deleted → 0），且历史关系没有复活', r.status === 200 && !!c2ok && (await linkRows(cmp.p2.c)).length === 0, `${r.status} restored=${c2ok} links=${(await linkRows(cmp.p2.c)).length}`);
     // P3：取消追踪（C3 软删）→ 重新勾选（companion-restore）：关系始终不复活
-    r = await call(adm, 'PUT', `/api/models/${cmp.p3.p}`, { dim_config: cmp.p3.cfgOff });
+    r = await saveCompanion(adm, cmp.p3.p, cmp.p3.cfgOff);
     const c3del = await H.waitFor(async () => (await rd.get('SELECT is_deleted FROM data_models WHERE id = ?', [cmp.p3.c])).is_deleted === 1, 8000, 100);
     const c3clr = await H.waitFor(async () => (await linkRows(cmp.p3.c)).length === 0, 5000, 100);
     check('W2 取消变更追踪：伴生表被软删除，其历史关系被一并清掉', r.status === 200 && !!c3del && !!c3clr, `${r.status} del=${c3del} cleared=${c3clr}`);
-    r = await call(adm, 'PUT', `/api/models/${cmp.p3.p}`, { dim_config: cmp.p3.cfgOn });
+    r = await saveCompanion(adm, cmp.p3.p, cmp.p3.cfgOn);
     const c3back = await H.waitFor(async () => (await rd.get('SELECT is_deleted FROM data_models WHERE id = ?', [cmp.p3.c])).is_deleted === 0, 8000, 100);
     check('W2 取消追踪后重新勾选：伴生表恢复，关系仍为空（不复活）', r.status === 200 && !!c3back && (await linkRows(cmp.p3.c)).length === 0, `${r.status} restored=${c3back}`);
     r = await putLinks(adm, cmp.p3.c, { links: [{ object_id: oOnly, role: 'r' }] });
@@ -837,9 +851,11 @@ async function main() {
     {
       const sqlite3 = require('sqlite3');
       const createImplObjects = require(path.join(copyRoot, 'routes', 'model-center', 'impl-objects.js'));
+      const { createLifecycle } = require(path.join(copyRoot, 'routes', 'model-center', 'lifecycle.js'));
+      const { createWriteLock } = require(path.join(copyRoot, 'routes', 'model-center', 'write-lock.js'));   // #121 C1a1：锁与观察钩子由共用写锁模块提供，impl-objects 只收 writeLock
       const express = require('express');
       const { listenOnSafePort } = require('./lib/listen-safe-port');
-      const deferred = () => { let resolve; const promise = new Promise((r2) => { resolve = r2; }); return { promise, resolve }; };
+      const deferred =() => { let resolve; const promise = new Promise((r2) => { resolve = r2; }); return { promise, resolve }; };
       const within = (p, ms, what) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('等待超时：' + what)), ms))]);
       // opts（P52 = C 用例用）：trace = 数组，记录经这条连接发出的每条 run 语句的首词（BEGIN / COMMIT / ROLLBACK / UPDATE …）；
       //   onQuery(sql) = 每次 get / all 之前执行的异步钩子（可模拟「别的模块恰在此刻往同一连接写一条语句」）；canEdit = canEditModel 的实现
@@ -878,7 +894,9 @@ async function main() {
         for (let i = 0; i < 3; i++) await runSql('INSERT INTO model_impl_objects (reg_hash) VALUES (NULL)');
         const pass = (req, res, next) => next();
         const logger = { warn() {}, error() {}, info() {} };
-        const mod = createImplObjects({ db, logger, authenticateToken: (req, res, next) => { req.user = { id: 1, role: 'admin', username: 'a', display_name: 'a' }; next(); }, requireAdmin: pass, requireNonViewer: pass, canEditModel: o.canEdit || (() => true), ...hooks });
+        const writeLock = createWriteLock({ db, logger, ...hooks });   // 钩子（onLockQueued / onLockAcquired / onPrechecked / onTxBegun）现在注入写锁，不再注入 impl-objects
+        const lifecycle = createLifecycle({ writeLock, run: runSql, get: async (sql, p) => (await q(sql, p))[0], all: q, logger, canEditModel: o.canEdit || (() => true) });
+        const mod = createImplObjects({ db, logger, purgeAccount: lifecycle.purgeAccount, authenticateToken: (req, res, next) => { req.user = { id: 1, role: 'admin', username: 'a', display_name: 'a' }; next(); }, requireAdmin: pass, requireNonViewer: pass, canEditModel: o.canEdit || (() => true), writeLock });
         const app = express(); app.use(express.json()); app.use('/api', mod.router);
         const srv = await listenOnSafePort(http.createServer(app));
         const base = `http://127.0.0.1:${srv.address().port}`;
@@ -1211,6 +1229,17 @@ async function main() {
             const pn = await t.env.mod.purgeLinksOfModel(1, { account: true, expectedParentId: 2 });
             check('P57 NULL is_deleted·purge-account：伴生表 is_deleted = NULL 按存活——清除并记账（accounted、changes 1、关系清空、config_rev +1）', pn.accounted === true && pn.changes === 1 && !pn.skipped && (await linkIds(t.env, 1)) === '' && (await revOf(t.env, 1)) === 2, JSON.stringify(pn));
           } finally { await t.env.close(); }
+          // #121 C1b2：POST /restore 不再调 purgeLinksOfModel(onlyIfDeleted)（恢复改为 lifecycle.js 的单事务）；onlyIfDeleted 仍被 syncCompanionTable 的 companion-restore 用，
+          //   「只在模型此刻确为已删除时才清」的条件改用直调用例守住（原由「对已恢复模型重复 restore」用例间接守住，那条路径现在预检就直接回 already_restored、不再碰这条语句）
+          t = await mkP52();
+          try {
+            await t.env.runSql("INSERT INTO model_impl_links (model_id, object_id, role, sort_no) VALUES (1, 1, 'r', 0)"); t.trace.length = 0;
+            const live = await t.env.mod.purgeLinksOfModel(1, { onlyIfDeleted: true });
+            check('W2 purge onlyIfDeleted 对存活模型（is_deleted = 0）不清：changes 0、其有效关系原样保留', live.changes === 0 && (await linkIds(t.env, 1)) === '1', JSON.stringify([live, await linkIds(t.env, 1)]));
+            await t.env.runSql('UPDATE data_models SET is_deleted = 1 WHERE id = 1');
+            const gone = await t.env.mod.purgeLinksOfModel(1, { onlyIfDeleted: true });
+            check('W2 purge onlyIfDeleted 对已删除模型：清掉其关系（changes 1，关系清空）', gone.changes === 1 && (await linkIds(t.env, 1)) === '', JSON.stringify([gone, await linkIds(t.env, 1)]));
+          } finally { await t.env.close(); }
           // §7：removeLinksForDeletedModel 的 DELETE 自带「此刻确为已删除」条件——排队等锁期间模型被恢复并重新挂接，不得误删合法关系
           {
             const mkRm = async (restoreInQueue) => {
@@ -1322,32 +1351,32 @@ async function main() {
     // ═════════ 九-G、修复 2：V1 转伴生阻断 / V4 TX_LOST / companion-restore 失败 / 重注册 ═════════
     {
       const revT0 = await rev(v1.tV);
-      r = await call(adm, 'PUT', `/api/models/${v1.pV}`, { dim_config: v1.cfgOn });
+      r = await saveCompanion(adm, v1.pV, v1.cfgOn);
       check('V1 带有效关系的独立模型将被转成伴生表 ⇒ 400 COMPANION_TARGET_HAS_LINKS', r.status === 400 && r.json && r.json.code === 'COMPANION_TARGET_HAS_LINKS', `${r.status} ${JSON.stringify(r.json || r.text)}`);
       const tRow = await rd.get('SELECT companion_of, config_mode, is_deleted FROM data_models WHERE id = ?', [v1.tV]);
       const pCfg = JSON.parse((await rd.get('SELECT dim_config FROM data_models WHERE id = ?', [v1.pV])).dim_config);
       check('V1 阻断后：关系仍在、config_rev 不变、模型未被转换（companion_of 仍空、config_mode = standard）、主表配置未改', (await linkRows(v1.tV)).length === 1 && (await rev(v1.tV)) === revT0 && tRow.companion_of == null && tRow.config_mode === 'standard' && pCfg.dwdConfig.changeTracking.enabled === false, JSON.stringify(tRow));
       r = await putLinks(adm, v1.tV, { links: [] });
       check('V1 夹具：先解除实现对象挂接（impl-links 空数组）⇒ 200', r.status === 200 && (await linkRows(v1.tV)).length === 0, `${r.status} ${JSON.stringify(r.json || r.text)}`);
-      r = await call(adm, 'PUT', `/api/models/${v1.pV}`, { dim_config: v1.cfgOn });
+      r = await saveCompanion(adm, v1.pV, v1.cfgOn);
       const conv = await H.waitFor(async () => (await rd.get('SELECT companion_of FROM data_models WHERE id = ?', [v1.tV])).companion_of === v1.pV, 8000, 100);
       check('V1 解挂后再启用追踪 ⇒ 200，独立模型被转成伴生表（companion_of = 主表）', r.status === 200 && !!conv, `${r.status} converted=${conv}`);
     }
     {
-      // X1：并发窗口兜底——触发器在转换的同一条 UPDATE 里写入一条关系（预检时没有关系，放行），转换后的带记账清理必须清掉它、config_rev +1、留一条 impl_object 日志
-      const revX0 = await rev(x1.tX);
+      // C1c4：预检 N=0 后触发器新增关系是内部不变量失配，整次保存回滚，不能临时清除新集合。
+      const revX0 = await rev(x1.tX), parentX0 = await rev(x1.pX);
       const logsX0 = (await rd.get("SELECT COUNT(*) AS c FROM model_change_logs WHERE model_id = ? AND change_type = 'impl_object'", [x1.tX])).c;
-      r = await call(adm, 'PUT', `/api/models/${x1.pX}`, { dim_config: x1.cfgOn });
-      const convX = await H.waitFor(async () => (await rd.get('SELECT companion_of FROM data_models WHERE id = ?', [x1.tX])).companion_of === x1.pX, 8000, 100);
-      const clearedX = await H.waitFor(async () => (await linkRows(x1.tX)).length === 0 && (await rev(x1.tX)) === revX0 + 1, 8000, 100);
-      check('X1 转伴生时并发窗口里写入的关系：转换 200，伴生表关系被清，config_rev +1（带记账清理）', r.status === 200 && !!convX && !!clearedX, `${r.status} converted=${convX} cleared=${clearedX} rev=${await rev(x1.tX)} links=${(await linkRows(x1.tX)).length}`);
-      const lx = await rd.all("SELECT * FROM model_change_logs WHERE model_id = ? AND change_type = 'impl_object' ORDER BY id", [x1.tX]);
-      const lastX = lx[lx.length - 1];
-      check('X1 带记账清理写一条 impl_object 变更日志：before 为原集合（含并发写入的对象），after 为空集，摘要点名「转为伴生表」', lx.length === logsX0 + 1 && lastX && JSON.parse(lastX.before_value).length === 1 && JSON.parse(lastX.before_value)[0].object_id === x1.oX && JSON.parse(lastX.after_value).length === 0 && /转为伴生表/.test(lastX.change_summary), JSON.stringify(lx.map((x) => [x.before_value, x.after_value, x.change_summary])));
+      r = await saveCompanion(adm, x1.pX, x1.cfgOn);
+      const afterX = await rd.get('SELECT companion_of FROM data_models WHERE id=?', [x1.tX]);
+      check('X1 转伴生时触发器新增未预检关系：500 MC_INVARIANT，父子与包整体回滚', r.status === 500 && r.json?.code === 'MC_INVARIANT' && afterX.companion_of == null && (await rev(x1.tX)) === revX0 && (await rev(x1.pX)) === parentX0 && (await linkRows(x1.tX)).length === 0 && (await rd.get('SELECT COUNT(*) AS c FROM model_versions WHERE model_id=?', [x1.pX])).c === 0, JSON.stringify(r));
+      const lx = await rd.all("SELECT * FROM model_change_logs WHERE model_id = ? AND change_type = 'impl_object'", [x1.tX]);
+      check('X1 整体回滚没有半清理记账日志', lx.length === logsX0, JSON.stringify(lx));
+
     }
     {
       // V4：他模块无条件 ROLLBACK 的「事务丢失」——用进程内假连接直接构造（生产代码没有可靠可触发的无条件 ROLLBACK 路径），断言 503 IMPL_TX_LOST / IMPL_TX_BUSY
       const createImplObjects = require(path.join(copyRoot, 'routes', 'model-center', 'impl-objects.js'));
+      const { createWriteLock } = require(path.join(copyRoot, 'routes', 'model-center', 'write-lock.js'));
       const express = require('express');
       const { listenOnSafePort } = require('./lib/listen-safe-port');
       const modelRow = { id: 1, is_deleted: 0, companion_of: null, tech_owner: 'x', table_name: 't_fake' };
@@ -1360,7 +1389,8 @@ async function main() {
         };
         const logger = { warn() {}, error() {}, info() {} };
         const pass = (req, res, next) => next();
-        const mod = createImplObjects({ db: fakeDb, logger, authenticateToken: (req, res, next) => { req.user = { id: 1, role: 'admin', username: 'a', display_name: 'a' }; next(); }, requireAdmin: pass, requireNonViewer: pass, canEditModel: () => true });
+        const writeLock = createWriteLock({ db: fakeDb, logger });
+        const mod = createImplObjects({ db: fakeDb, logger, authenticateToken: (req, res, next) => { req.user = { id: 1, role: 'admin', username: 'a', display_name: 'a' }; next(); }, requireAdmin: pass, requireNonViewer: pass, canEditModel: () => true, writeLock });
         const app = express(); app.use(express.json()); app.use('/api', mod.router);
         const srv = await listenOnSafePort(http.createServer(app));
         try {
@@ -1380,9 +1410,10 @@ async function main() {
       check('V4 对照：假连接无故障时同一请求 ⇒ 200，且事务顺序 BEGIN … COMMIT', f.status === 200 && f.calls[0] === 'BEGIN' && f.calls[f.calls.length - 1] === 'COMMIT', JSON.stringify(f));
     }
     {
-      r = await call(adm, 'PUT', `/api/models/${v4.p4}`, { dim_config: v4.cfgOn });
-      const skipped = await H.waitFor(async () => fs.readFileSync(svc.inst.logPath, 'utf8').includes('伴生表恢复已跳过'), 8000, 100);   // 到达信号：服务日志里的跳过记录
-      check('V4 companion-restore 清理关系失败（触发器注入）⇒ 跳过恢复：伴生表仍为已删除、历史关系仍在（不置 is_deleted = 0）', r.status === 200 && !!skipped && (await rd.get('SELECT is_deleted FROM data_models WHERE id = ?', [v4.c4])).is_deleted === 1 && (await linkRows(v4.c4)).length === 1, `${r.status} skipped=${skipped}`);
+      const parentRev = await rev(v4.p4);
+      r = await saveCompanion(adm, v4.p4, v4.cfgOn);
+      check('V4 companion-restore 清理关系失败（触发器注入）⇒ 保存500，父包与伴生恢复整体回滚', r.status === 500 && (await rd.get('SELECT is_deleted FROM data_models WHERE id = ?', [v4.c4])).is_deleted === 1 && (await linkRows(v4.c4)).length === 1 && (await rev(v4.p4)) === parentRev && (await rd.get('SELECT COUNT(*) AS c FROM model_versions WHERE model_id=?', [v4.p4])).c === 0, JSON.stringify(r));
+
     }
     {
       const reName = (await rd.get('SELECT table_name FROM data_models WHERE id = ?', [mRe])).table_name;

@@ -1,4 +1,5 @@
 /* model-script-gen.js — 模型中心 脚本生成器（DIM / DWD / ODS 的 DDL、全量 / 增量 ETL、FDL 节点、质量规则、ODS 同步后置脚本）
+   #121 C4a 新增 generateODSDDLForModel(model)：按模型行的 ods_config 字段快照生成 ODS 建表脚本（服务端保存与页面预览同源）；既有函数零改动。
    命名空间：window.ModelScriptGen.*（禁止新增裸全局函数名）。
    来源：#77 C3a，从 Model_Center.html 按函数名原样抽出（函数体零改写；仅 generateDimDDL 把读页面全局的
          getAllSourceTables() / loadedFields 改为末尾两个显式参数 sourceTables / loadedFields）。
@@ -3456,6 +3457,92 @@ UPDATE [dbo].[${tableName}]
 SET dw_batch_id = REPLACE(REPLACE(REPLACE('\${cyctime}', '-', ''), ' ', ''), ':', '');`;
         }
 
+        // 按模型行生成 ODS 建表脚本（服务端保存与页面预览同源，#121 C4a）：
+        //   ods_config（对象或 JSON 字符串）的 source_columns_snapshot 是非空数组 → 带字段版本，column_notes[列名] 去空白后非空则取代源库注释；
+        //   否则（含 ods_config 缺失 / 解析失败）→ 原无字段模板；表描述、源系统、源表名里没有控制字符时输出与 generateODSDDL 逐字相同。不改传入的 model 与快照。
+        //   本函数不做校验：快照的结构校验在服务端保存链（routes/model-center/prepare-output.js 的 validateOdsConfig）；给人执行的脚本只应来自保存出的版本包，页面预览用的是未保存的草稿、只供查看。
+        function generateODSDDLForModel(model) {
+            let cfg = model.ods_config;
+            if (typeof cfg === 'string') {
+                try { cfg = JSON.parse(cfg); } catch (e) { cfg = null; }
+            }
+            const isPlain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+            const controlRun = /[\x00-\x1f\x7f\u0085\u2028\u2029]+/g;
+            // 传给两个既有函数的模型只带它们读的四个字段；表描述 / 源系统 / 源表名里的连续控制字符换成一个空格（不去首尾空白，
+            // 没有控制字符的值一字不变）。表名不处理。不修改传入的 model。
+            const cleanText = (v) => (typeof v === 'string' ? v.replace(controlRun, ' ') : v);
+            const rowModel = {
+                table_name: model.table_name,
+                table_comment: cleanText(model.table_comment),
+                source_system: cleanText(model.source_system),
+                source_table: cleanText(model.source_table)
+            };
+            const snapshot = isPlain(cfg) ? cfg.source_columns_snapshot : null;
+            if (!Array.isArray(snapshot) || snapshot.length === 0) {
+                return generateODSDDL(rowModel);
+            }
+            const notes = isPlain(cfg.column_notes) ? cfg.column_notes : null;
+            const copiedKeys = ['column_name', 'data_type', 'max_length', 'precision', 'scale', 'is_nullable', 'column_comment', 'is_identity', 'is_primary_key'];
+            // 对列的拷贝做三件事（快照对象本身不改；第 3 件在下面 columns 之后）：
+            //   1. 注释清洗：连续的控制字符 / 换行（含 \x7f \u0085 \u2028 \u2029）换成一个空格再去首尾空白——既有函数把注释原样放进 N'…' 字面量，
+            //      注释里单独成行的 GO 会被客户端当批分隔符把语句切断。
+            //   2. 类型补全：既有函数只给四种字符类型与 DECIMAL / NUMERIC 拼长度；不带括号的 BINARY / VARBINARY 按 max_length 补长度，
+            //      TIMESTAMP / ROWVERSION 在目标表里不能写入，贴源表用 BINARY(8) 存它的值。
+            const columns = snapshot.map(col => {
+                // Copy only the nine consumed OWN keys. Not Object.assign: with an own "__proto__" key on the column object, assignment sets
+                // the copy's prototype, and the existing function would read inherited, unvalidated precision / scale etc. Other keys
+                // (source_data_type, unknown keys, "__proto__") are not copied. A non-object col is handed on as is, so the existing function fails on it.
+                if (col === null || typeof col !== 'object') { return col; }
+                const merged = {};
+                copiedKeys.forEach(key => {
+                    if (Object.prototype.hasOwnProperty.call(col, key)) { merged[key] = col[key]; }
+                });
+                if (notes && Object.prototype.hasOwnProperty.call(notes, col.column_name)) {
+                    const note = notes[col.column_name];
+                    if (typeof note === 'string' && note.trim() !== '') {
+                        merged.column_comment = note.trim();
+                    }
+                }
+                if (typeof merged.column_comment === 'string') {
+                    merged.column_comment = merged.column_comment.replace(controlRun, ' ').trim();
+                }
+                if (typeof merged.data_type === 'string') {
+                    const upper = merged.data_type.toUpperCase();
+                    const len = merged.max_length;
+                    const positive = Number.isInteger(len) && len >= 1;
+                    if (upper === 'BINARY' && positive) {
+                        merged.data_type = 'BINARY(' + len + ')';
+                    } else if (upper === 'VARBINARY' && len === -1) {
+                        merged.data_type = 'VARBINARY(MAX)';
+                    } else if (upper === 'VARBINARY' && positive) {
+                        merged.data_type = 'VARBINARY(' + len + ')';
+                    } else if (upper === 'TIMESTAMP' || upper === 'ROWVERSION') {
+                        merged.data_type = 'BINARY(8)';
+                    }
+                }
+                return merged;
+            });
+            // 3. 主键含大对象 / MAX 形态的列：SQL Server 不能在这类列上建主键（MySQL 允许在大文本列上建前缀主键，映射后就是这种形态）。
+            //    只要有一列这样，把全部列的主键标记去掉（只去那一列的话，剩下的列构成的主键比源表更严，同步时可能撞重），脚本最前面加一行注意。
+            const noPrimaryKeyTypes = ['TEXT', 'NTEXT', 'IMAGE', 'XML', 'GEOGRAPHY', 'GEOMETRY'];
+            const blocked = columns.filter(col => {
+                if (col === null || typeof col !== 'object') { return false; }
+                if (col.is_primary_key !== true && col.is_primary_key !== 1) { return false; }
+                if (typeof col.data_type !== 'string') { return false; }
+                const upper = col.data_type.toUpperCase();
+                return noPrimaryKeyTypes.indexOf(upper.replace(/\(.*$/, '')) !== -1
+                    || /\(MAX\)$/.test(upper)
+                    || ((upper === 'VARCHAR' || upper === 'NVARCHAR') && col.max_length === -1);
+            });
+            if (blocked.length === 0) {
+                return generateODSDDLWithColumns(rowModel, columns, null);
+            }
+            columns.forEach(col => { if (col !== null && typeof col === 'object') { col.is_primary_key = false; } });
+            const blockedNames = blocked.map(col => '[' + String(col.column_name).replace(/[\x00-\x1f\x7f\u0085\u2028\u2029]/g, ' ').replace(/]/g, ']]') + ']').join(', ');
+            return '-- 注意: 源表主键含大对象或 MAX 类型的列（' + blockedNames + '），SQL Server 不能在这类列上建主键；本脚本未生成主键约束。\n'
+                + generateODSDDLWithColumns(rowModel, columns, null);
+        }
+
         return {
             KIT_VERSION: KIT_VERSION,
             toSnakeCase: toSnakeCase,
@@ -3487,6 +3574,7 @@ SET dw_batch_id = REPLACE(REPLACE(REPLACE('\${cyctime}', '-', ''), ' ', ''), ':'
             generateDwdQualityRules: generateDwdQualityRules,
             generateODSDDL: generateODSDDL,
             generateODSDDLWithColumns: generateODSDDLWithColumns,
+            generateODSDDLForModel: generateODSDDLForModel,
             generateSyncScript: generateSyncScript
         };
     }));

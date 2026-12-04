@@ -732,12 +732,16 @@ async function main() {
         // ═══════════════════════════════════════════════════════════════
         console.log('\n── ⑤ 其余页面硬刷新烟测（console 零错误 + 缓存串生效抽一页） ──');
         const OTHER_PAGES = ['Data_Collab.html', 'Data_Correction.html', 'Issue_Lite.html', 'Issue_Tracker.html',
-            'Model_Center.html', 'Model_Workbench.html', 'My_Workspace.html', 'Periodic_Fetch.html', 'Quick_Log.html', 'Statistics.html', 'Task_Pool.html'];
+            'Model_Center.html', 'Model_Workbench.html', 'My_Workspace.html', 'Periodic_Fetch.html', 'Quick_Log.html', 'Statistics.html'];
         for (const pg of OTHER_PAGES) {
             const page = await loginPage(browser, adminTok);
-            await page.goto(`${BASE_URL}/${pg}`, { waitUntil: 'networkidle' });
-            await page.reload({ waitUntil: 'networkidle' });
+            const gotoResp = await page.goto(`${BASE_URL}/${pg}`, { waitUntil: 'networkidle' });
+            const reloadResp = await page.reload({ waitUntil: 'networkidle' });
             await page.waitForTimeout(500);
+            // 页面本身的响应：下面的控制台过滤会把「Failed to load resource … 404」放过，页面不存在（改名 / 删除后旧地址）也会绿，所以另断言页面文档本身的响应成功
+            const statusOf = (r) => (r ? r.status() : '无响应');
+            // 硬刷新是带条件的请求（页面响应带 ETag 与 no-cache），服务端回 304 也是成功；浏览器把它报成 200 还是 304 取决于内核版本，两种都接受
+            await shotOnFail(page, !!gotoResp && gotoResp.ok() && !!reloadResp && (reloadResp.ok() || reloadResp.status() === 304), `5-${pg}-page-ok`, `⑤ ${pg} 页面本身的响应成功（首次打开 ${statusOf(gotoResp)}，硬刷新 ${statusOf(reloadResp)}；首次应是 2xx，硬刷新应是 2xx 或 304）`);
             const unexpected = page._consoleErrors.filter(e => !/Failed to load resource.*40[049]/.test(e));
             await shotOnFail(page, unexpected.length === 0, `5-${pg}-console-clean`, `⑤ ${pg} 硬刷新后 console 零非预期报错（实得 ${unexpected.length} 个）${unexpected.length ? '：' + JSON.stringify(unexpected.slice(0, 3)) : ''}`);
             await page.close();

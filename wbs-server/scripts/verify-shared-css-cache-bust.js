@@ -100,7 +100,6 @@ const S2_EXEMPT = Object.freeze([]);
  */
 const S3_SITES = Object.freeze([
     { file: 'Model_Center.html', snippet: "const cdn = document.createElement('script')", reason: '加载 CDN 上的 xlsx 库（https://cdn.sheetjs.com/…），非本地资源；S6b 已删本地回退（本地路径 wbs-server/node_modules/xlsx/… 不在 public 下，恒 404）' },
-    { file: 'assets/js/app.js', snippet: "const script = document.createElement('script')", reason: '加载 CDN 上的 xlsx 库（https://cdnjs.cloudflare.com/…），非本地资源（该处从来只加载 CDN，没有本地回退）' },
 ]);
 
 const HTML_EXT_RE =/\.html?$/i;
@@ -939,7 +938,7 @@ function selfTest() {
         const ph = analyzeHtml('P.html', "<p>x</p>\n<script>\nvar el = document.createElement('link'); el.href = 'https://cdn.example.com/a.css';\n</script>", {});
         check('S3 闸门·内联脚本站点：行号 = 文件内行号，未登记判红、登记后判绿', ph.siteHits.length === 1 && ph.siteHits[0].line === 3 && s3(ph.siteHits, []).length === 1 && s3(ph.siteHits, [{ file: 'P.html', snippet: "var el = document.createElement('link')", reason }]).length === 0, JSON.stringify(ph.siteHits));
         // 真实登记表
-        check('S3_SITES 现有登记 2 条（Model_Center.html / assets/js/app.js），字段齐全', S3_SITES.length === 2 && S3_SITES.every(siteEntryOk) && S3_SITES.some((e) => e.file === 'Model_Center.html') && S3_SITES.some((e) => e.file === 'assets/js/app.js'));
+        check('S3_SITES 仅余 Model_Center.html 一条登记，字段齐全', S3_SITES.length === 1 && siteEntryOk(S3_SITES[0]) && S3_SITES[0].file === 'Model_Center.html');
     }
 
     // —— S5 ——

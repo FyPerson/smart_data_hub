@@ -298,7 +298,7 @@ async function run(options) {
             assert.strictEqual(submits, 1, '显式保存后发起一次');
         }],
         ['平台导航入口', async (page) => {
-            await page.goto(env.baseUrl + '/Task_Pool.html', { waitUntil: 'domcontentloaded' });
+            await page.goto(env.baseUrl + '/Dashboard.html', { waitUntil: 'domcontentloaded' });
             const nav = page.getByRole('navigation').getByRole('link', { name: '项目管理', exact: true });
             await target('platform-nav', () => nav.waitFor());
             assert.ok((await nav.getAttribute('href')).endsWith('/Sys_Build.html'), '[platform-nav] 项目管理入口须指向模块页面');
@@ -308,8 +308,7 @@ async function run(options) {
             await nav.click();
             await page.getByRole('heading', { name: '我参与的项目', exact: true }).waitFor();
             // 项目管理页：静态入口。要守的性质是「adjustNavbarForRole() 在本页不会多插一份入口」，所以直接显式调用它再数，不依赖任何加载期信号：
-            //   页面自己那次调用（app.js 的 DOMContentLoaded 链，要先 await loadTaskTips() 与 checkAuth()）可能已发生也可能没发生，没有可靠的信号能区分——
-            //   sysbuild-ui.js 的 init() 与 app.js 各有一条 checkAuth() 链，头像区在 adjustNavbarForRole 之前就已填好；app.js 顶层还有一次 loadTasks()，/api/pool 同样更早出现。
+            //   sysbuild-ui.js 的 init() 与 app.js 各有一条 checkAuth() 链，头像渲染不能区分入口是否已调整。
             //   显式调用之后：去重判据正确时，不论页面自己那次是否已发生，再调一次都不会多插；判据失效时，这一次调用必然多插（页面自己那次若也发生则更多）。
             //   先决条件必须先核对：adjustNavbarForRole 在 currentUser 为空时直接返回，那样变异会存活。标题出现说明 sysbuild-ui.js 的 checkAuth() 已完成，
             //   它与 app.js 共用顶层 let currentUser，所以此时 currentUser 已赋值；任一条不满足就判失败，不静默继续。

@@ -63,6 +63,10 @@ const P2_OLD = '订单明细表';
 const P2_NEW = '订单明细';
 const P2_COMP = '手工维护的伴生注释';
 const G_OLD = '已删除模型（这个注释很长很长很长很长很长很长）';
+const ML_OLD = `员工${String.fromCharCode(0x0a)}说明（括号）`;                    // 8 字，含换行（码点用 fromCharCode 构造）：多行表描述的拆分与回滚
+const ML_NEW = '员工短名';
+const ML_COMP_OLD = ML_OLD + ' - 变更追踪';                               // 伴生行标准派生形态（原文 + 后缀，仍含换行）
+const ML_COMP_NEW = ML_NEW + ' - 变更追踪';
 
 async function main() {
   const runDir = H.makeRunDir('tcmig');
@@ -99,6 +103,9 @@ async function main() {
       await mk('P2', { layer: 'DWD', table_comment: P2_OLD });
       await mk('P2C', { layer: 'DWD', table_comment: P2_COMP, companion_of: ids.P2, config_mode: 'companion' });
       await mk('G', { layer: 'ODS', table_comment: G_OLD, is_deleted: 1 });
+      // R1 第 1 项：表描述含换行的父表与它的标准形态伴生行（≤15 字，不进建议清单；只用于下面「多行表描述的拆分与回滚」一段）
+      await mk('ML', { layer: 'DWD', table_comment: ML_OLD });
+      await mk('MLC', { layer: 'DWD', table_comment: ML_COMP_OLD, companion_of: ids.ML, config_mode: 'companion' });
       await w.run('PRAGMA wal_checkpoint(TRUNCATE)');
     } finally { await w.close(); }
 
@@ -112,8 +119,8 @@ async function main() {
     const sg = await runner.suggest({ db: dbPath, out: outFile });
     const rep = sg.report;
     check('suggest：库文件哈希不变（只读打开，零写入）', sha(dbPath) === hashBefore, 'db 文件被改动');
-    check('suggest：三档计数 = >15 共 6 个 / >20 共 3 个 / >30 共 1 个，候选总体 9 个（非伴生、未删除、有注释）',
-      rep.counts.over_15 === 6 && rep.counts.over_20 === 3 && rep.counts.over_30 === 1 && rep.counts.population === 9, J(rep.counts));
+    check('suggest：三档计数 = >15 共 6 个 / >20 共 3 个 / >30 共 1 个，候选总体 10 个（非伴生、未删除、有注释；含 R1 加的多行父表 ML，8 字不进任何一档）',
+      rep.counts.over_15 === 6 && rep.counts.over_20 === 3 && rep.counts.over_30 === 1 && rep.counts.population === 10, J(rep.counts));
     check('suggest：默认阈值 15，清单 6 条', rep.min_len === 15 && rep.items.length === 6, `${rep.min_len} / ${rep.items.length}`);
     const byId = new Map(rep.items.map(i => [i.model_id, i]));
     const A1 = byId.get(ids.A);
@@ -364,6 +371,56 @@ async function main() {
       await check_rejects('R2 revert --receipt 不是 apply 回执（format 不对）被拒', () => runner.revert({ receipt: rvReceipt, baseUrl: svc.baseUrl, tokenFile, revertReceipt: newReceipt() }), /format 不是/);
       await check_rejects('R2 revert --receipt 不是合法 JSON 被拒', () => runner.revert({ receipt: tokenFile, baseUrl: svc.baseUrl, tokenFile, revertReceipt: newReceipt() }), /回执读取 \/ 解析失败/);
       check('回执前置校验被拒后：服务库零写入', await snapshot() === snap3, '被拒后仍有写入');
+
+      // ── R4（2026-11-29 用户裁定取消 comment-split「写回历史值」的例外）：多行表描述的拆分仍成功，它的回滚被服务端拒绝——这一行及其伴生行都不动、带原因，状态不是全部回滚，同一批里原文不含控制字符的模型照常回滚 ──
+      {
+        const E_CTRL = '表描述不能包含换行或控制字符';
+        const mlLogs0 = { p: await logCount(ids.ML), c: await logCount(ids.MLC), q: await logCount(ids.P2) }, mlRev0 = await revMap();
+        const mlList = path.join(runDir, 'ml-list.json');
+        // 清单顺序 P2、ML：apply 写入顺序 P2、ML、伴生 MLC，revert 倒序处理 MLC、ML、P2——原文不含控制字符的 P2 排在两个被拒行之后，证明被拒不会让整批停下
+        fs.writeFileSync(mlList, J([
+          { model_id: ids.P2, old_table_comment: P2_OLD, new_table_comment: P2_NEW, new_impl_note: null },
+          { model_id: ids.ML, old_table_comment: ML_OLD, new_table_comment: ML_NEW, new_impl_note: null }
+        ]));
+        const mlApReceipt = newReceipt();
+        const mlAp = await runner.apply({ list: mlList, baseUrl: svc.baseUrl, tokenFile, receipt: mlApReceipt, migrationId: 'mig_ml' });
+        await settle(500);
+        check('R4 多行 apply：父表 ML、标准形态伴生行 MLC、对照模型 P2 都 written，无错误（新值不含控制字符，不受新规则影响）；P2 的手工伴生行 skipped-modified 所以整体 partial', mlAp.errors.length === 0 && state(mlAp, 'parent', ids.ML) === 'written' && state(mlAp, 'companion', ids.MLC) === 'written' && state(mlAp, 'parent', ids.P2) === 'written' && state(mlAp, 'companion', ids.P2C) === 'skipped-modified' && mlAp.status === 'partial', J([mlAp.status, mlAp.errors, mlAp.rows.map(r => [r.kind, r.model_id, r.state])]));
+        const mlA = await rowOf(ids.ML), mlAc = await rowOf(ids.MLC), mlAp2row = await rowOf(ids.P2);
+        check('R4 多行 apply 落库：ML = 短名，MLC = 短名 + 后缀，P2 = 新短名；三行各多 1 条 UPDATE 日志；全库 config_rev 不变', mlA.table_comment === ML_NEW && mlAc.table_comment === ML_COMP_NEW && mlAp2row.table_comment === P2_NEW && (await logCount(ids.ML)) - mlLogs0.p === 1 && (await logCount(ids.MLC)) - mlLogs0.c === 1 && (await logCount(ids.P2)) - mlLogs0.q === 1 && J(await revMap()) === J(mlRev0), J([mlA, mlAc, mlAp2row]));
+        // 凭空的另一份多行文本经同一接口写入：被拒（400），行不变
+        const mlOther = await api('PUT', `/api/models/${ids.ML}/comment-split`, { token: adminToken, body: { expected: { table_comment: ML_NEW, impl_note: null }, set: { table_comment: `别的${String.fromCharCode(0x0a)}文本`, impl_note: null } } });
+        check('R4 多行：同一模型写入一份从没有过的多行文本 → 400「表描述不能包含换行或控制字符」（文案逐字，没有括号里的后半句），表描述仍是短名', mlOther.status === 400 && mlOther.json && mlOther.json.error === E_CTRL && (await rowOf(ids.ML)).table_comment === ML_NEW, J(mlOther.json || mlOther.text));
+        const mlRvReceipt = newReceipt();
+        const mlRv = await runner.revert({ receipt: mlApReceipt, baseUrl: svc.baseUrl, tokenFile, revertReceipt: mlRvReceipt });
+        await settle(500);
+        const rvRow = (id) => mlRv.rows.find((r) => r.kind === 'revert' && r.model_id === id) || {};
+        check('R4 多行 revert：ML 与伴生行 MLC 都是 skipped-rejected、reason 带服务端原因；没有 error、没有停止；整体 partial（不是 reverted）；对照模型 P2（排在被拒行之后处理）照常 reverted',
+          mlRv.errors.length === 0 && !mlRv.stopped && state(mlRv, 'revert', ids.ML) === 'skipped-rejected' && state(mlRv, 'revert', ids.MLC) === 'skipped-rejected' && state(mlRv, 'revert', ids.P2) === 'reverted'
+          && String(rvRow(ids.ML).reason).includes(E_CTRL) && String(rvRow(ids.MLC).reason).includes(E_CTRL) && mlRv.status === 'partial' && mlRv.inflight_unknown === false
+          && J(mlRv.rows.map((r) => r.model_id)) === J([ids.MLC, ids.ML, ids.P2]), J([mlRv.status, mlRv.errors, mlRv.rows.map(r => [r.kind, r.model_id, r.state, r.reason])]));
+        check('R4 多行 revert 未完成清单：恰好 ML 与 MLC 两项（state skipped-rejected，带原因），没有别的',
+          J(mlRv.unfinished.map((u) => [u.model_id, u.state]).sort((x, y) => x[0] - y[0])) === J([[ids.ML, 'skipped-rejected'], [ids.MLC, 'skipped-rejected']].sort((x, y) => x[0] - y[0])) && mlRv.unfinished.every((u) => String(u.reason).includes(E_CTRL)), J(mlRv.unfinished));
+        const mlB = await rowOf(ids.ML), mlBc = await rowOf(ids.MLC), mlBp = await rowOf(ids.P2);
+        check('R4 多行 revert 落库：ML 仍是短名、MLC 仍是「短名 + 后缀」、impl_note 仍为空，两行都没有新日志（各仍 +1）；P2 回到原值并多 1 条日志（共 +2）；全库 config_rev 不变',
+          mlB.table_comment === ML_NEW && mlB.impl_note === null && mlBc.table_comment === ML_COMP_NEW && mlBc.impl_note === null && mlBp.table_comment === P2_OLD
+          && (await logCount(ids.ML)) - mlLogs0.p === 1 && (await logCount(ids.MLC)) - mlLogs0.c === 1 && (await logCount(ids.P2)) - mlLogs0.q === 2 && J(await revMap()) === J(mlRev0), J([mlB, mlBc, mlBp]));
+        const mlRc = readJ(mlRvReceipt);
+        const mlRcRow = (id) => mlRc.rows.find((r) => r.model_id === id) || {};
+        check('R4 多行 revert 回执：ML、MLC 记 skipped-rejected、put_sent = false、put_rejected = true、reason 含服务端原因；P2 记 reverted；回执 status partial',
+          mlRc.status === 'partial' && ['ML', 'MLC'].every((k) => mlRcRow(ids[k]).state === 'skipped-rejected' && mlRcRow(ids[k]).put_sent === false && mlRcRow(ids[k]).put_rejected === true && String(mlRcRow(ids[k]).reason).includes(E_CTRL)) && mlRcRow(ids.P2).state === 'reverted', J(mlRc.rows.map(r => [r.model_id, r.state, r.put_sent, r.put_rejected])));
+        // 再 revert 一次（新回执）：仍被拒、仍零写入；P2 已是原值 = done
+        const snapMl = await snapshot();
+        const mlRv2 = await runner.revert({ receipt: mlApReceipt, baseUrl: svc.baseUrl, tokenFile, revertReceipt: newReceipt() });
+        await settle(300);
+        check('R4 多行 再次 revert：ML、MLC 仍 skipped-rejected，P2 为 done，仍 partial、无 error；服务库零写入', mlRv2.errors.length === 0 && state(mlRv2, 'revert', ids.ML) === 'skipped-rejected' && state(mlRv2, 'revert', ids.MLC) === 'skipped-rejected' && state(mlRv2, 'revert', ids.P2) === 'done' && mlRv2.status === 'partial' && await snapshot() === snapMl, J(mlRv2.rows.map(r => [r.model_id, r.state])));
+        // 命令行：partial 退出码 1、输出里有未完成清单（原因文字）；加 --allow-skips 退出码 0
+        const cliRv = (...extra) => cli('--revert', '--receipt', mlApReceipt, '--revert-receipt', newReceipt(), '--base-url', svc.baseUrl, '--token-file', tokenFile, ...extra);
+        const cpRv = cliRv();
+        check('R4 多行 命令行 revert：partial 退出码 1，输出「结果: partial」与未完成清单（含 skipped-rejected 与服务端原因）；服务库零写入', cpRv.status === 1 && /结果: partial/.test(cpRv.stdout || '') && /skipped-rejected/.test(cpRv.stdout || '') && (cpRv.stdout || '').includes(E_CTRL) && await snapshot() === snapMl, `${cpRv.status} ${cpRv.stdout} ${cpRv.stderr}`);
+        const cpRv2 = cliRv('--allow-skips');
+        check('R4 多行 命令行 revert + --allow-skips：退出码 0（partial 可豁免，清单仍输出）', cpRv2.status === 0 && /结果: partial/.test(cpRv2.stdout || '') && /skipped-rejected/.test(cpRv2.stdout || ''), `${cpRv2.status} ${cpRv2.stdout} ${cpRv2.stderr}`);
+      }
 
       // F6：命令行退出码（真实夹具服务）。清单只含已删除模型 G ⇒ skipped-invalid ⇒ partial：退出码 1；--allow-skips ⇒ 0；报告末尾有未完成清单 JSON
       const gOnly = path.join(runDir, 'g-only.json');
@@ -1403,6 +1460,52 @@ async function main() {
         });
       }
 
+      // ── R5（codex 136 B 部分）：revert 里「这一行因控制字符写不回去」只认「HTTP 400 且服务端文案逐字等于那句常量」；别的 400 一律 error + 停止（不管要写回的值含不含控制字符）──
+      //   codex 提的情形（原文只由空白类控制字符组成，服务端先回请求形状校验的另一条 400）走不到 revert：清单与回执校验都要求表描述去首尾空白后非空，下面第 3 组钉住这一点。
+      //   桩服务的 reject400-other = 写回时回一条文案不是常量的 400。
+      {
+        const NL = String.fromCharCode(0x0a), TAB = String.fromCharCode(0x09);
+        const OTHER_400 = '另一条 400：不是控制字符那句文案';
+        const R5_ML_OLD = `员工${NL}说明（括号）`, R5_ML_NEW = '员工短名';   // 原文含换行
+        const mkL = (rows) => rows.map(([id, o, n]) => ({ model_id: id, old_table_comment: o, new_table_comment: n, new_impl_note: null }));
+        // 第 1 组：要写回的原文含换行 + 服务端回的是别的 400（不是那句常量）⇒ 不替它找理由：记 error 并停止整批，排在它后面的行 not-processed
+        await withStub([{ id: 1, table_name: 's_ml', table_comment: R5_ML_OLD }, { id: 2, table_name: 's_plain', table_comment: A_OLD }], async (stub) => {
+          const rcp = newReceipt();
+          const ap = await sApply(stub, mkL([[2, A_OLD, A_NEW], [1, R5_ML_OLD, R5_ML_NEW]]), { receipt: rcp });
+          check('R5-1 前提：apply 把含换行的 1 与对照行 2 都写成短名（无错误）', rowState(ap, 'parent', 1) === 'written' && rowState(ap, 'parent', 2) === 'written' && ap.errors.length === 0 && stub.models.get(1).table_comment === R5_ML_NEW && stub.models.get(2).table_comment === A_NEW, J([ap.rows.map(r => [r.kind, r.model_id, r.state]), ap.errors]));
+          stub.putMode = (id) => (id === 1 ? 'reject400-other' : 'normal');
+          const rv = await safeRevert({ receipt: rcp, baseUrl: stub.url, tokenFile, revertReceipt: newReceipt(), timeoutMs: 400 });
+          check('R5-1 含换行的行 + 别的 400（不是那句常量）：1 记 error 并停止整批（不是 skipped-rejected），2 not-processed、没被还原，整体 failed，errors 带那句 400',
+            rowState(rv, 'revert', 1) === 'error' && rowState(rv, 'revert', 2) === 'not-processed' && rv.stopped === true && rv.status === 'failed' && rv.errors.length === 1 && rv.errors[0].includes(OTHER_400)
+            && stub.models.get(1).table_comment === R5_ML_NEW && stub.models.get(2).table_comment === A_NEW, J([rv.status, rv.stopped, rv.errors, rv.rows.map(r => [r.model_id, r.state])]));
+        });
+        // 第 2 组（对照）：要写回的原文不含控制字符 + 同一条别的 400 ⇒ 同样是 error 并停止整批
+        await withStub([{ id: 1, table_name: 's_a', table_comment: A_OLD }, { id: 2, table_name: 's_b', table_comment: B_OLD }], async (stub) => {
+          const rcp = newReceipt();
+          await sApply(stub, mkL([[1, A_OLD, A_NEW], [2, B_OLD, '客户维度']]), { receipt: rcp });
+          stub.putMode = (id) => (id === 2 ? 'reject400-other' : 'normal');
+          const rv = await safeRevert({ receipt: rcp, baseUrl: stub.url, tokenFile, revertReceipt: newReceipt(), timeoutMs: 400 });
+          check('R5-2 对照：写回值不含控制字符 + 别的 400 ⇒ 2 记 error 并停止整批，1 not-processed（没被还原），整体 failed，errors 带那句 400',
+            rowState(rv, 'revert', 2) === 'error' && rowState(rv, 'revert', 1) === 'not-processed' && rv.stopped === true && rv.status === 'failed' && rv.errors.length === 1 && rv.errors[0].includes(OTHER_400)
+            && stub.models.get(1).table_comment === A_NEW && stub.models.get(2).table_comment === '客户维度', J([rv.status, rv.stopped, rv.errors, rv.rows.map(r => [r.model_id, r.state])]));
+        });
+        // 第 3 组：纯空白控制字符的原文走不到 revert——清单阶段与回执阶段都在发任何请求之前整份拒绝
+        await withStub([{ id: 1, table_name: 's_ws', table_comment: A_OLD }], async (stub) => {
+          const WS = `${NL}${TAB}${NL}`;
+          const n0 = stub.reqs.length;
+          await check_rejects('R5-3 清单里 old_table_comment 只有换行 / 制表符 ⇒ apply 整份拒绝', () => runner.apply({ list: writeList(mkL([[1, WS, A_NEW]])), baseUrl: stub.url, tokenFile, receipt: newReceipt(), migrationId: 'mig_s', timeoutMs: 400 }), /old_table_comment 必须是去掉首尾空白后非空/);
+          check('R5-3 清单被拒时桩零请求', stub.reqs.length === n0, `reqs=${stub.reqs.length - n0}`);
+          const rcp = newReceipt();
+          await sApply(stub, mkL([[1, A_OLD, A_NEW]]), { receipt: rcp });
+          const j = readJ(rcp); j.rows.find(r => r.kind === 'parent').before.table_comment = WS;
+          const f = newReceipt(); fs.writeFileSync(f, J(j));
+          const o = revOpts(stub, f);
+          const n1 = stub.reqs.length, put1 = stub.puts;
+          const msg = await revertThrows(o);
+          check('R5-3 回执里写前值只有换行 / 制表符 ⇒ revert 在任何请求之前整份拒绝（桩零请求、零 PUT、revert 回执未创建）', msg !== null && /拒绝/.test(msg) && /table_comment 必须是非空字符串/.test(msg) && stub.reqs.length === n1 && stub.puts === put1 && !fs.existsSync(o.revertReceipt), `${msg} reqs=${stub.reqs.length - n1}`);
+        });
+      }
+
       // X6 状态机总断言：桩上跑出的全部 apply / revert 结果——出现 error 行 / errors 后最终状态必为 failed，不得是 applied / reverted；停止的运行 stopped 为真
       check('X6 状态机：全部桩运行结果里，凡有 error（errors 非空或存在 error 行）⇒ status = failed 且 stopped = true；status 为 applied / reverted ⇒ 没有 error',
         tracked.length > 30 && tracked.every(r => { const hasErr = r.errors.length > 0 || r.rows.some(x => x.state === 'error'); return (!hasErr || (r.status === 'failed' && r.stopped === true)) && (!['applied', 'reverted'].includes(r.status) || !hasErr); }), J(tracked.filter(r => { const hasErr = r.errors.length > 0 || r.rows.some(x => x.state === 'error'); return hasErr && !(r.status === 'failed' && r.stopped === true); }).map(r => [r.status, r.stopped, r.errors])) + ` n=${tracked.length}`);
@@ -1449,7 +1552,7 @@ async function main() {
  * 条件写与真服务同语义（行存在且未删除、table_comment / impl_note 按 NULL 安全 IS 比较、带 companion_of 时须仍等于它；不满足 409 + current）。
  * 注入点（同步屏障）：hooks.onGet(id, st)（GET 单行前）、hooks.beforePut(id, body, st)（条件判定前，模拟「GET 之后、写之前被别人改」）、hooks.afterApply(id, st)（写入后）。
  * 行为开关：hangAll（永不响应）、hangGetIds（这些 id 的单行 GET 永不响应）、hangGetAfterPut（首次 PUT 之后的单行 GET 永不响应）、
- *   putMode(id) → 'normal' | 'error500' | 'commit-no-reply'（提交但不回响应）| 'commit-bump-rev-no-reply'（提交 + config_rev 被别的写入递增 + 不回响应）| 'hang-no-apply'（不提交也不回）| 'mutate-hang'（把行改成另一个值且不回）。
+ *   putMode(id) → 'normal' | 'error500' | 'reject400-other'（400，文案不是控制字符那句；R5）| 'commit-no-reply'（提交但不回响应）| 'commit-bump-rev-no-reply'（提交 + config_rev 被别的写入递增 + 不回响应）| 'hang-no-apply'（不提交也不回）| 'mutate-hang'（把行改成另一个值且不回）。
  */
 async function makeStub(models) {
   const st = {
@@ -1487,6 +1590,7 @@ async function makeStub(models) {
         if (mode === 'error500-nonjson') return sendText(500, '<html>upstream exploded</html>');   // X8：响应体不是 JSON
         if (mode === 'conflict-nonjson') return sendText(409, 'conflict (not json)');
         if (mode === 'put404') return sendText(404, 'Cannot PUT /api/models/x/comment-split');
+        if (mode === 'reject400-other') return send(400, { error: '另一条 400：不是控制字符那句文案' });   // R5：服务端对这次写回回 400，但文案不是「表描述不能包含换行或控制字符」
         if (mode === 'hang-no-apply') return;
         if (st.hooks.beforePut) st.hooks.beforePut(id, body, st);
         const row = st.models.get(id);

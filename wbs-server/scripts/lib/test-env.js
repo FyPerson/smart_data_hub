@@ -70,6 +70,7 @@ const sqlite3 = require('sqlite3');
 const instanceMode = require('../../utils/instance-mode');
 const instanceDb = require('../../utils/instance-db');
 const testInstance = require('./test-instance');
+const { describeProbeExit } = require('./probe-log');
 const procLib = require('../../../scripts/lines/line-proc');
 
 const WBS_DIR = path.resolve(__dirname, '..', '..');
@@ -388,6 +389,10 @@ function syncExitCleanup() {
             if (h.startTime) { try { procLib.killIfIdentity({ pid: h.pid, start_time: h.startTime }); } catch (_) { /* 下面按是否已退出判定 */ } }
             waitDead(5000);
         }
+        // [#121 C1a1 修复批 M1 / 修复批 2 LOW-3] 没走 teardown 的自然结束 / 异常退出路径：模型中心探针的违规日志在存活判断之前读（进程仍存活、数据根要保留时也读），
+        //   有违规则把退出码改为 1 并打印（与 stop() 路径同口径）；读取或下面清理抛错时（catch）退出码为 0 也改 1——读不出来不能当作没有违规
+        const probeProblems = testInstance._internals.describeProbeProblems(testInstance._internals.readProbeViolations(h.dataDir)) || describeProbeExit(h.serviceExitCode, h.logFile, h.serviceLogOffset);
+        if (probeProblems) { process.stderr.write(`[test-env] ${probeProblems}\n`); if (!process.exitCode) process.exitCode = 1; }
         if (!procLib.isAlive(h.pid)) {
             const left = testInstance._internals.removeDataRoot(h.dataDir);
             if (left) process.stderr.write(`[test-env] 退出清理未完成，留给 sweepStaleTestInstances：${left}\n`);
@@ -396,6 +401,7 @@ function syncExitCleanup() {
         }
     } catch (e) {
         process.stderr.write(`[test-env] 退出清理异常：${e && e.message}\n`);
+        if (!process.exitCode) process.exitCode = 1;
     }
 }
 

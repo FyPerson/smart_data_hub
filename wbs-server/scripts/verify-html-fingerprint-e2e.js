@@ -11,7 +11,7 @@
  *      逐页之后还对账：实际核对的本地引用累计条数 > 0，且等于静态守卫（verify-shared-css-cache-bust.js 的 runAll）此刻扫描到的本地引用总数（现算）。
  *   P2 响应头：强 ETag（`"<32 位十六进制>"`，无 W/ 前缀）、Cache-Control 恰为 no-cache、无 Last-Modified。
  *   P3 带上一步的 ETag 再请求 → 304（无响应体、ETag 不变）。
- *   P4 大小写与 Windows 别名抽 3 条（/TASK_POOL.HTML、/Task_Pool.html.、/Task_Pool.html::$DATA）：要么 4xx，要么 P1 + P2 全部成立。
+ *   P4 大小写与 Windows 别名抽 3 条（/DASHBOARD.HTML、/Dashboard.html.、/Dashboard.html::$DATA）：要么 4xx，要么 P1 + P2 全部成立。
  *   P5 一个本地 JS：带 `?v=auto` 直接请求 → Cache-Control: no-cache；带 12 位指纹请求 → 7 天缓存头（max-age=604800）。
  *
  * 用法：node scripts/verify-html-fingerprint-e2e.js
@@ -30,8 +30,8 @@ let PUBLIC_DIR = null;   // main() 开头赋值（模块顶层只放声明，不
 const NON_LOCAL_RE = /^(?:[a-z][a-z0-9+.\-]*:|\/\/)/i;
 const HEX12_RE = /^[0-9a-f]{12}$/;
 const STRONG_ETAG_RE = /^"[0-9a-f]{32}"$/;
-const ALIASES = ['/TASK_POOL.HTML', '/Task_Pool.html.', '/Task_Pool.html::$DATA'];
-const ALIAS_BASE_PAGE = 'Task_Pool.html';
+const ALIASES = ['/DASHBOARD.HTML', '/Dashboard.html.', '/Dashboard.html::$DATA'];
+const ALIAS_BASE_PAGE = 'Dashboard.html';
 const JS_SAMPLE = 'assets/js/app.js';
 
 let pass = 0;

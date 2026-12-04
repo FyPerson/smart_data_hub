@@ -1091,13 +1091,6 @@
             <div class="nav-title">智数协同平台</div>
         </div>
         <div class="nav-right">
-            <a href="/Task_Pool.html" class="nav-item">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M9 11l3 3L22 4"/>
-                    <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>
-                </svg>
-                数仓任务池
-            </a>
             <a href="/Data_Collab.html" class="nav-item">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                     <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
@@ -1165,20 +1158,6 @@
                             <rect x="3" y="14" width="7" height="7"/>
                         </svg>
                         模型中心
-                    </a>
-                    <a href="/Model_Workbench.html">
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                            <line x1="21" y1="4" x2="14" y2="4"/>
-                            <line x1="10" y1="4" x2="3" y2="4"/>
-                            <line x1="21" y1="12" x2="12" y2="12"/>
-                            <line x1="8" y1="12" x2="3" y2="12"/>
-                            <line x1="21" y1="20" x2="16" y2="20"/>
-                            <line x1="12" y1="20" x2="3" y2="20"/>
-                            <line x1="14" y1="2" x2="14" y2="6"/>
-                            <line x1="8" y1="10" x2="8" y2="14"/>
-                            <line x1="16" y1="18" x2="16" y2="22"/>
-                        </svg>
-                        模型配置台
                     </a>
                     <a href="/Metrics.html" style="color:#d97706; font-weight:600;">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -1554,7 +1533,7 @@
             const authOk = await checkAuth();
             if (!authOk) return;
 
-            // 根据角色调整导航栏（查看者隐藏工作台和任务池）
+            // 根据角色调整导航栏（查看者隐藏工作台）
             adjustNavbarForViewer();
 
             try {
@@ -1576,8 +1555,8 @@
         // 查看者角色导航栏调整
         function adjustNavbarForViewer() {
             if (!currentUser || currentUser.role !== 'viewer') return;
-            // 隐藏"我的工作台"和"任务池"导航链接
-            document.querySelectorAll('a[href*="My_Workspace"], a[href*="Task_Pool"]').forEach(el => {
+            // 隐藏"我的工作台"导航链接
+            document.querySelectorAll('a[href*="My_Workspace"]').forEach(el => {
                 if (el.classList.contains('nav-item')) {
                     el.style.display = 'none';
                 }

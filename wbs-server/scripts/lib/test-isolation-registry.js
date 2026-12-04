@@ -43,11 +43,9 @@ const MIGRATED = Object.freeze({
     'verify-issue-lite-search.js': Object.freeze({}),
     'verify-issue-lite-void.js': Object.freeze({}),
     'verify-quick-log.js': Object.freeze({}),
-    // S4b2a（5）
+    // S4b2a（原 5 个；其中 test-model-workbench-baseline-playwright.js / test-model-workbench-playwright.js 两个旧工作台套件随旧页面在 #121 C3g 切换提交里退役，现 3 个）
     'test-model-catalog-baseline-playwright.js': Object.freeze({}),
     'test-model-catalog-playwright.js': Object.freeze({}),
-    'test-model-workbench-baseline-playwright.js': Object.freeze({}),
-    'test-model-workbench-playwright.js': Object.freeze({}),
     'test-sys-attachment-trace-playwright.js': Object.freeze({}),
     // S4b2b（2）
     'test-collab-external-source-playwright.js': Object.freeze({}),
@@ -97,9 +95,7 @@ const MIGRATED = Object.freeze({
     'test-issue-lite-paste-playwright.js': Object.freeze({}),
     'test-issue-tracker-paste-playwright.js': Object.freeze({}),
     'test-model-c3-drawer-playwright.js': Object.freeze({}),
-    'test-model-c4-views-playwright.js': Object.freeze({}),
     'test-model-c7-row-click-playwright.js': Object.freeze({}),
-    'test-model-c8-dim-scd-playwright.js': Object.freeze({}),
     'test-notify-read-unify-playwright.js': Object.freeze({}),
     'test-tracker-attach-picker-playwright.js': Object.freeze({}),
     'test-unify12-sticky-playwright.js': Object.freeze({}),
@@ -157,6 +153,39 @@ const MIGRATED = Object.freeze({
     'test-unify-visual-playwright.js': Object.freeze({}),
     // S6b（1）：页面缓存串注入的实例级检查（只读，经 test-env 起隔离实例；同时是 FAMILY 的需服务成员，不进验收批跑，见 lib/test-acceptance-batch.json 的 excluded）
     'verify-html-fingerprint-e2e.js': Object.freeze({}),
+    // #121 C1a2（1）：7 个模型写路由入共用写锁的 HTTP e2e（经 test-env 起隔离实例，读实例数据根里的探针日志；是 FAMILY 的普通成员——run-verify-family.js 的 buildFamilyMembers 登记、自起实例，不在 SERVICE_MEMBERS 里，验收批跑清单里记在 excluded）
+    'verify-mc-c1a2-lock-http.js': Object.freeze({}),
+    // #121 C1b1（1）：注册 / 批量注册入共用写锁的 HTTP e2e（经 test-env 起隔离实例，读实例数据根里的探针日志；同样是 FAMILY 的普通成员，自起实例，验收批跑清单里记在 excluded）
+    'verify-mc-c1b1-register-http.js': Object.freeze({}),
+    // #121 C1b2（1）：删除 / 恢复入共用写锁的 HTTP e2e + 进程内单元（经 test-env 起隔离实例，读实例数据根里的探针日志；同样是 FAMILY 的普通成员，自起实例，验收批跑清单里记在 excluded；本脚本不读源码，不进 SOURCE_READERS）
+    'verify-mc-c1b2-delete-restore-http.js': Object.freeze({}),
+    'verify-mc-version-packages.js': Object.freeze({}),
+    'verify-mc-save-version-http.js': Object.freeze({}),
+    'verify-mc-info-versions-http.js': Object.freeze({}),
+    // #121 C3a-2：模型页只读接口 GET /api/models/:id/page-state 的 HTTP 验证（经 test-env 起隔离实例，--self-test 的矩阵自证用进程内临时库 + 只挂本路由的临时应用，入口同样先 ready()）
+    'verify-mc-page-state-http.js': Object.freeze({}),
+    // #121 C3a-3：新模型页（Model_Workbench.html，C3g 切换提交之前叫临时文件名）骨架的浏览器用例 + 判别力自证（--self-test：对照组 + 17 个脚本 / 样式源码变异；经 test-env 起隔离实例，整表清场造数，只登记为独占 / 自起实例成员）
+    //   #121 C3b-2：同一个文件加了「完整 SQL」页签的 U22–U34，造数之后经真实接口 save-version 造两个版本包；--self-test 变成 32 个变异（其中 15 个改 model-page-sql.js；codex 98 修订批后为 43 个，确认轮修订后为 48 个）。同批新增的纯 node 守卫 verify-model-page-sql.js 不用 test-env、没有 Tier-1 命中，落「其余」类不登记
+    //   #121 C3b-3：同一个文件加了「字段口径」页签与双向定位的 U35–U43（版本包接口只经 patchModel / withPkg 替身或真实的 save-version 造出的包，没有新增造数）；--self-test 变成 84 个变异（新增 36 个，改 model-page-fields.js / model-page-sql.js / model-page.css）。同批新增的纯 node 守卫 verify-model-page-fields.js 同样不用 test-env、没有 Tier-1 命中，落「其余」类不登记。codex 99A / 99B 修订批（2026-11-20）另加 U51–U55（同名字段、最终输出投影、口径文字、点击路径陈旧核对、定位意图），并改了 U36 / U37 / U38 / U41 / U42；仍只经 patchModel / withPkg / servePkg 替身造包，没有新增造数；「已定位」提示用自建的浏览器上下文装受控时钟（不碰共享上下文）；--self-test 现为 204 个变异（本批新增 37 个）
+    //   #121 C3b-5：同一个文件的收尾修订（页面收窄为「平台生成的语句」才判 DROP TABLE / 才支持按字段定位，另有 U41 / U47 / U50 / U38 的补强与 MP_ONLY / MP_MUT 的参数核对）；仍只经 patchModel / withPkg / servePkg 替身造包，没有新增造数；--self-test 现为 272 个变异（起点 258 个，本批退役 2 个、新增 16 个（含预筛修订批的 sql-manual-warn-class、sql-legend-manual-off、css-hl-no-bg）；退役的是 sql-locate-no-quoted、css-hl-needs-ref，sql-miss-files-off 改名并换锚点为 sql-miss-manual-off）。同批两个 node 守卫（verify-model-page-sql.js / verify-model-page-fields.js）已不带 --self-test
+    //   #121 C3c-1：同一个文件加了「来源关联」页签的 U56–U59（基数判定的纯函数例子、来源与关联卡、上下游与实现与一致性、取数的懒加载 / 在途复用 / 过期回包 / 403 / 401 / 重试），并改写 U14 里「来源关联」的断言、给 U21 加两个新依赖的 404；仍只经 patchModel / listPatch / relPatch / withPkg / servePkg 替身改回包，没有新增造数，没有新增临时文件；--self-test 现为 387 个变异（起点 272 个，本批退役 0 个、新增 115 个：顺带的 css-manual-fg-warn 1 个，来源关联页签及其依赖脚本 114 个，含 DIM 右表物理主键列照生成器推导的 6 个、预筛修订的关联方式 / 主键 fail-closed / 自定义 FROM 与 APPLY / 未参与关联等 18 个、DIM 的 FDL 脚本分层与没有主表的占位 FROM 等 8 个；另有 drop-dep-check 的登记断言增加 2 个、sql-manual-warn-class 的断言全名随 LOW-A 改字）；断言由 480 变 549（退役 2、新增 71）。codex 102 修订批（起点 a77414c8）：--self-test 现为 411 个变异（387 个里退役 2 个、新增 26 个：合并 src-apply-with-customfrom / src-apply-nomain 为 src-apply-ignores-stmt，新增 2 个对生成器 DDL 主键约束的变异 gen-dim-ddl-pk-comment / gen-dwd-ddl-pk-comment，其余 24 个对应页面承诺收窄、失败快速结束、渲染期抛错清缓存、列表校验、套件补强）；断言现为 565（549 个里 13 条因期望修订而改名重写、新增 16 条；本批没有新增造数、没有新增临时文件）。codex 102 确认轮（起点 22934298）：--self-test 现为 418 个变异（411 个里退役 5 个、新增 12 个：退役 src-comment-nested / src-case-fold-ok / src-case-unknown-off / src-alias-case / src-no-block-comment，被集合级硬门取代；新增 src-block-comment-skipped、src-ok-short-old、src-name-clash-off、src-alias-clash-off、src-dict-rebuild-unguarded、src-fdl-empty-dict-skipped、src-same-id-old-gen-write、src-retry-reuses-inflight、src-task-write-unguarded、src-whenidle-agg-only、src-late-list-write、src-shape-not-per-request）；断言现为 570（565 个里 11 条因口径修订而改名重写、新增 16 个名字，其中 5 条全新：N_U56_CASE_ALIAS、N_U57_DIM_DICT_EMPTY、N_U57_DICT_FAULT、N_U59_RETRY_REPLACE、N_U59_FAST_SHAPE）；自检总时限 120 分钟。codex 102R2A（起点 12fe78ae）：--self-test 现为 421 个变异（418 个里退役 0 个、新增 3 个：src-cols-clash-off、src-pk-internal-clash、src-right-name-case-off；src-name-clash-off 与 src-fdl-left-not-forced 改了锚点）；断言现为 573（570 − 1 + 4：N_U56_CASE 改名重写，另有 3 条全新 N_U56_CASE_COLS / N_U56_CASE_PK / N_U56_NAME_CASE）；用例撞 180 秒上限时错误里附「卡在：」最近一步（页面打开阶段 / 最后一条断言），断言与变异数不变
+    //   #121 C3c-3：同一个文件加了 U69–U73（共享模块 model-history.js 的两条回归、登记实现没有版本包时的实现对象展示与取数生命周期、版本包脚本下载、ADS 摘要），夹具 prepareDb 另直接写库造模型 240（挂五个实现对象）与 ADS 模型 241；没有新增临时文件、没有新增 HTTP 造数；--self-test 现为 618 个变异（起点 538 个，本批退役 0 个、新增 80 个；既有的 sql-miss-lost-in-empty、his-inline-fill 因源码改动换了锚点）；断言现为 676（起点 633 − 1 + 44）
+    //   #121 C3c-3 codex 104 修订批（起点 f8ed4b7b）：夹具另造 ADS 模型 242（只填粒度）与 243（只填主键）；仍没有新增临时文件、没有新增 HTTP 造数；--self-test 现为 627 个变异（618 个里退役 3 个：impl-stage1-no-stale / impl-stage2-no-stale（请求层核对 current() 之后与请求后的核对互为双层，单独去掉任一层不再可观察）、sql-dl-without-copy（下载不再依赖复制，由 sql-dl-needs-copy 取代）；新增 12 个）；断言现为 685（676 − 6 + 15）
+    'test-model-page-playwright.js': Object.freeze({}),
+    'test-c6-auth-landing-playwright.js': Object.freeze({}),
+    'verify-mc-workspace-http.js': Object.freeze({}),
+    'test-c6-workspace-playwright.js': Object.freeze({}),
+    'verify-c7-retired-http.js': Object.freeze({}),
+    'test-c7-task-retirement-playwright.js': Object.freeze({}),
+    'verify-mc-acceptance-http.js': Object.freeze({}),
+    'verify-mc-publish-http.js': Object.freeze({}),
+    'verify-mc-access-guard.js': Object.freeze({}),
+    'verify-mc-migration-tasks.js': Object.freeze({}),
+    'verify-mc-migration-packages.js': Object.freeze({}),
+    'verify-mc-migration-inventory.js': Object.freeze({}),
+    'verify-mc-retire-migration.js': Object.freeze({}),
+    'verify-mc-legacy-attachments-http.js': Object.freeze({}),
+    'verify-mc-rollback-schema.js': Object.freeze({}),
     // #113 C1c：项目管理端到端冒烟
     'verify-sysbuild-e2e.js': Object.freeze({}),
     // #113 C2a：项目管理权限核心与项目端点（真实实例主跑 + 进程内变异自检）
@@ -195,6 +224,8 @@ const EXEMPT = Object.freeze({
     'migrate-issue-lite-datadev-backfill.js': '对真实库或源码的一次性维护 / 迁移脚本，故意作用于真实环境',
     'migrate-issue-lite-prod-reset.js': '对真实库或源码的一次性维护 / 迁移脚本，故意作用于真实环境',
     'migrate-model-config-rev.js': '对真实库或源码的一次性维护 / 迁移脚本，故意作用于真实环境',
+    'migrate-retire-task-pool.js': '停服独占迁移工具，显式--db/只读脚本根/新报告路径；按旧迁移同构登记维护脚本，不是服务测试；本轮仅私有copy执行',
+    'inspect-mc-retirement-backup.js': '停服演练前的离线盘点工具，只接收约定工作根内的 source，核对普通独立文件的输入指纹，SQLite 只读打开额外私有副本；不上服务。',
     'migrate-model-table-comment.js': '对真实库或源码的一次性维护 / 迁移脚本，故意作用于真实环境',
     'migrate-release-executors.js': '对真实库或源码的一次性维护 / 迁移脚本，故意作用于真实环境',
     'migrate-sys-issues-drop-config-release-check.js': '对真实库或源码的一次性维护 / 迁移脚本，故意作用于真实环境',
@@ -217,7 +248,6 @@ const EXEMPT = Object.freeze({
     'probe-s1-paste-thumb.js': '用于演示或观察环境，不是测试；用夹具的已 fail-closed（FX_NOT_READY），需要时另行重做',
     'probe-sys-deadline-normalize.js': '只读排查探针，作用于真实本地库',
     'seed-issue-lite-demo.js': '用于演示或观察环境，不是测试；用夹具的已 fail-closed（FX_NOT_READY），需要时另行重做',
-    'snapshot-model-gate-contract.js': '用于演示或观察环境，不是测试；用夹具的已 fail-closed（FX_NOT_READY），需要时另行重做',
     'sys-multidev-c0-reset.js': '多开发者演示环境重置工具，故意改本地库',
 });
 
@@ -253,6 +283,9 @@ const INFRA = Object.freeze({
  * 初始名单由 S4a 的工具从扫描集合生成，生成条件就是上面这几条（有 sink 外字面量、没有 sink 内字面量、不 require child_process、没有 sink 调用）。
  */
 const SOURCE_READERS = Object.freeze({
+    'verify-mc-publish-http.js': '只读server.js文本抽取真实验收上线能力函数，测试在私有SQLite与test-env HTTP实例运行，不直接启动主服务。',
+    'verify-mc-acceptance-http.js': '只读server.js源码，抽取真实验收处理器和能力函数，在私有SQLite与数仓替身中执行；HTTP服务由test-env提供，不自起主服务。',
+    'verify-mc-page-state-http.js': '只读server.js文本，按函数名切出真实的canEditModel / canOperateModel放进vm求值，作为矩阵自证的对照组；测试在私有SQLite与test-env HTTP实例运行，不直接启动主服务，文件没有require child_process。',
     'test-collab-bypass-e2e.js': '只读 server.js 源码做静态断言，不启动服务',
     'test-issue-c6d-notify-playwright.js': '只读 server.js 源码做静态断言，不启动服务',
     'test-issue-v1750-c4-chat-e2e.js': '只读 server.js 源码做静态断言，不启动服务',
@@ -270,7 +303,9 @@ const SOURCE_READERS = Object.freeze({
     'verify-issue-creator-edit.js': '只读 server.js 源码做静态断言，不启动服务',
     'verify-issue-lite-creator-edit.js': '只读 server.js 源码做静态断言，不启动服务',
     'verify-it-reconcile-r4-cases.js': '只读 server.js 源码做静态断言，不启动服务',
-    'verify-model-restore-api.js': '只读 server.js 源码做静态断言，不启动服务',
+    'verify-mc-c1b1-register-http.js': '用例组 14 把 server.js / routes/model-center/lifecycle.js / routes/model-center/register.js 的源码读成文本（path.join 拼路径，CRLF 先换成 LF）逐处核对 COLLATE NOCASE 的落点与不改的几处原口径；服务由 test-env 起的隔离实例提供，不自起 server.js；文件没有 require child_process、无 sink 调用',
+    'verify-mc-extended-properties-class-static.js': '只 readFileSync 读 server.js 原文与 routes/ utils/ 下的 .js 源码文本（path.join 拼路径，CRLF 先换成 LF），核对每处 sys.extended_properties 关联带 class = 1 且 server.js 里恰 8 处（#121 C5a / #241）；不 require child_process、无 sink 调用、不起服务、不开库；--self-test 全部在内存里对原文做改写',
+    'verify-model-restore-api.js': '只读 server.js / routes/model-center/lifecycle.js / routes/model-center/write-lock-pending.js 源码做静态断言（恢复路由的中间件、删除 / 恢复路由不再自带写语句、待入锁名单不含这两个路由、NOCASE 落点）；恢复逻辑本体（routes/model-center/lifecycle.js）在进程内的 :memory: sqlite 上驱动，不启动服务、不碰任何落盘库',
     'verify-notify-read-endpoints.js': '只读 server.js 源码做静态断言，不启动服务',
     'verify-readonly-leader-exporter-block.js': '只读 server.js 源码做静态断言，不启动服务',
     'verify-record-quality-for-developer-submit.js': '只读 server.js 源码做静态断言，不启动服务',

@@ -17,8 +17,8 @@
  *   R5  §5.5 焦点归还：整条目点击打开 → 关闭 → 焦点落在该条目的 .model-open-btn
  *   R6  拖选文本后松开鼠标 → 不开抽屉；R6b 别处残留选区不误挡条目点击
  *   R7  .selected-row（P30：条目内任意点击都选中该条目——含 ⋯、菜单项、设计说明；清掉其它、重复点击保持、全表至多一个）
- *   R8  菜单项（⋯ 菜单与验收阶段菜单各验一次，含点菜单内边距）不同时开抽屉；12 个处理函数全部打桩（只记录，不弹窗）
- *   R9  抽屉「迭代历史 →」：归档任务数 > 0 → 链接调用 viewIterationHistory(id)；为 0 → 灰色「暂无迭代历史」、无按钮
+ *   R8  菜单项（⋯ 菜单与验收阶段菜单各验一次，含点菜单内边距）不同时开抽屉；四个保留的处理函数全部打桩（只记录，不弹窗）
+ *   R9  抽屉里没有「迭代历史」入口（#121 C5d-1：归档任务数 3 与 0 的条目都没有「迭代历史 →」与「暂无迭代历史」，viewIterationHistory 不被调用；原断言「归档任务数 > 0 才显示可点链接」随足迹区删除）
  *   R10 列表重渲染替换 opener 后关抽屉，焦点仍回到该条目表名按钮（N3）；悬停读计算样式（卡片边框色或阴影悬停前后有变化，不锁颜色值）；.model-open-btn:hover 无下划线
  *   R11 展开面板（C4c-3 3a）：点展开按钮不开抽屉；点面板空白处（面板自己的内边距，命中元素就是 .pane）不开抽屉（C7 委托排除 .pane）
  *   R11b 面板里的模型链接（button[data-open-model]，Q14）：点击打开「那个模型」的抽屉（openModelDrawer 调用序列恰为 [目标 id]，不是所在条目的 id），抽屉副标题匹配目标 id
@@ -31,14 +31,17 @@
  *   （单独去掉 [role="menu"], [role="menuitem"] 是等价变异：菜单渲染在 .model-row-actions 里面，仍被后者排除，所以不单列。）
  *   no-select-guard（C7 委托去掉「有选区不打开」守卫）→ R6（拖选后抽屉被打开）判红；
  *   wrong-id（C7 委托打开 id+1）→ R1 判红；wrong-id-btn（表名按钮路径打开 id+1）→ R4 判红（2e：R1 / R4 先 resetCounters 并断言 openModelDrawer 调用序列全等于 [该条目 id]，再等抽屉副标题匹配 #<id>）。
- *   —— 39 B1-1 新增 6 个（拦截 assets/js/model-catalog.js 做锚点替换，锚点同样必须恰好出现 1 次；改的是 catalogDispatchAct 里三个菜单项的分发，页内探针确认生效）：
- *   dispatch-direct-fn（直接验收按钮改调 viewModelChangeLogs）/ dispatch-direct-layer（直接验收按钮第 4 参数 'ODS' 改 'DWD'）→ R2 验收直接按钮判红；
+ *   —— 39 B1-1 新增 6 个（拦截 assets/js/model-catalog.js 做锚点替换，锚点同样必须恰好出现 1 次；原改的是 catalogDispatchAct 里三个菜单项的分发，R1 起分发改成动作表 catalogActPlan，锚点与探针同步改到动作表上，变异意图不变；页内探针确认生效）：
+ *   dispatch-direct-fn（直接验收按钮改调 openEditModal）/ dispatch-direct-layer（直接验收按钮第 4 参数 'ODS' 改 'DWD'）→ R2 验收直接按钮判红；
  *   dispatch-editinfo-fn（edit-info 改调 openDwdConfigViewModal）/ dispatch-editinfo-arg（edit-info 传 id 数字而不是行对象）→ R8 ⋯ 菜单判红；
- *   dispatch-valdata-fn（validate-data 改调 viewModelChangeLogs）/ dispatch-valdata-phase（validate-data 的阶段 'data' 改 'semantic'）→ R8 验收阶段菜单判红。
+ *   dispatch-valdata-fn（validate-data 改调 openWorkbench）/ dispatch-valdata-phase（validate-data 的阶段 'data' 改 'semantic'）→ R8 验收阶段菜单判红。
  *   这些变异下 `__calls.length === 1` 都成立（只数次数的旧断言全绿），所以必须核函数名与参数。
  *   —— 39 B3 新增 3 个：select-skip-menuitem（列表委托对 [role=menu] 内的点击不再选中条目）→ R7 两个菜单项场景判红（点触发按钮已选中目标，旧 R7 不判红）；
  *   dispatch-valdata-layer-hardcode（validate-data 层级写死 'DWD'）→ R8 验收阶段菜单判红（DIM 条目）；dispatch-direct-arg2（直接验收第 2 参数传 table_comment）→ R2 验收直接按钮判红。
  *   B3-2：分发断言核完整参数向量，期望由 allModelsData 里该条目的行手写（层级：DIM → 'DIM'，否则 'DWD'），不调用被测分发函数或 catalogRowCopy。
+ *   —— #121 C5b-1（行菜单改版）：⋯ 菜单里不再有「变更历史」「ETL」「DDL」等项，R2 / R7 改点恒可用的「打开」（期望 openWorkbench(id, 'view')）；「验收」直接按钮对标准模型是 openWorkbench(id, 'dev', 'accept')，
+ *   只有登记实现的 ODS 才开目录页验收弹窗（4 参数）——路由改写注入一行登记实现 ODS（标记 c7_custom_ods）供 R2 验证；验收阶段菜单（结构 / 数据）只剩登记实现的 DWD / DIM 有，沿用本地库里的 #58。
+ *   变异 dispatch-direct-fn / dispatch-direct-layer / dispatch-direct-arg2 / dispatch-editinfo-fn / dispatch-valdata-* 的锚点随新分发重写，新增 dispatch-direct-nostep（标准模型验收少 'accept'）；HANDLERS 去掉已删的两个只读配置入口函数。
  *   —— C4c-3 3a 新增 2 个：no-pane-exclude（C7 委托的排除选择器只去掉 .pane）→ R11（点面板空白处会开抽屉）判红；
  *   pane-link-wrong-id（面板模型链接的打开改成 id+1，拦截 model-catalog.js 的 catalogOpenModel）→ R11b 判红（调用序列 [target+1] ≠ [target]）；
  *   pane-link-no-opener（面板模型链接的打开不传 opener 元素）→ R11b 判红（完整参数向量：2 个参数、第 2 个是被点击的链接节点）。
@@ -67,19 +70,23 @@ const C7_MUTS = {
     'wrong-id-btn': [['if (Number.isInteger(id) && id > 0) { openModelDrawer(id, btn); }', 'if (Number.isInteger(id) && id > 0) { openModelDrawer(id + 1, btn); }']],
 };
 // 39 B1-1：改 model-catalog.js 的分发（data-act → 处理函数）；probe = 页面装载后在 catalogDispatchAct 源码里必须为真的片段
+// #121 C5b-1：分发随行菜单改版重写，锚点同步改写——「验收」直接按钮标准模型走 openWorkbench(id, 'dev', 'accept')（dispatch-direct-fn / dispatch-direct-nostep），登记实现的 ODS 走 openValidationModal 四参数（dispatch-direct-layer / dispatch-direct-arg2）；
+//   edit-info 的变异改调 openWorkbench（原改调已删除的 openDwdConfigViewModal）；validate-data / validate-structure 的分发多了「分层认得」前提（if (isDIM || isDWD)），锚点含它。其余变异不动。
 const C7_CAT_MUTS = {
-    'dispatch-direct-fn': { edits: [["case 'validate': catalogCall('openValidationModal', [m.id, m.table_name, m.status, 'ODS']); break;", "case 'validate': catalogCall('viewModelChangeLogs', [m.id]); break;"]], probe: "case 'validate': catalogCall('viewModelChangeLogs'" },
-    'dispatch-direct-layer': { edits: [["case 'validate': catalogCall('openValidationModal', [m.id, m.table_name, m.status, 'ODS']); break;", "case 'validate': catalogCall('openValidationModal', [m.id, m.table_name, m.status, 'DWD']); break;"]], probe: "m.status, 'DWD']); break;" },
-    'dispatch-editinfo-fn': { edits: [["case 'edit-info': catalogCall('openEditModal', [catalogRowCopy(m)]); break;", "case 'edit-info': catalogCall('openDwdConfigViewModal', [m.id]); break;"]], probe: "case 'edit-info': catalogCall('openDwdConfigViewModal'" },
-    'dispatch-editinfo-arg': { edits: [["case 'edit-info': catalogCall('openEditModal', [catalogRowCopy(m)]); break;", "case 'edit-info': catalogCall('openEditModal', [m.id]); break;"]], probe: "case 'edit-info': catalogCall('openEditModal', [m.id]); break;" },
-    'dispatch-valdata-fn': { edits: [["case 'validate-data': catalogCall('openValidationModal', [m.id, m.table_name, m.status, isDIM ? 'DIM' : 'DWD', 'data']); break;", "case 'validate-data': catalogCall('viewModelChangeLogs', [m.id]); break;"]], probe: "case 'validate-data': catalogCall('viewModelChangeLogs'" },
+    // R1（codex 134 号 M3）：分发改成「动作表 catalogActPlan 返回 goto / call，由 catalogRunPlan 执行」，下面各变异的锚点改在动作表上（fn: 'catalogActPlan'）；变异意图不变。
+    'dispatch-direct-fn': { fn: 'catalogActPlan', edits: [["                    return { kind: 'goto', id: m.id, mode: 'dev', step: 'accept' };", "                    return { kind: 'call', fn: 'openEditModal', args: [m.id] };"]], probe: "fn: 'openEditModal', args: [m.id] };" },
+    'dispatch-direct-nostep': { fn: 'catalogActPlan', edits: [["                    return { kind: 'goto', id: m.id, mode: 'dev', step: 'accept' };", "                    return { kind: 'goto', id: m.id, mode: 'dev' }; /* dispatch-direct-nostep */"]], probe: "/* dispatch-direct-nostep */" },
+    'dispatch-direct-layer': { fn: 'catalogActPlan', edits: [["if (m.config_mode === 'custom') return { kind: 'call', fn: 'openValidationModal', args: [m.id, m.table_name, m.status, layer] };", "if (m.config_mode === 'custom') return { kind: 'call', fn: 'openValidationModal', args: [m.id, m.table_name, m.status, 'DWD'] };"]], probe: "m.status, 'DWD'] };" },
+    'dispatch-editinfo-fn': { fn: 'catalogActPlan', edits: [["case 'edit-info': return { kind: 'call', fn: 'openEditModal', args: [catalogRowCopy(m)] };", "case 'edit-info': return { kind: 'call', fn: 'openWorkbench', args: [m.id, 'view'] };"]], probe: "case 'edit-info': return { kind: 'call', fn: 'openWorkbench'" },
+    'dispatch-editinfo-arg': { fn: 'catalogActPlan', edits: [["case 'edit-info': return { kind: 'call', fn: 'openEditModal', args: [catalogRowCopy(m)] };", "case 'edit-info': return { kind: 'call', fn: 'openEditModal', args: [m.id] };"]], probe: "case 'edit-info': return { kind: 'call', fn: 'openEditModal', args: [m.id] };" },
+    'dispatch-valdata-fn': { fn: 'catalogActPlan', edits: [["case 'validate-data': return { kind: 'call', fn: 'openValidationModal', args: [m.id, m.table_name, m.status, layer, 'data'] };", "case 'validate-data': return { kind: 'call', fn: 'openWorkbench', args: [m.id, 'view'] };"]], probe: "case 'validate-data': return { kind: 'call', fn: 'openWorkbench'" },
     'select-skip-menuitem': { fn: 'catalogBindList', edits: [["if (entry && list.contains(entry)) catalogSelectEntry(entry);", "if (entry && list.contains(entry) && !t.closest('[role=\"menu\"]')) catalogSelectEntry(entry);"]], probe: "!t.closest('[role=\"menu\"]')) catalogSelectEntry(entry)" },
-    'dispatch-valdata-layer-hardcode': { edits: [["case 'validate-data': catalogCall('openValidationModal', [m.id, m.table_name, m.status, isDIM ? 'DIM' : 'DWD', 'data']); break;", "case 'validate-data': catalogCall('openValidationModal', [m.id, m.table_name, m.status, 'DWD', 'data']); break;"]], probe: "case 'validate-data': catalogCall('openValidationModal', [m.id, m.table_name, m.status, 'DWD', 'data'])" },
-    'dispatch-direct-arg2': { edits: [["case 'validate': catalogCall('openValidationModal', [m.id, m.table_name, m.status, 'ODS']); break;", "case 'validate': catalogCall('openValidationModal', [m.id, m.table_comment, m.status, 'ODS']); break;"]], probe: "case 'validate': catalogCall('openValidationModal', [m.id, m.table_comment, m.status, 'ODS'])" },
+    'dispatch-valdata-layer-hardcode': { fn: 'catalogActPlan', edits: [["case 'validate-data': return { kind: 'call', fn: 'openValidationModal', args: [m.id, m.table_name, m.status, layer, 'data'] };", "case 'validate-data': return { kind: 'call', fn: 'openValidationModal', args: [m.id, m.table_name, m.status, 'DWD', 'data'] };"]], probe: "m.status, 'DWD', 'data'] };" },
+    'dispatch-direct-arg2': { fn: 'catalogActPlan', edits: [["if (m.config_mode === 'custom') return { kind: 'call', fn: 'openValidationModal', args: [m.id, m.table_name, m.status, layer] };", "if (m.config_mode === 'custom') return { kind: 'call', fn: 'openValidationModal', args: [m.id, m.table_comment, m.status, layer] };"]], probe: "[m.id, m.table_comment, m.status, layer] };" },
     'pane-link-wrong-id': { fn: 'catalogOpenModel', edits: [["openModelDrawer(id, btn);", "openModelDrawer(id + 1, btn);"]], probe: "openModelDrawer(id + 1, btn)" },
     'pane-link-no-opener': { fn: 'catalogOpenModel', edits: [["openModelDrawer(id, btn);", "openModelDrawer(id);"]], probe: "openModelDrawer(id);" },
     'pane-link-first-node': { fn: 'catalogOpenModel', edits: [["openModelDrawer(id, btn);", "openModelDrawer(id, document.querySelector('[data-open-model=\"' + id + '\"]'));"]], probe: "document.querySelector('[data-open-model=\"' + id + '\"]')" },
-    'dispatch-valdata-phase': { edits: [["case 'validate-data': catalogCall('openValidationModal', [m.id, m.table_name, m.status, isDIM ? 'DIM' : 'DWD', 'data']); break;", "case 'validate-data': catalogCall('openValidationModal', [m.id, m.table_name, m.status, isDIM ? 'DIM' : 'DWD', 'semantic']); break;"]], probe: "case 'validate-data': catalogCall('openValidationModal', [m.id, m.table_name, m.status, isDIM ? 'DIM' : 'DWD', 'semantic'])" },
+    'dispatch-valdata-phase': { fn: 'catalogActPlan', edits: [["case 'validate-data': return { kind: 'call', fn: 'openValidationModal', args: [m.id, m.table_name, m.status, layer, 'data'] };", "case 'validate-data': return { kind: 'call', fn: 'openValidationModal', args: [m.id, m.table_name, m.status, layer, 'semantic'] };"]], probe: "case 'validate-data': return { kind: 'call', fn: 'openValidationModal', args: [m.id, m.table_name, m.status, layer, 'semantic'] };" },
 };
 const C7_MUT = process.env.C7_MUT || '';
 let c7ConfigError = false;   // [#106 S4d-1] 变异锚点不是恰好 1 次时置 true：收尾退出码 2（配置错误，与断言判红的 1 区分）
@@ -110,7 +117,7 @@ async function closeIfOpen(page) {
 async function boxInView(loc) { await loc.evaluate((e) => e.scrollIntoView({ block: 'center' })); return loc.boundingBox(); }
 /** 点击坐标处的命中元素必须就是 loc 本身（不是按钮 / 子元素 / 空气），否则「点空白处」的用例是空转 */
 const hitsItself = (loc, x, y) => loc.evaluate((el, p) => document.elementFromPoint(p[0], p[1]) === el, [x, y]);
-const HANDLERS = ['openWorkbench', 'openDimDDLModal', 'openDimETLModal', 'openDwdDDLModal', 'openDwdScriptModal', 'openEditModal', 'openDimConfigViewModal', 'openDwdConfigViewModal', 'viewModelChangeLogs', 'deleteModel', 'openDDLModal', 'openValidationModal'];
+const HANDLERS = ['openWorkbench', 'openEditModal', 'deleteModel', 'openValidationModal'];
 
 (async () => {
     await fx.ready();   // 入口第一条有副作用的语句；先于任何网络请求 / 浏览器：自起隔离实例（或核对 TEST_* 变量组）
@@ -138,6 +145,11 @@ const HANDLERS = ['openWorkbench', 'openDimDDLModal', 'openDimETLModal', 'openDw
             if (Array.isArray(rows) && rows.length > 1) {
                 rows[0] = Object.assign({}, rows[0], { design_notes: 'c7 注入的设计说明', archived_task_count: 3 });
                 rows[1] = Object.assign({}, rows[1], { archived_task_count: 0 });
+                // #121 C5b-1：登记实现的 ODS（行内「验收」仍开目录页验收弹窗）本地库里没有，注入一行：优先取表名以 ods_filler 开头的 ODS（排在第 1 页），否则取第一条 ODS；加标记 c7_custom_ods 供页内读取
+                const oi = rows.findIndex((r) => String(r && r.layer).toLowerCase() === 'ods' && !r.companion_of && /^ods_filler/.test(String(r.table_name))) >= 0
+                    ? rows.findIndex((r) => String(r && r.layer).toLowerCase() === 'ods' && !r.companion_of && /^ods_filler/.test(String(r.table_name)))
+                    : rows.findIndex((r) => String(r && r.layer).toLowerCase() === 'ods' && !r.companion_of);
+                if (oi >= 0) rows[oi] = Object.assign({}, rows[oi], { config_mode: 'custom', c7_custom_ods: true });
             }
             await route.fulfill({ response: resp, body: JSON.stringify(rows) });
         });
@@ -180,7 +192,7 @@ const HANDLERS = ['openWorkbench', 'openDimDDLModal', 'openDimETLModal', 'openDw
             const want = C7_MUT === 'no-actions-exclude' ? !live.actions : C7_MUT === 'no-container-exclude' ? (!live.actions && !live.menu) : C7_MUT === 'wrong-id' ? (live.offRow && !live.offBtn) : C7_MUT === 'no-select-guard' ? !live.selGuard : C7_MUT === 'no-pane-exclude' ? (!live.paneEx && live.menuThenActions) : (live.offBtn && !live.offRow);
             if (!want) throw new Error('C7 变异 ' + C7_MUT + ' 没有在页内生效（探针不成立）');
         }
-        // 打桩：openModelDrawer 计数（调用原函数）；12 个处理函数 + viewIterationHistory 只记录
+        // 打桩：openModelDrawer 计数（调用原函数）；四个保留的处理函数 + viewIterationHistory 只记录
         await page.evaluate((names) => {
             window.__omd = []; window.__calls = []; window.__iter = [];
             const orig = window.openModelDrawer;
@@ -194,7 +206,11 @@ const HANDLERS = ['openWorkbench', 'openDimDDLModal', 'openDimETLModal', 'openDw
         const pick = await page.evaluate(() => {
             const es = Array.from(document.querySelectorAll('#modelListBody [data-id]')); const idOf = (e) => Number(e.getAttribute('data-id'));
             const w = (sel) => { const e = es.find((x) => x.querySelector(sel)); return e ? idOf(e) : null; };
-            return { first: idOf(es[0]), second: idOf(es[1]), more: w('[data-menu="more"]'), val: w('[data-menu="validate"]'), notes: w('[data-entry="design-notes"]'), direct: w('.model-row-actions > [data-act="validate"]:not([disabled])'), n: es.length };
+            // #121 C5b-1：direct = 第一个「标准模型」的可用直接验收按钮（点它跳模型页验收地址）；customOds = 注入的登记实现 ODS 的直接验收按钮（点它开目录页验收弹窗）
+            const btn = '.model-row-actions > [data-act="validate"]:not([disabled])';
+            const stdDirect = es.find((x) => x.querySelector(btn) && (allModelsData.find((m) => m.id == idOf(x)) || {}).config_mode !== 'custom');
+            const co = allModelsData.find((m) => m.c7_custom_ods); const coEl = co ? es.find((x) => idOf(x) === Number(co.id)) : null;
+            return { first: idOf(es[0]), second: idOf(es[1]), more: w('[data-menu="more"]'), val: w('[data-menu="validate"]'), notes: w('[data-entry="design-notes"]'), direct: stdDirect ? idOf(stdDirect) : null, customOds: coEl && coEl.querySelector(btn) ? idOf(coEl) : null, n: es.length };
         });
         const rowId = pick.first;
         expect(Number.isInteger(rowId) && rowId > 0, `首个条目 data-id 可用（#${rowId}）`, rowId);
@@ -227,11 +243,11 @@ const HANDLERS = ['openWorkbench', 'openDimDDLModal', 'openDimETLModal', 'openDw
         await resetCounters(page);
         await first.locator('[data-menu="more"]').click();
         await noDrawer('点 ⋯ 触发按钮');
-        await first.locator('[role="menuitem"][data-act="history"]').click();
+        await first.locator('[role="menuitem"][data-act="open"]').click();   // #121 C5b-1：原点「变更历史」（菜单项已删），改点恒可用的「打开」
         await settle(page);
         const hc = await page.evaluate(() => window.__calls);
-        expect(hc.length === 1 && hc[0].fn === 'viewModelChangeLogs' && hc[0].args[0] === rowId, '点菜单项「变更历史」→ viewModelChangeLogs(该条目 id) 恰 1 次（本职功能仍在，排除「双关」假通过）', hc);
-        await noDrawer('点菜单项「变更历史」');
+        expect(hc.length === 1 && hc[0].fn === 'openWorkbench' && J(hc[0].args) === J([rowId, 'view']), '点菜单项「打开」→ openWorkbench(该条目 id, "view") 恰 1 次、2 个参数（本职功能仍在，排除「双关」假通过）', hc);
+        await noDrawer('点菜单项「打开」');
         await cleanup(page);
         // 验收：阶段菜单 + 菜单项
         await resetCounters(page);
@@ -248,12 +264,23 @@ const HANDLERS = ['openWorkbench', 'openDimDDLModal', 'openDimETLModal', 'openDw
             await resetCounters(page);
             await E(pick.direct).locator('.model-row-actions > [data-act="validate"]').click();
             await settle(page);
-            const dc = await page.evaluate(() => window.__calls);   // 39 B1-1：核函数名与参数（catalogDispatchAct 'validate' 分支 4 参数：id / 表名 / 状态 / 'ODS'）
+            const dc = await page.evaluate(() => window.__calls);   // 39 B1-1：核函数名与参数。#121 C5b-1：标准模型的直接验收按钮 → openWorkbench(id, 'dev', 'accept')（3 个参数）
             const df = await rowFacts(pick.direct);
-            expect(dc.length === 1 && dc[0].fn === 'openValidationModal' && J(dc[0].args) === J([df.id, df.table_name, df.status, 'ODS']), `点验收直接按钮（#${pick.direct}）→ openValidationModal 恰 1 次、完整参数向量 [id, 表名, 状态, 'ODS']（期望由页面数据手写）`, { calls: dc, facts: df });
+            expect(df.config_mode !== 'custom' && dc.length === 1 && dc[0].fn === 'openWorkbench' && J(dc[0].args) === J([df.id, 'dev', 'accept']), `点验收直接按钮（标准模型 #${pick.direct}）→ openWorkbench 恰 1 次、完整参数向量 [id, 'dev', 'accept']（期望由页面数据手写）`, { calls: dc, facts: df });
             await noDrawer('点验收直接按钮');
         } else {
-            expect(false, '页上没有可用的验收直接按钮（ODS 条目）→ 该路径回归无法验证（需保证列表含至少 1 条有验收权限的 ODS）');
+            expect(false, '页上没有可用的验收直接按钮（标准模型）→ 该路径回归无法验证（需保证列表含至少 1 条有验收权限的标准模型）');
+        }
+        if (pick.customOds !== null) {
+            await resetCounters(page);
+            await E(pick.customOds).locator('.model-row-actions > [data-act="validate"]').click();
+            await settle(page);
+            const cc = await page.evaluate(() => window.__calls);   // 39 B1-1 的原断言（4 参数：id / 表名 / 状态 / 'ODS'）现在只对登记实现的 ODS 成立
+            const cf = await rowFacts(pick.customOds);
+            expect(cf.config_mode === 'custom' && String(cf.layer).toUpperCase() === 'ODS' && cc.length === 1 && cc[0].fn === 'openValidationModal' && J(cc[0].args) === J([cf.id, cf.table_name, cf.status, 'ODS']), `点验收直接按钮（登记实现 ODS #${pick.customOds}）→ openValidationModal 恰 1 次、完整参数向量 [id, 表名, 状态, 'ODS']（期望由页面数据手写）`, { calls: cc, facts: cf });
+            await noDrawer('点登记实现 ODS 的验收直接按钮');
+        } else {
+            expect(false, '页上没有注入的登记实现 ODS 的直接验收按钮 → 该路径回归无法验证');
         }
         await resetCounters(page);
         await first.locator('[data-entry="design-notes"]').click();
@@ -396,7 +423,7 @@ const HANDLERS = ['openWorkbench', 'openDimDDLModal', 'openDimETLModal', 'openDw
         await resetCounters(page);
         await E(second).locator('[data-menu="more"]').click();
         expect(J(await selected()) === J([second]), `点另一个条目（#${second}）的 ⋯ → 选中移到它、清掉旧的（P30：⋯ 也算条目内点击）`, await selected());
-        await E(second).locator('[role="menuitem"][data-act="history"]').click();
+        await E(second).locator('[role="menuitem"][data-act="open"]').click();   // #121 C5b-1：原点「变更历史」
         expect(J(await selected()) === J([second]), '点它的菜单项 → 仍选中它', await selected());
         await first.locator('[data-entry="design-notes"]').click();
         expect(J(await selected()) === J([rowId]), '点首个条目的设计说明按钮 → 选中首个条目（P30：设计说明也算）', await selected());
@@ -489,23 +516,21 @@ const HANDLERS = ['openWorkbench', 'openDimDDLModal', 'openDimETLModal', 'openDw
         }
         await closeIfOpen(page);
 
-        // ===== R9 抽屉「迭代历史 →」 =====
-        console.log('R9. 抽屉「迭代历史 →」显示规则与调用');
+        // ===== R9 抽屉里不再有「迭代历史」入口（#121 C5d-1：抽屉瘦身成只读速览，足迹区与「迭代历史 →」一起删除；原 R9「归档任务数 > 0 才显示可点链接」随之改成「两种归档任务数都没有这个入口」）=====
+        console.log('R9. 抽屉里没有「迭代历史」入口（归档任务数 3 与 0 的条目都一样）');
         await resetCounters(page);
         await first.locator('.catalog-row2 .catalog-id').click();
         await page.waitForSelector('#modelDetailDrawer.open', { timeout: WAIT });
-        await page.waitForSelector('#modelDrawerBody .foot-links', { timeout: WAIT });
-        const links1 = await page.$$eval('#modelDrawerBody .foot-links button', (b) => b.map((x) => x.textContent));
-        expect(links1.includes('迭代历史 →'), `归档任务数 3 的条目（#${rowId}）：抽屉有「迭代历史 →」`, links1);
-        await page.locator('#modelDrawerBody .foot-links button', { hasText: '迭代历史 →' }).click();
-        expect(J(await page.evaluate(() => window.__iter)) === J([rowId]), '点它 → viewIterationHistory(该条目 id) 恰 1 次（桩记录）', await page.evaluate(() => window.__iter));
+        await page.waitForSelector('#modelDrawerBody .mdc-actions', { timeout: WAIT });
+        const body1 = await page.$eval('#modelDrawerBody', (b) => ({ text: b.textContent, buttons: Array.from(b.querySelectorAll('button')).map((x) => x.textContent) }));
+        expect(!body1.text.includes('迭代历史') && !body1.buttons.includes('迭代历史 →'), `归档任务数 3 的条目（#${rowId}）：抽屉正文没有「迭代历史」字样、没有「迭代历史 →」按钮`, body1);
         await closeIfOpen(page);
         await E(second).locator('.catalog-row2 .catalog-id').click();
         await page.waitForSelector('#modelDetailDrawer.open', { timeout: WAIT });
-        await page.waitForSelector('#modelDrawerBody .foot-links', { timeout: WAIT });
-        const links2 = await page.$$eval('#modelDrawerBody .foot-links button', (b) => b.map((x) => x.textContent));
-        const none2 = await page.$eval('#modelDrawerBody .foot-links .foot-none', (e) => e.textContent).catch(() => null);
-        expect(!links2.includes('迭代历史 →') && none2 === '暂无迭代历史', `归档任务数 0 的条目（#${second}）：灰色「暂无迭代历史」、没有「迭代历史 →」按钮`, { links2, none2 });
+        await page.waitForSelector('#modelDrawerBody .mdc-actions', { timeout: WAIT });
+        const body2 = await page.$eval('#modelDrawerBody', (b) => ({ text: b.textContent, buttons: Array.from(b.querySelectorAll('button')).map((x) => x.textContent) }));
+        expect(!body2.text.includes('迭代历史') && !body2.buttons.includes('迭代历史 →'), `归档任务数 0 的条目（#${second}）：抽屉正文没有「迭代历史」字样（含原来的灰色「暂无迭代历史」）、没有「迭代历史 →」按钮`, body2);
+        expect(J(await page.evaluate(() => window.__iter)) === J([]), '整个过程没有调用 viewIterationHistory（桩记录为空）', await page.evaluate(() => window.__iter));
         await closeIfOpen(page);
 
         // ===== R11 / R11b 展开面板（C4c-3 3a）=====

@@ -26,7 +26,7 @@ async function checkAuth() {
             const user = await res.json();
             if (user.role !== 'admin') {
                 alert('需要管理员权限');
-                window.location.href = '/Task_Pool.html';
+                window.location.href = signedInLanding(user.role);
                 return false;
             }
             return true;

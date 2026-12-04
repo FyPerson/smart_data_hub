@@ -1,10 +1,8 @@
 // verify-model-test-records-append-only.js — 静态守卫：model_test_records 只追加、失效单向（#77 C1 对抗审 23-R4 R3）
 //
-// 固化的事实：线上代码对 model_test_records 的写语句只有两类——
-//   ① INSERT（新增验收记录，含 config_rev 列由 verify-model-write-classification 另守）；
-//   ② 恰为 `UPDATE model_test_records SET invalidated = 1 WHERE … (invalidated = 0 OR invalidated IS NULL)`（失效单向：0/NULL → 1）。
-// 没有 DELETE、没有其他 UPDATE（不改 overall_result / detail_json / test_time / config_rev，也不把 invalidated 改回 0 / NULL），外键不级联。
-// /api/confirm 归档条件写里「失效记录条数不变」「无更新记录」两个条件的正确性依赖这一点：记录只追加、失效单向，
+// C7 退役任务撤回和退回后，线上只新增验收记录。列 config_rev 由 verify-model-write-classification 另守。
+// 历史失效记录保留，启动可加列，线上运行的验收记录 UPDATE 必须为零。
+// go-online（routes/model-center/publish.js）首条条件写的「失效记录条数不变」「无更新记录」依赖这一点：记录只追加、失效单向，
 // 所以「判定时的 (max id, 失效条数, config_rev)」不变 ⇒ 参与判定的记录集合与各条状态不变。
 //
 // 扫描面：git 可见集合（已跟踪 + 未跟踪未忽略）里 wbs-server/server.js、wbs-server/routes/**、wbs-server/utils/** 的 .js 文件
@@ -123,7 +121,7 @@ function main() {
   }
   const ins = all.filter(w => w.why === 'INSERT').length, upd = all.filter(w => w.ok && w.why.startsWith('UPDATE')).length;
   if (ins === 0) problems.push('扫描面里一条 INSERT INTO model_test_records 都没找到（扫描器失效或语句被改写）');
-  if (upd === 0) problems.push('扫描面里没有找到失效 UPDATE（invalidated = 1）——与线上事实不符，扫描器失效或语句被改写');
+  if (upd !== 0) problems.push('C7 后扫描面里的失效 UPDATE 必须为零，实得 ' + upd);
   console.log(`verify-model-test-records-append-only 扫描 ${files.length} 个文件，model_test_records 写语句 ${all.length} 条（INSERT ${ins}、失效 UPDATE ${upd}）`);
   if (problems.length) { for (const p of problems) console.log('RED ' + p); console.log(`verify-model-test-records-append-only FAIL=${problems.length}`); process.exit(1); }
   console.log('verify-model-test-records-append-only PASS');

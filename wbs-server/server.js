@@ -42,10 +42,11 @@ const SUBMIT_PASSTHRU_CODES = new Set(['EXTERNAL_SOURCE_REVOKED']);
 const { mapMysqlColumnToSqlServer } = require('./utils/mysql-type-mapper'); // v1.88.0：MySQL 源(HRD) → SQL Server 目标 类型映射
 const { buildMysqlSourceCount, buildMysqlSourcePk, splitMysqlTable } = require('./utils/mysql-source-introspect'); // ODS 验收·MySQL 源行数对比 / 反查源主键
 const efficiencyStats = require('./utils/efficiency-stats'); // 统计中心·效率统计 纯计算 helper（与 verify-statistics-efficiency.js 同源）
-const { restoreModelRecord, ModelRestoreError } = require('./utils/model-restore');
-const { evaluateAcceptance, fetchRecordsByModelIds, fetchRecordsByModelId, SAME_SECOND_REASON, latestParticipatingRecord, extractPhase: extractAcceptancePhase } = require('./routes/model-center/acceptance'); // #77 C1a：验收判定统一服务（纯函数 + 取数助手）
-const { bumpConfigRev, CONFIG_REV_BUMP_SQL } = require('./routes/model-center/config-rev'); // #77 C1a：config_rev 记账助手
-const { normalizeForCompare: normalizeScriptForCompare } = require('./routes/model-center/script-compare'); // #77 C1a：save-scripts 脚本内容比较（剔头部生成信息行）
+const { evaluateAcceptance, fetchRecordsByModelIds, fetchRecordsByModelId, latestParticipatingRecord, extractPhase: extractAcceptancePhase } = require('./routes/model-center/acceptance');
+const { readValidationModel } = require('./routes/model-center/acceptance-entry');
+const { writeModelChangeLog } = require('./routes/model-center/change-log');
+const { MC_CODES, skipTxn } = require('./routes/model-center/write-lock'); // #121 C1a2：模型写点入共用写锁（错误码 / 预检跳过事务）
+const { lockReply, sendLockReply, respondApiError } = require('./routes/model-center/lock-http'); // #121 C1a2：锁内回复 / 锁抛出的 ApiError 映射成 HTTP
 const createModelRelations = require('./routes/model-center/model-relations'); // #77 C2b-3：关系接口 /relations + 列表 rel 计数；findDownstreamCandidates 供 /downstream 共用
 const { findDownstreamCandidates } = createModelRelations;
 
@@ -144,19 +145,6 @@ if (!JWT_SECRET
 const JWT_EXPIRES_IN = '8h';  // 登录有效期8小时
 
 // ==================== 业务常量定义 ====================
-// 任务类型（与前端保持一致）
-const VALID_CATEGORIES = ['ODS_SYNC', 'DIM_DEV', 'DWD_DEV', 'ADS_RPT', 'DATA_FIX'];
-
-// 任务状态
-const TASK_STATUS = {
-    OPEN: 'OPEN',           // 待认领
-    CLAIMED: 'CLAIMED',     // 进行中
-    TRANSFERRING: 'TRANSFERRING', // 转发中
-    ON_HOLD: 'ON_HOLD',     // 存疑/挂起
-    DONE: 'DONE',           // 待确认
-    ARCHIVED: 'ARCHIVED'    // 已归档
-};
-
 // 模型状态
 const MODEL_STATUS = {
     CREATED: 'CREATED',         // 待开发
@@ -187,26 +175,9 @@ function isReadonlyLeaderId(id) {
 // 唯一校验函数，五类写入口（注册/编辑/批量导入/伴生表 + source_table）统一复用。
 // 正则：字母开头 + 字母数字下划线，≤128 字符（SQL Server 标识符上限，审 H0 L1）；
 // 平台生成的 ods_/dim_/dwd_ 命名天然满足；拒绝引号/空格/点号/分号等注入字符。
-const MODEL_TABLE_NAME_RE = /^[A-Za-z][A-Za-z0-9_]{0,127}$/;
-function validateModelTableName(name) {
-    return typeof name === 'string' && MODEL_TABLE_NAME_RE.test(name);
-}
-// source_table 是 BMS 源系统原始表名，允许中文等非 ASCII（业务系统真实存在中文命名表，如"内部交易客户"）。
-// 因此不用 ASCII 白名单（会误伤中文表名），改为：① 黑名单拦真正破坏 SQL 结构的字符 ② SQL Server 侧用 [ ] 分隔标识符 + ]]转义 兜底。
-// 拦截字符：单/双引号、分号、方括号（防闭合逃逸）、反引号、控制字符（\x00-\x1F）、注释符 --。可含单层 schema.table。
-const SOURCE_TABLE_FORBIDDEN_RE = /['"`;\[\]]|--|[\x00-\x1F]/;
-function validateSourceTable(name) {
-    if (typeof name !== 'string' || !name) return { ok: false };
-    if (SOURCE_TABLE_FORBIDDEN_RE.test(name)) return { ok: false };
-    const parts = name.split('.');
-    if (parts.length > 2) return { ok: false };
-    const table = parts.length === 2 ? parts[1] : parts[0];
-    const schema = parts.length === 2 ? parts[0] : null;
-    if (!table || (schema !== null && !schema)) return { ok: false }; // 空段（如 "a." / ".b" / "a..b"）
-    // H0（审复审 L1）：每段 ≤128（SQL Server 标识符上限），而非仅限总长
-    if (parts.some(p => p.length > 128)) return { ok: false };
-    return { ok: true, schema, table };
-}
+// validateSourceTable / SOURCE_TABLE_FORBIDDEN_RE 在 model-names.js（2026-11-29 #241 从这里搬出，供保存版本复用）。
+const { validateModelTableName, validateChangeTableName, validateSourceTable, sourceTableProblem, SOURCE_TABLE_FORBIDDEN_RE } = require('./routes/model-center/model-names');
+const { freeTextError, stripControlChars, hasControlChar: hasModelControlChar } = require('./routes/model-center/free-text');
 // SQL Server 分隔标识符转义（] → ]]），生成 [schema].[table] 或 [table]
 function quoteSqlServerIdent(schema, table) {
     const esc = s => s.replace(/\]/g, ']]');
@@ -231,17 +202,6 @@ function validateDimConfigShape(dimConfig) {
 // 因此不能只在 `enabled===true` 时校验：只要提供了非空 changeTableName 就校验（防 enabled:"true" 字符串绕过）。
 // 三审 LOW：两个位置（dwdConfig.changeTracking / 顶层 changeTracking）都校验，不用 || 只选一个（防双写污染）。
 // 前置：调用前须先过 validateDimConfigShape 确保 dimConfig 是对象。返回 {ok:true} 或 {ok:false, msg}。
-function validateChangeTableName(dimConfig) {
-    const cts = [dimConfig?.dwdConfig?.changeTracking, dimConfig?.changeTracking];
-    for (const ct of cts) {
-        if (!isPlainObject(ct)) continue;
-        const name = ct.changeTableName;
-        if (name && !validateModelTableName(name)) {
-            return { ok: false, msg: `变更追踪表名 ${name} 不合法：仅允许字母开头、字母/数字/下划线组成` };
-        }
-    }
-    return { ok: true };
-}
 
 // 需求跟踪常量（v1.74.0 升级：问题跟踪 → 需求跟踪，方案见 docs/local/需求跟踪升级_方案_20260531_v1.1.md §1.4-§1.8）
 // 类型 7 类（§1.4）：原"需求"过笼统被新 3 类覆盖、"变更请求"并入"数据治理需求"已砍
@@ -460,151 +420,6 @@ const dbAllAsync = (sql, params = []) => new Promise((resolve, reject) => {
 });
 
 /**
- * 解析 SQLite 的本地时间字符串为 Date 对象
- * SQLite 的 datetime('now', 'localtime') 返回格式为 "YYYY-MM-DD HH:MM:SS" (本地时间)
- * @param {string} dateStr - SQLite 日期时间字符串
- * @returns {Date} JavaScript Date 对象
- */
-function parseLocalDateTime(dateStr) {
-    if (!dateStr) return null;
-    // 明确指定北京时间（UTC+8），避免服务器时区变化导致偏移
-    if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(dateStr)) {
-        return new Date(dateStr.replace(' ', 'T') + '+08:00');
-    }
-    return new Date(dateStr);
-}
-
-
-// ==================== 操作日志辅助函数 ====================
-/**
- * 插入任务操作日志
- * @param {number} taskId - 任务ID
- * @param {string} operationType - 操作类型
- * @param {string} operator - 操作人
- * @param {string} reason - 操作原因/备注（可选）
- */
-function insertOperationLog(taskId, operationType, operator, reason = null) {
-    // 显式生成北京时间，不依赖系统时区
-    const now = new Date();
-    const beijingTime = now.toLocaleString('sv-SE', {
-        timeZone: 'Asia/Shanghai',
-        hour12: false
-    }).replace('T', ' ');
-
-    db.run(
-        "INSERT INTO task_operation_logs (task_id, operation_type, reason, operator, created_at) VALUES (?, ?, ?, ?, ?)",
-        [taskId, operationType, reason, operator, beijingTime],
-        (err) => {
-            if (err) logger.error("Failed to insert operation log:", err);
-        }
-    );
-}
-
-/**
- * 计算任务的开发工时（只计算"进行中"状态的累计时长）
- * @param {number} taskId - 任务ID
- * @returns {Promise<number>} - 开发工时（秒）
- *
- * 计算逻辑：
- * - CLAIM/ASSIGN → SUBMIT: 计入（首次开发）
- * - REOPEN → SUBMIT: 计入（返工）
- * - RESOLVE → SUBMIT/HOLD: 计入（挂起恢复后的工作时间）
- * - 如果任务当前是 CLAIMED 状态，还需加上从最后一次 CLAIM/REOPEN/RESOLVE 到现在的时间
- */
-function calculateDevHours(taskId) {
-    return new Promise((resolve, reject) => {
-        db.all(
-            "SELECT operation_type, created_at FROM task_operation_logs WHERE task_id = ? ORDER BY created_at ASC",
-            [taskId],
-            (err, logs) => {
-                if (err) {
-                    logger.error("计算开发工时失败:", err);
-                    return resolve(0);
-                }
-
-                if (!logs || logs.length === 0) {
-                    return resolve(0);
-                }
-
-                let totalDevSeconds = 0;
-                let workStartTime = null; // 当前工作区间的开始时间
-
-                // 开始计时的操作类型
-                const startOps = ['CLAIM', 'ASSIGN', 'REOPEN', 'RESOLVE', 'WITHDRAW'];
-                // 结束计时的操作类型
-                const endOps = ['SUBMIT', 'HOLD', 'UNCLAIM', 'TRANSFER'];
-
-                for (const log of logs) {
-                    const logTime = parseLocalDateTime(log.created_at);
-
-                    if (startOps.includes(log.operation_type)) {
-                        // 开始新的工作区间
-                        workStartTime = logTime;
-                    } else if (endOps.includes(log.operation_type) && workStartTime) {
-                        // 结束当前工作区间，累加时间
-                        const seconds = (logTime - workStartTime) / 1000;
-                        if (seconds > 0) {
-                            totalDevSeconds += seconds;
-                        }
-                        workStartTime = null;
-                    }
-                }
-
-                // 如果当前仍有未结束的工作区间（任务还在进行中），加上到现在的时间
-                if (workStartTime) {
-                    const now = new Date();
-                    const seconds = (now - workStartTime) / 1000;
-                    if (seconds > 0) {
-                        totalDevSeconds += seconds;
-                    }
-                }
-
-                resolve(Math.round(totalDevSeconds));
-            }
-        );
-    });
-}
-
-// ==================== 模型变更日志辅助函数 ====================
-/**
- * 插入模型变更日志
- * @param {object} params - 日志参数
- * @param {number} params.modelId - 模型ID
- * @param {string} params.modelName - 模型表名
- * @param {string} params.action - 操作类型: CREATE / UPDATE / DELETE
- * @param {string} params.changeType - 变更类型: basic_info / dim_config / full_delete
- * @param {object} params.beforeValue - 变更前值
- * @param {object} params.afterValue - 变更后值
- * @param {string} params.changeSummary - 变更摘要
- * @param {number} params.operatorId - 操作人ID
- * @param {string} params.operatorName - 操作人姓名
- */
-function insertModelChangeLog(params) {
-    const { modelId, modelName, action, changeType, beforeValue, afterValue, changeSummary, operatorId, operatorName } = params;
-
-    db.run(
-        `INSERT INTO model_change_logs
-         (model_id, model_name, action, change_type, before_value, after_value, change_summary, operator_id, operator_name)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [
-            modelId,
-            modelName,
-            action,
-            changeType,
-            beforeValue ? JSON.stringify(beforeValue) : null,
-            afterValue ? JSON.stringify(afterValue) : null,
-            changeSummary,
-            operatorId,
-            operatorName
-        ],
-        (err) => {
-            if (err) logger.error("Failed to insert model change log:", err);
-            else logger.info(`Model change log: ${action} - ${modelName} by ${operatorName}`);
-        }
-    );
-}
-
-/**
  * 生成变更摘要
  * @param {string} action - 操作类型
  * @param {object} beforeValue - 变更前值
@@ -615,12 +430,7 @@ function insertModelChangeLog(params) {
 // #77 C2a：变更摘要与 PUT「是否有基本信息变化」判定共用的规范化比较（两处必须同一套口径）
 const C2A_NORMALIZED_KEYS = new Set(['impl_note', 'design_notes', 'table_name', 'domain', 'update_cycle', 'config_mode',
     'table_comment', 'tech_owner', 'biz_owner', 'status', 'source_system', 'source_table', 'category', 'model_type']);
-const normForSummary = (k, v) => {
-    if (k === 'config_mode') return v || 'standard';
-    if (k === 'category') return v || 'general';
-    if (k === 'model_type') return v || 'TABLE';
-    return (v === undefined || v === null || v === '') ? null : v;
-};
+const { normForSummary } = require('./routes/model-center/info-fields');
 
 function generateChangeSummary(action, beforeValue, afterValue, changeType, extraInfo) {
     if (action === 'CREATE') {
@@ -722,58 +532,6 @@ function generateChangeSummary(action, beforeValue, afterValue, changeType, extr
  * @param {any} obj2 - 对象2
  * @returns {boolean} 是否相等
  */
-function deepEqual(obj1, obj2) {
-    // 基本类型比较
-    if (obj1 === obj2) return true;
-    if (obj1 === null || obj2 === null) return obj1 === obj2;
-    if (typeof obj1 !== 'object' || typeof obj2 !== 'object') return false;
-
-    // 数组比较
-    if (Array.isArray(obj1) !== Array.isArray(obj2)) return false;
-    if (Array.isArray(obj1)) {
-        if (obj1.length !== obj2.length) return false;
-        return obj1.every((item, index) => deepEqual(item, obj2[index]));
-    }
-
-    // 对象比较
-    const keys1 = Object.keys(obj1).filter(k => obj1[k] !== undefined && obj1[k] !== '');
-    const keys2 = Object.keys(obj2).filter(k => obj2[k] !== undefined && obj2[k] !== '');
-
-    if (keys1.length !== keys2.length) return false;
-
-    return keys1.every(key => keys2.includes(key) && deepEqual(obj1[key], obj2[key]));
-}
-
-/**
- * 检查 dim_config 是否有实际变化
- * @param {object} oldConfig - 旧配置
- * @param {object} newConfig - 新配置
- * @returns {boolean} 是否有变化
- */
-function hasDimConfigActualChange(oldConfig, newConfig) {
-    // 两者都为空，无变化
-    if (!oldConfig && !newConfig) return false;
-    // 一个为空一个不为空，有变化
-    if (!oldConfig || !newConfig) return true;
-
-    return !deepEqual(oldConfig, newConfig);
-}
-
-/**
- * #77 C1a：剔除 dim_config 里的簿记字段 changeTracking.companionModelId 后返回深拷贝
- * （updateCompanionModelId 会把伴生表 id 写回主表 dim_config，它不改变模型产出，不应触发 config_rev 递增）。
- * 两处位置都剔：cfg.changeTracking 与 cfg.dwdConfig.changeTracking。
- */
-function stripDimConfigBookkeeping(cfg) {
-    if (!cfg || typeof cfg !== 'object') return cfg;
-    let copy;
-    try { copy = JSON.parse(JSON.stringify(cfg)); } catch (_) { return cfg; }
-    if (copy.changeTracking && typeof copy.changeTracking === 'object') delete copy.changeTracking.companionModelId;
-    if (copy.dwdConfig && copy.dwdConfig.changeTracking && typeof copy.dwdConfig.changeTracking === 'object') {
-        delete copy.dwdConfig.changeTracking.companionModelId;
-    }
-    return copy;
-}
 
 // ==================== 安全文件操作辅助函数 ====================
 // 允许的文件操作目录白名单
@@ -831,102 +589,12 @@ function safeDeleteFileSync(filePath, baseDir) {
     }
 }
 
-/**
- * 安全删除文件（异步版本）
- * @param {string} filePath - 相对文件路径
- * @param {string} baseDir - 基础目录
- * @returns {Promise<boolean>}
- */
-function safeDeleteFile(filePath, baseDir) {
-    return new Promise((resolve) => {
-        if (!filePath || !baseDir) return resolve(false);
-        if (!ALLOWED_FILE_DIRS.includes(baseDir)) {
-            logger.error(`Security warning: Invalid base directory: ${baseDir}`);
-            return resolve(false);
-        }
-
-        const fullPath = path.join(baseDir, filePath);
-
-        if (!isPathSafe(fullPath, baseDir)) {
-            logger.error(`Security warning: Attempted to delete file outside allowed directory: ${fullPath}`);
-            return resolve(false);
-        }
-
-        const resolvedPath = path.resolve(fullPath);
-
-        if (!fs.existsSync(resolvedPath)) {
-            return resolve(false);
-        }
-
-        fs.unlink(resolvedPath, (err) => {
-            if (err) {
-                logger.error(`Failed to delete file ${resolvedPath}:`, err.message);
-                resolve(false);
-            } else {
-                logger.debug(`File deleted: ${resolvedPath}`);
-                resolve(true);
-            }
-        });
-    });
-}
-
-/**
- * 安全删除目录（递归删除，异步版本）
- * @param {string} dirPath - 完整目录路径
- * @param {string} baseDir - 基础目录
- * @returns {Promise<boolean>}
- */
-function safeDeleteDir(dirPath, baseDir) {
-    return new Promise((resolve) => {
-        if (!dirPath || !baseDir) return resolve(false);
-        if (!ALLOWED_FILE_DIRS.includes(baseDir)) {
-            logger.error(`Security warning: Invalid base directory: ${baseDir}`);
-            return resolve(false);
-        }
-
-        if (!isPathSafe(dirPath, baseDir)) {
-            logger.error(`Security warning: Attempted to delete directory outside allowed area: ${dirPath}`);
-            return resolve(false);
-        }
-
-        const resolvedPath = path.resolve(dirPath);
-
-        if (!fs.existsSync(resolvedPath)) {
-            return resolve(false);
-        }
-
-        // 使用延迟确保文件句柄被释放
-        setTimeout(() => {
-            fs.rm(resolvedPath, { recursive: true, force: true }, (err) => {
-                if (err) {
-                    logger.error(`Failed to delete directory ${resolvedPath}:`, err.message);
-                    resolve(false);
-                } else {
-                    logger.debug(`Directory deleted: ${resolvedPath}`);
-                    resolve(true);
-                }
-            });
-        }, 300);
-    });
-}
-
-// Configure Multer
-const storage = multer.diskStorage({
-    destination: function (req, file, cb) {
-        cb(null, UPLOAD_DIR)
-    },
-    filename: function (req, file, cb) {
-        // Fix for Chinese characters showing as garbled text (Latin1 -> UTF8)
-        file.originalname = Buffer.from(file.originalname, 'latin1').toString('utf8');
-
-        // Filename format: taskId_timestamp_originalName
-        const taskId = req.body.id || 'unknown';
-        const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1E9);
-        cb(null, `${taskId}_${uniqueSuffix}_${file.originalname}`)
-    }
-});
-const upload = multer({ storage: storage });
-
+// #121 C1a1：测试实例的运行时持锁探针——请求上下文中间件挂在最前面（先于各路由）。mcAls 只在测试实例（INSTANCE_CONFIG.kind === 'test'）创建；
+//   正常模式与线实例为 undefined：不挂中间件、不装探针、写锁不做任何 ALS 调用（零开销）。探针本身在主库连接打开之后立刻安装（见下方 mcWriteLock）。
+const mcAls = INSTANCE_CONFIG.kind === 'test' ? new (require('node:async_hooks').AsyncLocalStorage)() : undefined;
+const mcProbeLib = mcAls ? require('./routes/model-center/write-lock-probe') : null;
+const mcProbeContextMiddleware = mcProbeLib ? mcProbeLib.requestContextMiddleware(mcAls) : null;
+if (mcProbeContextMiddleware) app.use(mcProbeContextMiddleware);
 app.use(compression());
 app.use(cors());
 // #77 C2b-1（方案 v0.9 §4.3「请求体上限挂在全局解析器之前」）：实现对象两组路径（含子路径）的请求体上限必须先于下面的全局
@@ -1034,40 +702,11 @@ app.use(express.static(path.join(__dirname, 'public'), {
 //     两者均为"已控制文件系统才能利用"，非 URL 层缺陷；内网单机 uploads 仅 app 经 multer 写常规文件。
 //   异常处理 fail-closed（codex 15 MED）：realpath 仅 ENOENT/ENOTDIR（路径不存在）退词法解析（send 也 404，
 //     两侧一致不泄漏）；EACCES/EIO/未知错误 = 无法确认真实归属 → 不放行（403），绝不 fail-open。
-function uploadsResolveReal(p, strict) {
-  try {
-    return { real: fs.realpathSync.native(p) };
-  } catch (e) {
-    if (!strict || (e && (e.code === 'ENOENT' || e.code === 'ENOTDIR'))) return { real: path.resolve(p) };
-    return { failClosed: true };
-  }
-}
-const UPLOADS_PROTECTED_DIRS = ['issue-lite', 'quick-log', 'legacy-archive', 'sysbuild']
-  .map(m => uploadsResolveReal(path.join(UPLOAD_DIR, m), false).real.toLowerCase());
-app.use('/uploads', (req, res, next) => {
-  let decodedPath;
-  try {
-    decodedPath = decodeURIComponent(req.path);
-  } catch (_) {
-    return res.status(400).json({ error: '非法路径编码', code: 'BAD_PATH_ENCODING' });
-  }
-  // NUL/控制字符不在 decode 异常分支内、会让 path.join 抛错落 500（codex 15 LOW）——显式 400 拦下。
-  if (/[\x00-\x1f]/.test(decodedPath)) {
-    return res.status(400).json({ error: '非法路径字符', code: 'BAD_PATH_ENCODING' });
-  }
-  const resolved = uploadsResolveReal(path.join(UPLOAD_DIR, decodedPath), true);
-  if (resolved.failClosed) {
-    return res.status(403).json({ error: '附件路径无法校验', code: 'DIRECT_ACCESS_FORBIDDEN' });
-  }
-  const realTarget = resolved.real.toLowerCase();
-  const blocked = UPLOADS_PROTECTED_DIRS.some(pd => realTarget === pd || realTarget.startsWith(pd + path.sep));
-  if (blocked) {
-    return res.status(403).json({ error: '附件请通过登录后的下载入口获取', code: 'DIRECT_ACCESS_FORBIDDEN' });
-  }
-  next();
-});
+// #121 C2a：原解码 / 真实路径 / 四目录判定迁入模块，随后叠加迁移清单；启动期只读加载。
+const uploadsGuard = require('./routes/model-center/uploads-guard').createUploadsGuard({ uploadDir: UPLOAD_DIR, logger });
+app.use('/uploads', uploadsGuard.middleware);
 app.use('/uploads', express.static(UPLOAD_DIR));
-app.use('/archive', express.static(ARCHIVE_DIR));
+app.use('/archive', uploadsGuard.archiveMiddleware);
 
 // ... Database init code remains same ...
 // Initialize Database
@@ -1104,76 +743,46 @@ const db = new sqlite3.Database(DB_FILE, (err) => {
         itLedgerModule.initSchema();
         // 项目管理（系统建设记录，#113）：同 it-ledger 自开独立连接，沿用同位置惯例（紧跟其后）。
         sysbuildModule.initSchema();
+        uploadsGuard.start(dbAllAsync);
         // #77 C2b-2：实现对象启动序列（等 model_impl_objects 建好 → norm_v1 幂等重算 → 排定每日 07:30 核验）。
         //   implObjectsModule 在文件后部实例化（本回调异步晚于顶层同步执行，同上方各模块先例）；失败只记日志，不阻断服务。
         implObjectsModule.startBackground();
     }
 });
 
-function initTable() {
-    // 创建任务表
-    db.run(`CREATE TABLE IF NOT EXISTS task_pool (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        title TEXT,
-        desc TEXT,
-        status TEXT DEFAULT 'OPEN',
-        category TEXT DEFAULT 'DWD_DEV',
-        owner TEXT,
-        owner_id INTEGER,
-        submission TEXT,
-        file_path TEXT,
-        created_at DATETIME DEFAULT (datetime('now', 'localtime')),
-        created_by INTEGER,
-        claimed_at DATETIME,
-        done_at DATETIME
-    )`, (err) => { if (err) recordCoreInitFailure(err);
-        if (!err) {
-            // 迁移:添加新字段(如果不存在)
-            db.run("ALTER TABLE task_pool ADD COLUMN owner_id INTEGER", coreAlterDone);
-            db.run("ALTER TABLE task_pool ADD COLUMN created_by INTEGER", coreAlterDone);
-            db.run("ALTER TABLE task_pool ADD COLUMN category TEXT DEFAULT 'DWD_DEV'", coreAlterDone);
-            db.run("ALTER TABLE task_pool ADD COLUMN hold_reason TEXT", coreAlterDone);
-            db.run("ALTER TABLE task_pool ADD COLUMN hold_by TEXT", coreAlterDone);
-            db.run("ALTER TABLE task_pool ADD COLUMN priority TEXT DEFAULT 'P2'", coreAlterDone);
-            db.run("ALTER TABLE task_pool ADD COLUMN linked_model_id INTEGER", coreAlterDone);
-            db.run("ALTER TABLE task_pool ADD COLUMN linked_model_name TEXT", coreAlterDone);
-            // ========== 新增字段: 工时管理 ==========
-            db.run("ALTER TABLE task_pool ADD COLUMN estimated_hours REAL DEFAULT 0", coreAlterDone);  // 预估工时(发布者填写)
-            db.run("ALTER TABLE task_pool ADD COLUMN deadline DATETIME", coreAlterDone);               // 截止时间(可选)
-            db.run("ALTER TABLE task_pool ADD COLUMN actual_hours REAL DEFAULT 0", coreAlterDone);     // 实际工时(系统自动计算)
-            db.run("ALTER TABLE task_pool ADD COLUMN dev_notes TEXT DEFAULT ''", coreAlterDone);       // 开发笔记(可选功能)
-            // ========== 新增字段: 操作备注 ==========
-            db.run("ALTER TABLE task_pool ADD COLUMN unclaim_reason TEXT", coreAlterDone);            // 放弃领取原因
-            db.run("ALTER TABLE task_pool ADD COLUMN unclaim_at DATETIME", coreAlterDone);            // 放弃时间
-            db.run("ALTER TABLE task_pool ADD COLUMN unclaim_by TEXT", coreAlterDone);                // 放弃操作人
-            db.run("ALTER TABLE task_pool ADD COLUMN reopen_reason TEXT", coreAlterDone);             // 退回原因
-            db.run("ALTER TABLE task_pool ADD COLUMN reopen_reason_type TEXT", coreAlterDone);       // 退回原因类型
-            db.run("ALTER TABLE task_pool ADD COLUMN reopen_at DATETIME", coreAlterDone);             // 退回时间
-            db.run("ALTER TABLE task_pool ADD COLUMN reopen_by TEXT", coreAlterDone);                 // 退回操作人
-
-            // ========== 新增字段: 验收流程改造 ==========
-            db.run("ALTER TABLE task_pool ADD COLUMN script_source TEXT", coreAlterDone);            // 'auto' | 'manual' 脚本来源
-            db.run("ALTER TABLE task_pool ADD COLUMN reviewer_id INTEGER", coreAlterDone);           // 验收人ID
-            db.run("ALTER TABLE task_pool ADD COLUMN reviewer_name TEXT", coreAlterDone);            // 验收人姓名
-            db.run("ALTER TABLE task_pool ADD COLUMN review_time DATETIME", coreAlterDone);          // 验收时间
-            db.run("ALTER TABLE task_pool ADD COLUMN review_note TEXT", coreAlterDone);              // 验收备注
-            db.run("ALTER TABLE task_pool ADD COLUMN review_checklist TEXT", coreAlterDone);         // 验收勾选项 JSON
-            db.run("ALTER TABLE task_pool ADD COLUMN script_snapshot TEXT", coreAlterDone);          // 归档时脚本快照 JSON
-
-            // ========== 性能优化：添加索引 ==========
-            db.run("CREATE INDEX IF NOT EXISTS idx_task_linked_model_status ON task_pool(linked_model_id, status)", coreAlterDone);
-            db.run("CREATE INDEX IF NOT EXISTS idx_task_status ON task_pool(status)", coreAlterDone);
-
-            // ========== 数据完整性：同模型只能有一个未归档任务 ==========
-            // 应用层 assertNoActiveTaskForModel 做友好提示，数据库层 partial unique index 兜底防并发
-            db.run(`CREATE UNIQUE INDEX IF NOT EXISTS idx_task_pool_one_active_per_model
-                    ON task_pool(linked_model_id)
-                    WHERE linked_model_id IS NOT NULL AND status != 'ARCHIVED'`, (err) => { if (err) recordCoreInitFailure(err);
-                if (err) logger.error('Failed to create partial unique index idx_task_pool_one_active_per_model:', err.message);
-            });
-        }
+// #121 C1a1：模型中心共用写锁（进程内唯一实例，实现对象模块与 C1a2 起的模型写点共用同一把互斥锁）+ 测试实例的运行时持锁探针。
+//   探针必须在主库连接上、任何写语句发出之前安装（上面回调是异步执行的，此处同步执行先于它）；只在测试实例装，写入 <数据根>/mc-write-probe.jsonl。
+//   待入锁名单见 routes/model-center/write-lock-pending.js；C1a2起七个保留路由已入锁；注册 / 批量注册、删除 / 恢复、保存和信息编辑均共用同一把锁。C1e1已删除独立DIM验收，名单仅剩C7封闭任务组。
+const mcWriteLock = require('./routes/model-center/write-lock').createWriteLock({ db, logger, als: mcAls });
+if (mcAls) {
+    mcProbeLib.installWriteProbe(db, {
+        als: mcAls,
+        pending: require('./routes/model-center/write-lock-pending'),
+        logFile: path.join(INSTANCE_CONFIG.dataRoot, mcProbeLib.PROBE_LOG_FILE),   // 文件名单一来源（scripts/lib/probe-log.js 停止时读同一个常量）
+        logger,
     });
+}
+// #121 C1a2：server.js 的模型写点入共用写锁用这一个 withWriteLock（错误码 MC_CODES：MC_LOCK_BUSY / MC_TX_BUSY / MC_TX_LOST）；只建一次，各路由复用。
+//   写点分类守卫按「const X = <任意>.scoped(…) 的绑定标识符」识别锁函数，改名 / 换声明形态要同步守卫。
+const mcLock = mcWriteLock.scoped(MC_CODES, { logTag: 'mc-write' });
+// #121 C1b1：注册 / 批量注册（POST /api/models、POST /api/models/batch）的预检 + 事务体 + 取锁都在 routes/model-center/register.js（锁由 mcWriteLock.scoped 派生，与上面的 mcLock 同一把互斥量）；
+//   写点分类守卫要求事务内函数与取锁调用同文件，所以这两个路由不再在 server.js 里写 mcLock(…)。
+const registerModule = require('./routes/model-center/register').createRegister({ writeLock: mcWriteLock, get: dbGetAsync, all: dbAllAsync, run: dbRunAsync, logger });
+// #121 C1b2：删除 / 恢复（DELETE /api/models/:id、POST /api/models/:id/restore）的预检 + 事务体 + 取锁都在 routes/model-center/lifecycle.js（同样由 mcWriteLock.scoped 派生，与 mcLock 同一把互斥量）；
+//   同样因为写点分类守卫要求事务内函数与取锁调用同文件，两个路由不在 server.js 里写 mcLock(…)。canEditModel 供删除的锁内预检做权限判定（函数声明，已提升）。
+const lifecycleModule = require('./routes/model-center/lifecycle').createLifecycle({ writeLock: mcWriteLock, get: dbGetAsync, all: dbAllAsync, run: dbRunAsync, logger, canEditModel });
+app.use(require('./routes/model-center/save-version').createSaveRouter({ lifecycle: lifecycleModule, authenticateToken, logger }));
+app.use(require('./routes/model-center/model-info').createInfoRouter({ lifecycle: lifecycleModule, authenticateToken, requireNonViewer, logger }));
+app.use(require('./routes/model-center/version-read').createVersionReadRouter({ writeLock: mcWriteLock, get: dbGetAsync, all: dbAllAsync, authenticateToken, logger }));
+app.use(require('./routes/model-center/model-page-state').createModelPageStateRouter({ writeLock: mcWriteLock, get: dbGetAsync, authenticateToken, canEditModel, canOperateModel, logger }));
+app.use(require('./routes/model-center/workspace-models').createWorkspaceModelsRouter({
+    writeLock: mcWriteLock, all: dbAllAsync, readAcceptanceRecords: ids => fetchRecordsByModelIds(db, ids),
+    authenticateToken, requireNonViewer, canEditModel, canOperateModel, logger,
+}));
+app.use(require('./routes/model-center/legacy-attachments').createLegacyAttachmentsRouter({ writeLock: mcWriteLock, get: dbGetAsync, all: dbAllAsync, authenticateToken, uploadDir: UPLOAD_DIR, archiveDir: ARCHIVE_DIR, logger }));
+app.use(require('./routes/model-center/publish').createPublishRouter({ writeLock: mcWriteLock, get: dbGetAsync, all: dbAllAsync, run: dbRunAsync, authenticateToken, canOperateModel, logger }));
 
+function initTable() {
     // 创建用户表
     db.run(`CREATE TABLE IF NOT EXISTS users (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1201,85 +810,6 @@ function initTable() {
                         console.error('创建默认管理员失败:', e);
                         recordCoreInitFailure(e);
                     }
-                }
-            });
-        }
-    });
-
-    // 创建任务转发表
-    db.run(`CREATE TABLE IF NOT EXISTS task_transfers (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        task_id INTEGER NOT NULL,
-        from_user_id INTEGER NOT NULL,
-        to_user_id INTEGER NOT NULL,
-        reason TEXT,
-        status TEXT DEFAULT 'pending',
-        created_at DATETIME DEFAULT (datetime('now', 'localtime')),
-        resolved_at DATETIME,
-        FOREIGN KEY (task_id) REFERENCES task_pool(id),
-        FOREIGN KEY (from_user_id) REFERENCES users(id),
-        FOREIGN KEY (to_user_id) REFERENCES users(id)
-    )`);
-
-    // 为 task_transfers 表添加 reason 字段（如果不存在）
-    db.run(`ALTER TABLE task_transfers ADD COLUMN reason TEXT`, (err) => { coreAlterDone(err);
-        // 忽略列已存在的错误
-    });
-
-    // 创建任务操作日志表（记录放弃、退回等操作历史）
-    db.run(`CREATE TABLE IF NOT EXISTS task_operation_logs (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        task_id INTEGER NOT NULL,
-        operation_type TEXT NOT NULL,
-        reason TEXT,
-        operator TEXT,
-        created_at DATETIME DEFAULT (datetime('now', 'localtime')),
-        FOREIGN KEY (task_id) REFERENCES task_pool(id)
-    )`);
-
-    // 创建任务附件表(支持多附件)
-    db.run(`CREATE TABLE IF NOT EXISTS task_attachments (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        task_id INTEGER NOT NULL,
-        attachment_type TEXT NOT NULL,
-        file_name TEXT NOT NULL,
-        original_name TEXT NOT NULL,
-        created_at DATETIME DEFAULT (datetime('now', 'localtime')),
-        FOREIGN KEY (task_id) REFERENCES task_pool(id)
-    )`, (err) => { if (err) recordCoreInitFailure(err);
-        if (!err) {
-            // ==================== 数据迁移: 旧版单文件 -> 新版多附件 ====================
-            db.all("SELECT id, file_path FROM task_pool WHERE file_path IS NOT NULL AND file_path != ''", (err, rows) => { if (err) recordCoreInitFailure(err);
-                if (err) return console.error("[Migration] Error checking legacy files:", err);
-
-                if (rows.length > 0) {
-                    logger.info(`[Migration] Found ${rows.length} legacy attachments. Migrating...`);
-
-                    db.serialize(() => {
-                        const stmt = db.prepare("INSERT INTO task_attachments (task_id, attachment_type, file_name, original_name) VALUES (?, ?, ?, ?)");
-                        const clearStmt = db.prepare("UPDATE task_pool SET file_path = NULL WHERE id = ?");
-
-                        rows.forEach(row => {
-                            const fileName = row.file_path;
-                            // Extract original name (format: id_timestamp_originalName)
-                            const parts = fileName.split('_');
-                            const originalName = parts.length >= 3 ? parts.slice(2).join('_') : fileName;
-
-                            // Guess type based on extension
-                            const ext = path.extname(fileName).toLowerCase();
-                            let type = 'sql_script'; // default
-                            if (ext === '.xlsx' || ext === '.xls') type = 'field_mapping';
-                            else if (['.png', '.jpg', '.jpeg'].includes(ext)) type = 'validation_screenshot';
-                            else if (['.doc', '.docx'].includes(ext)) type = 'test_report';
-
-                            stmt.run(row.id, type, fileName, originalName);
-                            clearStmt.run(row.id);
-                        });
-
-                        stmt.finalize();
-                        clearStmt.finalize();
-                        logger.info("[Migration] Successfully migrated legacy attachments and cleared old fields.");
-                    });
                 }
             });
         }
@@ -1333,6 +863,7 @@ function initTable() {
             db.run("ALTER TABLE data_models ADD COLUMN config_rev INTEGER NOT NULL DEFAULT 1", coreAlterDone);
             // 迁移 (#77 C2a): 实现说明（B 类字段：现在怎么跑；不触发 config_rev 递增，方案 v0.9 §4.1.1 / §4.2）
             db.run("ALTER TABLE data_models ADD COLUMN impl_note TEXT", coreAlterDone);
+            require('./routes/model-center/version-schema').initVersionSchema(db, coreAlterDone);
         }
     });
 
@@ -1428,95 +959,6 @@ function initTable() {
                     stmt.run("bidding", "招投标域", "招投标相关业务");
                     stmt.finalize();
                     logger.info("Initialized default domains: contract, bidding");
-                }
-            });
-        }
-    });
-
-    // 创建任务类型提示配置表
-    db.run(`CREATE TABLE IF NOT EXISTS task_tips (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        category TEXT UNIQUE NOT NULL,    -- 任务类型: ODS_SYNC, DIM_DEV, DWD_DEV, ADS_RPT, DATA_FIX
-        icon TEXT DEFAULT 'lightbulb',    -- 图标标识符
-        title TEXT NOT NULL,              -- 标题
-        tips TEXT NOT NULL,               -- 提示内容(JSON数组格式)
-        enabled INTEGER DEFAULT 1,        -- 是否启用: 1启用, 0禁用
-        sort_order INTEGER DEFAULT 0,     -- 排序
-        updated_at DATETIME DEFAULT (datetime('now', 'localtime'))
-    )`, (err) => { if (err) recordCoreInitFailure(err);
-        if (!err) {
-            // 初始化默认提示配置
-            db.get("SELECT count(*) as count FROM task_tips", [], (err, row) => { if (err) recordCoreInitFailure(err);
-                if (!err && row.count === 0) {
-                    const defaultTips = [
-                        {
-                            category: 'ODS_SYNC',
-                            icon: 'lightbulb',
-                            title: 'ODS同步常见坑点',
-                            tips: JSON.stringify([
-                                '检查源表是否有增量字段（update_time/create_time）',
-                                '确认字段类型映射，特别是日期和数值类型',
-                                '注意NULL值处理策略',
-                                '大表考虑分区策略'
-                            ]),
-                            sort_order: 1
-                        },
-                        {
-                            category: 'DIM_DEV',
-                            icon: 'lightbulb',
-                            title: 'DIM开发常见坑点',
-                            tips: JSON.stringify([
-                                '确定SCD类型（SCD1覆盖/SCD2历史追踪）',
-                                '设计代理键和业务键',
-                                '版本链完整性：dw_eff_dt/dw_exp_dt/dw_is_current_flg',
-                                '提交4类脚本：DDL、初始化、增量ETL、审计规则'
-                            ]),
-                            sort_order: 2
-                        },
-                        {
-                            category: 'DWD_DEV',
-                            icon: 'lightbulb',
-                            title: 'DWD开发常见坑点',
-                            tips: JSON.stringify([
-                                '明确主键和唯一性约束',
-                                '处理脏数据和异常值',
-                                '关联查询注意数据倾斜',
-                                '时间字段统一转换为标准格式'
-                            ]),
-                            sort_order: 3
-                        },
-                        {
-                            category: 'ADS_RPT',
-                            icon: 'lightbulb',
-                            title: 'ADS报表常见坑点',
-                            tips: JSON.stringify([
-                                '确认指标口径与业务一致',
-                                '注意时间范围边界条件',
-                                '大数据量考虑预聚合',
-                                '验证汇总数据与明细一致性'
-                            ]),
-                            sort_order: 4
-                        },
-                        {
-                            category: 'DATA_FIX',
-                            icon: 'lightbulb',
-                            title: '数据修复常见坑点',
-                            tips: JSON.stringify([
-                                '修复前务必备份原始数据',
-                                '确认影响范围和行数',
-                                '分批执行避免锁表',
-                                '修复后验证数据完整性'
-                            ]),
-                            sort_order: 5
-                        }
-                    ];
-
-                    const stmt = db.prepare("INSERT INTO task_tips (category, icon, title, tips, sort_order) VALUES (?, ?, ?, ?, ?)");
-                    defaultTips.forEach(t => {
-                        stmt.run(t.category, t.icon, t.title, t.tips, t.sort_order);
-                    });
-                    stmt.finalize();
-                    logger.info("Initialized default task tips configuration");
                 }
             });
         }
@@ -3691,7 +3133,7 @@ async function executeDimValidation(params) {
             FROM sys.columns c
             JOIN sys.types tp ON c.user_type_id = tp.user_type_id
             LEFT JOIN sys.extended_properties ep
-                ON ep.major_id = c.object_id AND ep.minor_id = c.column_id AND ep.name = 'MS_Description'
+                ON ep.major_id = c.object_id AND ep.minor_id = c.column_id AND ep.name = 'MS_Description' AND ep.class = 1
             WHERE c.object_id = OBJECT_ID('${fullTableName}')
             ORDER BY c.column_id
         `);
@@ -4127,7 +3569,7 @@ async function executeDwdValidation(params) {
             FROM sys.columns c
             JOIN sys.types tp ON c.user_type_id = tp.user_type_id
             LEFT JOIN sys.extended_properties ep
-                ON ep.major_id = c.object_id AND ep.minor_id = c.column_id AND ep.name = 'MS_Description'
+                ON ep.major_id = c.object_id AND ep.minor_id = c.column_id AND ep.name = 'MS_Description' AND ep.class = 1
             WHERE c.object_id = OBJECT_ID('${fullTableName}')
             ORDER BY c.column_id
         `);
@@ -4504,73 +3946,25 @@ async function requireExporterOrNonViewer(req, res, next) {
     }
 }
 
-// 模型业务权限：可编辑该模型（前端对应 userCanEditModel；前端 ID 按 String() 比较，此处仍严格相等，口径差已登记为债）
+// 模型业务权限：编辑配置，ID按String精确比较，负责人名trim后不区分大小写（#116）。
 // 规则：admin OR 该模型的 tech_owner OR 该模型的创建者
 function canEditModel(user, model) {
-    if (!user || !model) return false;
+    if (!user || !model || user.role === 'viewer') return false;
     if (user.role === 'admin') return true;
-    const userName = (user.display_name || user.username || '').trim();
-    const techOwner = (model.tech_owner || '').trim();
-    if (userName && techOwner && userName === techOwner) return true;
-    if (model.created_by_id && user.id && model.created_by_id === user.id) return true;
+    const norm = value => value ? String(value).trim().toLowerCase() : '';
+    const userName = norm(user.display_name || user.username);
+    if (userName && userName === norm(model.tech_owner)) return true;
+    if (user.id && model.created_by_id != null && String(model.created_by_id) === String(user.id)) return true;
     return false;
 }
 
-// 模型业务权限：可对该模型执行验收/脚本保存等开发动作（前端对应 userCanValidateModel；前端 ID 按 String() 比较，此处仍严格相等，口径差已登记为债）
-// 规则：admin/publisher OR 该模型的 tech_owner OR 当前活跃任务的 owner
-function canOperateModel(user, model, latestActiveTaskOwnerId) {
-    if (!user || !model) return false;
+// 验收上线能力：admin / publisher / 技术负责人；任务领取人不再获得模型能力。
+function canOperateModel(user, model) {
+    if (!user || !model || user.role === 'viewer') return false;
     if (user.role === 'admin' || user.role === 'publisher') return true;
-    const userName = (user.display_name || user.username || '').trim();
-    const techOwner = (model.tech_owner || '').trim();
-    if (userName && techOwner && userName === techOwner) return true;
-    if (latestActiveTaskOwnerId && user.id && latestActiveTaskOwnerId === user.id) return true;
-    return false;
-}
-
-// K1：伴生表（data_models.companion_of 非空）不能单独关联任务；所有把 task_pool.linked_model_id 设为非空的写入点共用此文案
-const COMPANION_LINK_FORBIDDEN_MSG = '伴生表不能单独关联任务，请关联其主表模型';
-const TASK_DONE_LINK_LOCKED_MSG = '任务已完成，修改关联模型前请先退回任务';   // /api/update 的 DONE 门：前置检查与条件写重读共用同一文案
-const MODEL_STALE_WRITE_MSG = '该模型已被他人修改，请刷新后重试';   // PUT /api/models/:id 版本条件写 changes = 0（行仍在）时的 409
-const TASK_LINK_CHANGED_MSG = '任务状态已变化，请刷新后重试';   // /api/update 条件写 changes = 0 且重读无法归因于「不存在 / DONE / 伴生」时的 409
-// L1：已归档任务的关联模型在归档期间成了伴生表，退回会让任务受困
-const REOPEN_COMPANION_MSG = '关联模型已成为伴生表，请先在归档状态下改关联主表模型后再退回';
-
-// 校验模型是否已被其他活跃（未归档）任务关联
-// 返回 null 表示可用；返回任务对象表示已被占用
-// excludeTaskId 用于"任务编辑"场景，排除自身
-function assertNoActiveTaskForModel(modelId, excludeTaskId = null) {
-    return new Promise((resolve, reject) => {
-        if (!modelId) return resolve(null);
-        const params = [modelId];
-        let sql = "SELECT id, title, status, owner FROM task_pool WHERE linked_model_id = ? AND status != 'ARCHIVED'";
-        if (excludeTaskId) {
-            sql += " AND id != ?";
-            params.push(excludeTaskId);
-        }
-        sql += " LIMIT 1";
-        db.get(sql, params, (err, row) => {
-            if (err) return reject(err);
-            resolve(row || null);
-        });
-    });
-}
-
-// 查询某模型的最新活跃任务 owner_id（用于 canOperateModel）
-function getLatestActiveTaskOwnerId(modelId) {
-    return new Promise((resolve) => {
-        db.get(
-            `SELECT owner_id FROM task_pool
-             WHERE linked_model_id = ?
-               AND status NOT IN ('ARCHIVED')
-             ORDER BY claimed_at DESC, id DESC LIMIT 1`,
-            [modelId],
-            (err, row) => {
-                if (err || !row) return resolve(null);
-                resolve(row.owner_id || null);
-            }
-        );
-    });
+    const norm = value => value ? String(value).trim().toLowerCase() : '';
+    const userName = norm(user.display_name || user.username);
+    return !!userName && userName === norm(model.tech_owner);
 }
 
 // 可选认证中间件(不强制登录,但如果有token会解析)
@@ -4691,6 +4085,7 @@ app.get('/api/version', (req, res) => {
 //   各模块的访问函数是只读折算（utils/health-ready.js），不改它们现有的中间件与 503 行为。
 const healthReady = require('./utils/health-ready');
 app.get('/api/health/ready', (req, res) => {
+    const uploadsReadiness = uploadsGuard.getReadiness();
     const report = healthReady.buildReport({
         instance: INSTANCE_CONFIG.instance,
         mode: INSTANCE_CONFIG.mode,
@@ -4707,8 +4102,11 @@ app.get('/api/health/ready', (req, res) => {
             legacy_archive: () => legacyArchiveModule.getReadiness(),
             it_ledger: () => itLedgerModule.getReadiness(),
             sysbuild: () => sysbuildModule.getReadiness(),
+            uploads_guard: () => uploadsReadiness,
         },
     });
+    const { migrated, entries, expected } = uploadsReadiness;
+    Object.assign(report.body.modules.uploads_guard, { migrated, entries, expected });
     res.set('Cache-Control', 'no-store');
     res.status(report.status).json(report.body);
 });
@@ -4865,1960 +4263,6 @@ app.delete('/api/users/:id', authenticateToken, requireAdmin, (req, res) => {
         res.json({ message: '用户已禁用' });
     });
 });
-
-// ==================== 任务 API ====================
-
-// 1. Get All Tasks (包含转发接收人信息)
-app.get('/api/pool', authenticateToken, (req, res) => {
-    // 使用LEFT JOIN获取转发中任务的接收人信息, 并聚合多附件信息
-    const sql = `
-        SELECT t.*,
-               CASE WHEN t.status = 'TRANSFERRING' THEN u.display_name ELSE NULL END as transfer_to_name,
-               dm.status as linked_model_status,
-               dm.table_name as linked_model_name,
-               dm.table_comment as linked_model_comment,
-               dm.source_system as linked_model_source_system,
-               dm.source_table as linked_model_source_table,
-               dm.update_cycle as linked_model_update_cycle,
-               dm.is_deleted as linked_model_is_deleted,
-               (
-                   SELECT json_group_array(json_object(
-                       'file_name', a.file_name,
-                       'original_name', a.original_name,
-                       'attachment_type', a.attachment_type
-                   ))
-                   FROM task_attachments a
-                   WHERE a.task_id = t.id
-               ) as attachments_json
-        FROM task_pool t
-        LEFT JOIN task_transfers tt ON t.id = tt.task_id AND tt.status = 'pending'
-        LEFT JOIN users u ON tt.to_user_id = u.id
-        LEFT JOIN data_models dm ON t.linked_model_id = dm.id
-        ORDER BY 
-            CASE WHEN t.priority = 'P0' THEN 0 
-                 WHEN t.priority = 'P1' THEN 1 
-                 ELSE 2 END,
-            t.created_at DESC
-    `;
-    db.all(sql, [], (err, rows) => {
-        if (err) return res.status(500).json({ error: err.message });
-
-        // 收集需要计算工时的任务ID
-        const taskIdsNeedDevHours = rows
-            .filter(t => t.claimed_at || ['DONE', 'ARCHIVED'].includes(t.status))
-            .map(t => t.id);
-
-        // 批量查询所有相关任务的操作日志（1次查询代替N次）
-        const logSql = taskIdsNeedDevHours.length > 0
-            ? `SELECT task_id, operation_type, created_at FROM task_operation_logs
-               WHERE task_id IN (${taskIdsNeedDevHours.map(() => '?').join(',')})
-               ORDER BY task_id, created_at ASC`
-            : null;
-
-        const processResults = (allLogs) => {
-            // 按 task_id 分组日志
-            const logsByTask = {};
-            if (allLogs) {
-                for (const log of allLogs) {
-                    if (!logsByTask[log.task_id]) logsByTask[log.task_id] = [];
-                    logsByTask[log.task_id].push(log);
-                }
-            }
-
-            const now = new Date();
-            const startOps = ['CLAIM', 'ASSIGN', 'REOPEN', 'RESOLVE', 'WITHDRAW'];
-            const endOps = ['SUBMIT', 'HOLD', 'UNCLAIM', 'TRANSFER'];
-
-            const results = rows.map(task => {
-                let attachments = [];
-                try {
-                    if (task.attachments_json) attachments = JSON.parse(task.attachments_json);
-                } catch (e) { /* ignore */ }
-
-                // ========== 任务周期计算 ==========
-                let elapsed_hours = 0;
-                let is_overdue = false;
-                let overdue_hours = 0;
-
-                if (['CLAIMED', 'ON_HOLD', 'TRANSFERRING'].includes(task.status) && task.claimed_at) {
-                    const claimedAt = parseLocalDateTime(task.claimed_at);
-                    elapsed_hours = (now - claimedAt) / (1000 * 60 * 60);
-                    elapsed_hours = Math.round(elapsed_hours * 10) / 10;
-                    if (task.estimated_hours > 0 && elapsed_hours > task.estimated_hours) {
-                        is_overdue = true;
-                        overdue_hours = Math.round((elapsed_hours - task.estimated_hours) * 10) / 10;
-                    }
-                }
-                if (task.deadline && !['DONE', 'ARCHIVED'].includes(task.status)) {
-                    if (now > parseLocalDateTime(task.deadline)) is_overdue = true;
-                }
-
-                // ========== 批量工时计算（内存中完成，无DB往返） ==========
-                let dev_hours = 0;
-                const logs = logsByTask[task.id];
-                if (logs && logs.length > 0) {
-                    let totalDevSeconds = 0;
-                    let workStartTime = null;
-                    for (const log of logs) {
-                        const logTime = parseLocalDateTime(log.created_at);
-                        if (startOps.includes(log.operation_type)) {
-                            workStartTime = logTime;
-                        } else if (endOps.includes(log.operation_type) && workStartTime) {
-                            const seconds = (logTime - workStartTime) / 1000;
-                            if (seconds > 0) totalDevSeconds += seconds;
-                            workStartTime = null;
-                        }
-                    }
-                    if (workStartTime) {
-                        const seconds = (now - workStartTime) / 1000;
-                        if (seconds > 0) totalDevSeconds += seconds;
-                    }
-                    dev_hours = Math.round(totalDevSeconds);
-                }
-
-                return { ...task, attachments, elapsed_hours, is_overdue, overdue_hours, dev_hours };
-            });
-
-            res.json(results);
-        };
-
-        if (logSql) {
-            db.all(logSql, taskIdsNeedDevHours, (err2, allLogs) => {
-                if (err2) {
-                    logger.error('批量查询操作日志失败:', err2);
-                    processResults([]); // 降级：不计算工时但不阻塞响应
-                } else {
-                    processResults(allLogs);
-                }
-            });
-        } else {
-            processResults([]);
-        }
-    });
-});
-
-// 2. Create Task (Publish) - 管理员或发布者
-app.post('/api/create', authenticateToken, requirePublisherOrAdmin, async (req, res) => {
-    const { title, desc, category, priority, linked_model_id, estimated_hours, deadline } = req.body;
-
-    // 字段验证
-    if (!title || typeof title !== 'string' || title.trim().length === 0) {
-        return res.status(400).json({ error: "任务标题不能为空" });
-    }
-    if (title.length > 200) {
-        return res.status(400).json({ error: "任务标题不能超过200个字符" });
-    }
-
-    // 验证任务类型
-    const validCategory = category || 'DWD_DEV';
-    if (!VALID_CATEGORIES.includes(validCategory)) {
-        return res.status(400).json({ error: `无效的任务类型，有效值: ${VALID_CATEGORIES.join(', ')}` });
-    }
-
-    // 验证优先级
-    const validPriorities = ['P0', 'P1', 'P2', 'P3'];
-    const validPriority = priority || 'P2';
-    if (!validPriorities.includes(validPriority)) {
-        return res.status(400).json({ error: "无效的优先级，有效值: P0, P1, P2, P3" });
-    }
-
-    // 验证预估工时 (发布者填写，可选)
-    const validEstHours = parseFloat(estimated_hours) || 0;
-    if (validEstHours < 0 || validEstHours > 999) {
-        return res.status(400).json({ error: "预估工时必须在0-999之间" });
-    }
-
-    // 验证截止时间 (可选)
-    const validDeadline = deadline || null;
-
-    // 校验模型是否被占用
-    if (linked_model_id) {
-        try {
-            const existingTask = await assertNoActiveTaskForModel(linked_model_id);
-            if (existingTask) {
-                const ownerText = existingTask.owner ? ` (负责人: ${existingTask.owner})` : '';
-                return res.status(400).json({
-                    error: `该模型已关联其他进行中的任务：[${existingTask.status}] ${existingTask.title}${ownerText} (ID: ${existingTask.id})`
-                });
-            }
-        } catch (e) {
-            return res.status(500).json({ error: "模型状态检查失败: " + e.message });
-        }
-        // K1：伴生表不能单独关联任务（前置查询给出友好文案；写入语句本身另带同一条件，见下）
-        try {
-            const target = await dbGetAsync("SELECT companion_of FROM data_models WHERE id = ?", [linked_model_id]);
-            if (target && target.companion_of != null) {
-                return res.status(400).json({ error: COMPANION_LINK_FORBIDDEN_MSG });
-            }
-        } catch (e) {
-            return res.status(500).json({ error: "模型状态检查失败: " + e.message });
-        }
-    }
-
-    // 显式生成北京时间
-    const now = new Date();
-    const beijingTime = now.toLocaleString('sv-SE', {
-        timeZone: 'Asia/Shanghai',
-        hour12: false
-    }).replace('T', ' ');
-
-    const operator = req.user.display_name || req.user.username;
-    // K1：语句级条件写——目标模型已是伴生（companion_of 非空）则零写入（与 syncCompanionTable 的条件 UPDATE 互斥，SQLite 逐条串行，谁先执行谁生效）
-    const stmt = db.prepare("INSERT INTO task_pool (title, desc, status, created_by, category, priority, linked_model_id, estimated_hours, deadline, created_at) SELECT ?, ?, 'OPEN', ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM data_models WHERE id = ? AND companion_of IS NOT NULL)");
-    stmt.run(title.trim(), desc || '', req.user.id, validCategory, validPriority, linked_model_id === undefined ? null : linked_model_id, validEstHours, validDeadline, beijingTime, linked_model_id === undefined ? null : linked_model_id, function (err) {
-        if (err) return res.status(500).json({ error: err.message });
-        if (this.changes === 0) return res.status(400).json({ error: COMPANION_LINK_FORBIDDEN_MSG });
-        // 记录发布日志
-        insertOperationLog(this.lastID, 'PUBLISH', operator, `发布任务: ${title.trim()}`);
-        res.json({ id: this.lastID, message: "Task published" });
-    });
-    stmt.finalize();
-});
-
-// 2.2 Batch Create Tasks (Import) - 管理员或发布者
-app.post('/api/create/batch', authenticateToken, requirePublisherOrAdmin, async (req, res) => {
-    const tasks = req.body;
-    if (!Array.isArray(tasks) || tasks.length === 0) {
-        return res.status(400).json({ error: "Invalid task list" });
-    }
-
-    const userId = req.user.id;
-    let successCount = 0;
-    let failCount = 0;
-    // #77 C2b-1 修复 1（W4）：「BEGIN 成功才 ROLLBACK」——BEGIN 自身失败（如撞上他模块事务）时无条件 ROLLBACK 会滚掉他人的事务
-    //   （含实现对象模块的事务）。写法同 transactionActive 先例；只动 ROLLBACK 的条件，不改任何 SQL 文本。
-    let transactionActive = false;
-
-    try {
-        await dbRunAsync("BEGIN TRANSACTION");
-        transactionActive = true;
-
-        for (const task of tasks) {
-            if (!task.title || !task.category || !task.desc) {
-                failCount++;
-                continue;
-            }
-            // 校验任务类型合法性
-            if (!VALID_CATEGORIES.includes(task.category)) {
-                failCount++;
-                continue;
-            }
-            try {
-                let linked_model_id = null;
-                let linked_model_name = null;
-
-                // 如果提供了模型关联信息（支持 ID 或表名）
-                if (task.linked_model_id) {
-                    const model = await dbGetAsync("SELECT id, table_name, companion_of FROM data_models WHERE id = ?", [task.linked_model_id]);
-                    if (model) {
-                        // K1：伴生表不能单独关联任务（批量导入按条计失败，不整批 400）
-                        if (model.companion_of != null) { failCount++; continue; }
-                        linked_model_id = model.id;
-                        linked_model_name = model.table_name;
-                    }
-                } else if (task.linked_model_name) {
-                    const model = await dbGetAsync("SELECT id, table_name, companion_of FROM data_models WHERE table_name = ?", [task.linked_model_name]);
-                    if (model) {
-                        if (model.companion_of != null) { failCount++; continue; }
-                        linked_model_id = model.id;
-                        linked_model_name = model.table_name;
-                    }
-                }
-
-                // 校验模型活跃任务唯一性：同模型不能有多个未归档任务
-                if (linked_model_id) {
-                    const existingTask = await assertNoActiveTaskForModel(linked_model_id);
-                    if (existingTask) {
-                        failCount++;
-                        continue;
-                    }
-                }
-
-                // K1：语句级条件写——目标模型已是伴生则零写入（changes = 0 计失败）
-                const insRes = await dbRunAsync(
-                    "INSERT INTO task_pool (title, desc, status, created_by, category, linked_model_id, linked_model_name, created_at) SELECT ?, ?, 'OPEN', ?, ?, ?, ?, datetime('now', 'localtime') WHERE NOT EXISTS (SELECT 1 FROM data_models WHERE id = ? AND companion_of IS NOT NULL)",
-                    [task.title, task.desc, userId, task.category, linked_model_id, linked_model_name, linked_model_id]
-                );
-                if (insRes.changes === 0) { failCount++; continue; }
-                successCount++;
-            } catch (err) {
-                console.error("Task insert error:", err.message);
-                failCount++;
-            }
-        }
-
-        await dbRunAsync("COMMIT");
-        transactionActive = false;
-        res.json({ success: successCount, failed: failCount, message: `成功导入 ${successCount} 条任务` });
-    } catch (e) {
-        console.error("Batch import transaction error:", e.message);
-        if (transactionActive) {
-            try { await dbRunAsync("ROLLBACK"); } catch (rollbackErr) { /* ignore */ }
-            transactionActive = false;
-        }
-        res.status(500).json({ error: "Server Transaction Error" });
-    }
-});
-
-// 2.1 Update Task Category - 管理员或发布者可修改任务类型
-app.put('/api/tasks/:id/category', authenticateToken, requirePublisherOrAdmin, (req, res) => {
-    const { id } = req.params;
-    const { category } = req.body;
-
-    if (!category) {
-        return res.status(400).json({ error: "Category is required" });
-    }
-
-    // 验证category值
-    if (!VALID_CATEGORIES.includes(category)) {
-        return res.status(400).json({ error: `Invalid category value. Valid values: ${VALID_CATEGORIES.join(', ')}` });
-    }
-
-    const stmt = db.prepare("UPDATE task_pool SET category = ? WHERE id = ?");
-    stmt.run(category, id, function (err) {
-        if (err) return res.status(500).json({ error: err.message });
-        if (this.changes === 0) return res.status(404).json({ error: "Task not found" });
-        res.json({ message: "Task category updated successfully", category });
-    });
-    stmt.finalize();
-});
-
-// 更新任务备注 - 发布者/管理员可编辑
-app.put('/api/tasks/:id/remark', authenticateToken, requirePublisherOrAdmin, (req, res) => {
-    const { id } = req.params;
-    const { desc } = req.body;
-
-    const stmt = db.prepare("UPDATE task_pool SET desc = ? WHERE id = ?");
-    stmt.run(desc || '', id, function (err) {
-        if (err) return res.status(500).json({ error: err.message });
-        if (this.changes === 0) return res.status(404).json({ error: "Task not found" });
-        res.json({ message: "Remark updated successfully" });
-    });
-    stmt.finalize();
-});
-
-// 2.1 获取单个任务详情 - 用于工作台抽屉缓存未命中场景
-app.get('/api/tasks/:id', authenticateToken, (req, res) => {
-    const { id } = req.params;
-    const sql = `
-        SELECT t.*,
-               dm.status as linked_model_status,
-               dm.table_name as linked_model_name,
-               dm.table_comment as linked_model_comment,
-               dm.source_system as linked_model_source_system,
-               dm.source_table as linked_model_source_table,
-               dm.update_cycle as linked_model_update_cycle,
-               dm.is_deleted as linked_model_is_deleted,
-               (
-                   SELECT json_group_array(json_object(
-                       'file_name', a.file_name,
-                       'original_name', a.original_name,
-                       'attachment_type', a.attachment_type
-                   ))
-                   FROM task_attachments a
-                   WHERE a.task_id = t.id
-               ) as attachments_json
-        FROM task_pool t
-        LEFT JOIN data_models dm ON t.linked_model_id = dm.id
-        WHERE t.id = ?
-    `;
-    db.get(sql, [id], (err, row) => {
-        if (err) return res.status(500).json({ error: err.message });
-        if (!row) return res.status(404).json({ error: "任务不存在" });
-        let attachments = [];
-        try {
-            if (row.attachments_json) attachments = JSON.parse(row.attachments_json);
-        } catch (e) { /* ignore */ }
-        delete row.attachments_json;
-        row.attachments = attachments;
-        res.json(row);
-    });
-});
-
-// 3. Claim Task - 需要登录
-app.post('/api/claim', authenticateToken, requireNonViewer, (req, res) => {
-    const { id } = req.body;
-    if (!id) return res.status(400).json({ error: "ID is required" });
-
-    const owner = req.user.display_name || req.user.username;
-    const ownerId = req.user.id;
-
-    // 先查询任务获取关联的模型ID、预估工时和截止时间
-    db.get("SELECT linked_model_id, estimated_hours, deadline FROM task_pool WHERE id = ? AND status = 'OPEN'", [id], (err, task) => {
-        if (err) return res.status(500).json({ error: err.message });
-        if (!task) return res.status(400).json({ error: "Task not found or already claimed" });
-
-        // 计算截止时间：如果发布时未设置deadline，且有预估工时，则自动计算
-        let deadlineClause = '';
-        if (!task.deadline && task.estimated_hours > 0) {
-            // deadline = 认领时间 + 预估工时（小时）
-            deadlineClause = `, deadline = datetime('now', 'localtime', '+${Math.ceil(task.estimated_hours)} hours')`;
-        }
-
-        db.serialize(() => {
-            // 更新任务状态，同时清空交付物相关字段（以防有残留数据）
-            const stmt = db.prepare(`UPDATE task_pool SET status = 'CLAIMED', owner = ?, owner_id = ?, claimed_at = datetime('now', 'localtime'), submission = NULL, done_at = NULL, file_path = NULL${deadlineClause} WHERE id = ? AND status = 'OPEN'`);
-            stmt.run(owner, ownerId, id, function (err) {
-                if (err) return res.status(500).json({ error: err.message });
-                if (this.changes === 0) return res.status(400).json({ error: "Task not found or already claimed" });
-
-                // 联动模型状态：CREATED -> DEVELOPING
-                if (task.linked_model_id) {
-                    db.run("UPDATE data_models SET status = 'DEVELOPING', updated_at = datetime('now', 'localtime') WHERE id = ?",
-                        [task.linked_model_id],
-                        (err) => {
-                            if (err) logger.error("Failed to update model status to DEVELOPING:", err);
-                            else logger.info(`Model ${task.linked_model_id} status updated to DEVELOPING after task ${id} claimed`);
-                        }
-                    );
-                }
-
-                // 删除附件记录（清除所有交付物信息，以防有残留）- 必须等待完成
-                db.run("DELETE FROM task_attachments WHERE task_id = ?", [id], (deleteErr) => {
-                    if (deleteErr) {
-                        logger.error("Failed to clear attachment records:", deleteErr);
-                        return res.status(500).json({ error: "Failed to clear attachment records" });
-                    }
-                    logger.info(`Attachment records cleared for task ${id} on claim`);
-                    // 记录领取日志
-                    insertOperationLog(id, 'CLAIM', owner);
-                    res.json({ message: "Task claimed successfully and delivery artifacts cleared" });
-                });
-            });
-            stmt.finalize();
-        });
-    });
-});
-
-// 4. Submit Task (Done) -- 已废弃，请使用 /api/submit2
-app.post('/api/submit', authenticateToken, (req, res) => {
-    res.status(410).json({ error: '此接口已废弃，请使用 /api/submit2' });
-});
-
-// 附件类型配置(严格限制文件格式)
-// ODS: SQL脚本系统生成，只需数据量对比截图
-// DIM: 字段映射可由系统自动生成，改为可选
-const ATTACHMENT_TYPES = {
-    'data_compare': { name: '数据量对比截图', extensions: ['.png', '.jpg', '.jpeg'], required: true, hint: '源表与目标表数据量对比' },
-    'field_mapping': { name: '字段映射文档', extensions: ['.xlsx', '.xls'], required: false, hint: '可选，系统可自动生成' },
-    'sql_script': { name: 'SQL加工脚本', extensions: ['.sql', '.txt'], required: false, hint: 'ODS/DIM可由系统生成' },
-    'validation_report': { name: '数据验证报告', extensions: ['.xlsx', '.xls', '.png', '.jpg', '.jpeg', '.docx', '.doc'], required: false, hint: '验收通过后可省略' },
-    'scd_config': { name: 'SCD配置说明', extensions: ['.docx', '.doc', '.txt', '.md'], required: false, hint: 'SCD2维度表需提供' },
-    'dim_relation': { name: '维度关联说明', extensions: ['.docx', '.doc', '.xlsx', '.xls', '.txt'], required: false, hint: '有层级关系时提供' },
-    'sample_data': { name: '示例数据', extensions: ['.xlsx', '.xls'], required: false },
-    'test_report': { name: '测试报告', extensions: ['.docx', '.doc'], required: false }
-};
-
-// 验证文件扩展名
-function validateFileExtension(filename, allowedExtensions) {
-    const ext = path.extname(filename).toLowerCase();
-    return allowedExtensions.includes(ext);
-}
-
-// 4.1 多附件提交API (新版)
-// 4.1 多附件提交API (新版)
-// 增加 authenticateToken 以获取用户信息用于归档
-app.post('/api/submit2', authenticateToken, requireNonViewer, upload.array('files', 10), (req, res) => {
-    const { id, submission, attachmentTypes, scriptSource } = req.body;
-    const files = req.files || [];
-    const user = req.user; // 获取当前登录用户
-
-    if (!id) return res.status(400).json({ error: "任务ID必填" });
-
-    // 解析附件类型数组
-    let typeArray = [];
-    try {
-        typeArray = typeof attachmentTypes === 'string' ? JSON.parse(attachmentTypes) : attachmentTypes || [];
-    } catch (e) {
-        return res.status(400).json({ error: "附件类型格式错误" });
-    }
-
-    // 1. 验证文件类型
-    for (let i = 0; i < files.length; i++) {
-        const file = files[i];
-        const attachType = typeArray[i];
-
-        if (!attachType || !ATTACHMENT_TYPES[attachType]) {
-            return res.status(400).json({ error: `附件${i + 1}的类型无效` });
-        }
-
-        const config = ATTACHMENT_TYPES[attachType];
-        if (!validateFileExtension(file.originalname, config.extensions)) {
-            // 删除已上传的文件（使用安全删除）
-            files.forEach(f => {
-                safeDeleteFileSync(f.filename, UPLOAD_DIR);
-            });
-            return res.status(400).json({
-                error: `${config.name}只允许上传 ${config.extensions.join(', ')} 格式的文件`
-            });
-        }
-    }
-
-    // 2. 获取任务信息以构建目录 (包含claimed_at用于计算实际工时)
-    db.get("SELECT title, linked_model_id, claimed_at, status, owner_id, owner FROM task_pool WHERE id = ?", [id], (err, taskRow) => {
-        if (err || !taskRow) {
-            return res.status(404).json({ error: "任务不存在" });
-        }
-
-        // 状态与权限校验：必须处于 CLAIMED，且操作人是 owner 或 admin/publisher
-        if (taskRow.status !== 'CLAIMED') {
-            // 已上传的临时文件清理
-            files.forEach(f => safeDeleteFileSync(f.filename, UPLOAD_DIR));
-            return res.status(400).json({ error: "仅进行中的任务可提交" });
-        }
-        const isOwner = (taskRow.owner_id && taskRow.owner_id === user.id) ||
-            (taskRow.owner === user.display_name) ||
-            (taskRow.owner === user.username);
-        const isPrivileged = user.role === 'admin' || user.role === 'publisher';
-        if (!isOwner && !isPrivileged) {
-            files.forEach(f => safeDeleteFileSync(f.filename, UPLOAD_DIR));
-            return res.status(403).json({ error: "无权提交此任务" });
-        }
-
-        // 自动判断 script_source：基于关联模型的 config_mode + script_modified
-        const determineScriptSource = (callback) => {
-            if (!taskRow.linked_model_id) return callback(null);
-            db.get("SELECT config_mode, script_modified FROM data_models WHERE id = ?", [taskRow.linked_model_id], (err, model) => {
-                if (err || !model) return callback(null);
-                if (model.config_mode === 'custom') return callback('manual');
-                // standard 模式：根据是否手动修改过判断
-                return callback(model.script_modified === 1 ? 'modified' : 'auto');
-            });
-        };
-
-        // 构建目标目录: uploads/[User]/[ID]_[Title]/
-        // 替换非法文件名字符
-        const safeTitle = taskRow.title.replace(/[\\/:*?"<>|]/g, '_');
-        const userName = user ? (user.display_name || user.username) : 'Anonymous';
-        const relativeTaskDir = path.join(userName, `${id}_${safeTitle}`);
-        const absoluteTaskDir = path.join(UPLOAD_DIR, relativeTaskDir);
-
-        if (!fs.existsSync(absoluteTaskDir)) {
-            fs.mkdirSync(absoluteTaskDir, { recursive: true });
-        }
-
-        // 3. 移动文件并准备数据库记录
-        const dbFiles = [];
-        try {
-            files.forEach((file, i) => {
-                const oldPath = path.join(UPLOAD_DIR, file.filename); // Multer保存的临时名
-
-                // ==================== 强制重命名 ====================
-                // 使用本地时间生成日期字符串（服务器已部署在北京时区）
-                const now = new Date();
-                const dateStr = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
-                const attachType = typeArray[i] || 'other';
-                const ext = path.extname(file.originalname).toLowerCase();
-                // 格式: 1001_mapping_20241226.xlsx
-                const targetName = `${id}_${attachType}_${dateStr}${ext}`;
-                const targetPath = path.join(absoluteTaskDir, targetName);
-
-                // 移动文件
-                fs.renameSync(oldPath, targetPath);
-
-                // 生成数据库存储的相对路径 (统一使用 / 作为分隔符供Web访问)
-                // Windows上的 path.join 会用 \, 需要转换
-                const dbPath = relativeTaskDir.split(path.sep).join('/') + '/' + targetName;
-
-                dbFiles.push({
-                    originalName: file.originalname,
-                    fileName: dbPath
-                });
-            });
-        } catch (moveErr) {
-            console.error("File move error:", moveErr);
-            return res.status(500).json({ error: "文件归档失败" });
-        }
-
-        // 4. 计算实际工时 (系统自动计算，存储秒数以保留精度)
-        let actualSeconds = 0;
-        if (taskRow.claimed_at) {
-            const claimedAt = parseLocalDateTime(taskRow.claimed_at);
-            const now = new Date();
-            actualSeconds = Math.round((now - claimedAt) / 1000); // 存储秒数
-        }
-
-        // 5. 自动判断脚本来源后更新数据库
-        determineScriptSource((autoScriptSource) => {
-            db.serialize(() => {
-                // 删除旧附件记录
-                db.run("DELETE FROM task_attachments WHERE task_id = ?", [id], (err) => {
-                    if (err) console.error("Error clearing old attachments:", err);
-                });
-
-                // 显式生成北京时间
-                const now = new Date();
-                const beijingTime = now.toLocaleString('sv-SE', {
-                    timeZone: 'Asia/Shanghai',
-                    hour12: false
-                }).replace('T', ' ');
-
-                // 更新任务状态 + 实际工时（秒）+ 脚本来源（后端自动判断）
-                db.run(
-                    "UPDATE task_pool SET status = 'DONE', submission = ?, done_at = ?, actual_hours = ?, script_source = COALESCE(?, script_source) WHERE id = ?",
-                    [submission || '', beijingTime, actualSeconds, autoScriptSource, id],
-                    function (err) {
-                        if (err) return res.status(500).json({ error: err.message });
-
-                        // ==================== 联动逻辑: 模型状态 -> REVIEWING ====================
-                        if (taskRow.linked_model_id) {
-                            db.run("UPDATE data_models SET status = 'REVIEWING', updated_at = datetime('now', 'localtime') WHERE id = ?", [taskRow.linked_model_id], (err) => {
-                                if (err) console.error("Failed to update model status to REVIEWING:", err);
-                            });
-                        }
-
-                        // 保存附件记录
-                        const insertStmt = db.prepare(
-                            "INSERT INTO task_attachments (task_id, attachment_type, file_name, original_name) VALUES (?, ?, ?, ?)"
-                        );
-
-                        dbFiles.forEach((file, i) => {
-                            insertStmt.run([id, typeArray[i], file.fileName, file.originalName]);
-                        });
-
-                        insertStmt.finalize(() => {
-                            // 记录提交日志
-                            insertOperationLog(id, 'SUBMIT', userName, submission || null);
-                            res.json({
-                                message: "任务提交成功",
-                                scriptSource: autoScriptSource,
-                                attachmentCount: dbFiles.length,
-                                actual_hours: actualSeconds  // 返回实际工时（秒）
-                            });
-                        });
-                    }
-                );
-            });
-        });
-    });
-});
-
-// 4.2 获取任务附件列表 (需要登录)
-function taskAttachmentsHandler(req, res) {
-    const taskId = req.params.taskId || req.params.id;
-
-    db.all(
-        "SELECT * FROM task_attachments WHERE task_id = ? ORDER BY created_at",
-        [taskId],
-        (err, rows) => {
-            if (err) return res.status(500).json({ error: err.message });
-
-            // 添加附件类型名称
-            const attachments = rows.map(row => ({
-                ...row,
-                type_name: ATTACHMENT_TYPES[row.attachment_type]?.name || row.attachment_type
-            }));
-
-            res.json(attachments);
-        }
-    );
-}
-app.get('/api/attachments/:taskId', authenticateToken, taskAttachmentsHandler);
-app.get('/api/tasks/:id/attachments', authenticateToken, taskAttachmentsHandler);
-
-// 4.3 获取附件类型配置
-app.get('/api/attachment-types', (req, res) => {
-    const types = Object.entries(ATTACHMENT_TYPES).map(([key, value]) => ({
-        key,
-        name: value.name,
-        extensions: value.extensions,
-        required: value.required
-    }));
-    res.json(types);
-});
-
-
-// 5. Unclaim Task (CLAIMED -> OPEN) - 放弃领取
-app.post('/api/unclaim', authenticateToken, requireNonViewer, (req, res) => {
-    const { id, reason } = req.body;
-    if (!id) return res.status(400).json({ error: "ID is required" });
-
-    // 放弃领取需要填写原因和操作人
-    const unclaim_reason = reason ? reason.trim() : '';
-    const unclaim_by = req.user.display_name || req.user.username;
-
-    // 先查任务获取关联模型信息 + owner（用于权限校验）
-    db.get("SELECT linked_model_id, owner_id, owner FROM task_pool WHERE id = ? AND status = 'CLAIMED'", [id], (err, task) => {
-        if (err) return res.status(500).json({ error: err.message });
-        if (!task) return res.status(400).json({ error: "Task cannot be unclaimed (must be CLAIMED state)" });
-
-        // 权限校验：必须是 owner 本人，或 admin/publisher 代操作
-        const isOwner = (task.owner_id && task.owner_id === req.user.id) ||
-            (task.owner === req.user.display_name) ||
-            (task.owner === req.user.username);
-        const isPrivileged = req.user.role === 'admin' || req.user.role === 'publisher';
-        if (!isOwner && !isPrivileged) {
-            return res.status(403).json({ error: "无权放弃此任务" });
-        }
-
-        // 显式生成北京时间
-        const now = new Date();
-        const beijingTime = now.toLocaleString('sv-SE', {
-            timeZone: 'Asia/Shanghai',
-            hour12: false
-        }).replace('T', ' ');
-
-        db.serialize(() => {
-            const stmt = db.prepare(`
-                UPDATE task_pool
-                SET status = 'OPEN',
-                    owner = NULL,
-                    owner_id = NULL,
-                    claimed_at = NULL,
-                    submission = NULL,
-                    unclaim_reason = ?,
-                    unclaim_at = ?,
-                    unclaim_by = ?
-                WHERE id = ? AND status = 'CLAIMED'
-            `);
-            stmt.run(unclaim_reason, beijingTime, unclaim_by, id, function (err) {
-                if (err) return res.status(500).json({ error: err.message });
-                if (this.changes === 0) return res.status(400).json({ error: "Task cannot be unclaimed (must be CLAIMED state)" });
-
-                // 联动模型状态：DEVELOPING -> CREATED
-                if (task.linked_model_id) {
-                    db.run("UPDATE data_models SET status = 'CREATED', updated_at = datetime('now', 'localtime') WHERE id = ? AND status = 'DEVELOPING'",
-                        [task.linked_model_id],
-                        (err) => {
-                            if (err) logger.error("Failed to revert model status to CREATED:", err);
-                            else logger.info(`Model ${task.linked_model_id} status reverted to CREATED after task ${id} unclaimed`);
-                        }
-                    );
-                }
-
-                // 记录操作日志
-                insertOperationLog(id, 'UNCLAIM', unclaim_by, unclaim_reason);
-
-                res.json({ message: "Task unclaimed successfully" });
-            });
-            stmt.finalize();
-        });
-    });
-});
-
-
-// 6. Withdraw Task (Revert DONE to CLAIMED) + DELETE FILE
-app.post('/api/withdraw', authenticateToken, requireNonViewer, (req, res) => {
-    const { id } = req.body;
-    if (!id) return res.status(400).json({ error: "ID is required" });
-
-    // 权限校验：必须是任务 owner，或 admin/publisher 代操作；且必须是 DONE 状态
-    db.get("SELECT status, owner_id, owner FROM task_pool WHERE id = ?", [id], (err, task) => {
-        if (err) return res.status(500).json({ error: err.message });
-        if (!task) return res.status(404).json({ error: "任务不存在" });
-        if (task.status !== 'DONE') {
-            return res.status(400).json({ error: "仅 DONE 状态的任务可撤回" });
-        }
-
-        const isOwner = (task.owner_id && task.owner_id === req.user.id) ||
-            (task.owner === req.user.display_name) ||
-            (task.owner === req.user.username);
-        const isPrivileged = req.user.role === 'admin' || req.user.role === 'publisher';
-        if (!isOwner && !isPrivileged) {
-            return res.status(403).json({ error: "无权撤回此任务" });
-        }
-
-    // 1. 获取旧版单文件和新版多附件的文件信息
-    const sql = `
-        SELECT file_path FROM task_pool WHERE id = ?
-        UNION
-        SELECT file_name as file_path FROM task_attachments WHERE task_id = ?
-    `;
-
-    db.all(sql, [id, id], (err, rows) => {
-        if (err) return res.status(500).json({ error: err.message });
-
-        // 2. 更新任务状态 (原子操作，仅允许从 DONE 回到 CLAIMED)
-        db.run(
-            "UPDATE task_pool SET status = 'CLAIMED', done_at = NULL, file_path = NULL, submission = NULL WHERE id = ? AND status = 'DONE'",
-            [id],
-            function (err) {
-                if (err) return res.status(500).json({ error: err.message });
-                if (this.changes === 0) {
-                    return res.status(409).json({ error: "任务状态已变更，无法撤回" });
-                }
-
-                // 3. 删除附件记录
-                db.run("DELETE FROM task_attachments WHERE task_id = ?", [id], (err) => {
-                    if (err) console.error("Failed to clear attachment records:", err);
-                });
-
-                // 4. 删除物理文件及目录（使用安全删除函数）
-                const directoriesCleanup = new Set();
-                rows.forEach(row => {
-                    if (row.file_path) {
-                        const fullPath = path.join(UPLOAD_DIR, row.file_path);
-                        directoriesCleanup.add(path.dirname(fullPath));
-                        safeDeleteFile(row.file_path, UPLOAD_DIR);
-                    }
-                });
-                directoriesCleanup.forEach(dir => {
-                    safeDeleteDir(dir, UPLOAD_DIR);
-                });
-
-                // 5. 同步模型状态回 DEVELOPING + 使旧验收记录失效
-                db.get("SELECT linked_model_id FROM task_pool WHERE id = ?", [id], (err, taskRow) => {
-                    if (!err && taskRow && taskRow.linked_model_id) {
-                        db.run("UPDATE data_models SET status = 'DEVELOPING', updated_at = datetime('now', 'localtime') WHERE id = ? AND status = 'REVIEWING'",
-                            [taskRow.linked_model_id], (err) => {
-                                if (!err) logger.info(`Model ${taskRow.linked_model_id} status reverted to DEVELOPING after withdraw`);
-                            });
-                        db.run("UPDATE model_test_records SET invalidated = 1 WHERE model_id = ? AND (invalidated = 0 OR invalidated IS NULL)",
-                            [taskRow.linked_model_id], (err) => {
-                                if (!err) logger.info(`Invalidated test records for model ${taskRow.linked_model_id} after withdraw`);
-                            });
-                    }
-                });
-
-                // 记录操作日志
-                const operator = req.user.display_name || req.user.username;
-                insertOperationLog(id, 'WITHDRAW', operator, '取回任务继续开发');
-
-                res.json({ message: "Task withdrawn and files deleted" });
-            }
-        );
-    });
-    });
-});
-
-// 检查模型的结构验收+数据验收是否都通过（支持 phase=all 的全量验收记录）
-// 返回: { passed: boolean, structurePass: boolean, dataPass: boolean, allPass: boolean }
-// #77 C1a：判定口径统一收口到 routes/model-center/acceptance.js（方案 v0.9 §4.1.2）。
-//   本函数只负责取模型行 + 验收记录，再调纯函数 evaluateAcceptance；门禁只认 gatePass。
-//   opts.task（含 created_at）存在时加「test_time 严格晚于任务创建时间」。
-//
-// 时区一致性门禁（C1 23-R3 N3，原 G1 自 acceptance.js 纯函数迁出，保持纯函数无进程级状态）：带任务时间条件（opts.task 存在）的判定，
-//   在 tzGate.state !== 'ok' 时 fail-closed（仅对会走时间比较的情形：非伴生且 layer 为 ODS / DIM / DWD；不带任务的展示调用不受影响）。
-//   状态机：unknown（初值，自检未完成）→ ok（SQLite 自检确认一致）| mismatch（加载时 JS 判定不一致 / 自检差 > 120 秒 / 自检查询 1s·2s·4s 退避重试 3 次仍失败）；mismatch 粘滞（只升不降）。
-const TZ_MISMATCH_REASON = '服务器时区与北京时间不一致，归档门禁的时间判断不可靠，已暂停按验收归档，请联系管理员';
-const TZ_UNKNOWN_REASON = '服务启动中，归档门禁暂不可用，请稍后重试';
-const tzGate = { state: 'unknown', source: 'init' };
-(function detectJsTz() {
-    // R4：数值偏移比较（同一时间戳下 Asia/Shanghai 的年月日时分秒 vs 本机本地字段，差 > 1 秒即确认偏差）；
-    //   抛异常 / 目标时区格式化不可用（字段取不到）→ 无法判定，保持 unknown，由 SQLite 自检定性（不再直接 mismatch）；只有确认偏差才 mismatch。
-    let verdict = null;   // true = 确认偏差 / false = 一致 / null = 无法判定
-    try {
-        const n = new Date();
-        const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Shanghai', hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' }).formatToParts(n);
-        const p = {};
-        for (const x of parts) if (x.type !== 'literal') p[x.type] = Number(x.value);
-        const shMs = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second);
-        const localMs = Date.UTC(n.getFullYear(), n.getMonth(), n.getDate(), n.getHours(), n.getMinutes(), n.getSeconds());
-        if (Number.isFinite(shMs) && Number.isFinite(localMs)) verdict = Math.abs(shMs - localMs) > 1000;
-    } catch (e) {
-        console.warn(`[model-center] JS 时区检测不可用（${e.message}），归档门禁时区状态保持 unknown，由 SQLite 自检定性`);
-    }
-    if (verdict === true) { tzGate.state = 'mismatch'; tzGate.source = 'js-load'; }
-})();
-function markTzMismatch(source) { tzGate.state = 'mismatch'; tzGate.source = source || 'unknown'; }
-function markTzOk(source) { if (tzGate.state === 'unknown') { tzGate.state = 'ok'; tzGate.source = source || 'unknown'; } }   // mismatch 粘滞：不得被 ok 覆盖
-
-// 判定结果附带「判定时读到的快照」（不可枚举，不进任何响应 JSON）：{ modelId, rev: 判定时的 config_rev, maxRecordId: 判定时该模型验收记录的最大 id, invalidatedCount: 失效条数, exists / layer / companionOf / isDeleted: 模型行快照 }。
-//   供归档写入（/api/confirm）做条件写——判定与写入之间配置或验收记录变化则拒绝（N1）。取自判定同一次读取，不另读。
-async function evaluateModelAcceptance(modelId, opts) {
-    const model = await dbGetAsync(
-        'SELECT id, layer, config_rev, companion_of, is_deleted FROM data_models WHERE id = ?',
-        [modelId]
-    );
-    if (!model) {
-        // 模型行不存在：无从判定，按 none（gatePass=false）处理，与旧口径「查不到记录 => 不通过」一致
-        const evMissing = evaluateAcceptance({ id: modelId, layer: null, config_rev: null, companion_of: null }, [], opts);
-        Object.defineProperty(evMissing, 'snap', { value: { modelId, rev: null, maxRecordId: 0, invalidatedCount: 0, exists: false, layer: null, companionOf: null, isDeleted: null }, enumerable: false });
-        return evMissing;
-    }
-    const records = await fetchRecordsByModelId(db, modelId);
-    let ev = evaluateAcceptance(model, records, opts);
-    if (opts && opts.task && tzGate.state !== 'ok') {
-        const layerU = String(model.layer == null ? '' : model.layer).toUpperCase();
-        const timeBased = (model.companion_of == null || model.companion_of === '') && ['ODS', 'DIM', 'DWD'].includes(layerU);
-        if (timeBased) {
-            ev = { state: 'none', gatePass: false, at: null, decisiveRecordId: null, rows: null, reason: tzGate.state === 'unknown' ? TZ_UNKNOWN_REASON : TZ_MISMATCH_REASON };
-        }
-    }
-    let maxRecordId = 0;
-    let invalidatedCount = 0;   // P2：判定时该模型 invalidated=1 的记录条数（另一已归档任务被退回会置失效，但不改 config_rev、不新增记录）
-    for (const r of records) {
-        const n = Number(r.id); if (Number.isFinite(n) && n > maxRecordId) maxRecordId = n;
-        if (Number(r.invalidated) === 1) invalidatedCount++;
-    }
-    Object.defineProperty(ev, 'snap', { value: {
-        modelId: model.id, rev: model.config_rev == null ? null : model.config_rev, maxRecordId, invalidatedCount,
-        exists: true, layer: model.layer == null ? null : model.layer, companionOf: model.companion_of == null ? null : model.companion_of, isDeleted: model.is_deleted == null ? null : model.is_deleted   // R2：模型行快照
-    }, enumerable: false });
-    return ev;
-}
-
-// 返回: { passed: boolean, structurePass: boolean, dataPass: boolean, state, gatePass, reason, sameSecond }
-// passed = gatePass；structurePass / dataPass 取各阶段最新候选是否 pass|warn，仅供调用方选「结构 / 数据验收尚未通过」文案
-async function checkAllValidationsPassed(modelId, task) {
-    const ev = await evaluateModelAcceptance(modelId, { task });
-    const isPassing = v => v === 'pass' || v === 'warn';
-    const stages = ev.stages || {};
-    return {
-        passed: ev.gatePass,
-        structurePass: isPassing(stages.structure),
-        dataPass: isPassing(stages.data),
-        state: ev.state,
-        gatePass: ev.gatePass,
-        reason: ev.reason,
-        sameSecond: ev.reason === SAME_SECOND_REASON,
-        snap: ev.snap || null   // N1：判定时快照（config_rev / 最大验收记录 id），供 confirm 条件写
-    };
-}
-
-// DIM/DWD 门禁未通过时的文案（与 odsGateFailText 同构）：
-//   state 为 stale / none / companion，或同秒、早于任务创建 => 回显 evaluateAcceptance 的 reason（真实原因）；
-//   「结构 / 数据验收尚未通过」只用于对应阶段真的缺失或失败（partial / fail）。
-// 返回 { text, suffix }：suffix 为 /api/confirm 原有的「，请先执行结构验收」类后缀（回显 reason 时为空）
-function dimDwdGateFailText(check, layerName) {
-    if (check.sameSecond || ['stale', 'none', 'companion'].includes(check.state)) {
-        // 「尚无验收记录」落到下方原有的「结构验收尚未通过，请先执行结构验收」文案（与 odsGateFailText 同构）
-        if (check.reason && check.reason !== '尚无验收记录') return { text: check.reason, suffix: '' };
-    }
-    if (!check.structurePass) return { text: `${layerName} 结构验收尚未通过`, suffix: '，请先执行结构验收' };
-    return { text: `${layerName} 数据验收尚未通过`, suffix: '，请先执行数据验收' };
-}
-
-// ODS 门禁未通过时的文案：fail => 原「最近一次自测未通过」；其余沿用「尚未自测」，
-// 但同秒 / 配置已变更(stale) / 任务创建前等新增判定情形回显 evaluateAcceptance 给出的 reason
-function odsGateFailText(ev, noTestText, failText) {
-    if (ev.state === 'fail') return failText;
-    if (ev.reason && ev.reason !== '尚无验收记录') return ev.reason;
-    return noTestText;
-}
-
-// G4：关联模型（未删除）的 layer（大写）；无关联 / 模型不存在或已删除 / layer 为空 → null。门禁分支按它选，不按 task.category
-// R2：同一次读取同时带出「模型行快照」（存在性 / layer 原值 / companion_of / is_deleted），供 confirm 条件写（判定依据的模型字段在写入时须未变）。
-const MODEL_CHANGED_DURING_GATE_REASON = '模型状态在判定过程中发生变化，请刷新后重试';
-async function linkedModelLayer(linkedModelId) {
-    if (!linkedModelId) return { layer: null, modelSnap: null };
-    const m = await dbGetAsync('SELECT layer, companion_of, is_deleted FROM data_models WHERE id = ?', [linkedModelId]);
-    if (!m) return { layer: null, modelSnap: { exists: false } };
-    const notDeleted = m.is_deleted == null || Number(m.is_deleted) === 0;
-    const layer = notDeleted && m.layer != null && String(m.layer).trim() !== '' ? String(m.layer).toUpperCase() : null;
-    return { layer, modelSnap: { exists: true, layer: m.layer == null ? null : m.layer, companionOf: m.companion_of == null ? null : m.companion_of, isDeleted: m.is_deleted == null ? null : m.is_deleted } };
-}
-
-// K3：归档门禁判定（can-self-archive / archivable-task / confirm 三接口共用同一张表，避免再分叉；调用方各自映射文案 / 状态码）。
-//   前提：调用方已校验「任务为 DONE」与「非管理员须为 owner」。
-//   · 管理员 / 发布者：按关联模型（未删除）的 layer 选门禁——DIM / DWD 过两阶段验收门禁；ODS / 其他 layer / 无关联 / 关联模型已删 → 不过门禁、可归档（confirm 对 ODS 维持既有管理员旁路，展示与之一致）；
-//   · 非管理员（owner）：以 confirm 现行逻辑为准——category 必为 ODS_SYNC 且须关联模型，否则不可自助归档（「需管理员归档」）；满足后走验收判定（evaluateModelAcceptance）。
-//     evaluateModelAcceptance 按关联模型 layer 分派规则（读模型行的 layer，由 acceptance.js 分派），DIM / DWD 为两阶段真值表（structure + data，或一条 all），
-//     ODS 为无 phase 的单条；checkAllValidationsPassed 只是包装同一函数——所以非管理员 ODS_SYNC 任务关联 DIM / DWD 模型时同样按两阶段规则判定，不是按 ODS 单条判。
-//     正式口径（R5，兼容既有 confirm 语义）：ODS_SYNC owner 关联 DIM / DWD 模型时按该模型两阶段规则判定，两阶段通过即可自助归档；其他 category 的 owner 一律「需管理员归档」。
-//   · 显式例外（N5）：管理员 / 发布者对「关联模型已删除」的任务不执行验收门禁（linkedModelLayer 对已删除模型返回 null——无模型可保护，归档不应因此受困）。
-// 返回 { mode: 'none'|'dimdwd'|'ods'|'deny', allowed, denyCode?, layer?, gate?, ev?, snap?, modelSnap? }
-//   snap = 判定时读到的验收快照（config_rev / 最大验收记录 id / 失效条数），只有走了验收门禁的分支（dimdwd / ods）才有；
-//   modelSnap = 模型行快照（存在性 / layer / companion_of / is_deleted），只要任务有关联模型就有（不论是否走验收门禁，含管理员 ODS 旁路、其他 layer、已删模型例外）；
-//     走验收门禁的分支（管理员 DIM / DWD、非管理员 ODS_SYNC）取自判定那次读取（evaluateModelAcceptance 同一次 SELECT，经 snap 带出）；其余分支取自 linkedModelLayer 那次读取（该分支无其他判定读取）；
-//   /api/confirm 用它们做条件写（N1 / R2），取自判定同一次读取，不另读。
-async function archiveGateDecision(task, isAdmin) {
-    if (isAdmin) {
-        const lm = await linkedModelLayer(task.linked_model_id);
-        const layer = lm.layer;
-        if (layer === 'DIM' || layer === 'DWD') {
-            const gate = await checkAllValidationsPassed(task.linked_model_id, task);
-            const gs = gate.snap || null;   // Q1：模型行快照取自判定那次读取（evaluateModelAcceptance 的 SELECT），不用 linkedModelLayer 的第 1 次读
-            const modelSnapJudged = gs ? { exists: gs.exists, layer: gs.layer, companionOf: gs.companionOf, isDeleted: gs.isDeleted } : lm.modelSnap;
-            // 23-R5：分支由第 1 次读（linkedModelLayer）选定、判定用第 2 次读（evaluateModelAcceptance）——两次读到的模型行必须一致，
-            //   否则（如 DIM 在两次读之间变为 ODS，按 ODS 单条规则判定）一律拒绝，fail-closed
-            const fm = lm.modelSnap || {};
-            const sameRead = !!gs && gs.exists === true && fm.exists === true && gs.layer === fm.layer && gs.companionOf === fm.companionOf && gs.isDeleted === fm.isDeleted;
-            if (!sameRead) {
-                const changed = Object.assign({}, gate, { passed: false, gatePass: false, structurePass: false, dataPass: false, state: 'none', sameSecond: false, reason: MODEL_CHANGED_DURING_GATE_REASON });
-                return { mode: 'dimdwd', allowed: false, layer, gate: changed, snap: gate.snap, modelSnap: modelSnapJudged };
-            }
-            return { mode: 'dimdwd', allowed: !!gate.gatePass, layer, gate, snap: gate.snap, modelSnap: modelSnapJudged };
-        }
-        return { mode: 'none', allowed: true, layer, modelSnap: lm.modelSnap };
-    }
-    if (task.category !== 'ODS_SYNC') return { mode: 'deny', allowed: false, denyCode: 'category' };
-    if (!task.linked_model_id) return { mode: 'deny', allowed: false, denyCode: 'nolink' };
-    const ev = await evaluateModelAcceptance(task.linked_model_id, { task });
-    const s = ev.snap || null;
-    return { mode: 'ods', allowed: !!ev.gatePass, ev, snap: s, modelSnap: s ? { exists: s.exists, layer: s.layer, companionOf: s.companionOf, isDeleted: s.isDeleted } : null };
-}
-
-// 检查任务是否可以由owner自行归档
-// 返回: { canSelfArchive: boolean, reason?: string }
-app.get('/api/tasks/:id/can-self-archive', authenticateToken, async (req, res) => {
-    const taskId = req.params.id;
-    const userId = req.user.id;
-    const userRole = req.user.role;
-
-    try {
-        const task = await dbGetAsync(
-            "SELECT id, category, owner_id, linked_model_id, status, created_at FROM task_pool WHERE id = ?",
-            [taskId]
-        );
-
-        if (!task) {
-            return res.json({ canSelfArchive: false, reason: '任务不存在' });
-        }
-
-        if (task.status !== 'DONE') {
-            return res.json({ canSelfArchive: false, reason: '任务不在DONE状态' });
-        }
-
-        // K3：「必须关联模型」不再在此处对所有角色一刀切——管理员 / 发布者归档未关联模型的任务不过门禁、可归档（与 /api/confirm 管理员分支一致）；
-        //   非管理员未关联模型 → archiveGateDecision 判 deny（「需管理员归档」，与 confirm 的 403 一致）
-
-        // admin/publisher 也需要验收通过才能归档，但跳过 owner 检查
-        const isAdmin = (userRole === 'admin' || userRole === 'publisher');
-
-        // 检查是否为owner（非管理员必须是 owner）
-        if (!isAdmin && task.owner_id !== userId) {
-            return res.json({ canSelfArchive: false, reason: '您不是该任务的持有者' });
-        }
-
-        // K3：三接口共用 archiveGateDecision（G4 起按关联模型 layer、非管理员与 /api/confirm 现行逻辑一致）
-        const dec = await archiveGateDecision(task, isAdmin);
-        if (dec.mode === 'deny') {
-            return res.json({ canSelfArchive: false, reason: '需管理员归档' });
-        }
-        if (dec.mode === 'dimdwd' && !dec.allowed) {
-            return res.json({ canSelfArchive: false, reason: dimDwdGateFailText(dec.gate, dec.layer).text, state: dec.gate.state, gatePass: false });
-        }
-        if (dec.mode === 'ods' && !dec.allowed) {
-            return res.json({ canSelfArchive: false, reason: odsGateFailText(dec.ev, '关联模型尚未进行自测', '关联模型最近一次自测未通过'), state: dec.ev.state, gatePass: false });
-        }
-
-        // 所有条件都满足
-        return res.json({ canSelfArchive: true, isAdmin, isOwner: task.owner_id === userId, testPassed: true });
-
-    } catch (err) {
-        logger.error('Error checking self-archive permission:', err);
-        return res.status(500).json({ error: err.message });
-    }
-});
-
-// 5.2 查询模型关联的可归档任务（轻量级，替代前端全量拉取任务列表）
-app.get('/api/models/:id/archivable-task', authenticateToken, async (req, res) => {
-    const modelId = parseInt(req.params.id);
-    const userId = req.user.id;
-    const isAdminOrPublisher = ['admin', 'publisher'].includes(req.user.role);
-
-    try {
-        // 查找关联该模型的 DONE 状态任务
-        const task = await dbGetAsync(
-            "SELECT id, title, owner_id, category, linked_model_id, created_at FROM task_pool WHERE linked_model_id = ? AND status = 'DONE' ORDER BY done_at DESC LIMIT 1",
-            [modelId]
-        );
-        if (!task) {
-            return res.json({ found: false });
-        }
-
-        // 权限检查：admin/publisher 或 owner
-        const isOwner = task.owner_id === userId;
-        if (!isAdminOrPublisher && !isOwner) {
-            return res.json({ found: true, taskId: task.id, taskTitle: task.title, canSelfArchive: false, reason: '权限不足' });
-        }
-
-        // K3：三接口共用 archiveGateDecision（去掉 category 白名单预筛——confirm 按关联模型 layer / 非管理员按 ODS_SYNC 判定，展示须与之一致）
-        const dec = await archiveGateDecision(task, isAdminOrPublisher);
-        if (dec.mode === 'deny') {
-            return res.json({ found: true, taskId: task.id, taskTitle: task.title, canSelfArchive: false, reason: '需管理员归档' });
-        }
-        if (dec.mode === 'dimdwd' && !dec.allowed) {
-            return res.json({ found: true, taskId: task.id, taskTitle: task.title, canSelfArchive: false, reason: dimDwdGateFailText(dec.gate, dec.layer).text, state: dec.gate.state, gatePass: false });
-        }
-        if (dec.mode === 'ods' && !dec.allowed) {
-            return res.json({ found: true, taskId: task.id, taskTitle: task.title, canSelfArchive: false, reason: odsGateFailText(dec.ev, '尚未进行自测', '最近一次自测未通过'), state: dec.ev.state, gatePass: false });
-        }
-
-        res.json({ found: true, taskId: task.id, taskTitle: task.title, canSelfArchive: true });
-    } catch (err) {
-        logger.error('Error checking archivable task:', err);
-        res.status(500).json({ error: err.message });
-    }
-});
-
-// 6. Confirm/Archive Task (DONE -> ARCHIVED) + MOVE FILE + SYNC MODEL
-// 权限说明：
-// - admin/publisher: 可归档 DONE 状态的任务，但仍需验收通过
-// - owner: ODS 任务需最近一次自测通过；DIM 任务需结构+数据验收都通过
-app.post('/api/confirm', authenticateToken, requireNonViewer, async (req, res) => {
-    const { id, review_note, review_checklist } = req.body;
-    if (!id) return res.status(400).json({ error: "ID is required" });
-
-    const userId = req.user.id;
-    const userRole = req.user.role;
-    const isAdminOrPublisher = userRole === 'admin' || userRole === 'publisher';
-
-    // 获取任务信息
-    db.get("SELECT file_path, linked_model_id, category, owner_id, created_at FROM task_pool WHERE id = ? AND status = 'DONE'", [id], async (err, row) => {
-        if (err) return res.status(500).json({ error: err.message });
-        if (!row) return res.status(400).json({ error: "Task not found or not in DONE state" });
-
-        const filePath = row.file_path;
-        const isOwner = row.owner_id === userId;
-
-        // N1：走了验收门禁的分支把「判定时读到的模型快照」带到最终归档写入，写入时做条件写（管理员 ODS 旁路等不过门禁的分支无验收快照：旁路分支锁任务行与模型行，不锁验收快照）
-        let gateSnap = null;
-        let modelSnap = null;   // R2：任务判定时有关联模型 → 模型行快照（存在性 / layer / companion_of / is_deleted）
-        // 权限检查
-        if (!isAdminOrPublisher) {
-            // 非管理员/发布者，需要检查是否为owner且满足自行归档条件
-            if (!isOwner) {
-                return res.status(403).json({ error: '权限不足，您不是该任务的持有者' });
-            }
-
-            // K3：非管理员分支的判定（仅 ODS_SYNC 任务允许 owner 自行归档且须关联模型；ODS 验收：最新一条当前版本、晚于任务创建的验收是否 pass/warn）
-            //   由三接口共用的 archiveGateDecision 给出；此处只映射 confirm 自己的文案 / 状态码（行为与改造前一致）
-            try {
-                const dec = await archiveGateDecision(row, false);
-                if (dec.mode === 'deny' && dec.denyCode === 'category') {
-                    return res.status(403).json({ error: '仅 ODS 开发任务（ODS_SYNC）支持开发者自助归档，其他任务需管理员或发布者确认归档' });
-                }
-                if (dec.mode === 'deny') {
-                    return res.status(403).json({ error: '任务未关联模型，无法自行归档' });
-                }
-                const ev = dec.ev;
-                if (!dec.allowed) {
-                    return res.status(403).json({
-                        error: odsGateFailText(ev, '关联模型尚未进行自测，请先完成ODS自动验收', '关联模型最近一次自测未通过，请修复问题后重新自测'),
-                        state: ev.state,
-                        gatePass: false
-                    });
-                }
-                gateSnap = dec.snap || null;
-                modelSnap = dec.modelSnap || null;
-                logger.info(`ODS task ${id} self-archived by owner (user_id: ${userId}), model test passed`);
-            } catch (dbErr) {
-                return res.status(500).json({ error: '检查自测结果失败: ' + dbErr.message });
-            }
-        } else {
-            // admin/publisher 归档 DIM/DWD 任务时，也需检查验收是否通过
-            // G4：按关联模型（未删除）的 layer 判定，不按 row.category（管理员改 category 不能绕过）：DIM / DWD 过验收门禁；ODS 维持既有管理员旁路；其余 layer / 无关联模型不执行验收门禁
-            //   K3：判定由三接口共用的 archiveGateDecision 给出
-            try {
-                const dec = await archiveGateDecision(row, true);
-                modelSnap = dec.modelSnap || null;   // R2：不论是否走验收门禁（含 ODS 旁路 / 其他 layer / 已删模型例外），判定所依据的模型行字段都要带到写入
-                if (dec.mode === 'dimdwd') {
-                    if (!dec.allowed) {
-                        const failed = dimDwdGateFailText(dec.gate, dec.layer);
-                        return res.status(403).json({ error: failed.text + failed.suffix, state: dec.gate.state, gatePass: false });
-                    }
-                    gateSnap = dec.snap || null;
-                    logger.info(`${dec.layer} task ${id} archived by admin/publisher (user_id: ${userId}), structure+data passed`);
-                }
-            } catch (dbErr) {
-                return res.status(500).json({ error: '检查验收结果失败: ' + dbErr.message });
-            }
-        }
-
-        try {
-            // 1. 收集脚本快照（归档时保存当前脚本内容，便于追溯）
-            let scriptSnapshot = null;
-            if (row.linked_model_id) {
-                try {
-                    const model = await dbGetAsync(
-                        'SELECT table_name, script_path, dim_config, config_mode FROM data_models WHERE id = ?',
-                        [row.linked_model_id]
-                    );
-                    if (model && model.script_path) {
-                        const safeTableName = model.table_name.replace(/[\\/:*?"<>|]/g, '_');
-                        const scriptDir = path.join(UPLOAD_DIR, model.script_path);
-                        const snapshot = { collected_at: new Date().toISOString(), scripts: {} };
-
-                        // 读取 DDL 脚本
-                        const ddlPath = path.join(scriptDir, `${safeTableName}_DDL.sql`);
-                        if (fs.existsSync(ddlPath)) {
-                            snapshot.scripts.ddl = fs.readFileSync(ddlPath, 'utf-8');
-                        }
-
-                        // 读取所有 ETL 脚本
-                        if (fs.existsSync(scriptDir)) {
-                            const etlFiles = fs.readdirSync(scriptDir).filter(f =>
-                                f.endsWith('.sql') && !f.includes('_DDL') && !f.includes('_tabs_manifest')
-                            );
-                            for (const etlFile of etlFiles) {
-                                const content = fs.readFileSync(path.join(scriptDir, etlFile), 'utf-8');
-                                snapshot.scripts[etlFile] = content;
-                            }
-                        }
-
-                        // 保存模型配置快照
-                        if (model.dim_config) {
-                            snapshot.model_config = typeof model.dim_config === 'string'
-                                ? JSON.parse(model.dim_config) : model.dim_config;
-                        }
-                        snapshot.config_mode = model.config_mode;
-
-                        scriptSnapshot = JSON.stringify(snapshot);
-                    }
-                } catch (snapshotErr) {
-                    logger.warn(`Script snapshot collection failed for task ${id}:`, snapshotErr.message);
-                    // 快照收集失败不阻塞归档
-                }
-            }
-
-            // 2. 归档任务（记录验收信息 + 脚本快照）
-            const now = new Date();
-            const reviewTime = now.toLocaleString('sv-SE', { timeZone: 'Asia/Shanghai', hour12: false }).replace('T', ' ');
-            const reviewerName = req.user.display_name || req.user.username;
-
-            // N1：条件写——只有「任务仍为 DONE」且（走了验收门禁时）「模型 config_rev 仍等于判定时读到的值、且没有比判定时更新的验收记录」才归档；
-            //   changes = 0 → 409，零写入（本 UPDATE 是 confirm 的第一个写，其后的模型状态 / 文件 / 日志写入都在它成功之后）。
-            //   快照取自判定读取（走验收门禁的分支取 evaluateModelAcceptance 同一次读取；管理员旁路 / 其他 layer / 已删模型例外取 linkedModelLayer 那次读取），不在判定之后另读。配置变更会递增 config_rev，新验收记录会有更大的 id。
-            //   R1：任务行判定时读到的 linked_model_id / category / owner_id / created_at 一并作条件（判定输入在写入时须未变，IS 处理 NULL）。
-            //   R2：只要判定时任务有关联模型（不论是否走验收门禁），判定所依据的模型行字段——存在性 / layer / companion_of / is_deleted——写入时须未变
-            //   （模型行不存在记为「不存在」，用 NOT EXISTS 维持不存在）。快照取自判定同一次读取，不另读。
-            //   失效计数条件（invalidated = 1 的条数不变）的正确性依赖验收记录只追加、失效单向：由 verify-model-test-records-append-only 守卫保证。
-            const gm = gateSnap ? gateSnap.modelId : null;
-            const mFlag = modelSnap ? (modelSnap.exists ? 1 : 0) : null;
-            const mId = row.linked_model_id == null ? null : row.linked_model_id;
-            const nz = (v) => (v === undefined ? null : v);
-            const archRes = await dbRunAsync(
-                `UPDATE task_pool SET
-                    status = 'ARCHIVED',
-                    reviewer_id = ?,
-                    reviewer_name = ?,
-                    review_time = ?,
-                    review_note = ?,
-                    review_checklist = ?,
-                    script_snapshot = ?
-                WHERE id = ? AND status = 'DONE'
-                  AND linked_model_id IS ? AND category IS ? AND owner_id IS ? AND created_at IS ?
-                  AND (? IS NULL OR (? = 1 AND EXISTS (SELECT 1 FROM data_models WHERE id = ? AND layer IS ? AND companion_of IS ? AND is_deleted IS ?)) OR (? = 0 AND NOT EXISTS (SELECT 1 FROM data_models WHERE id = ?)))
-                  AND (? IS NULL OR ((SELECT config_rev FROM data_models WHERE id = ?) IS ?
-                       AND NOT EXISTS (SELECT 1 FROM model_test_records WHERE model_id = ? AND id > ?)
-                       AND (SELECT COUNT(*) FROM model_test_records WHERE model_id = ? AND invalidated = 1) = ?))`,
-                [userId, reviewerName, reviewTime, review_note || null, review_checklist || null, scriptSnapshot, id,
-                    mId, nz(row.category), nz(row.owner_id), nz(row.created_at),
-                    mFlag, mFlag, mId, modelSnap ? nz(modelSnap.layer) : null, modelSnap ? nz(modelSnap.companionOf) : null, modelSnap ? nz(modelSnap.isDeleted) : null, mFlag, mId,
-                    gm, gm, gateSnap ? gateSnap.rev : null, gm, gateSnap ? gateSnap.maxRecordId : 0, gm, gateSnap ? gateSnap.invalidatedCount : 0]
-            );
-            if (archRes.changes === 0) {
-                return res.status(409).json({ error: '验收状态在归档过程中发生变化，请刷新后重试' });
-            }
-
-            // 3. 联动模型状态（等待完成）
-            if (row.linked_model_id) {
-                let modelStatus = 'ONLINE';
-                const category = row.category || 'DWD_DEV';
-                if (['ODS_SYNC', 'DIM_DEV', 'DWD_DEV', 'ADS_RPT', 'DATA_FIX'].includes(category)) {
-                    modelStatus = 'ONLINE';
-                }
-
-                const now = new Date();
-                const beijingTime = now.toLocaleString('sv-SE', {
-                    timeZone: 'Asia/Shanghai',
-                    hour12: false
-                }).replace('T', ' ');
-
-                await dbRunAsync("UPDATE data_models SET status = ?, updated_at = ? WHERE id = ?",
-                    [modelStatus, beijingTime, row.linked_model_id]);
-                logger.info(`Model ${row.linked_model_id} status updated to ${modelStatus} after task ${id} archived`);
-
-                // 伴生表跟随主表状态流转
-                await dbRunAsync(
-                    "UPDATE data_models SET status = ?, updated_at = ? WHERE companion_of = ? AND (is_deleted = 0 OR is_deleted IS NULL)",
-                    [modelStatus, beijingTime, row.linked_model_id]
-                );
-                logger.info(`Companion models of ${row.linked_model_id} also updated to ${modelStatus}`);
-            }
-
-            // 4. 移动文件（尽力而为，不阻塞响应）
-            if (filePath) {
-                const srcPath = path.join(UPLOAD_DIR, filePath);
-                const destPath = path.join(ARCHIVE_DIR, filePath);
-                const destDir = path.dirname(destPath);
-                if (!fs.existsSync(destDir)) {
-                    fs.mkdirSync(destDir, { recursive: true });
-                }
-                if (fs.existsSync(srcPath)) {
-                    try {
-                        fs.renameSync(srcPath, destPath);
-                        logger.info("File archived:", filePath);
-                    } catch (moveErr) {
-                        logger.error("Failed to move file to archive:", moveErr);
-                    }
-                }
-            }
-
-            // 5. 记录操作日志并返回
-            const operator = req.user.display_name || req.user.username;
-            insertOperationLog(id, 'ARCHIVE', operator);
-            res.json({ message: "Task archived and model status updated" });
-        } catch (archiveErr) {
-            logger.error("Archive operation failed:", archiveErr);
-            res.status(500).json({ error: archiveErr.message });
-        }
-    });
-});
-
-
-// 6.5 获取任务验收记录（归档后可查看验收信息和脚本快照）
-app.get('/api/tasks/:id/review-info', authenticateToken, async (req, res) => {
-    const { id } = req.params;
-    try {
-        const task = await dbGetAsync(
-            `SELECT id, title, status, category, script_source, reviewer_id, reviewer_name,
-                    review_time, review_note, review_checklist, script_snapshot
-             FROM task_pool WHERE id = ?`,
-            [id]
-        );
-        if (!task) {
-            return res.status(404).json({ error: '任务不存在' });
-        }
-        if (task.status !== 'ARCHIVED') {
-            return res.json({ hasReview: false, message: '任务尚未归档' });
-        }
-
-        // 解析 JSON 字段
-        let checklist = null;
-        if (task.review_checklist) {
-            try { checklist = JSON.parse(task.review_checklist); } catch (e) { checklist = task.review_checklist; }
-        }
-
-        let snapshot = null;
-        if (task.script_snapshot) {
-            try { snapshot = JSON.parse(task.script_snapshot); } catch (e) { snapshot = null; }
-        }
-
-        res.json({
-            hasReview: !!(task.reviewer_id || task.review_time),
-            review: {
-                reviewer_id: task.reviewer_id,
-                reviewer_name: task.reviewer_name,
-                review_time: task.review_time,
-                review_note: task.review_note,
-                review_checklist: checklist,
-                script_source: task.script_source
-            },
-            script_snapshot: snapshot
-        });
-    } catch (err) {
-        logger.error('Error fetching review info:', err);
-        res.status(500).json({ error: err.message });
-    }
-});
-
-// 7. Delete Task (Any Status) + DELETE FILE + 联动修正模型状态
-app.post('/api/delete', authenticateToken, requirePublisherOrAdmin, async (req, res) => {
-    const { id } = req.body;
-    if (!id) return res.status(400).json({ error: "ID is required" });
-
-    try {
-        const row = await dbGetAsync(
-            "SELECT file_path, status, linked_model_id FROM task_pool WHERE id = ?",
-            [id]
-        );
-        if (!row) return res.status(400).json({ error: "Task not found" });
-
-        const { file_path: filePath, status, linked_model_id: linkedModelId } = row;
-
-        // 1. 删除任务记录
-        await dbRunAsync("DELETE FROM task_pool WHERE id = ?", [id]);
-
-        // 2. 删除附件文件
-        if (filePath) {
-            const dir = status === 'ARCHIVED' ? ARCHIVE_DIR : UPLOAD_DIR;
-            safeDeleteFile(filePath, dir);
-        }
-
-        // 3. 联动修正模型状态：仅当被删任务关联了模型、且模型不再有活跃任务时
-        if (linkedModelId && status !== 'ARCHIVED') {
-            const otherActive = await assertNoActiveTaskForModel(linkedModelId);
-            if (!otherActive) {
-                // 没有其他活跃任务 → 把模型回退到 CREATED（让流程重新走一遍）
-                await dbRunAsync(
-                    "UPDATE data_models SET status = 'CREATED', updated_at = datetime('now', 'localtime') WHERE id = ? AND status NOT IN ('ONLINE', 'OFFLINE')",
-                    [linkedModelId]
-                );
-                logger.info(`Task ${id} deleted (was ${status}); model ${linkedModelId} reverted to CREATED (no remaining active tasks)`);
-            } else {
-                logger.info(`Task ${id} deleted (was ${status}); model ${linkedModelId} status preserved (other active task exists: #${otherActive.id})`);
-            }
-        }
-
-        res.json({ message: "Task deleted successfully" });
-    } catch (err) {
-        logger.error('Delete task error:', err);
-        return res.status(500).json({ error: err.message });
-    }
-});
-
-// 8. Reopen/Revert Task (ARCHIVED/DONE -> OPEN/CLAIMED) + DELETE ARCHIVED FILE + SYNC MODEL
-// 支持退回备注功能
-// DONE -> CLAIMED: 打回给开发人员修改（不删除文件）
-// ARCHIVED -> OPEN/CLAIMED: 重新开放任务（删除归档文件）
-app.post('/api/reopen', authenticateToken, requirePublisherOrAdmin, (req, res) => {
-    const { id, targetStatus, reason, reasonType } = req.body;
-    if (!id) return res.status(400).json({ error: "ID is required" });
-
-    // 退回原因类型和影响级别映射
-    const IMPACT_LEVELS = {
-        'data_quality': { level: 'medium', label: '数据质量问题' },
-        'schema_change': { level: 'high', label: '字段结构调整' },
-        'logic_fix': { level: 'medium', label: '业务逻辑修正' },
-        'performance': { level: 'low', label: '性能优化' },
-        'upstream_change': { level: 'medium', label: '上游表变更' },
-        'rollback': { level: 'high', label: '误操作回退' },
-        'other': { level: 'medium', label: '其他' }
-    };
-
-    // 退回原因和操作人
-    const reopen_reason = reason ? reason.trim() : '';
-    const reopen_reason_type = reasonType || 'other';
-    const impact_level = IMPACT_LEVELS[reopen_reason_type]?.level || 'medium';
-    const reopen_by = req.user.display_name || req.user.username;
-
-    // 2. 获取任务基本信息（支持 DONE 和 ARCHIVED 两种状态）
-    db.get("SELECT status, file_path, linked_model_id, owner, owner_id FROM task_pool WHERE id = ? AND status IN ('DONE', 'ARCHIVED')", [id], (err, row) => {
-        if (err) return res.status(500).json({ error: err.message });
-        if (!row) return res.status(400).json({ error: "任务不存在或状态不正确（仅支持已完成/已归档状态）" });
-
-        const currentStatus = row.status;
-
-        // DONE 状态只能退回到 CLAIMED（让开发继续修改）
-        // ARCHIVED 状态可以退回到 OPEN 或 CLAIMED
-        let newStatus;
-        if (currentStatus === 'DONE') {
-            newStatus = 'CLAIMED';  // DONE 只能退回给开发人员
-        } else {
-            newStatus = targetStatus === 'CLAIMED' ? 'CLAIMED' : 'OPEN';
-        }
-
-        // DONE 状态退回：简单更新状态，保留文件
-        if (currentStatus === 'DONE') {
-            db.run(`
-                UPDATE task_pool
-                SET status = 'CLAIMED',
-                    done_at = NULL,
-                    reopen_reason = ?,
-                    reopen_reason_type = ?,
-                    reopen_at = datetime('now', 'localtime'),
-                    reopen_by = ?
-                WHERE id = ?
-            `, [reopen_reason, reopen_reason_type, reopen_by, id], function (err) {
-                if (err) return res.status(500).json({ error: err.message });
-
-                // 同步模型状态回 DEVELOPING + 使旧验收记录失效
-                if (row.linked_model_id) {
-                    db.run("UPDATE data_models SET status = 'DEVELOPING', updated_at = datetime('now', 'localtime') WHERE id = ?",
-                        [row.linked_model_id]);
-                    db.run("UPDATE model_test_records SET invalidated = 1 WHERE model_id = ? AND (invalidated = 0 OR invalidated IS NULL)",
-                        [row.linked_model_id]);
-                }
-
-                // 记录操作日志（包含影响级别）
-                const logDetail = `${reopen_reason || '打回修改'} [影响级别: ${impact_level}]`;
-                insertOperationLog(id, 'REOPEN', reopen_by, logDetail);
-                res.json({ message: "任务已打回给开发人员修改", impactLevel: impact_level });
-            });
-            return;
-        }
-
-        // ARCHIVED 状态退回：需要清理文件
-        // 1. 获取所有附件文件信息（包括旧版单文件和新版多附件）
-        const sql = `
-            SELECT file_path FROM task_pool WHERE id = ?
-            UNION
-            SELECT file_name as file_path FROM task_attachments WHERE task_id = ?
-        `;
-
-        // #77 C1a（方案 v0.9 §4.1.2「失效补点」）：ARCHIVED→OPEN/CLAIMED 回退先把该模型未失效的验收记录置 invalidated = 1，
-        //   成功后才做任何状态写入（任务 UPDATE、模型 UPDATE 都在其后；不开事务，原因见 §4.1.1）。
-        //   置失效失败 → 直接 500，任务与模型状态都不改。无 owner 回 CLAIMED 的 400 校验前移到置失效之前，
-        //   避免该请求被拒绝却已置失效。
-        if (newStatus === 'CLAIMED' && !row.owner) {
-            return res.status(400).json({ error: "Cannot revert to CLAIMED: task has no owner" });
-        }
-        const proceedArchivedReopen = () => {
-        db.all(sql, [id, id], (err, fileRows) => {
-            if (err) return res.status(500).json({ error: err.message });
-
-            db.serialize(() => {
-                let stmt;
-                let params;
-                if (newStatus === 'CLAIMED') {
-                    // 转回进行中：保留 owner 信息，清除提交相关字段
-                    if (!row.owner) {
-                        return res.status(400).json({ error: "Cannot revert to CLAIMED: task has no owner" });
-                    }
-                    stmt = db.prepare(`
-                        UPDATE task_pool
-                        SET status = 'CLAIMED',
-                            submission = NULL,
-                            done_at = NULL,
-                            file_path = NULL,
-                            reopen_reason = ?,
-                            reopen_reason_type = ?,
-                            reopen_at = datetime('now', 'localtime'),
-                            reopen_by = ?
-                        WHERE id = ? AND NOT EXISTS (SELECT 1 FROM data_models WHERE id = task_pool.linked_model_id AND companion_of IS NOT NULL)
-                    `);
-                    params = [reopen_reason, reopen_reason_type, reopen_by, id];
-                } else {
-                    // 转回任务池：清除所有信息
-                    stmt = db.prepare(`
-                        UPDATE task_pool
-                        SET status = 'OPEN',
-                            owner = NULL,
-                            owner_id = NULL,
-                            claimed_at = NULL,
-                            submission = NULL,
-                            done_at = NULL,
-                            file_path = NULL,
-                            reopen_reason = ?,
-                            reopen_reason_type = ?,
-                            reopen_at = datetime('now', 'localtime'),
-                            reopen_by = ?
-                        WHERE id = ? AND NOT EXISTS (SELECT 1 FROM data_models WHERE id = task_pool.linked_model_id AND companion_of IS NOT NULL)
-                    `);
-                    params = [reopen_reason, reopen_reason_type, reopen_by, id];
-                }
-
-                stmt.run(...params, function (err) {
-                    if (err) return res.status(500).json({ error: err.message });
-                    // L1：语句级条件命中（关联模型已是伴生）→ 零写入，同 400（此时附件记录 / 文件都还没动）
-                    if (this.changes === 0) return res.status(400).json({ error: REOPEN_COMPANION_MSG });
-
-                    // 3. 删除附件记录（清除所有交付物信息）- 必须等待完成
-                    db.run("DELETE FROM task_attachments WHERE task_id = ?", [id], (deleteErr) => {
-                        if (deleteErr) {
-                            logger.error("Failed to clear attachment records:", deleteErr);
-                            return res.status(500).json({ error: "Failed to clear attachment records" });
-                        }
-                        logger.info(`Attachment records cleared for task ${id}`);
-
-                        // 4. 删除所有物理文件（使用安全删除函数）
-                        const directoriesCleanup = new Set();
-                        fileRows.forEach(fileRow => {
-                            if (fileRow.file_path) {
-                                // 尝试从归档目录删除
-                                const archivePath = path.join(ARCHIVE_DIR, fileRow.file_path);
-                                if (fs.existsSync(archivePath)) {
-                                    directoriesCleanup.add({ dir: path.dirname(archivePath), base: ARCHIVE_DIR });
-                                    safeDeleteFile(fileRow.file_path, ARCHIVE_DIR);
-                                } else {
-                                    // 尝试从上传目录删除（以防有残留）
-                                    const uploadPath = path.join(UPLOAD_DIR, fileRow.file_path);
-                                    if (fs.existsSync(uploadPath)) {
-                                        directoriesCleanup.add({ dir: path.dirname(uploadPath), base: UPLOAD_DIR });
-                                        safeDeleteFile(fileRow.file_path, UPLOAD_DIR);
-                                    }
-                                }
-                            }
-                        });
-
-                        // 5. 清理空目录（使用安全删除函数）
-                        directoriesCleanup.forEach(item => {
-                            safeDeleteDir(item.dir, item.base);
-                        });
-
-                        // 6. 同步模型状态：根据目标状态决定模型状态
-                        // ARCHIVED → OPEN: 模型变为 CREATED（待开发）
-                        // ARCHIVED → CLAIMED: 模型变为 DEVELOPING（开发中）
-                        //    （验收记录置失效已在进入本分支、任何写入之前完成，见上方 #77 C1a 注释）
-                        if (row.linked_model_id) {
-                            const modelStatus = newStatus === 'CLAIMED' ? 'DEVELOPING' : 'CREATED';
-                            db.run("UPDATE data_models SET status = ?, updated_at = datetime('now', 'localtime') WHERE id = ?",
-                                [modelStatus, row.linked_model_id],
-                                (err) => {
-                                    if (err) logger.error("Failed to update model status:", err);
-                                    else logger.info(`Model ${row.linked_model_id} status updated to ${modelStatus} after task ${id} reverted to ${newStatus}`);
-                                }
-                            );
-                        }
-
-                        // 7. 记录操作日志（包含影响级别）
-                        const statusText = newStatus === 'CLAIMED' ? '进行中' : '任务池';
-                        const logDetail = `${reopen_reason || `退回到${statusText}`} [影响级别: ${impact_level}]`;
-                        insertOperationLog(id, 'REOPEN', reopen_by, logDetail);
-                        res.json({ message: `Task reverted to ${statusText} and all delivery artifacts cleared`, impactLevel: impact_level });
-                    });
-                });
-                stmt.finalize();
-            });
-        });
-        };
-        if (!row.linked_model_id) return proceedArchivedReopen();
-        // L1：归档期间关联模型可能被转成伴生（伴生转换只拦未归档任务）；退回会让任务重新未归档并关联伴生 → 受困。
-        //   前置查询先于置失效（被拒绝的请求不产生任何写入）；任务状态 UPDATE 另带同一语句级条件（见上 proceedArchivedReopen）。
-        //   DONE → CLAIMED 分支不需要：任务处于 DONE 时它是未归档任务，伴生转换已被拦（syncCompanionTable 条件 UPDATE + PUT 前置检查）。
-        //   现状下归档任务可经 /api/update 改关联主表模型（H3 只拦 DONE），故文案指向该路径。
-        db.get("SELECT companion_of FROM data_models WHERE id = ?", [row.linked_model_id], (cErr, cm) => {
-            if (cErr) return res.status(500).json({ error: cErr.message });
-            if (cm && cm.companion_of != null) return res.status(400).json({ error: REOPEN_COMPANION_MSG });
-            db.run("UPDATE model_test_records SET invalidated = 1 WHERE model_id = ? AND (invalidated = 0 OR invalidated IS NULL)",
-                [row.linked_model_id],
-                (invErr) => {
-                    if (invErr) {
-                        logger.error("Failed to invalidate model test records on reopen:", invErr);
-                        return res.status(500).json({ error: "Failed to invalidate acceptance records: " + invErr.message });
-                    }
-                    proceedArchivedReopen();
-                }
-            );
-        });
-    });
-});
-
-// 9. Update Task (Edit title, description, category, and linked_model_id)
-app.post('/api/update', authenticateToken, requirePublisherOrAdmin, async (req, res) => {
-    const { id, title, desc, category, linked_model_id } = req.body;
-    if (!id) return res.status(400).json({ error: "ID is required" });
-    if (!title) return res.status(400).json({ error: "Title is required" });
-
-    // 校验任务类型合法性
-    const validCategory = category || 'DWD_DEV';
-    if (!VALID_CATEGORIES.includes(validCategory)) {
-        return res.status(400).json({ error: `无效的任务类型，有效值: ${VALID_CATEGORIES.join(', ')}` });
-    }
-
-    try {
-        // H3：任务已 DONE 时不得改 / 清关联模型（否则管理员可解除关联绕过按关联模型 layer 的归档验收门禁）；退回路径：POST /api/reopen（DONE → CLAIMED）。零写入，其他字段与其他状态行为不变
-        const curTask = await dbGetAsync("SELECT status, linked_model_id FROM task_pool WHERE id = ?", [id]);
-        if (curTask && curTask.status === 'DONE') {
-            const want = linked_model_id ? Number(linked_model_id) : null;
-            const have = curTask.linked_model_id == null ? null : Number(curTask.linked_model_id);
-            if (want !== have) return res.status(400).json({ error: TASK_DONE_LINK_LOCKED_MSG });
-        }
-        if (linked_model_id) {
-            // 校验模型存在
-            const model = await dbGetAsync("SELECT table_name, companion_of FROM data_models WHERE id = ?", [linked_model_id]);
-            if (!model) {
-                return res.status(400).json({ error: "Model not found" });
-            }
-            // K1：伴生表不能单独关联任务（前置查询；UPDATE 语句本身另带同一条件）
-            // L5：关联未改（请求值 = 任务当前值）时跳过伴生检查——已归档 / 历史上挂着伴生的任务仍可改标题等字段（UPDATE 条件同步放过）
-            //   N4：只对已归档任务生效（未归档任务即使关联未改，目标是伴生也 400——否则它会带着伴生关联继续流转）
-            const linkUnchanged = !!curTask && curTask.status === 'ARCHIVED' && curTask.linked_model_id != null && Number(linked_model_id) === Number(curTask.linked_model_id);
-            if (model.companion_of != null && !linkUnchanged) {
-                return res.status(400).json({ error: COMPANION_LINK_FORBIDDEN_MSG });
-            }
-
-            // 校验模型活跃任务唯一性：排除自身
-            const existingTask = await assertNoActiveTaskForModel(linked_model_id, id);
-            if (existingTask) {
-                const ownerText = existingTask.owner ? ` (负责人: ${existingTask.owner})` : '';
-                return res.status(400).json({
-                    error: `该模型已关联其他进行中的任务：[${existingTask.status}] ${existingTask.title}${ownerText} (ID: ${existingTask.id})`
-                });
-            }
-
-            // 更新任务，包括模型关联
-            // K1：语句级条件写——目标模型已是伴生则零写入（changes = 0 时再区分任务不存在 / 被伴生转换抢先）
-            // 末次合并审 H3：同一条语句再带 DONE 门条件（status 非 DONE，或关联值与当前相同）——前置 SELECT 与本语句之间有 await，DONE 提交可能插进来
-            const result = await dbRunAsync(
-                "UPDATE task_pool SET title = ?, desc = ?, category = ?, linked_model_id = ?, linked_model_name = ? WHERE id = ? AND ((linked_model_id = ? AND status = 'ARCHIVED') OR NOT EXISTS (SELECT 1 FROM data_models WHERE id = ? AND companion_of IS NOT NULL)) AND (status IS NULL OR status != 'DONE' OR linked_model_id IS ?)",
-                [title, desc || '', validCategory, linked_model_id, model.table_name, id, linked_model_id, linked_model_id, linked_model_id]
-            );
-            if (result.changes === 0) {
-                // changes = 0 重读分流：任务不存在 → 404；DONE 且关联会变 → 400（同前置文案）；目标仍是伴生 → 400（K1）；其他（状态在两次读之间又变回去）→ 409
-                const again = await dbGetAsync("SELECT status, linked_model_id FROM task_pool WHERE id = ?", [id]);
-                if (!again) return res.status(404).json({ error: "Task not found" });
-                if (again.status === 'DONE' && (again.linked_model_id == null ? null : Number(again.linked_model_id)) !== Number(linked_model_id)) return res.status(400).json({ error: TASK_DONE_LINK_LOCKED_MSG });
-                const compNow = await dbGetAsync("SELECT 1 AS x FROM data_models WHERE id = ? AND companion_of IS NOT NULL", [linked_model_id]);
-                if (compNow) return res.status(400).json({ error: COMPANION_LINK_FORBIDDEN_MSG });
-                return res.status(409).json({ error: TASK_LINK_CHANGED_MSG });
-            }
-            res.json({ message: "Task updated successfully" });
-        } else {
-            // 如果没有提供linked_model_id，清空模型关联
-            // 末次合并审 H3：清空关联同样带 DONE 门条件（DONE 任务只有「当前本来就没关联」才放行）
-            const result = await dbRunAsync(
-                "UPDATE task_pool SET title = ?, desc = ?, category = ?, linked_model_id = NULL, linked_model_name = NULL WHERE id = ? AND (status IS NULL OR status != 'DONE' OR linked_model_id IS NULL)",
-                [title, desc || '', validCategory, id]
-            );
-            if (result.changes === 0) {
-                const again = await dbGetAsync("SELECT status FROM task_pool WHERE id = ?", [id]);
-                if (!again) return res.status(404).json({ error: "Task not found" });
-                if (again.status === 'DONE') return res.status(400).json({ error: TASK_DONE_LINK_LOCKED_MSG });
-                return res.status(409).json({ error: TASK_LINK_CHANGED_MSG });
-            }
-            res.json({ message: "Task updated successfully" });
-        }
-    } catch (err) {
-        return res.status(500).json({ error: err.message });
-    }
-});
-
-// 更新任务开发笔记 (仅任务负责人可用)
-app.put('/api/tasks/:id/notes', authenticateToken, requireNonViewer, (req, res) => {
-    const taskId = req.params.id;
-    const { dev_notes } = req.body;
-    const username = req.user.username;
-
-    // 验证用户是任务负责人
-    db.get("SELECT owner, owner_id FROM task_pool WHERE id = ?", [taskId], (err, task) => {
-        if (err) return res.status(500).json({ error: err.message });
-        if (!task) return res.status(404).json({ error: "任务不存在" });
-
-        // 宽松验证: 优先匹配ID, 其次匹配显示名或用户名
-        const isOwner = (task.owner_id && task.owner_id === req.user.id) ||
-            (task.owner === req.user.display_name) ||
-            (task.owner === username);
-
-        if (!isOwner) {
-            return res.status(403).json({ error: "只有任务负责人可以更新笔记" });
-        }
-
-        db.run("UPDATE task_pool SET dev_notes = ? WHERE id = ?", [dev_notes || '', taskId], function (err) {
-            if (err) return res.status(500).json({ error: err.message });
-            res.json({ message: "笔记更新成功" });
-        });
-    });
-});
-
-// 10. Reset Task (Admin Force Reset - Deprecated by Reopen but kept for safety)
-app.post('/api/reset', authenticateToken, requireAdmin, (req, res) => {
-    const { id } = req.body;
-    db.run("UPDATE task_pool SET status = 'OPEN', owner = NULL, claimed_at = NULL, submission = NULL, file_path = NULL, done_at = NULL WHERE id = ?", [id], (err) => {
-        if (err) return res.status(500).json({ error: err.message });
-        res.json({ message: "Task reset" });
-    });
-
-});
-
-
-// ==================== 任务操作日志 API ====================
-
-// 获取任务的操作日志
-app.get('/api/tasks/:id/operation-logs', authenticateToken, (req, res) => {
-    const { id } = req.params;
-
-    db.all(
-        "SELECT * FROM task_operation_logs WHERE task_id = ? ORDER BY created_at DESC",
-        [id],
-        (err, rows) => {
-            if (err) return res.status(500).json({ error: err.message });
-            res.json(rows || []);
-        }
-    );
-});
-
-
-// ==================== 任务转发 API ====================
-
-// 获取当前用户待处理的转发请求
-app.get('/api/transfers/pending', authenticateToken, (req, res) => {
-    const userId = req.user.id;
-
-    db.all(`
-        SELECT t.*, 
-               tp.title as task_title,
-               tp.desc as task_desc,
-               u.display_name as from_user_name
-        FROM task_transfers t
-        JOIN task_pool tp ON t.task_id = tp.id
-        JOIN users u ON t.from_user_id = u.id
-        WHERE t.to_user_id = ? AND t.status = 'pending'
-        ORDER BY t.created_at DESC
-    `, [userId], (err, rows) => {
-        if (err) return res.status(500).json({ error: err.message });
-        res.json(rows);
-    });
-});
-
-// 获取当前用户发起的转发请求
-app.get('/api/transfers/sent', authenticateToken, (req, res) => {
-    const userId = req.user.id;
-
-    db.all(`
-        SELECT t.*, 
-               tp.title as task_title,
-               u.display_name as to_user_name
-        FROM task_transfers t
-        JOIN task_pool tp ON t.task_id = tp.id
-        JOIN users u ON t.to_user_id = u.id
-        WHERE t.from_user_id = ? AND t.status = 'pending'
-        ORDER BY t.created_at DESC
-    `, [userId], (err, rows) => {
-        if (err) return res.status(500).json({ error: err.message });
-        res.json(rows);
-    });
-});
-
-// 发起任务转发
-app.post('/api/transfers', authenticateToken, requireNonViewer, (req, res) => {
-    const { task_id, to_user_id, reason } = req.body;
-    const fromUserId = req.user.id;
-    const operator = req.user.display_name || req.user.username;
-
-    if (!task_id || !to_user_id) {
-        return res.status(400).json({ error: '缺少必要参数' });
-    }
-
-    if (!reason || !reason.trim()) {
-        return res.status(400).json({ error: '请填写转发原因' });
-    }
-
-    if (fromUserId == to_user_id) {
-        return res.status(400).json({ error: '不能转发给自己' });
-    }
-
-    // 验证任务是否属于当前用户且状态为CLAIMED
-    db.get("SELECT * FROM task_pool WHERE id = ? AND owner_id = ? AND status = 'CLAIMED'", [task_id, fromUserId], (err, task) => {
-        if (err) return res.status(500).json({ error: err.message });
-        if (!task) return res.status(400).json({ error: '任务不存在或无权转发(只能转发自己进行中的任务)' });
-
-        // 检查是否已有待处理的转发
-        db.get("SELECT id FROM task_transfers WHERE task_id = ? AND status = 'pending'", [task_id], (err, existing) => {
-            if (err) return res.status(500).json({ error: err.message });
-            if (existing) return res.status(400).json({ error: '该任务已有待处理的转发请求' });
-
-            // 获取目标用户名
-            db.get("SELECT display_name, username FROM users WHERE id = ?", [to_user_id], (err, toUser) => {
-                if (err) return res.status(500).json({ error: err.message });
-                const toUserName = toUser ? (toUser.display_name || toUser.username) : '未知用户';
-
-                // 创建转发请求,同时更新任务状态为TRANSFERRING
-                db.serialize(() => {
-                    db.run("UPDATE task_pool SET status = 'TRANSFERRING' WHERE id = ?", [task_id]);
-                    db.run(
-                        "INSERT INTO task_transfers (task_id, from_user_id, to_user_id, reason) VALUES (?, ?, ?, ?)",
-                        [task_id, fromUserId, to_user_id, reason.trim()],
-                        function (err) {
-                            if (err) return res.status(500).json({ error: err.message });
-                            // 记录操作日志
-                            insertOperationLog(task_id, 'TRANSFER', operator, `转发给 ${toUserName}：${reason.trim()}`);
-                            res.json({ id: this.lastID, message: '转发请求已发送' });
-                        }
-                    );
-                });
-            });
-        });
-    });
-});
-
-// 接受转发
-app.post('/api/transfers/:id/accept', authenticateToken, requireNonViewer, (req, res) => {
-    const { id } = req.params;
-    const userId = req.user.id;
-    const operator = req.user.display_name || req.user.username;
-
-    db.get("SELECT * FROM task_transfers WHERE id = ? AND to_user_id = ? AND status = 'pending'", [id, userId], (err, transfer) => {
-        if (err) return res.status(500).json({ error: err.message });
-        if (!transfer) return res.status(404).json({ error: '转发请求不存在或无权操作' });
-
-        db.serialize(() => {
-            // 更新转发状态
-            db.run("UPDATE task_transfers SET status = 'accepted', resolved_at = datetime('now', 'localtime') WHERE id = ?", [id]);
-
-            // 更新任务归属
-            db.get("SELECT display_name FROM users WHERE id = ?", [userId], (err, user) => {
-                db.run(
-                    "UPDATE task_pool SET owner_id = ?, owner = ?, status = 'CLAIMED' WHERE id = ?",
-                    [userId, user ? user.display_name : req.user.username, transfer.task_id],
-                    function (err) {
-                        if (err) return res.status(500).json({ error: err.message });
-                        // 记录操作日志
-                        insertOperationLog(transfer.task_id, 'TRANSFER_ACCEPT', operator, '接受了转发请求');
-                        res.json({ message: '已接受转发,任务已转移到您的名下' });
-                    }
-                );
-            });
-        });
-    });
-});
-
-// 拒绝转发
-app.post('/api/transfers/:id/reject', authenticateToken, requireNonViewer, (req, res) => {
-    const { id } = req.params;
-    const { reason } = req.body;
-    const userId = req.user.id;
-    const operator = req.user.display_name || req.user.username;
-
-    db.get("SELECT * FROM task_transfers WHERE id = ? AND to_user_id = ? AND status = 'pending'", [id, userId], (err, transfer) => {
-        if (err) return res.status(500).json({ error: err.message });
-        if (!transfer) return res.status(404).json({ error: '转发请求不存在或无权操作' });
-
-        db.serialize(() => {
-            // 更新转发状态
-            db.run("UPDATE task_transfers SET status = 'rejected', resolved_at = datetime('now', 'localtime') WHERE id = ?", [id]);
-
-            // 恢复任务状态
-            db.run("UPDATE task_pool SET status = 'CLAIMED' WHERE id = ?", [transfer.task_id], function (err) {
-                if (err) return res.status(500).json({ error: err.message });
-                // 记录操作日志
-                const logReason = reason ? `拒绝了转发请求：${reason.trim()}` : '拒绝了转发请求';
-                insertOperationLog(transfer.task_id, 'TRANSFER_REJECT', operator, logReason);
-                res.json({ message: '已拒绝转发' });
-            });
-        });
-    });
-});
-
-// 取消转发(发起者)
-app.post('/api/transfers/:id/cancel', authenticateToken, requireNonViewer, (req, res) => {
-    const { id } = req.params;
-    const userId = req.user.id;
-    const operator = req.user.display_name || req.user.username;
-
-    db.get("SELECT * FROM task_transfers WHERE id = ? AND from_user_id = ? AND status = 'pending'", [id, userId], (err, transfer) => {
-        if (err) return res.status(500).json({ error: err.message });
-        if (!transfer) return res.status(404).json({ error: '转发请求不存在或无权操作' });
-
-        db.serialize(() => {
-            // 更新转发状态
-            db.run("UPDATE task_transfers SET status = 'cancelled', resolved_at = datetime('now', 'localtime') WHERE id = ?", [id]);
-
-            // 恢复任务状态
-            db.run("UPDATE task_pool SET status = 'CLAIMED' WHERE id = ?", [transfer.task_id], function (err) {
-                if (err) return res.status(500).json({ error: err.message });
-                // 记录操作日志
-                insertOperationLog(transfer.task_id, 'TRANSFER_CANCEL', operator, '取消了转发请求');
-                res.json({ message: '已取消转发' });
-            });
-        });
-    });
-});
-
-// 管理员或发布者强制分配任务(无需确认)
-app.post('/api/tasks/:id/assign', authenticateToken, requirePublisherOrAdmin, (req, res) => {
-    const { id } = req.params;
-    const { to_user_id } = req.body;
-
-    if (!to_user_id) {
-        return res.status(400).json({ error: '请选择要分配给的用户' });
-    }
-
-    // 检查任务是否存在且状态为OPEN或CLAIMED（支持待认领和进行中状态的分配）
-    db.get("SELECT * FROM task_pool WHERE id = ? AND status IN ('OPEN', 'CLAIMED')", [id], (err, task) => {
-        if (err) return res.status(500).json({ error: err.message });
-        if (!task) return res.status(400).json({ error: '任务不存在或状态不允许分配（仅支持待认领和进行中状态）' });
-
-        // 获取目标用户信息
-        db.get("SELECT id, display_name, username FROM users WHERE id = ? AND status = 'active'", [to_user_id], (err, targetUser) => {
-            if (err) return res.status(500).json({ error: err.message });
-            if (!targetUser) return res.status(400).json({ error: '目标用户不存在或已禁用' });
-
-            // 直接更新任务归属，如果是从OPEN状态分配，需要更新状态为CLAIMED并设置认领时间
-            const newOwner = targetUser.display_name || targetUser.username;
-            const isFromOpen = task.status === 'OPEN';
-
-            // 计算截止时间：如果从OPEN状态分配，且发布时未设置deadline，且有预估工时，则自动计算
-            let deadlineClause = '';
-            if (isFromOpen && !task.deadline && task.estimated_hours > 0) {
-                deadlineClause = `, deadline = datetime('now', 'localtime', '+${Math.ceil(task.estimated_hours)} hours')`;
-            }
-
-            const updateSql = isFromOpen
-                ? `UPDATE task_pool SET owner_id = ?, owner = ?, status = 'CLAIMED', claimed_at = datetime('now', 'localtime')${deadlineClause} WHERE id = ?`
-                : "UPDATE task_pool SET owner_id = ?, owner = ? WHERE id = ?";
-            const updateParams = isFromOpen ? [to_user_id, newOwner, id] : [to_user_id, newOwner, id];
-
-            db.run(updateSql, updateParams, function (err) {
-                if (err) return res.status(500).json({ error: err.message });
-
-                // 记录分配操作日志
-                const operator = req.user.display_name || req.user.username;
-                const logReason = isFromOpen
-                    ? `分配任务给 ${newOwner}`
-                    : `重新分配任务给 ${newOwner}（原负责人: ${task.owner || '无'}）`;
-                insertOperationLog(id, 'ASSIGN', operator, logReason);
-
-                const statusText = isFromOpen ? '已分配并认领' : '已重新分配';
-                res.json({ message: `任务${statusText}给 ${newOwner}` });
-            });
-        });
-    });
-});
-
 // ==================== 文档中心 API ====================
 
 // ==================== 文档中心 API (Database Driven) ====================
@@ -7551,117 +4995,15 @@ app.delete('/api/metrics/tags/:id', authenticateToken, requireAdmin, (req, res) 
         res.json({ message: '标签删除成功' });
     });
 });
-
-// 11. Mark Task as ON_HOLD
-app.post('/api/tasks/:id/hold', authenticateToken, requireNonViewer, (req, res) => {
-    const { id } = req.params;
-    const { reason } = req.body;
-    const operator = req.user.display_name || req.user.username;
-
-    if (!reason) return res.status(400).json({ error: "必须提供存疑原因" });
-
-    // 权限校验：owner 本人 或 admin/publisher
-    db.get("SELECT owner_id, owner FROM task_pool WHERE id = ?", [id], (err, task) => {
-        if (err) return res.status(500).json({ error: err.message });
-        if (!task) return res.status(404).json({ error: "任务不存在" });
-
-        const isOwner = (task.owner_id && task.owner_id === req.user.id) ||
-            (task.owner === req.user.display_name) ||
-            (task.owner === req.user.username);
-        const isPrivileged = req.user.role === 'admin' || req.user.role === 'publisher';
-        if (!isOwner && !isPrivileged) {
-            return res.status(403).json({ error: "无权操作此任务" });
-        }
-
-        db.run(
-            "UPDATE task_pool SET status = 'ON_HOLD', hold_reason = ?, hold_by = ? WHERE id = ? AND (status IN ('OPEN', 'CLAIMED') OR status IS NULL)",
-            [reason, operator, id],
-            function (err) {
-                if (err) return res.status(500).json({ error: err.message });
-                if (this.changes === 0) return res.status(404).json({ error: "任务不存在或状态不正确" });
-                insertOperationLog(id, 'HOLD', operator, reason);
-                res.json({ message: "任务已标记为存疑" });
-            }
-        );
-    });
-});
-
-// 12. Resolve ON_HOLD Task (根据 owner 恢复为 OPEN 或 CLAIMED)
-app.post('/api/tasks/:id/resolve', authenticateToken, requireNonViewer, (req, res) => {
-    const { id } = req.params;
-    const { reason } = req.body;
-    const operator = req.user.display_name || req.user.username;
-
-    // 先查任务，根据是否有 owner 决定恢复到哪个状态
-    db.get("SELECT owner, owner_id FROM task_pool WHERE id = ? AND status = 'ON_HOLD'", [id], (err, task) => {
-        if (err) return res.status(500).json({ error: err.message });
-        if (!task) return res.status(404).json({ error: "任务不是存疑状态" });
-
-        // 权限校验：owner 本人 或 admin/publisher
-        const isOwner = (task.owner_id && task.owner_id === req.user.id) ||
-            (task.owner === req.user.display_name) ||
-            (task.owner === req.user.username);
-        const isPrivileged = req.user.role === 'admin' || req.user.role === 'publisher';
-        if (!isOwner && !isPrivileged) {
-            return res.status(403).json({ error: "无权操作此任务" });
-        }
-
-        // 有 owner 恢复为 CLAIMED，无 owner 恢复为 OPEN
-        const restoreStatus = task.owner_id ? 'CLAIMED' : 'OPEN';
-        const statusLabel = restoreStatus === 'CLAIMED' ? '进行中' : '待认领';
-
-        db.run(
-            `UPDATE task_pool SET status = '${restoreStatus}', hold_reason = NULL, hold_by = NULL WHERE id = ? AND status = 'ON_HOLD'`,
-            [id],
-            function (err) {
-                if (err) return res.status(500).json({ error: err.message });
-                if (this.changes === 0) return res.status(404).json({ error: "任务不是存疑状态" });
-                // 记录操作日志
-                const logReason = reason ? `问题已解决：${reason.trim()}` : `问题已解决，任务恢复为${statusLabel}`;
-                insertOperationLog(id, 'RESOLVE', operator, logReason);
-                res.json({ message: `任务问题已解决，恢复为${statusLabel}` });
-            }
-        );
-    });
-});
-
 // ==================== 模型管理 API ====================
 
 // 1. 获取模型列表 (需要登录)
-// 性能优化：合并重复子查询，使用索引 idx_task_linked_model_status
 app.get('/api/models', authenticateToken, (req, res) => {
     const listStartedAt = Date.now();   // #77 C2b-3：列表总耗时（含关系计数）超过 300ms 记日志
     // 允许通过 query 参数过滤, 也可以不传参数获取全部
     const { layer, owner, keyword } = req.query;
     let sql = `
-        SELECT dm.*,
-            -- 通过 LEFT JOIN 聚合一次扫描完成所有统计
-            COALESCE(ts.archived_task_count, 0) as archived_task_count,
-            COALESCE(ts.developed_task_count, 0) as developed_task_count,
-            COALESCE(ts.developing_task_count, 0) as developing_task_count,
-            lat.id as latest_active_task_id,
-            lat.status as latest_active_task_status,
-            lat.owner as latest_active_task_owner,
-            lat.owner_id as latest_active_task_owner_id
-        FROM data_models dm
-        LEFT JOIN (
-            SELECT linked_model_id,
-                SUM(CASE WHEN status = 'ARCHIVED' THEN 1 ELSE 0 END) as archived_task_count,
-                SUM(CASE WHEN status IN ('DONE', 'ARCHIVED') THEN 1 ELSE 0 END) as developed_task_count,
-                SUM(CASE WHEN status IN ('OPEN', 'CLAIMED', 'TRANSFERRING', 'ON_HOLD') THEN 1 ELSE 0 END) as developing_task_count
-            FROM task_pool
-            GROUP BY linked_model_id
-        ) ts ON ts.linked_model_id = dm.id
-        LEFT JOIN (
-            SELECT tp1.linked_model_id, tp1.id, tp1.status, tp1.owner, tp1.owner_id
-            FROM task_pool tp1
-            INNER JOIN (
-                SELECT linked_model_id, MAX(created_at) as max_created_at
-                FROM task_pool
-                WHERE status != 'ARCHIVED'
-                GROUP BY linked_model_id
-            ) tp2 ON tp1.linked_model_id = tp2.linked_model_id AND tp1.created_at = tp2.max_created_at AND tp1.status != 'ARCHIVED'
-        ) lat ON lat.linked_model_id = dm.id
+        SELECT dm.* FROM data_models dm
         WHERE (dm.is_deleted = 0 OR dm.is_deleted IS NULL)
     `;
     let params = [];
@@ -7675,9 +5017,7 @@ app.get('/api/models', authenticateToken, (req, res) => {
         params.push(`%${owner}%`, `%${owner}%`);
     }
     if (keyword) {
-        // 搜索维度：表名 + 描述 + ODS 系统源表名/源系统（与 /api/models/ods-tables 端点行为对齐，
-        //   消除"选源表能搜 source_table、主列表搜不到"的不一致。DIM/DWD 的 source_table/source_system
-        //   为空，此两条 LIKE 对它们自然不命中，无副作用）
+        // 搜索表名、描述、源表名及源系统。源表和源系统为空的行仍按前两项匹配。
         sql += " AND (dm.table_name LIKE ? OR dm.table_comment LIKE ? OR dm.source_table LIKE ? OR dm.source_system LIKE ?)";
         params.push(`%${keyword}%`, `%${keyword}%`, `%${keyword}%`, `%${keyword}%`);
     }
@@ -7722,164 +5062,9 @@ app.get('/api/models', authenticateToken, (req, res) => {
     });
 });
 
-// 1.1 获取已归档的 ODS 表列表（供 DIM 建模时选择源表）
-app.get('/api/models/ods-tables', authenticateToken, (req, res) => {
-    const { keyword } = req.query;
-
-    // 查询 ODS 层已归档的模型（有至少一个归档任务）
-    // 注意：layer 字段存储为小写 'ods'
-    let sql = `
-        SELECT
-            dm.id,
-            dm.table_name,
-            dm.table_comment,
-            dm.source_system,
-            dm.source_table,
-            dm.status as model_status,
-            (SELECT COUNT(*) FROM task_pool tp WHERE tp.linked_model_id = dm.id AND tp.status = 'ARCHIVED') as archived_task_count,
-            (SELECT MAX(tp.done_at) FROM task_pool tp WHERE tp.linked_model_id = dm.id AND tp.status = 'ARCHIVED') as last_archived_at
-        FROM data_models dm
-        WHERE UPPER(dm.layer) = 'ODS'
-          AND (dm.is_deleted = 0 OR dm.is_deleted IS NULL)
-          AND EXISTS (SELECT 1 FROM task_pool tp WHERE tp.linked_model_id = dm.id AND tp.status = 'ARCHIVED')
-    `;
-    let params = [];
-
-    if (keyword) {
-        sql += " AND (dm.table_name LIKE ? OR dm.table_comment LIKE ? OR dm.source_table LIKE ?)";
-        params.push(`%${keyword}%`, `%${keyword}%`, `%${keyword}%`);
-    }
-
-    sql += " ORDER BY dm.table_name";
-
-    db.all(sql, params, (err, rows) => {
-        if (err) return res.status(500).json({ error: err.message });
-        res.json(rows);
-    });
-});
-
-// 检查 ODS 表的下游依赖（DIM/DWD 层模型）
-// 用于在 reopen ODS 任务前检测是否有下游表依赖
-app.get('/api/models/:id/downstream-deps', authenticateToken, (req, res) => {
-    const { id } = req.params;
-
-    // 首先获取该模型/任务关联的 ODS 表名
-    db.get(`
-        SELECT dm.id, dm.table_name, dm.layer, dm.table_comment
-        FROM data_models dm
-        WHERE dm.id = ?
-    `, [id], (err, model) => {
-        if (err) return res.status(500).json({ error: err.message });
-        if (!model) return res.status(404).json({ error: "模型不存在" });
-
-        // 只有 ODS 层才需要检查下游依赖
-        if (model.layer.toUpperCase() !== 'ODS') {
-            return res.json({ hasDeps: false, deps: [], message: "非 ODS 层模型，无需检查下游依赖" });
-        }
-
-        // 查找下游依赖：DIM/DWD 层模型的 source_table 包含该 ODS 表名
-        // 或者 dim_config.source_tables 中引用了该表
-        const odsTableName = model.table_name;
-        db.all(`
-            SELECT dm.id, dm.table_name, dm.table_comment, dm.layer, dm.status,
-                   (SELECT COUNT(*) FROM task_pool tp WHERE tp.linked_model_id = dm.id AND tp.status = 'ARCHIVED') as archived_count,
-                   (SELECT tp.status FROM task_pool tp WHERE tp.linked_model_id = dm.id AND tp.status NOT IN ('ARCHIVED') ORDER BY tp.created_at DESC LIMIT 1) as latest_task_status
-            FROM data_models dm
-            WHERE UPPER(dm.layer) IN ('DIM', 'DWD', 'DWS', 'ADS')
-              AND (dm.is_deleted = 0 OR dm.is_deleted IS NULL)
-              AND (
-                  dm.source_table LIKE ? OR
-                  dm.dim_config LIKE ?
-              )
-        `, [`%${odsTableName}%`, `%${odsTableName}%`], (err2, deps) => {
-            if (err2) return res.status(500).json({ error: err2.message });
-
-            const hasDeps = deps.length > 0;
-            const archivedDeps = deps.filter(d => d.archived_count > 0);
-
-            res.json({
-                hasDeps,
-                totalCount: deps.length,
-                archivedCount: archivedDeps.length,
-                deps: deps.map(d => ({
-                    id: d.id,
-                    table_name: d.table_name,
-                    table_comment: d.table_comment,
-                    layer: d.layer,
-                    status: d.status,
-                    hasArchivedTask: d.archived_count > 0,
-                    latestTaskStatus: d.latest_task_status
-                })),
-                sourceModel: {
-                    id: model.id,
-                    table_name: model.table_name,
-                    table_comment: model.table_comment
-                }
-            });
-        });
-    });
-});
-
-// 通过任务 ID 检查其关联 ODS 模型的下游依赖
-app.get('/api/tasks/:id/downstream-deps', authenticateToken, (req, res) => {
-    const { id } = req.params;
-
-    // 获取任务关联的模型
-    db.get(`
-        SELECT tp.id as task_id, tp.linked_model_id, dm.table_name, dm.layer, dm.table_comment
-        FROM task_pool tp
-        LEFT JOIN data_models dm ON tp.linked_model_id = dm.id
-        WHERE tp.id = ?
-    `, [id], (err, task) => {
-        if (err) return res.status(500).json({ error: err.message });
-        if (!task) return res.status(404).json({ error: "任务不存在" });
-        if (!task.linked_model_id) return res.json({ hasDeps: false, deps: [], message: "任务未关联模型" });
-        if (!task.layer || task.layer.toUpperCase() !== 'ODS') return res.json({ hasDeps: false, deps: [], message: "非 ODS 层任务，无需检查下游依赖" });
-
-        // 查找下游依赖
-        const odsTableName = task.table_name;
-        db.all(`
-            SELECT dm.id, dm.table_name, dm.table_comment, dm.layer, dm.status,
-                   (SELECT COUNT(*) FROM task_pool tp WHERE tp.linked_model_id = dm.id AND tp.status = 'ARCHIVED') as archived_count,
-                   (SELECT tp.status FROM task_pool tp WHERE tp.linked_model_id = dm.id AND tp.status NOT IN ('ARCHIVED') ORDER BY tp.created_at DESC LIMIT 1) as latest_task_status
-            FROM data_models dm
-            WHERE UPPER(dm.layer) IN ('DIM', 'DWD', 'DWS', 'ADS')
-              AND (
-                  dm.source_table LIKE ? OR
-                  dm.dim_config LIKE ?
-              )
-        `, [`%${odsTableName}%`, `%${odsTableName}%`], (err2, deps) => {
-            if (err2) return res.status(500).json({ error: err2.message });
-
-            const hasDeps = deps.length > 0;
-            const archivedDeps = deps.filter(d => d.archived_count > 0);
-
-            res.json({
-                hasDeps,
-                totalCount: deps.length,
-                archivedCount: archivedDeps.length,
-                deps: deps.map(d => ({
-                    id: d.id,
-                    table_name: d.table_name,
-                    table_comment: d.table_comment,
-                    layer: d.layer,
-                    status: d.status,
-                    hasArchivedTask: d.archived_count > 0,
-                    latestTaskStatus: d.latest_task_status
-                })),
-                sourceTask: {
-                    id: task.task_id,
-                    linked_model_id: task.linked_model_id,
-                    table_name: task.table_name,
-                    table_comment: task.table_comment
-                }
-            });
-        });
-    });
-});
 
 // 2. 注册新模型
-app.post('/api/models', authenticateToken, requireNonViewer, (req, res) => {
+app.post('/api/models', authenticateToken, requireNonViewer, async (req, res) => {
     const { layer, domain, table_name, table_comment, tech_owner, biz_owner, update_cycle, source_system, source_table, dim_config, config_mode, design_notes, impl_note } = req.body;
 
     if (!table_name || !layer) {
@@ -7890,10 +5075,12 @@ app.post('/api/models', authenticateToken, requireNonViewer, (req, res) => {
     if (!validateModelTableName(table_name)) {
         return res.status(400).json({ error: "表名不合法：仅允许字母开头、字母/数字/下划线组成" });
     }
-    // H0：source_table 校验（防验收引擎动态 SQL 注入；可含 schema.table）
-    if (source_table && !validateSourceTable(source_table).ok) {
-        return res.status(400).json({ error: "源表名不合法：仅允许字母/数字/下划线（可含单层 schema.）" });
-    }
+    // H0：source_table 校验（防验收引擎动态 SQL 注入；可含 schema.table）；没带 / null / 空串 = 没有源表名，其它非文本一律拒绝（判断在 model-names.js 的 sourceTableProblem，批量注册共用）
+    const srcProblem = sourceTableProblem(source_table);
+    if (srcProblem) return res.status(400).json({ error: srcProblem === 'type' ? "源表名必须是文本" : "源表名不合法：仅允许字母/数字/下划线（可含单层 schema.）" });
+    // #241：源系统 / 表描述不许含换行与控制字符（判定集合见 routes/model-center/free-text.js）
+    const textErr = freeTextError({ source_system, table_comment });
+    if (textErr) return res.status(400).json({ error: textErr });
     // H0（审 M1/三审）：注册入口 dim_config 类型守卫 + changeTableName 校验（防字符串化 dim_config / enabled 类型 / 双写绕过）
     if (dim_config !== undefined) {
         const shapeCheck = validateDimConfigShape(dim_config);
@@ -7911,287 +5098,43 @@ app.post('/api/models', authenticateToken, requireNonViewer, (req, res) => {
     const category = req.body.category || 'general'; // 默认为一般资产
     const finalConfigMode = config_mode || 'standard';
 
-    // 先检查是否存在已删除的同名模型，如果存在则物理删除它
-    db.get(`SELECT id, is_deleted FROM data_models WHERE table_name = ?`, [table_name], (checkErr, existingModel) => {
-        if (checkErr) {
-            logger.error(`检查同名模型失败: ${checkErr.message}`);
-            return res.status(500).json({ error: checkErr.message });
-        }
-
-        logger.info(`检查同名模型: table_name=${table_name}, existingModel=${JSON.stringify(existingModel)}`);
-
-        // 如果存在同名模型
-        if (existingModel) {
-            logger.info(`发现同名模型: id=${existingModel.id}, is_deleted=${existingModel.is_deleted}, type=${typeof existingModel.is_deleted}`);
-            // 如果是已删除的模型，物理删除它以便重新注册
-            if (existingModel.is_deleted == 1) {  // 使用宽松比较，兼容字符串 "1"
-                logger.info(`准备物理删除已软删除的模型 id=${existingModel.id}`);
-                db.run(`DELETE FROM data_models WHERE id = ?`, [existingModel.id], (deleteErr) => {
-                    if (deleteErr) {
-                        logger.error(`物理删除失败: ${deleteErr.message}`);
-                        return res.status(500).json({ error: deleteErr.message });
-                    }
-                    logger.info(`物理删除成功，继续注册新模型`);
-                    // #77 C2b-1 修复 1（W2 清洁性收口）：旧行已物理删除，清掉指向它的实现对象关系（清洁性收口：data_models 为 AUTOINCREMENT，id 不复用，残留关系只是指向不存在的模型）；
-                    //   失败只记日志，不阻断注册（读取路径本就过滤不存在 / 已删除的模型）。
-                    implObjectsModule.purgeLinksOfModel(existingModel.id)
-                        .catch((pErr) => logger.error(`同名重注册：清理旧模型 id=${existingModel.id} 的实现对象关系失败: ${pErr && pErr.message}`))
-                        .then(() => {
-                    // 删除成功后继续注册新模型
-                    doInsertModel();
-                        });
-                });
-                return;
-            } else {
-                // 存在未删除的同名模型，返回错误
-                logger.info(`存在未删除的同名模型，拒绝注册`);
-                return res.status(400).json({ error: "该表名已存在" });
-            }
-        }
-
-        // 不存在同名模型，直接注册
-        doInsertModel();
-    });
-
-    function doInsertModel() {
-        const stmt = db.prepare(`
-            INSERT INTO data_models
-            (layer, domain, table_name, table_comment, tech_owner, biz_owner, update_cycle, source_system, source_table, model_type, category, status, created_by_id, dim_config, config_mode, design_notes, impl_note)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'CREATED', ?, ?, ?, ?, ?)
-        `);
-
-        stmt.run(layer, domain, table_name, table_comment, tech_owner, biz_owner, update_cycle, source_system || null, source_table || null, req.body.model_type || 'TABLE', category, createdById, dimConfigJson, finalConfigMode, design_notes || null, impl_note || null, function (err) {
-            if (err) {
-                if (err.message.includes('UNIQUE')) {
-                    return res.status(400).json({ error: "该表名已存在" });
-                }
-                return res.status(500).json({ error: err.message });
-            }
-
-            const newModelId = this.lastID;
-
-            // 记录创建日志
-            insertModelChangeLog({
-                modelId: newModelId,
-                modelName: table_name,
-                action: 'CREATE',
-                changeType: ['DIM', 'DWD'].includes(layer.toUpperCase()) ? 'dim_config' : 'basic_info',
-                beforeValue: null,
-                afterValue: {
-                    layer, domain, table_name, table_comment,
-                    tech_owner, biz_owner, update_cycle,
-                    source_system, source_table,
-                    model_type: req.body.model_type || 'TABLE',
-                    category,
-                    dim_config
-                },
-                changeSummary: '创建模型',
-                operatorId: createdById,
-                operatorName: userName
-            });
-
-            res.json({ id: newModelId, message: "模型注册成功" });
-        });
-        stmt.finalize();
-    }
-});
-
-// 2.5 快捷提交：注册模型后一键完成开发（自动创建任务并推进到待验收状态）
-app.post('/api/models/:id/quick-submit', authenticateToken, requireNonViewer, async (req, res) => {
-    const { id } = req.params;
-    const userId = req.user.id;
-    const userName = req.user.display_name || req.user.username;
-
+    // #121 C1b1：注册入共用写锁（逻辑在 routes/model-center/register.js）。锁内 BEGIN 之前预检（不区分大小写读同名行）：
+    //   EXISTS → 400「该表名已存在」；被主表保留的已删伴生行 → 409 NAME_HELD_BY_COMPANION；大小写重名 → 409 MC_NAME_AMBIGUOUS（均零写入）；
+    //   无同名行 / 同名行已删除且不被保留 → 事务内（INSERT / 条件 DELETE + 清旧行关系 + INSERT）写入并写 CREATE 日志。res.json 在锁返回之后发。
     try {
-        // 1. 验证模型存在
-        const model = await dbGetAsync(
-            "SELECT * FROM data_models WHERE id = ? AND (is_deleted = 0 OR is_deleted IS NULL)", [id]
-        );
-        if (!model) {
-            return res.status(404).json({ error: "模型不存在或已删除" });
-        }
-
-        // 业务权限检查：admin/publisher OR tech_owner OR 创建者
-        // 快捷提交本质是模型创建者一次完成开发，不应被无关用户调用
-        if (req.user.role !== 'publisher' && !canEditModel(req.user, model)) {
-            return res.status(403).json({ error: '权限不足：只有技术负责人、创建者或管理员可以执行快捷提交' });
-        }
-
-        // 2. 验证模型状态为 CREATED（刚注册的）
-        if (model.status !== 'CREATED') {
-            return res.status(400).json({ error: `模型当前状态为 ${model.status}，快捷提交仅适用于新注册(CREATED)的模型` });
-        }
-
-        // 3. 检查没有关联的活跃任务
-        const existingTask = await dbGetAsync(
-            "SELECT id, title, status FROM task_pool WHERE linked_model_id = ? AND status != 'ARCHIVED' LIMIT 1",
-            [id]
-        );
-        if (existingTask) {
-            return res.status(400).json({
-                error: `该模型已关联进行中的任务 #${existingTask.id}：${existingTask.title} (${existingTask.status})`
-            });
-        }
-
-        // 4. 根据模型层级确定任务类型
-        const layerToCat = { 'ods': 'ODS_SYNC', 'dim': 'DIM_DEV', 'dwd': 'DWD_DEV', 'ads': 'ADS_RPT' };
-        const taskCategory = layerToCat[model.layer] || 'DWD_DEV';
-
-        // 5. 生成北京时间
-        const now = new Date();
-        const beijingTime = now.toLocaleString('sv-SE', { timeZone: 'Asia/Shanghai', hour12: false }).replace('T', ' ');
-
-        // 6. 创建任务，直接设为 DONE 状态（已完成开发，等待验收）
-        const taskTitle = `${model.table_name} 模型开发`;
-        const taskDesc = `由「注册并完成开发」快捷通道自动创建。模型：${model.table_name}（${model.table_comment || ''})`;
-
-        // K1：伴生表不能单独关联任务（前置查询；INSERT 语句本身另带同一条件，零写入）
-        if (model.companion_of != null) {
-            return res.status(400).json({ error: COMPANION_LINK_FORBIDDEN_MSG });
-        }
-        const insertResult = await dbRunAsync(
-            `INSERT INTO task_pool (title, desc, status, created_by, owner, owner_id, category, priority, linked_model_id, created_at, claimed_at, done_at)
-             SELECT ?, ?, 'DONE', ?, ?, ?, ?, 'P1', ?, ?, ?, ?
-             WHERE NOT EXISTS (SELECT 1 FROM data_models WHERE id = ? AND companion_of IS NOT NULL)`,
-            [taskTitle, taskDesc, userId, userName, userId, taskCategory, parseInt(id), beijingTime, beijingTime, beijingTime, parseInt(id)]
-        );
-        if (insertResult.changes === 0) {
-            return res.status(400).json({ error: COMPANION_LINK_FORBIDDEN_MSG });
-        }
-
-        const taskId = insertResult.lastID;
-
-        // 7. 记录任务操作日志（发布 + 领取 + 提交，三步合一）
-        insertOperationLog(taskId, 'PUBLISH', userName, `快捷通道自动发布: ${taskTitle}`);
-        insertOperationLog(taskId, 'CLAIM', userName, '快捷通道自动领取');
-        insertOperationLog(taskId, 'SUBMIT', userName, '快捷通道自动提交（注册时已完成开发）');
-
-        // 8. 更新模型状态为 REVIEWING（待验收）
-        await dbRunAsync(
-            "UPDATE data_models SET status = 'REVIEWING' WHERE id = ?", [id]
-        );
-
-        // 9. 记录模型变更日志
-        insertModelChangeLog({
-            modelId: id,
-            modelName: model.table_name,
-            action: 'STATUS_CHANGE',
-            changeType: 'status',
-            beforeValue: { status: 'CREATED' },
-            afterValue: { status: 'REVIEWING' },
-            changeSummary: '快捷通道：注册并完成开发，自动推进到待验收',
-            operatorId: userId,
-            operatorName: userName
+        const out = await registerModule.registerModel({
+            fields: {
+                layer, domain, table_name, table_comment, tech_owner, biz_owner, update_cycle, source_system, source_table,
+                model_type: req.body.model_type, category, created_by_id: createdById, dim_config_json: dimConfigJson, config_mode: finalConfigMode,
+                design_notes, impl_note, dim_config,
+                change_type: ['DIM', 'DWD'].includes(String(layer).toUpperCase()) ? 'dim_config' : 'basic_info',
+                operator_name: userName
+            }
         });
-
-        logger.info(`快捷提交成功: 模型 ${model.table_name}(${id}) → REVIEWING, 任务 #${taskId}`);
-        res.json({ taskId, message: '快捷提交成功，模型已进入待验收状态' });
-
-    } catch (e) {
-        logger.error(`快捷提交失败: ${e.message}`);
-        res.status(500).json({ error: '快捷提交失败: ' + e.message });
+        sendLockReply(res, out, 'register', logger);
+    } catch (err) {
+        if (respondApiError(res, err)) return;
+        if (err && err.message && err.message.includes('UNIQUE')) {
+            // 锁全覆盖后不可达（预检已按不区分大小写查过同名行），保留作兜底
+            return res.status(400).json({ error: "该表名已存在" });
+        }
+        logger.error(`注册模型失败: ${err && err.message}`);
+        res.status(500).json({ error: err && err.message });
     }
 });
-
-// 3. 删除模型 (软删除，需要登录，且仅限管理员和发布者)
+// 3. 删除模型 (软删除，权限交生命周期服务预检)
 app.delete('/api/models/:id', authenticateToken, requireNonViewer, async (req, res) => {
     const { id } = req.params;
-    const { reason } = req.body; // 删除原因（可选）
-    const userRole = req.user.role;
-    const userId = req.user.id;
+    const { reason } = req.body || {}; // 删除原因（可选）
     const userName = req.user.display_name || req.user.username;
 
+    // #121 C1b2：删除入共用写锁（逻辑在 routes/model-center/lifecycle.js）。锁内 BEGIN 之前预检（只读）：模型不存在 → 404；权限 → 403；
+    //   事务内（单事务）：首条条件软删主表（绑定预检快照，落空 → 409 MC_DELETE_CONFLICT）→ 级联软删活跃伴生行 → 清主表与伴生行的实现对象关系（行数核对）→ DELETE 日志。res.json 在锁返回之后发。
     try {
-        // 先获取模型信息（用于日志）
-        const model = await dbGetAsync("SELECT * FROM data_models WHERE id = ? AND (is_deleted = 0 OR is_deleted IS NULL)", [id]);
-        if (!model) {
-            return res.status(404).json({ error: "模型不存在或已删除" });
-        }
-
-        // 权限检查：admin/publisher 可删任意模型；其他用户需为创建者或技术负责人
-        if (userRole !== 'admin' && userRole !== 'publisher') {
-            if (!canEditModel(req.user, model)) {
-                return res.status(403).json({ error: "权限不足：只有技术负责人或创建者可以删除此模型" });
-            }
-        }
-
-        // 检查关联任务（仅警告，不阻断）
-        const linkedTasks = await dbAllAsync(
-            "SELECT id, title, status, owner FROM task_pool WHERE linked_model_id = ? AND status NOT IN ('ARCHIVED')",
-            [id]
-        );
-        // 如果前端未传 force=true 且有未归档关联任务，返回警告让前端确认
-        if (linkedTasks.length > 0 && !req.body.force) {
-            return res.status(409).json({
-                warning: true,
-                message: `该模型有 ${linkedTasks.length} 个未归档的关联任务，删除后任务仍保留但模型标记将显示"已删除"。是否继续？`,
-                linkedTasks: linkedTasks.map(t => ({ id: t.id, title: t.title, status: t.status, owner: t.owner }))
-            });
-        }
-
-        // 软删除
-        db.run(
-            `UPDATE data_models
-             SET is_deleted = 1, deleted_at = datetime('now', 'localtime'), deleted_by = ?, delete_reason = ?
-             WHERE id = ?`,
-            [userId, reason || null, id],
-            function (err) {
-                if (err) return res.status(500).json({ error: err.message });
-
-                // 级联软删除伴生表
-                //   #77 C2b-1：下面「删关系」只删 is_deleted = 1 的伴生表的关系，必须等本条 UPDATE 完成再执行
-                //   （sqlite3 默认并行模式下同一连接上的语句不保证按发出顺序完成，曾实测偶发漏删伴生表关系）
-                const companionCascadeDone = new Promise((resolve) => db.run(`UPDATE data_models SET is_deleted = 1, deleted_at = datetime('now','localtime'),
-                    deleted_by = ?, delete_reason = '主表被删除' WHERE companion_of = ? AND (is_deleted = 0 OR is_deleted IS NULL)`,
-                    [userId, id], (cascadeErr) => { if (cascadeErr) logger.error(`模型 id=${id} 级联软删除伴生表失败: ${cascadeErr.message}`); resolve(); }));
-
-                // 如果删除的是伴生表，同步将主表的 changeTracking.enabled 置为 false
-                if (model.companion_of) {
-                    db.get(`SELECT id, dim_config FROM data_models WHERE id = ?`, [model.companion_of], (err2, parent) => {
-                        if (err2 || !parent || !parent.dim_config) return;
-                        try {
-                            const cfg = JSON.parse(parent.dim_config);
-                            const ct = cfg.dwdConfig?.changeTracking || cfg.changeTracking;
-                            if (ct && ct.enabled) {
-                                ct.enabled = false;
-                                // #77 C1a（A 表）：主表 ETL 不再写伴生表 = 产出变化，写入发生即 config_rev +1。
-                                //   「回写 dim_config」与「config_rev 递增」合成同一条 UPDATE（并入 CONFIG_REV_BUMP_SQL，参数恒 1）：
-                                //   单语句自动提交即原子，不存在「只递增未回写 / 只回写未递增」的中间态，也不需要两步链。
-                                //   失败仍只记日志，与改动前行为一致。
-                                db.run(`UPDATE data_models SET dim_config = ?, ${CONFIG_REV_BUMP_SQL}, updated_at = datetime('now','localtime') WHERE id = ?`,
-                                    [JSON.stringify(cfg), 1, parent.id],
-                                    (updErr) => {
-                                        if (updErr) logger.error(`伴生表 id=${id} 被删除，主表 id=${parent.id} 回写 dim_config（含 config_rev 递增）失败:`, updErr);
-                                        else logger.info(`伴生表 id=${id} 被删除，主表 id=${parent.id} 的 changeTracking.enabled 已置为 false`);
-                                    });
-                            }
-                        } catch(e) { /* ignore parse error */ }
-                    });
-                }
-
-                // 记录删除日志
-                insertModelChangeLog({
-                    modelId: model.id,
-                    modelName: model.table_name,
-                    action: 'DELETE',
-                    changeType: 'full_delete',
-                    beforeValue: model,
-                    afterValue: null,
-                    changeSummary: reason ? `删除模型: ${reason}` : '删除模型',
-                    operatorId: userId,
-                    operatorName: userName
-                });
-
-                // #77 C2b-1（方案 §4.3）：模型软删除只删其实现对象关系（含级联软删除的伴生表的关系），不删对象——对象可能因此变为未归属。
-                //   接入方式：软删除 UPDATE 已提交之后、响应之前，等 removeLinksForDeletedModel（占实现对象模块锁的单条 DELETE）完成再响应。
-                //   原子性：与上面的软删除 UPDATE 不是同一事务（共享连接上无法原子合并）；删关系失败只记日志、不让删除响应失败——
-                //   此时只留下指向已删模型的脏关系，所有读取路径都过滤「模型已删除」的关系，不可见；模型恢复也不会自动恢复关系。
-                companionCascadeDone.then(() => implObjectsModule.removeLinksForDeletedModel(model.id))
-                    .catch((linkErr) => logger.error(`模型 id=${model.id} 软删除后清理实现对象关系失败（脏关系已被读取路径过滤）: ${linkErr && linkErr.message}`))
-                    .then(() => res.json({ message: "模型已删除" }));
-            }
-        );
+        const out = await lifecycleModule.deleteModel({ id, reason, user: req.user, userName });
+        sendLockReply(res, out, 'model-delete', logger);
     } catch (err) {
+        if (respondApiError(res, err)) return;
         logger.error('Delete model error:', err.message);
         res.status(500).json({ error: err.message });
     }
@@ -8210,340 +5153,20 @@ app.post('/api/models/:id/restore', authenticateToken, requireAdmin, async (req,
     }
     const operatorName = req.user.display_name || req.user.username;
 
+    // #121 C1b2：恢复入共用写锁（逻辑在 routes/model-center/lifecycle.js），不再自开事务、不再在锁外先清关系。锁内 BEGIN 之前预检（只读）：不存在 404 / 已恢复 200 already_restored（零写入）/
+    //   目标是伴生表 409 COMPANION_MANAGED_BY_PARENT / 同名活跃 409 MODEL_NAME_CONFLICT / 预期伴生行按方案 §3.1.1「主表 P 恢复」五行判定。
+    //   事务内（单事务）：首条条件恢复主表（恒增版）→ 清主表残留关系 → 同事务恢复被保留的伴生行 / 新建伴生行 + 主表簿记回写 → RESTORE 日志。响应原形状，可追加 companion。
     try {
-        // #77 C2b-1 修复 1（W2·H2）：恢复（is_deleted 改回 0）之前先清掉该模型的实现对象关系——模型软删除后「删关系」若失败会留下脏关系，
-        //   恢复会让它们复活（方案 §4.3：模型恢复不自动恢复关系）。fail-closed：清理失败 ⇒ 500，拒绝恢复，模型仍为已删除。
-        //   onlyIfDeleted：模型已处于恢复状态时重复调用本端点不得清掉其有效关系。
-        try {
-            await implObjectsModule.purgeLinksOfModel(modelId, { onlyIfDeleted: true });
-        } catch (purgeErr) {
-            logger.error(`恢复模型前清理实现对象关系失败 id=${modelId}: ${purgeErr && purgeErr.message}`);
-            return res.status(500).json({ error: '恢复模型失败：清理实现对象关系未成功，模型保持已删除状态', code: 'MODEL_RESTORE_LINK_PURGE_FAILED' });
-        }
-        const result = await restoreModelRecord({
-            modelId,
-            operatorId: req.user.id,
-            operatorName,
-            dbRunAsync,
-            dbGetAsync
-        });
-
-        res.json({
-            id: result.model.id,
-            table_name: result.model.table_name,
-            restored: !result.alreadyRestored,
-            already_restored: result.alreadyRestored,
-            message: result.alreadyRestored ? '模型已处于恢复状态' : '模型恢复成功'
-        });
+        const out = await lifecycleModule.restoreModel({ modelId, user: req.user, userName: operatorName });
+        sendLockReply(res, out, 'model-restore', logger);
     } catch (err) {
-        if (err instanceof ModelRestoreError) {
-            return res.status(err.status).json({ error: err.message, code: err.code });
-        }
+        if (respondApiError(res, err)) return;
         logger.error(`恢复模型失败 id=${modelId}: ${err.message}`);
         res.status(500).json({ error: '恢复模型失败', code: 'MODEL_RESTORE_FAILED' });
     }
 });
 
 // 4. 更新模型 (需要登录，权限校验：管理员/发布者可编辑所有，开发者仅能编辑自己注册的)
-app.put('/api/models/:id', authenticateToken, requireNonViewer, async (req, res) => {
-    const { id } = req.params;
-    const { table_name, table_comment, tech_owner, biz_owner, status, source_system, source_table, category, dim_config, update_cycle, domain, config_mode, design_notes, impl_note } = req.body;
-    const userRole = req.user.role;
-    const userId = req.user.id;
-    const userName = req.user.display_name || req.user.username;
-
-    try {
-        // 获取原模型信息（用于变更对比和权限检查）
-        const oldModel = await dbGetAsync("SELECT * FROM data_models WHERE id = ? AND (is_deleted = 0 OR is_deleted IS NULL)", [id]);
-        if (!oldModel) {
-            return res.status(404).json({ error: "模型不存在" });
-        }
-
-        // 如果要修改 table_name，检查新名称是否已存在
-        if (table_name && table_name !== oldModel.table_name) {
-            // H0：表名标识符校验（编辑入口，仅表名变更时）
-            if (!validateModelTableName(table_name)) {
-                return res.status(400).json({ error: "表名不合法：仅允许字母开头、字母/数字/下划线组成" });
-            }
-            const existingModel = await dbGetAsync("SELECT id FROM data_models WHERE table_name = ? AND id != ? AND (is_deleted = 0 OR is_deleted IS NULL)", [table_name, id]);
-            if (existingModel) {
-                return res.status(400).json({ error: `表名 ${table_name} 已被其他模型使用` });
-            }
-        }
-
-        // 权限检查：管理员可编辑所有模型，其他人只能编辑自己作为技术负责人的模型
-        if (userRole !== 'admin') {
-            const isTechOwner = oldModel.tech_owner === userName;
-            const isCreator = oldModel.created_by_id === userId;
-            if (!isTechOwner && !isCreator) {
-                return res.status(403).json({ error: "权限不足：只有技术负责人或管理员可以编辑此模型" });
-            }
-        }
-
-        // 解析旧的 dim_config
-        let oldDimConfig = null;
-        if (oldModel.dim_config) {
-            try {
-                oldDimConfig = JSON.parse(oldModel.dim_config);
-            } catch (e) {
-                oldDimConfig = null;
-            }
-        }
-
-        // H0：source_table 校验（编辑入口，仅变更时）——防验收引擎动态 SQL 注入
-        if (source_table !== undefined && source_table && source_table !== oldModel.source_table
-            && !validateSourceTable(source_table).ok) {
-            return res.status(400).json({ error: "源表名不合法：仅允许字母/数字/下划线（可含单层 schema.）" });
-        }
-
-        // H0（审 M1/三审）：编辑入口 dim_config 类型守卫（不限层，字符串化 dim_config 对任何层都是攻击面）+ changeTableName 校验
-        if (dim_config !== undefined) {
-            const shapeCheck = validateDimConfigShape(dim_config);
-            if (!shapeCheck.ok) return res.status(400).json({ error: shapeCheck.msg });
-            const ctCheck = validateChangeTableName(dim_config);
-            if (!ctCheck.ok) return res.status(400).json({ error: ctCheck.msg });
-        }
-
-        // 判断变更类型 - 使用深度比较检测是否有实际变化
-        const dimConfigProvided = dim_config !== undefined;
-        const hasDimConfigChange = dimConfigProvided && hasDimConfigActualChange(oldDimConfig, dim_config);
-        // 计算实际要写入的值（如果前端没传则保持原值）
-        const finalTableName = table_name || oldModel.table_name;
-        const finalTableComment = table_comment !== undefined ? table_comment : oldModel.table_comment;
-        const finalTechOwner = tech_owner !== undefined ? tech_owner : oldModel.tech_owner;
-        const finalBizOwner = biz_owner !== undefined ? biz_owner : oldModel.biz_owner;
-        const finalStatus = status !== undefined ? status : oldModel.status;
-        const finalSourceSystem = source_system !== undefined ? (source_system || null) : (oldModel.source_system || null);
-        const finalSourceTable = source_table !== undefined ? (source_table || null) : (oldModel.source_table || null);
-        const finalCategory = category !== undefined ? (category || 'general') : (oldModel.category || 'general');
-        const finalUpdateCycle = update_cycle !== undefined ? (update_cycle || null) : oldModel.update_cycle;
-        const finalDomain = domain !== undefined ? (domain || null) : oldModel.domain;
-        const finalConfigMode = config_mode !== undefined ? (config_mode || 'standard') : (oldModel.config_mode || 'standard');
-        // #77 C2a：B 类字段，未带则保留旧值（与 design_notes 同语义），带了则空串置 NULL
-        const finalImplNote = impl_note !== undefined ? (impl_note || null) : (oldModel.impl_note || null);
-        const finalDesignNotes = design_notes !== undefined ? (design_notes || null) : (oldModel.design_notes || null);
-        // #77 C2a：基本信息是否有变化 = final 值与旧值按「摘要同口径」的规范化比较（normForSummary，空值等价；库里 NULL、请求带规范默认值 = 无变化）。
-        //   model_type 不参与（既有行为：单独改它走 noChange）。
-        const BASIC_INFO_FINALS = {
-            table_name: finalTableName, table_comment: finalTableComment, tech_owner: finalTechOwner, biz_owner: finalBizOwner, status: finalStatus,
-            source_system: finalSourceSystem, source_table: finalSourceTable, category: finalCategory, update_cycle: finalUpdateCycle,
-            domain: finalDomain, config_mode: finalConfigMode, design_notes: finalDesignNotes, impl_note: finalImplNote
-        };
-        const hasBasicInfoChange = Object.entries(BASIC_INFO_FINALS).some(([k, v]) => normForSummary(k, v) !== normForSummary(k, oldModel[k]));
-
-        // 如果没有任何实际变化，仍需检查伴生表是否需要补建，然后返回
-        if (!hasDimConfigChange && !hasBasicInfoChange) {
-            if (oldModel.layer && oldModel.layer.toUpperCase() === 'DWD') {
-                ensureCompanionExists(oldModel.id, oldDimConfig, oldModel, userId);
-            }
-            return res.json({ message: "模型更新成功", noChange: true });
-        }
-
-        // #77 C1 对抗审 F2：开启变更追踪会把「已存在的同名模型行」改成伴生表（此后验收判定恒为 companion、gatePass=false）。
-        //   该行若挂着未归档任务，任务将永远无法归档——设置伴生前先拦（零写入：本检查在主表 UPDATE 之前）。
-        //   检查只对应 syncCompanionTable 实际会写 companion_of 的那一行，逐分支对照（nowEnabled = 新 changeTracking.enabled === true，wasEnabled = 旧值；
-        //   伴生表名派生规则与 syncCompanionTable 相同：changeTableName || 主表名把 _df 结尾换成 _change_di）：
-        //     (a) wasEnabled 且已有 companion_of = 本主表的活跃伴生 → syncCompanionTable 只同步伴生元数据、不改 companion_of → 不检查；
-        //     (b) wasEnabled 且无活跃伴生 → 按表名取同一行（SELECT id, is_deleted FROM data_models WHERE table_name = ?，与 syncCompanionTable 的 db.get 完全相同）：
-        //         已删除 → syncCompanionTable 记日志后跳过、不写（代码里该支不 restore）→ 不检查；未删除 → link-by-name 会写它 → 检查；
-        //     (c) 此前未启用（!wasEnabled && nowEnabled）→ 取同一行：已删除 → companion-restore 会写它；未删除 → companion-link-existing 会写它 → 都检查；无行 → 走 INSERT，不检查。
-        //   task_pool 无 is_deleted 列，按表实际列只看 status != 'ARCHIVED'。
-        if (dimConfigProvided && oldModel.layer && oldModel.layer.toUpperCase() === 'DWD') {
-            const newCT = dim_config?.dwdConfig?.changeTracking || dim_config?.changeTracking;
-            const oldCT = oldDimConfig?.dwdConfig?.changeTracking || oldDimConfig?.changeTracking;
-            if (newCT?.enabled === true) {
-                const wasEnabledCT = oldCT?.enabled === true;
-                const companionTableName = newCT?.changeTableName || oldModel.table_name.replace(/_df$/, '_change_di');
-                // Q2 ①（既有缺陷）：主表名不以 _df 结尾且未设 changeTableName 时派生伴生名 = 主表名，syncCompanionTable 会把主表自己设成伴生。
-                //   硬校验：伴生表名与主表名（含本次可能改的新表名）不区分大小写相同 ⇒ 400，零写入，与有无任务无关。
-                if ([oldModel.table_name, table_name].some(n => n && String(n).toLowerCase() === String(companionTableName).toLowerCase())) {
-                    return res.status(400).json({ error: '变更追踪表名不能与主表同名' });
-                }
-                let targetRow = null;
-                if (wasEnabledCT) {
-                    const activeCompanion = await dbGetAsync('SELECT id FROM data_models WHERE companion_of = ? AND (is_deleted = 0 OR is_deleted IS NULL)', [oldModel.id]);
-                    if (!activeCompanion) {
-                        const byName = await dbGetAsync('SELECT id, is_deleted FROM data_models WHERE table_name = ?', [companionTableName]);
-                        if (byName && byName.is_deleted != 1) targetRow = byName;
-                    }
-                } else {
-                    targetRow = await dbGetAsync('SELECT id, is_deleted FROM data_models WHERE table_name = ?', [companionTableName]) || null;
-                }
-                if (targetRow) {
-                    const openTasks = await dbAllAsync("SELECT id FROM task_pool WHERE linked_model_id = ? AND (status IS NULL OR status != 'ARCHIVED') ORDER BY id", [targetRow.id]);
-                    if (openTasks.length > 0) {
-                        return res.status(400).json({ error: `伴生表 ${companionTableName} 对应的模型仍有未归档的关联任务（${openTasks.map(t => '#' + t.id).join('、')}），请先归档或解除关联后再启用变更追踪` });
-                    }
-                    // #77 C2b-1 修复 2（V1·MED-1）：未删除的独立模型将被转成伴生表（link-existing / link-by-name 共用本检查；已删除的目标走 companion-restore，
-                    //   其残留关系由 purgeLinksOfModel 清理）。伴生表不持有实现对象关系（方案 §3），而转换时清关系既不递增 config_rev 也不留痕——
-                    //   所以在转换之前阻断：有有效关系（对象未删除）⇒ 400，要求先解除挂接（解挂会走 impl-links 的递增与留痕）。
-                    //   转换后 8461 / 8533 处的 purge 保留为清洁性兜底（正常情况下此时已无关系）。
-                    if (targetRow.is_deleted != 1) {
-                        const hasLinks = await dbGetAsync(
-                            'SELECT 1 AS x FROM model_impl_links l JOIN model_impl_objects o ON o.id = l.object_id AND o.is_deleted = 0 WHERE l.model_id = ? LIMIT 1', [targetRow.id]);
-                        if (hasLinks) {
-                            return res.status(400).json({ error: `伴生表 ${companionTableName} 对应的模型仍挂接着实现对象，请先解除实现对象挂接后再启用变更追踪`, code: 'COMPANION_TARGET_HAS_LINKS' });
-                        }
-                    }
-                }
-            }
-        }
-
-        // 构建更新语句
-        let sql, params;
-        // （实际写入值 final* 已在上面「判断变更类型」之前算好）
-
-        // 字段变更时间戳：对比新旧 dim_config，自动给新增字段打 addedAt、修改字段打 modifiedAt
-        if (hasDimConfigChange && dim_config && oldDimConfig) {
-            const today = new Date().toISOString().split('T')[0];
-            const stampTimestamps = (newFields, oldFields, getKey, hasChanged) => {
-                if (!newFields || !Array.isArray(newFields)) return;
-                const oldMap = new Map();
-                (oldFields || []).forEach(f => { const k = (getKey(f) || '').toLowerCase(); if (k) oldMap.set(k, f); });
-                newFields.forEach(f => {
-                    const key = (getKey(f) || '').toLowerCase();
-                    if (!key) return;
-                    const old = oldMap.get(key);
-                    if (!old) {
-                        if (!f.addedAt) f.addedAt = today;
-                    } else if (hasChanged(f, old)) {
-                        f.modifiedAt = today;
-                        if (old.addedAt) f.addedAt = old.addedAt;
-                    } else {
-                        if (old.addedAt) f.addedAt = old.addedAt;
-                        if (old.modifiedAt) f.modifiedAt = old.modifiedAt;
-                    }
-                });
-            };
-            stampTimestamps(dim_config.selectedFields, oldDimConfig.selectedFields,
-                f => f.targetField,
-                (f, o) => f.dataType !== o.dataType || f.srcField !== o.srcField || f.sourceAlias !== o.sourceAlias);
-            stampTimestamps(dim_config.derivedFields, oldDimConfig.derivedFields,
-                f => f.name,
-                (f, o) => f.expression !== o.expression || (f.type || f.dataType) !== (o.type || o.dataType));
-            stampTimestamps(dim_config.fieldMappings, oldDimConfig.fieldMappings,
-                f => f.targetField,
-                (f, o) => f.dataType !== o.dataType || f.srcField !== o.srcField);
-        }
-
-        // #77 C1a（方案 v0.9 §4.1.1 A 表）：A 类字段是否变化，在 JS 里判定后以参数 0 / 1 并入同一条 UPDATE
-        //   （单语句自动提交即原子；不开显式事务）。
-        //   dim_config：剔除 changeTracking.companionModelId 簿记字段后深比较；
-        //   table_name / source_system / source_table / update_cycle / config_mode：按「实际写入值」与旧值比较
-        //   （空串与 NULL 视同空；config_mode 空值视同 standard，与写入口径一致）。
-        const normEmpty = v => (v === undefined || v === null || v === '') ? null : v;
-        const configRevChanged =
-            (dimConfigProvided && hasDimConfigActualChange(stripDimConfigBookkeeping(oldDimConfig), stripDimConfigBookkeeping(dim_config))) ||
-            normEmpty(finalTableName) !== normEmpty(oldModel.table_name) ||
-            normEmpty(finalSourceSystem) !== normEmpty(oldModel.source_system) ||
-            normEmpty(finalSourceTable) !== normEmpty(oldModel.source_table) ||
-            normEmpty(finalUpdateCycle) !== normEmpty(oldModel.update_cycle) ||
-            normEmpty(finalConfigMode) !== normEmpty(oldModel.config_mode || 'standard');
-        const configRevBump = configRevChanged ? 1 : 0;
-
-        if (dimConfigProvided) {
-            const dimConfigJson = dim_config ? JSON.stringify(dim_config) : null;
-            sql = `
-                UPDATE data_models
-                SET table_name = ?, table_comment = ?, tech_owner = ?, biz_owner = ?, status = ?,
-                    source_system = ?, source_table = ?, model_type = ?, category = ?,
-                    update_cycle = ?, domain = ?, config_mode = ?,
-                    dim_config = ?, design_notes = ?, impl_note = ?, ${CONFIG_REV_BUMP_SQL}, updated_at = datetime('now', 'localtime')
-                WHERE id = ? AND config_rev IS ?
-            `;
-            params = [
-                finalTableName, finalTableComment, finalTechOwner, finalBizOwner, finalStatus,
-                finalSourceSystem, finalSourceTable,
-                req.body.model_type || oldModel.model_type || 'TABLE', finalCategory,
-                finalUpdateCycle, finalDomain, finalConfigMode,
-                dimConfigJson, finalDesignNotes, finalImplNote, configRevBump, id, oldModel.config_rev
-            ];
-        } else {
-            sql = `
-                UPDATE data_models
-                SET table_name = ?, table_comment = ?, tech_owner = ?, biz_owner = ?, status = ?,
-                    source_system = ?, source_table = ?, model_type = ?, category = ?,
-                    update_cycle = ?, domain = ?, config_mode = ?, design_notes = ?, impl_note = ?,
-                    ${CONFIG_REV_BUMP_SQL},
-                    updated_at = datetime('now', 'localtime')
-                WHERE id = ? AND config_rev IS ?
-            `;
-            params = [
-                finalTableName, finalTableComment, finalTechOwner, finalBizOwner, finalStatus,
-                finalSourceSystem, finalSourceTable,
-                req.body.model_type || oldModel.model_type || 'TABLE', finalCategory,
-                finalUpdateCycle, finalDomain, finalConfigMode, finalDesignNotes, finalImplNote,
-                configRevBump, id, oldModel.config_rev
-            ];
-        }
-
-        db.run(sql, params, function (err) {
-            if (err) return res.status(500).json({ error: err.message });
-            // 末次合并审 H2：版本条件写——WHERE 带读到旧行时的 config_rev（单条语句，不开事务）。changes = 0 说明读与写之间别的请求已递增过这一行的 config_rev，或这一行已被硬删除，
-            //   此时本请求的 A 类判定与递增都基于过期的旧行，整请求不落库、不记日志、不级联；重读分流：不存在 / 已删除 → 404，否则 409 让调用方刷新重试。
-            //   404 只覆盖「硬删」与「删除的同时递增了 config_rev」两种；软删除本身不递增 config_rev（:7974-7978），所以「读旧行之后被别人软删、且没有同时递增」时
-            //   UPDATE 照常命中、照常写日志（与 main 同为既有行为，本批不改 SQL）。
-            if (this.changes === 0) {
-                return db.get("SELECT id FROM data_models WHERE id = ? AND (is_deleted = 0 OR is_deleted IS NULL)", [id], (rErr, still) => {
-                    if (rErr) return res.status(500).json({ error: rErr.message });
-                    if (!still) return res.status(404).json({ error: "模型不存在" });
-                    return res.status(409).json({ error: MODEL_STALE_WRITE_MSG });
-                });
-            }
-
-            // 记录变更日志（只有实际变化时才记录）
-            const beforeValue = {
-                ...oldModel,
-                dim_config: oldDimConfig
-            };
-            const afterValue = {
-                // #77 C2a：全部取实际写入的 final 值（请求未带某字段 = 等于旧值，摘要不再误报为变化）
-                table_comment: finalTableComment, tech_owner: finalTechOwner, biz_owner: finalBizOwner, status: finalStatus,
-                source_system: finalSourceSystem, source_table: finalSourceTable, category: finalCategory,
-                model_type: req.body.model_type || oldModel.model_type || 'TABLE',
-                // #77 C2a：与 generateChangeSummary 字段对照表成对维护（取实际写入值，未带字段即等于旧值，不误报）
-                impl_note: finalImplNote, design_notes: finalDesignNotes,
-                table_name: finalTableName, domain: finalDomain,
-                update_cycle: finalUpdateCycle, config_mode: finalConfigMode,
-                dim_config: dim_config || oldDimConfig
-            };
-
-            // 确定变更类型
-            let changeType = '';
-            if (hasDimConfigChange && hasBasicInfoChange) {
-                changeType = 'basic_info,dim_config';
-            } else if (hasDimConfigChange) {
-                changeType = 'dim_config';
-            } else if (hasBasicInfoChange) {
-                changeType = 'basic_info';
-            }
-
-            const changeSummary = generateChangeSummary('UPDATE', beforeValue, afterValue, changeType);
-
-            insertModelChangeLog({
-                modelId: oldModel.id,
-                modelName: oldModel.table_name,
-                action: 'UPDATE',
-                changeType,
-                beforeValue,
-                afterValue,
-                changeSummary,
-                operatorId: userId,
-                operatorName: userName
-            });
-
-            // === 伴生表级联管理 ===
-            if (dimConfigProvided && oldModel.layer && oldModel.layer.toUpperCase() === 'DWD') {
-                syncCompanionTable(oldModel.id, dim_config, oldDimConfig, oldModel, userId, userName);
-            }
-
-            res.json({ message: "模型更新成功" });
-        });
-    } catch (err) {
-        logger.error('Update model error:', err.message);
-        res.status(500).json({ error: err.message });
-    }
-});
 
 // #77 C2a 修复（codex 24 H1）：表注释拆分迁移专用的「原子条件写」接口（仅 admin）。
 //   只改 table_comment / impl_note 两列（B 类：不递增 config_rev），条件（旧值 / 未删除 / 可选伴生归属）与写入合成同一条 UPDATE，
@@ -8578,38 +5201,31 @@ app.put('/api/models/:id/comment-split', authenticateToken, requireAdmin, async 
     // X7（codex 24-R2）：noChange 判定与 SQL 条件写同一规范化比较（undefined 视同 NULL，其余严格相等 = SQL 的 IS）
     const sameCol = (a, b) => (a === undefined ? null : a) === (b === undefined ? null : b);
     try {
-        const pre = await dbGetAsync('SELECT * FROM data_models WHERE id = ?', [modelId]);
-        if (!pre) return res.status(404).json({ error: '模型不存在' });
-        // R4（codex 24-R）：空操作也必须先过存在性 / 删除 / 归属 / 旧值校验（与下面的条件写同口径），条件满足且 expected 与 set 全等才返回 noChange
-        const preCurrent = { table_comment: pre.table_comment, impl_note: pre.impl_note, companion_of: pre.companion_of, is_deleted: pre.is_deleted, config_rev: pre.config_rev };
-        const ownershipOk = (pre.is_deleted === 0 || pre.is_deleted == null) && (!hasCompanionCond || pre.companion_of === body.companion_of) && (!parentOnly || pre.companion_of == null) && (!hasRevCond || pre.config_rev === body.expected_config_rev);
-        const valuesMatch = sameCol(pre.table_comment, expected.table_comment) && sameCol(pre.impl_note, expected.impl_note);
-        // S4：expected 与 set 两列全等 = 空操作：不执行 UPDATE、不写日志
-        if (sameCol(expected.table_comment, set.table_comment) && sameCol(expected.impl_note, setImplNote)) {
-            if (!ownershipOk || !valuesMatch) return res.status(409).json({ error: 'precondition_failed', current: preCurrent });
-            return res.json({ message: '无变化', noChange: true });
-        }
-        // 单条 UPDATE（NULL 安全比较用 IS）；归属条件并入同一语句：未带 companion_of 时两个参数均为 NULL，条件恒真；带了则 companion_of 必须仍等于它；parent_only 为真时 companion_of 必须仍为 NULL
-        const sql = "UPDATE data_models SET table_comment = ?, impl_note = ?, updated_at = datetime('now','localtime') WHERE id = ? AND (is_deleted = 0 OR is_deleted IS NULL) AND table_comment IS ? AND impl_note IS ? AND (? IS NULL OR companion_of = ?) AND (? = 0 OR companion_of IS NULL) AND (? IS NULL OR config_rev = ?)";
-        const companionCond = hasCompanionCond ? body.companion_of : null;
-        const revCond = hasRevCond ? body.expected_config_rev : null;
-        const params = [set.table_comment, setImplNote, modelId, expected.table_comment, expected.impl_note, companionCond, companionCond, parentOnly ? 1 : 0, revCond, revCond];
-        db.run(sql, params, async function (err) {
-            if (err) return res.status(500).json({ error: err.message });
-            if (this.changes === 0) {
+        // #121 C1a2：入共用写锁（txn = true）。precheck = 锁内最新行的存在性 / 删除 / 归属 / 旧值校验与空操作判定（无事可做直接 skipTxn，不开事务）；
+        //   事务体首条 = 下面的条件 UPDATE（await），条件落空（changes === 0）时事务内尚无写入，COMMIT 后返回 409；成功才 await 写变更日志（失败整体回滚）。res.json 在锁返回之后发。
+        const out = await mcLock('comment-split', true, async (pre) => {
+            // 单条 UPDATE（NULL 安全比较用 IS）；归属条件并入同一语句：未带 companion_of 时两个参数均为 NULL，条件恒真；带了则 companion_of 必须仍等于它；parent_only 为真时 companion_of 必须仍为 NULL
+            const sql = "UPDATE data_models SET table_comment = ?, impl_note = ?, updated_at = datetime('now','localtime') WHERE id = ? AND (is_deleted = 0 OR is_deleted IS NULL) AND table_comment IS ? AND impl_note IS ? AND (? IS NULL OR companion_of = ?) AND (? = 0 OR companion_of IS NULL) AND (? IS NULL OR config_rev = ?)";
+            const companionCond = hasCompanionCond ? body.companion_of : null;
+            const revCond = hasRevCond ? body.expected_config_rev : null;
+            const params = [set.table_comment, setImplNote, modelId, expected.table_comment, expected.impl_note, companionCond, companionCond, parentOnly ? 1 : 0, revCond, revCond];
+            const upd = await dbRunAsync(sql, params);
+            if (upd.changes === 0) {
+                // 事务内尚无任何写入：按现状重读当前值回 409（重读失败 current 为 null）
+                let cur = null;
                 try {
-                    const cur = await dbGetAsync('SELECT table_comment, impl_note, companion_of, is_deleted, config_rev FROM data_models WHERE id = ?', [modelId]);
-                    return res.status(409).json({ error: 'precondition_failed', current: cur || null });
+                    cur = await dbGetAsync('SELECT table_comment, impl_note, companion_of, is_deleted, config_rev FROM data_models WHERE id = ?', [modelId]);
                 } catch (e2) {
-                    return res.status(409).json({ error: 'precondition_failed', current: null });
+                    cur = null;
                 }
+                return lockReply(409, { error: 'precondition_failed', current: cur || null });
             }
             let preDim = null;
             if (pre.dim_config) { try { preDim = JSON.parse(pre.dim_config); } catch (_) { preDim = null; } }
             const beforeValue = { ...pre, dim_config: preDim, table_comment: expected.table_comment, impl_note: expected.impl_note };
             const afterValue = { ...beforeValue, table_comment: set.table_comment, impl_note: setImplNote };
             const changeSummary = generateChangeSummary('UPDATE', beforeValue, afterValue, 'basic_info');
-            insertModelChangeLog({
+            await writeModelChangeLog(dbRunAsync, {
                 modelId: pre.id,
                 modelName: pre.table_name,
                 action: 'UPDATE',
@@ -8620,233 +5236,52 @@ app.put('/api/models/:id/comment-split', authenticateToken, requireAdmin, async 
                 operatorId: userId,
                 operatorName: userName
             });
-            res.json({ message: '表注释拆分写入成功' });
+            return lockReply(200, { message: '表注释拆分写入成功' });
+        }, async () => {
+            const pre = await dbGetAsync('SELECT * FROM data_models WHERE id = ?', [modelId]);
+            if (!pre) return skipTxn(lockReply(404, { error: '模型不存在' }));
+            // R4（codex 24-R）：空操作也必须先过存在性 / 删除 / 归属 / 旧值校验（与事务体的条件写同口径），条件满足且 expected 与 set 全等才返回 noChange
+            const preCurrent = { table_comment: pre.table_comment, impl_note: pre.impl_note, companion_of: pre.companion_of, is_deleted: pre.is_deleted, config_rev: pre.config_rev };
+            const ownershipOk = (pre.is_deleted === 0 || pre.is_deleted == null) && (!hasCompanionCond || pre.companion_of === body.companion_of) && (!parentOnly || pre.companion_of == null) && (!hasRevCond || pre.config_rev === body.expected_config_rev);
+            const valuesMatch = sameCol(pre.table_comment, expected.table_comment) && sameCol(pre.impl_note, expected.impl_note);
+            // 方案 §3.0.2 第 1 条（codex 67-M1）：预检统一核对存在性 / 删除 / 归属 / 旧值 / 版本——不满足直接 409（带当前值），不开事务、不发 BEGIN（BEGIN 遇占用还会白报 503 MC_TX_BUSY）。
+            //   事务体里的条件 UPDATE（WHERE 带同一组条件）与 changes === 0 分支保留：只兜预检之后条件又变的情形，锁内正常情况下不可达。
+            if (!ownershipOk || !valuesMatch) return skipTxn(lockReply(409, { error: 'precondition_failed', current: preCurrent }));
+            // S4：expected 与 set 两列全等 = 空操作（条件已在上面满足）：不执行 UPDATE、不写日志
+            if (sameCol(expected.table_comment, set.table_comment) && sameCol(expected.impl_note, setImplNote)) {
+                return skipTxn(lockReply(200, { message: '无变化', noChange: true }));
+            }
+            // R4（codex 132 / 133）：2026-11-29 用户裁定取消 R1 的「写回这个模型以前有过的值」例外——表描述有变且新值含换行 / 控制字符一律 400，不查历史；限制：#77 拆分迁移的回滚遇到含换行的原文会被拒绝（人工处理）。
+            //   放在空操作判定之后：全等时仍返回无变化；表描述与现值相同（上面已核 expected 等于现值）、只改实现说明时不拦（与编辑信息、保存版本同口径）。零写入、不写日志，文案与注册、批量注册逐字相同（编辑信息那一处写的是「表注释…」，差一个词；保存版本不收表描述）。
+            if (!sameCol(expected.table_comment, set.table_comment) && hasModelControlChar(set.table_comment)) {
+                return skipTxn(lockReply(400, { error: '表描述不能包含换行或控制字符' }));
+            }
+            return pre;
         });
+        sendLockReply(res, out, 'comment-split', logger);
     } catch (err) {
+        if (respondApiError(res, err)) return;
         logger.error('comment-split error:', err.message);
         res.status(500).json({ error: err.message });
     }
 });
 
-// === 伴生表级联管理辅助函数 ===
-function syncCompanionTable(parentId, newConfig, oldConfig, parentModel, userId, userName) {
-    const newCT = newConfig?.dwdConfig?.changeTracking || newConfig?.changeTracking;
-    const oldCT = oldConfig?.dwdConfig?.changeTracking || oldConfig?.changeTracking;
-    const nowEnabled = newCT?.enabled === true;
-    const wasEnabled = oldCT?.enabled === true;
-    const parentTableName = parentModel.table_name;
-    const changeTableName = newCT?.changeTableName || parentTableName.replace(/_df$/, '_change_di');
-
-    if (nowEnabled && !wasEnabled) {
-        // 新勾选 → 创建伴生表模型
-        const companionConfig = JSON.stringify({
-            configType: 'DWD_COMPANION',
-            parentModelId: parentId,
-            parentTableName: parentTableName
-        });
-        // 先检查是否已存在（可能之前软删除了）
-        db.get(`SELECT id, is_deleted FROM data_models WHERE table_name = ?`, [changeTableName], (err, existing) => {
-            if (err) return logger.error(`伴生表检查失败: ${err.message}`);
-            // Q2 ②（第二道兜底）：取到的行就是主表自己（伴生名 = 主表名）→ 不写，避免把主表设成自身伴生
-            if (existing && Number(existing.id) === Number(parentId)) {
-                return logger.error(`伴生表名 ${changeTableName} 与主表(id=${parentId})同名，跳过伴生设置（不写）`);
-            }
-            if (existing && existing.is_deleted == 1) {
-                // 恢复已删除的伴生表
-                // #77 C2b-1 修复 1（W2）：把 is_deleted 改回 0 之前先清掉该模型的实现对象关系（fail-closed：清理失败 ⇒ 记日志并跳过恢复，不置 0）。
-                //   伴生表不持有关系（方案 §3：伴生表的对象登记在主模型下），历史数据里残留的关系不得随恢复复活。
-                implObjectsModule.purgeLinksOfModel(existing.id, { onlyIfDeleted: true }).then(() => {
-                // mc-write: companion-restore
-                db.run(`UPDATE data_models SET is_deleted = 0, deleted_at = NULL, deleted_by = NULL, delete_reason = NULL,
-                    companion_of = ?, dim_config = ?, config_mode = 'companion', table_comment = ?,
-                    tech_owner = ?, domain = ?, layer = ?, updated_at = datetime('now','localtime')
-                    WHERE id = ? AND NOT EXISTS (SELECT 1 FROM task_pool WHERE linked_model_id = data_models.id AND (status IS NULL OR status != 'ARCHIVED'))`,
-                    [parentId, companionConfig, (parentModel.table_comment || '') + ' - 变更追踪',
-                     parentModel.tech_owner, parentModel.domain, parentModel.layer, existing.id],
-                    function (runErr) {
-                        // G3：检查「目标行无未归档关联任务」与写 companion_of 合成同一条语句（原子，覆盖 PUT 与任何其他调用路径）；changes = 0 即被跳过
-                        if (runErr) return logger.error(`伴生表恢复失败: ${runErr.message}`);
-                        if (this.changes === 0) return logger.warn(`伴生转换跳过：目标行有未归档关联任务（restore, id=${existing.id}, parent=${parentId}）`);
-                        // 更新主表的 changeTracking.companionModelId
-                        updateCompanionModelId(parentId, existing.id);
-                    });
-                }, (purgeErr) => logger.error(`伴生表恢复已跳过（清理实现对象关系失败，不置 is_deleted = 0）: id=${existing.id}, parent=${parentId}: ${purgeErr && purgeErr.message}`));
-            } else if (existing) {
-                // 已存在且未删除 — 更新从属关系
-                // mc-write: companion-link-existing
-                db.run(`UPDATE data_models SET companion_of = ?, dim_config = ?, config_mode = 'companion',
-                    updated_at = datetime('now','localtime') WHERE id = ? AND NOT EXISTS (SELECT 1 FROM task_pool WHERE linked_model_id = data_models.id AND (status IS NULL OR status != 'ARCHIVED'))`,
-                    [parentId, companionConfig, existing.id],
-                    function (runErr) {
-                        if (runErr) return logger.error(`伴生表关联失败: ${runErr.message}`);
-                        if (this.changes === 0) return logger.warn(`伴生转换跳过：目标行有未归档关联任务（link-existing, id=${existing.id}, parent=${parentId}）`);
-                        // #77 C2b-1 修复 3（X1）：独立模型被转成伴生表——前面的 COMPANION_TARGET_HAS_LINKS 预检已挡住常规情形，这里是并发窗口（预检与转换之间被挂接）的兜底：
-                        //   account:true 带记账清理（有关系才清，并递增 config_rev、写 impl_object 变更日志）；失败只记日志
-                        implObjectsModule.purgeLinksOfModel(existing.id, { account: true, expectedParentId: parentId, user: { id: userId, display_name: userName } }).catch((pErr) => logger.error(`伴生转换：清理 id=${existing.id} 的实现对象关系失败: ${pErr && pErr.message}`));
-                        updateCompanionModelId(parentId, existing.id);
-                    });
-            } else {
-                // 创建新的伴生表记录
-                // mc-write: companion-insert
-                db.run(`INSERT INTO data_models (layer, domain, table_name, table_comment, tech_owner, biz_owner,
-                    update_cycle, status, created_by_id, dim_config, config_mode, companion_of, category)
-                    VALUES (?, ?, ?, ?, ?, ?, 'di', ?, ?, ?, 'companion', ?, 'general')`,
-                    [parentModel.layer, parentModel.domain, changeTableName,
-                     (parentModel.table_comment || '') + ' - 变更追踪',
-                     parentModel.tech_owner, parentModel.biz_owner,
-                     parentModel.status, userId, companionConfig, parentId],
-                    function(insertErr) {
-                        if (insertErr) return logger.error(`伴生表创建失败: ${insertErr.message}`);
-                        const companionId = this.lastID;
-                        updateCompanionModelId(parentId, companionId);
-                        logger.info(`伴生表已创建: id=${companionId}, table=${changeTableName}, parent=${parentId}`);
-                    });
-            }
-        });
-    } else if (!nowEnabled && wasEnabled) {
-        // 取消勾选 → 软删除伴生表
-        // mc-write: companion-cancel-tracking-softdelete
-        db.run(`UPDATE data_models SET is_deleted = 1, deleted_at = datetime('now','localtime'),
-            deleted_by = ?, delete_reason = '主表取消变更追踪' WHERE companion_of = ? AND (is_deleted = 0 OR is_deleted IS NULL)`,
-            [userId, parentId], function(err) {
-                if (err) return logger.error(`伴生表删除失败: ${err.message}`);
-                if (this.changes > 0) {
-                    logger.info(`伴生表已软删除: parent=${parentId}, affected=${this.changes}`);
-                    // #77 C2b-1 修复 1（W2 清洁性收口）：被软删除的伴生表若有历史残留关系一并清掉（companionsOnly：只清 companion_of = 主表 的子表，不动主表自己的关系）；失败只记日志
-                    implObjectsModule.purgeLinksOfModel(parentId, { companionsOnly: true }).catch((pErr) => logger.error(`取消变更追踪：清理伴生表的实现对象关系失败 parent=${parentId}: ${pErr && pErr.message}`));
-                }
-            });
-    } else if (nowEnabled && wasEnabled) {
-        // 更新伴生表信息（同步主表的 tech_owner、domain 等）
-        const companionConfig = JSON.stringify({
-            configType: 'DWD_COMPANION',
-            parentModelId: parentId,
-            parentTableName: parentModel.table_name
-        });
-        // 先尝试通过 companion_of 找伴生表
-        db.get(`SELECT id FROM data_models WHERE companion_of = ? AND (is_deleted = 0 OR is_deleted IS NULL)`, [parentId], (err, companion) => {
-            if (companion) {
-                // 伴生表已存在且关系正确 — 同步元数据
-                // mc-write: companion-sync-meta
-                db.run(`UPDATE data_models SET table_comment = ?, tech_owner = ?, domain = ?, dim_config = ?,
-                    updated_at = datetime('now','localtime') WHERE id = ?`,
-                    [(parentModel.table_comment || '') + ' - 变更追踪',
-                     parentModel.tech_owner, parentModel.domain, companionConfig, companion.id]);
-            } else {
-                // companion_of 关系未建立（可能是旧数据或已被用户手动删除），按表名查找
-                db.get(`SELECT id, is_deleted FROM data_models WHERE table_name = ?`, [changeTableName], (err2, existing) => {
-                    if (err2) return;
-                    if (existing && Number(existing.id) === Number(parentId)) {   // Q2 ②：伴生名 = 主表名，不写
-                        return logger.error(`伴生表名 ${changeTableName} 与主表(id=${parentId})同名，跳过伴生设置（不写）`);
-                    }
-                    if (existing && existing.is_deleted == 1) {
-                        // 伴生表已被用户手动删除 — 不自动恢复，等用户通过平台重新勾选创建
-                        logger.info(`伴生表 ${changeTableName}(id=${existing.id}) 已被删除，跳过自动恢复，需用户手动重建`);
-                    } else if (existing) {
-                        // 已存在但 companion_of 为空 — 补充从属关系
-                        // mc-write: companion-link-by-name
-                        db.run(`UPDATE data_models SET companion_of = ?, dim_config = ?, config_mode = 'companion',
-                            table_comment = ?, tech_owner = ?, domain = ?,
-                            updated_at = datetime('now','localtime') WHERE id = ? AND NOT EXISTS (SELECT 1 FROM task_pool WHERE linked_model_id = data_models.id AND (status IS NULL OR status != 'ARCHIVED'))`,
-                            [parentId, companionConfig, (parentModel.table_comment || '') + ' - 变更追踪',
-                             parentModel.tech_owner, parentModel.domain, existing.id],
-                            function (runErr) {
-                                if (runErr) return logger.error(`伴生表补充从属关系失败: ${runErr.message}`);
-                                if (this.changes === 0) return logger.warn(`伴生转换跳过：目标行有未归档关联任务（link-by-name, id=${existing.id}, parent=${parentId}）`);
-                                // #77 C2b-1 修复 1（W2 清洁性收口）：同 link-existing
-                                implObjectsModule.purgeLinksOfModel(existing.id, { account: true, expectedParentId: parentId, user: { id: userId, display_name: userName } }).catch((pErr) => logger.error(`伴生转换：清理 id=${existing.id} 的实现对象关系失败: ${pErr && pErr.message}`));
-                                updateCompanionModelId(parentId, existing.id);
-                            });
-                    } else {
-                        // 完全不存在 — 不自动补建，等用户通过平台重新勾选创建
-                        logger.info(`伴生表 ${changeTableName} 不存在，跳过自动补建，需用户手动重建`);
-                    }
-                });
-            }
-        });
-    }
-}
-
-// 检查已启用变更追踪的主表是否缺少伴生表（仅同步元数据，不自动恢复已删除或补建缺失的伴生表）
-function ensureCompanionExists(parentId, config, parentModel, userId) {
-    const ct = config?.dwdConfig?.changeTracking || config?.changeTracking;
-    if (!ct?.enabled) return; // 未启用，不处理
-
-    const changeTableName = ct.changeTableName || parentModel.table_name.replace(/_df$/, '_change_di');
-
-    // 先检查是否已有活跃的伴生表
-    db.get(`SELECT id FROM data_models WHERE companion_of = ? AND (is_deleted = 0 OR is_deleted IS NULL)`, [parentId], (err, active) => {
-        if (err) return;
-        if (active) return; // 已存在活跃伴生表，无需操作
-
-        // 不存在活跃伴生表 — 不自动恢复或补建，等用户通过平台手动勾选重建
-        logger.info(`主表 id=${parentId} 启用了变更追踪但无活跃伴生表，跳过自动补建，需用户手动重建`);
-    });
-}
-
-function updateCompanionModelId(parentId, companionId) {
-    // 把 companionModelId 写回主表的 changeTracking 配置中
-    db.get(`SELECT dim_config FROM data_models WHERE id = ?`, [parentId], (err, row) => {
-        if (err || !row || !row.dim_config) return;
-        try {
-            const cfg = JSON.parse(row.dim_config);
-            const ct = cfg.dwdConfig?.changeTracking || cfg.changeTracking;
-            if (ct) {
-                ct.companionModelId = companionId;
-                // mc-write: companion-id-writeback
-                db.run(`UPDATE data_models SET dim_config = ? WHERE id = ?`,
-                    [JSON.stringify(cfg), parentId]);
-            }
-        } catch(e) { /* ignore parse error */ }
-    });
-}
+// 伴生级联维护已收口到 lifecycle 的版本保存事务（C1c4）。
 
 // 5. 检查表名是否存在 (需要登录)
-app.get('/api/models/check', authenticateToken, (req, res) => {
+app.get('/api/models/check', authenticateToken, async (req, res) => {
     const { name } = req.query;
     if (!name) return res.status(400).json({ error: "Name is required" });
 
-    // 排除已删除的模型，允许重新注册已删除的同名模型
-    db.get("SELECT id FROM data_models WHERE table_name = ? AND (is_deleted = 0 OR is_deleted IS NULL)", [name], (err, row) => {
-        if (err) return res.status(500).json({ error: err.message });
-        res.json({ exists: !!row });
-    });
+    // C1b1：与注册同口径（复用 registerModelPrecheck，只读、锁外读，不取锁）：「不可注册」都回 exists: true——活跃同名（含大小写变体）、
+    //   被主表保留的已删伴生名（追加 reason: 'HELD' 与 held_by）、大小写重名多行（追加 reason: 'AMBIGUOUS'）；已删且不被保留（注册会替换）→ exists: false。
+    //   exists 语义不变，只追加字段，前端只读 data.exists。
+    try {
+        res.json(await registerModule.checkName(String(name)));
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
 });
-
-// 5.1 检查模型的归档任务数量（用于计算迭代版本）
-app.get('/api/models/:id/archived-tasks-count', authenticateToken, (req, res) => {
-    const { id } = req.params;
-    if (!id) return res.status(400).json({ error: "Model ID is required" });
-
-    // 统计该模型关联的已归档任务数量
-    db.get(
-        "SELECT COUNT(*) as count FROM task_pool WHERE linked_model_id = ? AND status = 'ARCHIVED'",
-        [id],
-        (err, row) => {
-            if (err) return res.status(500).json({ error: err.message });
-            res.json({ archivedCount: row ? row.count : 0 });
-        }
-    );
-});
-
-// 5.2 获取模型关联的归档任务列表
-app.get('/api/models/:id/archived-tasks', authenticateToken, (req, res) => {
-    const { id } = req.params;
-    if (!id) return res.status(400).json({ error: "Model ID is required" });
-
-    db.all(
-        `SELECT id, title, owner, done_at, category
-         FROM task_pool
-         WHERE linked_model_id = ? AND status = 'ARCHIVED'
-         ORDER BY done_at DESC`,
-        [id],
-        (err, rows) => {
-            if (err) return res.status(500).json({ error: err.message });
-            res.json(rows || []);
-        }
-    );
-});
-
 // 5.3 获取模型变更日志
 app.get('/api/models/:id/change-logs', authenticateToken, (req, res) => {
     const { id } = req.params;
@@ -8887,31 +5322,35 @@ app.post('/api/models/:id/change-log', authenticateToken, requireNonViewer, asyn
     }
 
     try {
-        const model = await dbGetAsync("SELECT id, table_name, tech_owner, created_by_id FROM data_models WHERE id = ?", [id]);
-        if (!model) {
-            return res.status(404).json({ error: '模型不存在' });
-        }
+        // #121 C1a2：入共用写锁（txn = false，只有一条 INSERT）。precheck = 读模型 + 业务权限检查（锁内最新行）；fn 内 await 写变更日志——
+        //   响应改为等 INSERT 完成才发（INSERT 失败现在返回 500，原来静默成功）。res.json 在锁返回之后发。
+        const out = await mcLock('change-log', false, async (model) => {
+            await writeModelChangeLog(dbRunAsync, {
+                modelId: model.id,
+                modelName: model.table_name,
+                action: 'NOTE',
+                changeType: changeType || 'manual_note',
+                beforeValue: null,
+                afterValue: null,
+                changeSummary,
+                operatorId: userId,
+                operatorName: userName
+            });
+            return lockReply(200, { message: '变更记录已添加' });
+        }, async () => {
+            const model = await dbGetAsync("SELECT id, table_name, tech_owner, created_by_id FROM data_models WHERE id = ?", [id]);
+            if (!model) {
+                return skipTxn(lockReply(404, { error: '模型不存在' }));
+            }
 
-        // 业务权限检查：admin/publisher OR tech_owner OR 当前活跃任务 owner
-        const latestOwnerId = await getLatestActiveTaskOwnerId(id);
-        if (!canOperateModel(req.user, model, latestOwnerId)) {
-            return res.status(403).json({ error: '权限不足：只有技术负责人、当前任务负责人或管理员可以添加变更记录' });
-        }
-
-        insertModelChangeLog({
-            modelId: model.id,
-            modelName: model.table_name,
-            action: 'NOTE',
-            changeType: changeType || 'manual_note',
-            beforeValue: null,
-            afterValue: null,
-            changeSummary,
-            operatorId: userId,
-            operatorName: userName
+            if (!canOperateModel(req.user, model)) {
+                return skipTxn(lockReply(403, { error: '权限不足：只有技术负责人、发布者或管理员可以添加变更记录' }));
+            }
+            return model;
         });
-
-        res.json({ message: '变更记录已添加' });
+        sendLockReply(res, out, 'change-log', logger);
     } catch (err) {
+        if (respondApiError(res, err)) return;
         logger.error('Add change log error:', err.message);
         res.status(500).json({ error: err.message });
     }
@@ -8957,90 +5396,86 @@ app.post('/api/models/batch', authenticateToken, requirePublisherOrAdmin, async 
 
     let successCount = 0;
     let failCount = 0;
+    let unknownCount = 0;   // C1f2 B5：提交阶段结果未知（MC_TX_LOST）的行数；同时计入 failed（unknown 是 failed 的子集）
     const errors = [];
-    // #77 C2b-1 修复 1（W4）：BEGIN 成功才 ROLLBACK（理由同 /api/create/batch；只动 ROLLBACK 条件，不改 SQL 文本）
-    let transactionActive = false;
 
+    // #121 C1b1：批量注册入共用写锁，**逐行**取锁、逐行事务（不再是整批一个事务，方案 §3.0.1）：每行先在锁内预检（不区分大小写、不论是否删除，有同名行一律拒绝，不替换），
+    //   通过才在该行自己的事务里 INSERT（不写变更日志，现状）。某行失败只记入 errors、继续下一行；已提交的行不会因后面的行失败而回滚。逻辑在 routes/model-center/register.js。
     try {
-        await dbRunAsync("BEGIN TRANSACTION");
-        transactionActive = true;
-
         for (let i = 0; i < models.length; i++) {
             const m = models[i];
 
-            // 基础验证
-            if (!m.table_name || !m.layer) {
-                errors.push(`第${i + 1}行: 表名和分层为必填项`);
-                failCount++;
-                continue;
-            }
-
-            // H0：表名标识符校验（批量导入入口，逐行拒绝）
-            if (!validateModelTableName(m.table_name)) {
-                errors.push(`第${i + 1}行: 表名 ${m.table_name} 不合法（仅允许字母开头、字母/数字/下划线）`);
-                failCount++;
-                continue;
-            }
-            // H0：source_table 校验（批量导入入口，逐行拒绝）
-            if (m.source_table && !validateSourceTable(m.source_table).ok) {
-                errors.push(`第${i + 1}行: 源表名 ${m.source_table} 不合法（仅允许字母/数字/下划线，可含单层 schema.）`);
-                failCount++;
-                continue;
-            }
-
-            // 检查表名是否已存在
-            const existing = await dbGetAsync("SELECT id FROM data_models WHERE table_name = ?", [m.table_name]);
-            if (existing) {
-                errors.push(`第${i + 1}行: 表名 ${m.table_name} 已存在`);
-                failCount++;
-                continue;
-            }
-
+            // R1（codex 132 M1）：整段行校验与写入都在逐行 try 里，错误文案不回显非文本的原值（回显会调用对象自己的 toString，可能抛），
+            //   字符串原值回显前把控制字符换成空格；任何一行抛出都只记入该行，不影响后面的行。
             try {
-                await dbRunAsync(`
-                    INSERT INTO data_models
-                    (layer, domain, table_name, table_comment, tech_owner, biz_owner, update_cycle, source_system, source_table, model_type, status, impl_note, design_notes)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                `, [
-                    m.layer.toUpperCase(),
-                    m.domain || null,
-                    m.table_name,
-                    m.table_comment || null,
-                    m.tech_owner || null,
-                    m.biz_owner || null,
-                    m.update_cycle || null,
-                    m.source_system || null,
-                    m.source_table || null,
-                    m.model_type || 'TABLE',
-                    'CREATED',  // 批量导入的模型默认为 CREATED 状态，忽略用户输入
-                    m.impl_note || null,     // #77 C2a：批量导入补齐 impl_note / design_notes（B 类字段，空即 NULL）
-                    m.design_notes || null
-                ]);
-                successCount++;
-            } catch (insertErr) {
-                console.error(`Model insert error for ${m.table_name}:`, insertErr.message);
-                errors.push(`第${i + 1}行: ${insertErr.message}`);
-                failCount++;
+                if (m === null || typeof m !== 'object' || Array.isArray(m)) {
+                    errors.push(`第${i + 1}行: 行数据必须是对象`);
+                    failCount++;
+                    continue;
+                }
+
+                // 基础验证
+                if (!m.table_name || !m.layer) {
+                    errors.push(`第${i + 1}行: 表名和分层为必填项`);
+                    failCount++;
+                    continue;
+                }
+
+                // H0：表名标识符校验（批量导入入口，逐行拒绝）
+                if (!validateModelTableName(m.table_name)) {
+                    errors.push(typeof m.table_name !== 'string' ? `第${i + 1}行: 表名必须是文本` : `第${i + 1}行: 表名 ${stripControlChars(m.table_name)} 不合法（仅允许字母开头、字母/数字/下划线）`);
+                    failCount++;
+                    continue;
+                }
+                // H0：source_table 校验（批量导入入口，逐行拒绝）
+                const srcProblem = sourceTableProblem(m.source_table);
+                if (srcProblem) {
+                    errors.push(srcProblem === 'type' ? `第${i + 1}行: 源表名必须是文本` : `第${i + 1}行: 源表名 ${stripControlChars(m.source_table)} 不合法（仅允许字母/数字/下划线，可含单层 schema.）`);
+                    failCount++;
+                    continue;
+                }
+                // #241：源系统 / 表描述只收文本且不许含换行与控制字符（逐行拒绝）
+                const textErr = freeTextError(m);
+                if (textErr) {
+                    errors.push(`第${i + 1}行: ${textErr}`);
+                    failCount++;
+                    continue;
+                }
+
+                const rowResult = await registerModule.registerBatchRow(m);
+                if (rowResult.ok) {
+                    successCount++;
+                } else {
+                    errors.push(`第${i + 1}行: ${rowResult.detail}`);
+                    failCount++;
+                }
+            } catch (rowErr) {
+                // 单行锁 / 事务异常（MC_LOCK_BUSY / MC_TX_* / 数据库错误）：记入该行，继续下一行
+                console.error(`Model insert error for ${m && typeof m.table_name === 'string' ? stripControlChars(m.table_name) : '(表名不是文本)'}:`, rowErr && rowErr.message);
+                if (rowErr && rowErr.code === 'MC_TX_LOST') {
+                    // C1f2 B5（续修 MED-2）：提交阶段事务被滚掉，该行可能已落库也可能没有（方案 §3.0.2：先核对再决定是否重放），文案要求先核对。
+                    //   unknown ⊆ failed：这一行**同时**计入 failed 与 unknown——前端只显示成功 / 失败数，不能让这行从失败数里消失（success + failed 须等于总行数）；unknown 只是失败里「结果未知」的那部分。
+                    errors.push(`第${i + 1}行: 结果未知（MC_TX_LOST），请先在列表核对该表是否已登记，再决定是否重新导入`);
+                    failCount++;
+                    unknownCount++;
+                } else {
+                    errors.push(`第${i + 1}行: ${rowErr && rowErr.message}`);
+                    failCount++;
+                }
             }
         }
-
-        await dbRunAsync("COMMIT");
-        transactionActive = false;
 
         res.json({
             success: successCount,
             failed: failCount,
+            unknown: unknownCount,
             errors: errors.slice(0, 10),
             message: `成功导入 ${successCount} 条模型`
         });
 
     } catch (e) {
         console.error("Model batch import error:", e.message);
-        if (transactionActive) {
-            try { await dbRunAsync("ROLLBACK"); } catch (rollbackErr) { /* ignore */ }
-            transactionActive = false;
-        }
-        res.status(500).json({ error: "服务器事务错误: " + e.message });
+        res.status(500).json({ error: "服务器错误: " + e.message });
     }
 });
 
@@ -9684,7 +6119,7 @@ app.get('/api/db-connections/table-columns', authenticateToken, async (req, res)
                     AND sc.object_id = OBJECT_ID(@schema + '.' + @table)
                 LEFT JOIN sys.extended_properties ep ON ep.major_id = sc.object_id
                     AND ep.minor_id = sc.column_id
-                    AND ep.name = 'MS_Description'
+                    AND ep.name = 'MS_Description' AND ep.class = 1
                 LEFT JOIN (
                     SELECT col.name as column_name
                     FROM sys.indexes idx
@@ -9713,7 +6148,7 @@ app.get('/api/db-connections/table-columns', authenticateToken, async (req, res)
                 JOIN sys.tables t ON ep.major_id = t.object_id
                 JOIN sys.schemas s ON t.schema_id = s.schema_id
                 WHERE ep.minor_id = 0
-                  AND ep.name = 'MS_Description'
+                  AND ep.name = 'MS_Description' AND ep.class = 1
                   AND s.name = @schema
                   AND t.name = @table
             `);
@@ -9796,7 +6231,7 @@ app.get('/api/warehouse/describe-table', authenticateToken, async (req, res) => 
                     AND sc.object_id = OBJECT_ID(@schema + '.' + @table)
                 LEFT JOIN sys.extended_properties ep ON ep.major_id = sc.object_id
                     AND ep.minor_id = sc.column_id
-                    AND ep.name = 'MS_Description'
+                    AND ep.name = 'MS_Description' AND ep.class = 1
                 WHERE c.TABLE_SCHEMA = @schema AND c.TABLE_NAME = @table
                 ORDER BY c.ORDINAL_POSITION
             `);
@@ -9877,7 +6312,7 @@ app.get('/api/warehouse/table-info', authenticateToken, async (req, res) => {
                     AND sc.object_id = OBJECT_ID(@schema + '.' + @table)
                 LEFT JOIN sys.extended_properties ep ON ep.major_id = sc.object_id
                     AND ep.minor_id = sc.column_id
-                    AND ep.name = 'MS_Description'
+                    AND ep.name = 'MS_Description' AND ep.class = 1
                 WHERE c.TABLE_SCHEMA = @schema AND c.TABLE_NAME = @table
                 ORDER BY c.ORDINAL_POSITION
             `);
@@ -10026,8 +6461,8 @@ app.post('/api/warehouse/version-chain', authenticateToken, async (req, res) => 
     }
 });
 
-// DIM 语义验收确认（人工勾选后保存，仅管理员/发布者）
-app.post('/api/models/:id/semantic-review', authenticateToken, requirePublisherOrAdmin, async (req, res) => {
+// DIM语义验收确认（人工勾选后保存，与自动验收使用同一验收上线能力）。
+app.post('/api/models/:id/semantic-review', authenticateToken, requireNonViewer, async (req, res) => {
     const { id } = req.params;
     const { confirmed } = req.body; // { surrogate_key: true, business_key: true, ... }
     const userName = req.user.display_name || req.user.username;
@@ -10039,105 +6474,30 @@ app.post('/api/models/:id/semantic-review', authenticateToken, requirePublisherO
             return res.status(400).json({ error: '缺少确认信息' });
         }
 
-        const model = await dbGetAsync("SELECT * FROM data_models WHERE id = ?", [id]);
-        if (!model) {
-            return res.status(404).json({ error: '模型不存在' });
-        }
+        // #121 C1a2：一段共用写锁（txn = false）——precheck 在锁内读模型（config_rev 来源），fn 单条 INSERT；中间没有慢操作，入口读与写记录之间没有窗口。res.json 在锁返回之后发。
+        const out = await mcLock('semantic-review', false, async (model) => {
+            // 保存语义验收记录到 model_test_records
+            await dbRunAsync(
+                `INSERT INTO model_test_records (model_id, table_name, test_user, test_user_id, overall_result, total_rows, detail_json, execution_time_ms, config_rev)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                // config_rev 取入口读到的模型行（#77 C1a：验收开始时的版本号，不在 INSERT 时再读）
+                [model.id, model.table_name, userName, userId, 'pass', 0, JSON.stringify({ phase: 'semantic', confirmed, confirmed_at: new Date().toISOString() }), 0, model.config_rev]
+            );
 
-        // 保存语义验收记录到 model_test_records
-        await dbRunAsync(
-            `INSERT INTO model_test_records (model_id, table_name, test_user, test_user_id, overall_result, total_rows, detail_json, execution_time_ms, config_rev)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            // config_rev 取入口读到的模型行（#77 C1a：验收开始时的版本号，不在 INSERT 时再读）
-            [id, model.table_name, userName, userId, 'pass', 0, JSON.stringify({ phase: 'semantic', confirmed, confirmed_at: new Date().toISOString() }), 0, model.config_rev]
-        );
-
-        logger.info(`Semantic review confirmed for model ${model.table_name} by ${userName}`);
-        res.json({ success: true, message: '语义验收已确认' });
+            logger.info(`Semantic review confirmed for model ${model.table_name} by ${userName}`);
+            return lockReply(200, { success: true, message: '语义验收已确认' });
+        }, async () => {
+            return await readValidationModel(dbGetAsync, id, req.user, canOperateModel);
+        });
+        sendLockReply(res, out, 'semantic-review', logger);
     } catch (err) {
+        if (respondApiError(res, err)) return;
         logger.error('Semantic review error:', err.message);
         res.status(500).json({ error: err.message });
     }
 });
 
-// DIM 层独立验收端点（按表名验收，不依赖模型）
-app.post('/api/warehouse/dim-acceptance', authenticateToken, requireNonViewer, async (req, res) => {
-    const { tableName, phase, businessKey } = req.body;
-    const userName = req.user.display_name || req.user.username;
-
-    if (!tableName) {
-        return res.status(400).json({ error: '缺少必要参数: tableName' });
-    }
-
-    try {
-        // 获取数仓默认连接
-        const conn = await dbGetAsync(
-            "SELECT * FROM db_connections WHERE is_default = 1 AND (connection_type = 'warehouse' OR connection_type IS NULL) LIMIT 1"
-        );
-        if (!conn) {
-            return res.status(400).json({ error: '未配置默认数据库连接，请联系管理员' });
-        }
-
-        const password = decryptPassword(conn.password);
-        const pool = await getMssqlPool({
-            host: conn.host,
-            port: conn.port,
-            database: conn.database,
-            username: conn.username,
-            password: password
-        });
-
-        // 验证表存在
-        const schema = conn.default_schema || 'dbo';
-        const tableCheck = await pool.request()
-            .input('schema', sql.NVarChar, schema)
-            .input('table', sql.NVarChar, tableName)
-            .query(`SELECT 1 FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = @schema AND TABLE_NAME = @table`);
-
-        if (tableCheck.recordset.length === 0) {
-            return res.status(400).json({ error: `表 ${schema}.${tableName} 不存在` });
-        }
-
-        // 尝试从 dim_models 获取配置
-        let dimConfig = null;
-        const dimModel = await dbGetAsync(
-            "SELECT * FROM data_models WHERE table_name = ? AND layer = 'DIM'",
-            [tableName]
-        );
-        if (dimModel && dimModel.dim_config) {
-            try { dimConfig = JSON.parse(dimModel.dim_config); } catch (e) { /* ignore */ }
-        }
-
-        logger.info(`Starting DIM acceptance for ${tableName} by ${userName}`);
-        const result = await executeDimValidation({
-            pool, schema, tableName,
-            businessKey: businessKey || null,
-            dimConfig,
-            phase: phase || 'all'
-        });
-
-        // 保存验收记录（如有关联模型）
-        if (dimModel) {
-            const savedPhase = phase || 'all';
-            await dbRunAsync(
-                `INSERT INTO model_test_records (model_id, table_name, test_user, test_user_id, overall_result, total_rows, detail_json, db_connection_id, execution_time_ms, config_rev)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-                // config_rev 取入口处（9416 起，长耗时 executeDimValidation 之前）读到的模型行 dimModel（#77 C1a）
-                [dimModel.id, tableName, userName, req.user.id, result.overall_result, result.total_rows, JSON.stringify({ phase: savedPhase, structure: result.structure, data: result.data, semantic: result.semantic, summary: result.summary }), conn.id, result.execution_time_ms, dimModel.config_rev]
-            );
-        }
-
-        res.json({
-            table_name: tableName,
-            ...result,
-            test_user: userName,
-            test_time: new Date().toISOString()
-        });
-    } catch (err) {
-        logger.error('DIM acceptance error:', err.message);
-        res.status(500).json({ error: 'DIM 验收执行失败: ' + err.message });
-    }
-});
+// #121 C1e1：独立DIM按表名验收路由已删除，验收统一按模型及有效版本包进入。
 
 // 6. 获取验收配置 (需要登录)
 app.get('/api/validation/config', authenticateToken, (req, res) => {
@@ -10279,17 +6639,10 @@ app.post('/api/models/:id/validate', authenticateToken, requireNonViewer, async 
     const userName = req.user.display_name || req.user.username;
 
     try {
-        // 获取模型信息
-        const model = await dbGetAsync("SELECT * FROM data_models WHERE id = ?", [id]);
-        if (!model) {
-            return res.status(404).json({ error: '模型不存在' });
-        }
-
-        // 业务权限检查：admin/publisher OR tech_owner OR 当前活跃任务 owner
-        const latestOwnerId = await getLatestActiveTaskOwnerId(id);
-        if (!canOperateModel(req.user, model, latestOwnerId)) {
-            return res.status(403).json({ error: '权限不足：只有技术负责人、当前任务负责人或管理员可以执行验收' });
-        }
+        // #121 C1e1：入口在锁内检查能力和版本包；数仓检查不持锁，记录仍归属本次入口版本。
+        const model = await mcLock('validate-entry', false, async () => {
+            return await readValidationModel(dbGetAsync, id, req.user, canOperateModel, req.body && typeof req.body === 'object' ? req.body.expected_config_rev : undefined);
+        });
 
         // 支持 ODS、DIM、DWD 层模型验收
         const layer = model.layer.toUpperCase();
@@ -10339,19 +6692,21 @@ app.post('/api/models/:id/validate', authenticateToken, requireNonViewer, async 
             // 语义验收不保存 model_test_records（由人工确认后单独保存）
             let insertResult = { lastID: null };
             if (dimPhase !== 'semantic') {
-                insertResult = await dbRunAsync(
-                    `INSERT INTO model_test_records (model_id, table_name, test_user, test_user_id, overall_result, total_rows, detail_json, db_connection_id, execution_time_ms, config_rev)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-                    // config_rev 取入口（9589）读到的 model 行，不在 INSERT 时再读（#77 C1a）
-                    [id, model.table_name, userName, userId, result.overall_result, result.total_rows, JSON.stringify({ phase: dimPhase, structure: result.structure, data: result.data, semantic: result.semantic, summary: result.summary }), conn.id, result.execution_time_ms, model.config_rev]
-                );
+                insertResult = await mcLock('validate-record', false, async () => {
+                    return await dbRunAsync(
+                        `INSERT INTO model_test_records (model_id, table_name, test_user, test_user_id, overall_result, total_rows, detail_json, db_connection_id, execution_time_ms, config_rev)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                        // config_rev 取入口（段一）读到的 model 行，不在 INSERT 时再读（#77 C1a）
+                        [model.id, model.table_name, userName, userId, result.overall_result, result.total_rows, JSON.stringify({ phase: dimPhase, structure: result.structure, data: result.data, semantic: result.semantic, summary: result.summary }), conn.id, result.execution_time_ms, model.config_rev]
+                    );
+                });
             }
 
             logger.info(`DIM validation completed for model ${model.table_name}: ${result.overall_result}`);
 
             res.json({
                 record_id: insertResult.lastID,
-                model_id: parseInt(id),
+                model_id: model.id,
                 table_name: model.table_name,
                 layer: 'DIM',
                 ...result,
@@ -10379,19 +6734,21 @@ app.post('/api/models/:id/validate', authenticateToken, requireNonViewer, async 
                 phase: dwdPhase
             });
 
-            // 保存验收记录
-            const insertResult = await dbRunAsync(
-                `INSERT INTO model_test_records (model_id, table_name, test_user, test_user_id, overall_result, total_rows, detail_json, db_connection_id, execution_time_ms, config_rev)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-                // config_rev 取入口（9589）读到的 model 行，不在 INSERT 时再读（#77 C1a）
-                [id, model.table_name, userName, userId, result.overall_result, result.total_rows, JSON.stringify({ phase: dwdPhase, structure: result.structure, data: result.data, summary: result.summary }), conn.id, result.execution_time_ms, model.config_rev]
-            );
+            // 保存验收记录（段二：取锁单条 INSERT）
+            const insertResult = await mcLock('validate-record', false, async () => {
+                return await dbRunAsync(
+                    `INSERT INTO model_test_records (model_id, table_name, test_user, test_user_id, overall_result, total_rows, detail_json, db_connection_id, execution_time_ms, config_rev)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                    // config_rev 取入口（段一）读到的 model 行，不在 INSERT 时再读（#77 C1a）
+                    [model.id, model.table_name, userName, userId, result.overall_result, result.total_rows, JSON.stringify({ phase: dwdPhase, structure: result.structure, data: result.data, summary: result.summary }), conn.id, result.execution_time_ms, model.config_rev]
+                );
+            });
 
             logger.info(`DWD validation completed for model ${model.table_name}: ${result.overall_result}`);
 
             res.json({
                 record_id: insertResult.lastID,
-                model_id: parseInt(id),
+                model_id: model.id,
                 table_name: model.table_name,
                 layer: 'DWD',
                 ...result,
@@ -10485,18 +6842,21 @@ app.post('/api/models/:id/validate', authenticateToken, requireNonViewer, async 
             logger.info(`Starting ODS validation for model ${model.table_name} by ${userName}`);
             result = await executeOdsValidation(validationParams);
 
-            const insertResult = await dbRunAsync(
-                `INSERT INTO model_test_records (model_id, table_name, test_user, test_user_id, overall_result, total_rows, detail_json, db_connection_id, execution_time_ms, config_rev)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-                // config_rev 取入口（9589）读到的 model 行，不在 INSERT 时再读（#77 C1a）
-                [id, model.table_name, userName, userId, result.overall_result, result.total_rows, JSON.stringify(result.details), conn.id, result.execution_time_ms, model.config_rev]
-            );
+            // 段二：取锁单条 INSERT
+            const insertResult = await mcLock('validate-record', false, async () => {
+                return await dbRunAsync(
+                    `INSERT INTO model_test_records (model_id, table_name, test_user, test_user_id, overall_result, total_rows, detail_json, db_connection_id, execution_time_ms, config_rev)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                    // config_rev 取入口（段一）读到的 model 行，不在 INSERT 时再读（#77 C1a）
+                    [model.id, model.table_name, userName, userId, result.overall_result, result.total_rows, JSON.stringify(result.details), conn.id, result.execution_time_ms, model.config_rev]
+                );
+            });
 
             logger.info(`ODS validation completed for model ${model.table_name}: ${result.overall_result}`);
 
             res.json({
                 record_id: insertResult.lastID,
-                model_id: parseInt(id),
+                model_id: model.id,
                 table_name: model.table_name,
                 layer: 'ODS',
                 overall_result: result.overall_result,
@@ -10508,6 +6868,7 @@ app.post('/api/models/:id/validate', authenticateToken, requireNonViewer, async 
             });
         }
     } catch (err) {
+        if (respondApiError(res, err)) return;
         logger.error('Validation error:', err.message);
         res.status(500).json({ error: '验收执行失败: ' + err.message });
     }
@@ -10677,766 +7038,6 @@ app.get('/api/models/validation-status/batch', authenticateToken, async (req, re
         res.status(500).json({ error: err.message });
     }
 });
-
-// ==================== 模型脚本保存 API ====================
-
-// 保存模型生成的脚本到服务器
-// 脚本保存到关联任务的目录: uploads/{用户名}/{任务ID}_{任务标题}/
-app.post('/api/models/:id/save-scripts', authenticateToken, requireNonViewer, async (req, res) => {
-    const { id } = req.params;
-    const { scripts, tableName } = req.body;
-    const user = req.user;
-
-    if (!scripts || !tableName) {
-        return res.status(400).json({ error: '缺少必要参数' });
-    }
-    // #77 P53 = B：两个可选字段——purpose（字符串，豁免只认 'ods-auto-save'）与 expected_config_rev（整数）。类型不对 400（零写入，先于任何查库 / 写入）；缺省 = 普通保存。
-    const savePurpose = req.body.purpose;
-    const expectedConfigRev = req.body.expected_config_rev;
-    if (savePurpose !== undefined && typeof savePurpose !== 'string') {
-        return res.status(400).json({ error: 'purpose 必须是字符串' });
-    }
-    if (expectedConfigRev !== undefined && !Number.isInteger(expectedConfigRev)) {
-        return res.status(400).json({ error: 'expected_config_rev 必须是整数' });
-    }
-    // P57② = codex 49A-astra MED：ODS 自动保存（purpose === 'ods-auto-save'）必须带 expected_config_rev——服务端靠它判断「生成脚本的依据是不是最新配置」，
-    //   缺省无法判断，宁可拒绝（400，零写入、先于任何查库）。其余 purpose 值与不带 purpose 的普通保存行为不变。
-    if (savePurpose === 'ods-auto-save' && expectedConfigRev === undefined) {
-        return res.status(400).json({ error: 'ODS 自动保存必须带 expected_config_rev', code: 'EXPECTED_CONFIG_REV_REQUIRED' });
-    }
-
-    try {
-        // 获取模型信息
-        const model = await dbGetAsync('SELECT * FROM data_models WHERE id = ?', [id]);
-        if (!model) {
-            return res.status(404).json({ error: '模型不存在' });
-        }
-        // #77 P53 = B（用户裁定）：「首次落盘不递增」的豁免只留给一种请求——ODS 验收通过后的自动保存（autoSaveOdsScripts）：purpose === 'ods-auto-save'，
-        //   模型分层为 ODS（服务端按 model.layer 判，大小写不敏感），且请求带的 expected_config_rev 等于此刻的 config_rev（= 前端用最新行生成脚本；版本过期说明生成依据已落后）。
-        //   其余首次落盘一律递增：配置台「预览后保存到服务器」用的是没保存的编辑器状态生成脚本，首次落盘后验收仍显示有效是不对的，所以不能豁免。
-        //   model 是本请求最早读出的行，在任何 bump 之前。
-        //   纵深防御（P57② 之后）：下面豁免条件里的「分层是 ODS」「版本相等」两项，已被后面的 409（早检 / 终检：CONFIG_REV_STALE / LAYER_NOT_ODS）拦在前面——
-        //   走到豁免判定的 ods-auto-save 请求必然满足这两项，所以它们对外不可观测；仍保留作冗余防线（M-P53a / M-P53b 变异因此重定义为连同 409 一起去掉）。
-        const firstSaveExempt = savePurpose === 'ods-auto-save'
-            && String(model.layer || '').toUpperCase() === 'ODS'
-            && expectedConfigRev === model.config_rev;
-
-        // #77 C1 对抗审 S1：文件名 / 目录 / 生效集合前缀都由请求体 tableName 推导，手工构造与模型表名不同的 tableName 可绕过前缀过滤造成漏记。
-        //   严格相等才放行（缺省 tableName 已在入口 400）；零写入、不递增。前端五个调用点均传 model.table_name。
-        if (tableName !== model.table_name) {
-            return res.status(400).json({ error: '请求的表名与模型表名不一致' });
-        }
-
-        // 业务权限检查：admin/publisher OR tech_owner OR 当前活跃任务 owner
-        const latestOwnerId = await getLatestActiveTaskOwnerId(id);
-        if (!canOperateModel(req.user, model, latestOwnerId)) {
-            return res.status(403).json({ error: '权限不足：只有技术负责人、当前任务负责人或管理员可以保存脚本' });
-        }
-
-        // P57② = codex 49A-astra MED：ODS 自动保存的版本检查（purpose === 'ods-auto-save'，不论分层、不论是否首次落盘）。
-        //   前端是「GET 最新行 → 按它生成脚本 → POST」，GET 与 POST 之间配置可能又变了（config_rev 已递增、验收已因此失效）；
-        //   此时 expected_config_rev 落后于当前版本，这份脚本是按旧配置生成的，任何落盘都会写入旧脚本。所以版本不等 ⇒ 409 CONFIG_REV_STALE：
-        //   不写文件、不递增 config_rev、不写 script_path，响应带 current_config_rev。前端不自动重试（409 ⇒ 这次验收已失效，见 Model_Center.html autoSaveOdsScripts），只提示并重查能否自行归档。
-        //   放在权限检查之后：无权限者拿 403，不会从 409 响应里读到当前版本号。检查共两次：这是第一次（早失败，读的是本请求最早读出的 model 行）；
-        //   第二次（终检）在下方进入写阶段之前（effectiveSetDiffers 之后、第一个写操作之前）重读 config_rev 和 layer 再判。
-        //   409 的范围（purpose === 'ods-auto-save'）：① 版本不等（两个方向都算）⇒ CONFIG_REV_STALE；② 服务端分层已不是 ODS ⇒ LAYER_NOT_ODS
-        //   （自动保存生成的是 ODS 的 DDL / 同步脚本，写进 DIM / DWD 模型的目录并按普通保存递增是错的）。版本检查在前。
-        //   早检在 mkdirSync 之前、零副作用：409 时不留空目录。
-        if (savePurpose === 'ods-auto-save' && expectedConfigRev !== model.config_rev) {
-            return res.status(409).json({ error: '模型配置已更新，生成脚本所依据的版本已过期，请重新获取后再保存', code: 'CONFIG_REV_STALE', current_config_rev: model.config_rev });
-        }
-        if (savePurpose === 'ods-auto-save' && String(model.layer || '').toUpperCase() !== 'ODS') {
-            return res.status(409).json({ error: '模型分层已不是 ODS，ODS 自动保存的脚本未保存', code: 'LAYER_NOT_ODS', current_config_rev: model.config_rev });
-        }
-
-        // 查找关联该模型的任务（优先找当前用户的进行中任务）
-        const userName = user.display_name || user.username;
-        let task = await dbGetAsync(
-            `SELECT id, title, owner FROM task_pool
-             WHERE linked_model_id = ? AND owner = ? AND status IN ('CLAIMED', 'DONE')
-             ORDER BY CASE WHEN status = 'CLAIMED' THEN 0 ELSE 1 END
-             LIMIT 1`,
-            [id, userName]
-        );
-
-        // 如果当前用户没有关联任务，查找任意关联任务
-        if (!task) {
-            task = await dbGetAsync(
-                `SELECT id, title, owner FROM task_pool
-                 WHERE linked_model_id = ? AND status IN ('CLAIMED', 'DONE')
-                 ORDER BY CASE WHEN status = 'CLAIMED' THEN 0 ELSE 1 END
-                 LIMIT 1`,
-                [id]
-            );
-        }
-
-        let scriptDir;
-        let scriptPath;
-
-        if (task) {
-            // 保存到任务目录: uploads/{任务负责人}/{任务ID}_{任务标题}/
-            const taskOwner = task.owner || userName;
-            const safeTitle = task.title.replace(/[\\/:*?"<>|]/g, '_');
-            scriptDir = path.join(UPLOAD_DIR, taskOwner, `${task.id}_${safeTitle}`);
-            scriptPath = path.join(taskOwner, `${task.id}_${safeTitle}`);
-            logger.info(`Saving scripts to task directory: ${scriptDir}`);
-        } else {
-            // 没有关联任务，保存到用户目录下的模型文件夹
-            const safeTableName = tableName.replace(/[\\/:*?"<>|]/g, '_');
-            scriptDir = path.join(UPLOAD_DIR, userName, `model_${id}_${safeTableName}`);
-            scriptPath = path.join(userName, `model_${id}_${safeTableName}`);
-            logger.info(`No linked task found, saving scripts to: ${scriptDir}`);
-        }
-
-        // 注意：scriptDir 的创建（mkdirSync）已挪到下方写阶段入口、第二次版本检查之后——版本过期 ⇒ 409 时不留下空目录（P57②「零写入」）。
-        //   规划阶段（planScript / effectiveSetDiffers）只用 existsSync / 目录读取，目录不存在时按「没有同名文件 / 空目录」处理，与先建目录等价。
-
-        const savedFiles = [];
-        const archivedFiles = [];
-        const skippedFiles = [];
-        const safeTableName = tableName.replace(/[\\/:*?"<>|]/g, '_');
-
-        // --- 脚本内容比对辅助函数 ---
-        // 去掉注释头中的日期和版本行，只比较业务逻辑部分
-        // #77 C1a：规则抽到 routes/model-center/script-compare.js（含 ODS「生成时间」、DIM/DWD「生成日期」等头部行，
-        //   有独立测试 verify-model-script-compare.js）
-        const normalizeForCompare = normalizeScriptForCompare;
-
-        // 上次保存目录（模型的 script_path）——只接受脚本根目录 UPLOAD_DIR 之下的路径，越界 / 非法一律当作不存在
-        let prevScriptDir = null;
-        if (model.script_path && typeof model.script_path === 'string') {
-            const rootResolved = path.resolve(UPLOAD_DIR);
-            const candidate = path.resolve(UPLOAD_DIR, model.script_path);
-            if (candidate !== rootResolved && candidate.startsWith(rootResolved + path.sep)) {
-                prevScriptDir = candidate;
-            }
-        }
-
-        // 归档旧文件到 _history/ 目录，保留最近 MAX_HISTORY 个版本
-        const MAX_HISTORY = 20;
-        const archiveOldScript = (scriptDir, fileName, configVersion) => {
-            const filePath = path.join(scriptDir, fileName);
-            if (!fs.existsSync(filePath)) return false;
-
-            const historyDir = path.join(scriptDir, '_history');
-            if (!fs.existsSync(historyDir)) {
-                fs.mkdirSync(historyDir, { recursive: true });
-            }
-
-            // 归档文件名：{原名去.sql}.v{版本}.{日期}.sql
-            const baseName = fileName.replace(/\.sql$/, '');
-            const dateStr = new Date().toISOString().split('T')[0].replace(/-/g, '');
-            const versionStr = configVersion || 'unknown';
-            const archiveName = `${baseName}.v${versionStr}.${dateStr}.sql`;
-            fs.copyFileSync(filePath, path.join(historyDir, archiveName));
-
-            // 清理超出上限的历史文件（按同一脚本类型分组清理）
-            const allHistory = fs.readdirSync(historyDir)
-                .filter(f => f.startsWith(baseName + '.v') && f.endsWith('.sql'))
-                .sort();  // 字母排序，旧的在前
-            if (allHistory.length > MAX_HISTORY) {
-                const toDelete = allHistory.slice(0, allHistory.length - MAX_HISTORY);
-                toDelete.forEach(f => {
-                    fs.unlinkSync(path.join(historyDir, f));
-                    logger.info(`History cleanup: deleted ${f}`);
-                });
-            }
-
-            return true;
-        };
-
-        // #77 C1a（方案 v0.9「脚本端点 fail-closed 顺序」）：
-        //   ① 先比较出待写文件清单（只读，不写盘；旧文件不存在 = 首次落盘：只有 ODS 验收后自动保存且版本等于当前才不算内容变化，其余一律算变化，见 firstSaveExempt 与下方 bump 条件）
-        //   ② 清单非空 → 先 bumpConfigRev（单条 UPDATE，自动提交）
-        //   ③ 再逐个归档旧版本 + 写文件
-        //   ④ 最后更新 script_path 等字段
-        //   ② 之后任一步失败：版本号已递增，最坏多要求一次复验，不会拿旧验收给新脚本背书。
-        const pendingWrites = [];
-        const planScript = (scriptKey, fileName, type) => {
-            const content = scripts[scriptKey];
-            if (!content) return;
-
-            const filePath = path.join(scriptDir, fileName);
-
-            // 比对：如果当前目录同名旧文件存在且内容无实质变化，跳过写入（跳过判定只看当前目录，不受 script_path 目录影响）
-            const oldExists = fs.existsSync(filePath);
-            // contentChanged = 「相对于该模型已保存的同名脚本内容实质变化」，是 bump 的逐文件判据（#77 C1 对抗审 F1：两处都比，不再「当前目录优先」）：
-            //   ① 当前目录有同名文件且归一化后内容不同 → 变化；
-            //   ② 本次要写入的文件：script_path 目录（与当前目录不同时）有同名文件且归一化后内容不同 → 变化；
-            //   两处都没有才是首次落盘：只有 firstSaveExempt（ODS 验收后自动保存、版本等于当前）才不算变化，其余一律算变化（P53 = B）；文件存在却读不出一律按「变化」（fail-closed）。
-            //   跳过写入的文件（当前目录同名且归一化后相同，上面直接 return）不与旧 script_path 目录逐文件比较，由下方目录级「生效脚本集合」规则覆盖；
-            //   目录级规则（script_path 换目录且生效脚本集合不同）见下方 dirChanged，与本判据并列、任一成立即 bump。
-            let contentChanged = false;
-            let anyOldFile = oldExists;   // 当前目录或 script_path 目录里有没有同名旧文件（都没有 = 首次落盘）
-            if (oldExists) {
-                let curSame = false;
-                try {
-                    curSame = normalizeForCompare(fs.readFileSync(filePath, 'utf8')) === normalizeForCompare(content);
-                } catch (_) {
-                    curSame = false; // 读不出：不能证明没变，也不跳过写入
-                }
-                if (curSame) {
-                    skippedFiles.push({ type, fileName, reason: '内容无变化' });
-                    return;
-                }
-                contentChanged = true;
-            }
-            if (prevScriptDir && prevScriptDir !== path.resolve(scriptDir)) {
-                const prevFile = path.join(prevScriptDir, fileName);
-                try {
-                    if (fs.existsSync(prevFile) && fs.statSync(prevFile).isFile()) {
-                        anyOldFile = true;
-                        if (normalizeForCompare(fs.readFileSync(prevFile, 'utf8')) !== normalizeForCompare(content)) contentChanged = true;
-                    }
-                } catch (_) {
-                    // 文件存在却读不出（锁 / 权限）：无法证明内容未变，按「变了」处理（fail-closed）；只有确认不存在才算首次落盘
-                    contentChanged = true;
-                }
-            }
-            if (!anyOldFile && !firstSaveExempt) contentChanged = true;   // P53 = B：首次落盘默认递增，豁免只给 ODS 验收后自动保存
-            pendingWrites.push({ content, fileName, type, filePath, oldExists, contentChanged });
-        };
-
-        // 规划各类脚本（带版本归档）
-        planScript('ddl', `${safeTableName}_DDL.sql`, 'DDL');
-        planScript('fullLoad', `${safeTableName}_全量初始化.sql`, '全量初始化');
-        planScript('incremental', `${safeTableName}_增量加载.sql`, '增量加载');
-        planScript('fdl', `${safeTableName}_FDL节点.sql`, 'FDL节点');
-        planScript('sync', `${safeTableName}_同步脚本.sql`, '同步脚本');
-        planScript('quality', `${safeTableName}_质量规则.sql`, '质量规则');
-
-        // 目录级规则（#77 C1 对抗审 F1，主会话返工口径）：模型已有非空 script_path、本次会写文件时，比较「生效脚本集合」而不是目录本身：
-        //   · 原 script_path 无法安全解析（绝对路径 / 含 .. / 解析结果不在 UPLOAD_DIR 内）→ 变化；
-        //   · 解析后与本次落盘目录相同 → 不变（逐文件规则已覆盖）；
-        //   · 目录不同 → 文件名集合 = (旧目录顶层全部 .sql ∪ 新目录顶层全部 .sql 减去 task_attachments 登记的任务附件) ∪ 本次写入文件名（与归档快照 / GET /scripts 的真实消费面一致：
-        //     它们读 script_path 目录顶层全部 .sql；只看顶层文件，不进 _history 等子目录；读目录失败按变化）：
-        //     「写入后新目录的生效内容」= 本次将写入的内容覆盖到新目录现有同名文件之上，与旧目录同名文件比较；
-        //     任一文件名只在一边存在、或两边都在但 normalizeForCompare 后内容不同、或读失败 → 变化；全部一致 → 不变
-        //     （ODS 新任务首次验收后自动保存：旧任务目录内容与新生成的一致，不应让刚做的验收失效）。
-        //   只影响是否递增，不改变写哪些文件。
-        // G2：文件名集合不靠表名前缀，而是「顶层全部 .sql」减去登记在 task_attachments 里的任务附件（提交任务时落在任务目录、命名 {任务号}_{类型}_{日期}.sql）。
-        //   edit-script 对 fileName 只拦路径穿越（不要求 .sql 后缀 / 表名前缀），非前缀 .sql 也可能是手工建的脚本，不能靠前缀排除。
-        //   task_attachments.file_name 存相对 UPLOAD_DIR 的路径（'/' 分隔，如 owner/12_title/12_sql_script_20260301.sql），按 path.resolve(UPLOAD_DIR, file_name) 解析成绝对路径后与目录内文件的绝对路径比对
-        //   （Windows 下不区分大小写）；查附件表失败 → 按变化（fail-closed）。
-        const absKey = (p0) => (process.platform === 'win32' ? path.resolve(p0).toLowerCase() : path.resolve(p0));
-        const loadAttachmentKeys = async () => {
-            const rows = await dbAllAsync("SELECT file_name FROM task_attachments WHERE file_name IS NOT NULL AND LOWER(file_name) LIKE '%.sql'");
-            return new Set(rows.map(r => absKey(path.resolve(UPLOAD_DIR, String(r.file_name)))));
-        };
-        // H2：领取 / 重新提交只删 task_attachments 登记、不删文件，旧附件会以「未登记」身份留在任务目录。任务目录命名为 `{任务号}_{标题}`（提交处 relativeTaskDir），
-        //   附件强制命名 `{任务号}_{类型}_{日期}.sql`：位于任务目录、且文件名匹配 `^<该目录任务号>_[A-Za-z_]+_\d{8}\.sql$` 的文件也排除；
-        //   任务号从目录名解析，解析不出就不做此排除；任务号与目录不符的同形文件不排除（仍算脚本）。
-        //   命名空间不相交由 edit-script 文件名校验保证（K2：edit-script 拒绝 `^\d+_[A-Za-z_]+_\d{8}\.[A-Za-z0-9]+$` 形文件名；save-scripts 写入名由服务端生成），
-        //   所以与附件同形的文件只可能是上传处理器落盘的附件，按名排除不会漏掉手工脚本。
-        const isOrphanAttachmentName = (dir, name) => {
-            const m = /^(\d+)_/.exec(path.basename(dir));
-            return !!m && new RegExp('^' + m[1] + '_[A-Za-z_]+_\\d{8}\\.sql$').test(name);
-        };
-        const topLevelSqlNames = (dir, attKeys) => {
-            if (!fs.existsSync(dir)) return [];
-            return fs.readdirSync(dir, { withFileTypes: true })
-                .filter(ent => ent.isFile() && ent.name.endsWith('.sql') && !attKeys.has(absKey(path.join(dir, ent.name))) && !isOrphanAttachmentName(dir, ent.name))
-                .map(ent => ent.name);
-        };
-        const effectiveSetDiffers = async (prevDir) => {
-            let names, attKeys;
-            try {
-                attKeys = await loadAttachmentKeys();
-                names = new Set([...topLevelSqlNames(prevDir, attKeys), ...topLevelSqlNames(scriptDir, attKeys), ...pendingWrites.map(w => w.fileName)]);
-            } catch (_) {
-                return true; // 查附件表 / 读目录失败：不能证明一致，按变化（fail-closed）
-            }
-            const readSide = (dir, fileName) => {
-                const f = path.join(dir, fileName);
-                if (!fs.existsSync(f) || !fs.statSync(f).isFile() || attKeys.has(absKey(f)) || isOrphanAttachmentName(dir, fileName)) return null;
-                return fs.readFileSync(f, 'utf8');
-            };
-            for (const fileName of names) {
-                try {
-                    const pw = pendingWrites.find(w => w.fileName === fileName);
-                    const newContent = pw ? pw.content : readSide(scriptDir, fileName);
-                    const oldContent = readSide(prevDir, fileName);
-                    if ((newContent === null) !== (oldContent === null)) return true;
-                    if (newContent !== null && normalizeForCompare(newContent) !== normalizeForCompare(oldContent)) return true;
-                } catch (_) {
-                    return true; // 读不出：不能证明一致，按变化（fail-closed）
-                }
-            }
-            return false;
-        };
-        let dirChanged = false;
-        if (pendingWrites.length > 0 && model.script_path && typeof model.script_path === 'string') {
-            const rootResolved = path.resolve(UPLOAD_DIR);
-            const prevResolved = path.resolve(UPLOAD_DIR, model.script_path);
-            const unsafePrev = path.isAbsolute(model.script_path)
-                || model.script_path.split(/[\\/]+/).includes('..')
-                || !(prevResolved !== rootResolved && prevResolved.startsWith(rootResolved + path.sep));
-            dirChanged = unsafePrev || (prevResolved !== path.resolve(scriptDir) && await effectiveSetDiffers(prevResolved));
-        }
-        // P57② 终检（进入写阶段之前）：上面规划阶段有多处 await（查任务、查附件表、effectiveSetDiffers 等），早检之后配置可能又变了，所以在 effectiveSetDiffers 之后、
-        //   递增与写文件之前重读 config_rev 和 layer 再判一次；版本不等 ⇒ 409 CONFIG_REV_STALE，分层已不是 ODS ⇒ 409 LAYER_NOT_ODS（均零写入）。
-        //   豁免路径（firstSaveExempt）上，这次重读返回之后到下面同步的写文件循环之间没有 await（configRevBumped 为假时不调用 bumpConfigRev）；非豁免路径只多 bumpConfigRev 一个 await。
-        //   「没有 await」不是原子保证：sqlite3 在线程池里异步执行排队的语句，别的请求已排队的配置 UPDATE 可能在这次重读之后、回调交付或写文件之前完成（codex 50A MED）。
-        //   登记残余（两条路径都有）：该毫秒级窗口内的配置变更本身已递增版本、验收会因此失效；写入的旧脚本只展示不执行，下次保存（前端按最新行重新生成）覆盖它。
-        //   不做条件递增（那会是 server.js 的新 UPDATE data_models 写点），也不为这个窗口引入跨模块锁。
-        if (savePurpose === 'ods-auto-save') {
-            const fresh = await dbGetAsync('SELECT config_rev, layer FROM data_models WHERE id = ?', [id]);
-            if (!fresh || fresh.config_rev !== expectedConfigRev) {
-                return res.status(409).json({ error: '模型配置已更新，生成脚本所依据的版本已过期，请重新获取后再保存', code: 'CONFIG_REV_STALE', current_config_rev: fresh ? fresh.config_rev : null });
-            }
-            if (String(fresh.layer || '').toUpperCase() !== 'ODS') {
-                return res.status(409).json({ error: '模型分层已不是 ODS，ODS 自动保存的脚本未保存', code: 'LAYER_NOT_ODS', current_config_rev: fresh.config_rev });
-            }
-        }
-        if (!fs.existsSync(scriptDir)) {
-            fs.mkdirSync(scriptDir, { recursive: true });
-        }
-
-        // 逐文件 contentChanged（见 planScript：当前目录与 script_path 目录两处都比，normalizeForCompare 后内容不同）或目录级 dirChanged，任一成立才 bump；
-        // 两处都没有同名文件的首次落盘（P53 = B）：只有 firstSaveExempt（purpose = 'ods-auto-save'、模型为 ODS、expected_config_rev 等于当前版本）才不算内容变化——
-        // ODS 的脚本由配置确定性推出，配置的实质变化已由 PUT 记账，验收通过后的自动保存相当于补存档；否则 autoSaveOdsScripts（Model_Center.html）首次保存会立刻让刚做的验收失效。
-        // 其余首次落盘一律算变化（递增）：配置台「预览后保存到服务器」用的是未保存的编辑器状态生成脚本，所以不能豁免；
-        // 用户可见变化（已接受）：DIM / DWD 验收后第一次保存脚本会让验收失效一次。
-        // （edit-script 不在此列：手工编辑的脚本就是实际 ETL，新文件照样触发。）
-        const configRevBumped = pendingWrites.some(w => w.contentChanged) || dirChanged;
-        if (configRevBumped) {
-            await bumpConfigRev(db, [id]);
-        }
-
-        for (const w of pendingWrites) {
-            if (w.oldExists) {
-                // 有变化，归档旧版本
-                const configVersion = req.body.configVersion || 'unknown';
-                archiveOldScript(scriptDir, w.fileName, configVersion);
-                archivedFiles.push({ type: w.type, fileName: w.fileName });
-            }
-            fs.writeFileSync(w.filePath, w.content, 'utf8');
-            savedFiles.push({ type: w.type, fileName: w.fileName });
-        }
-
-        // 只在有实际保存或归档时更新数据库记录
-        if (savedFiles.length > 0) {
-            await dbRunAsync(
-                'UPDATE data_models SET script_path = ?, script_saved_at = datetime("now", "localtime"), script_saved_by = ?, script_modified = 0, script_modified_by = NULL, script_modified_at = NULL WHERE id = ?',
-                [scriptPath, userName, id]
-            );
-        }
-
-        const logParts = [];
-        if (savedFiles.length) logParts.push(`saved: ${savedFiles.map(f => f.type).join(', ')}`);
-        if (archivedFiles.length) logParts.push(`archived: ${archivedFiles.map(f => f.type).join(', ')}`);
-        if (skippedFiles.length) logParts.push(`skipped: ${skippedFiles.map(f => f.type).join(', ')}`);
-        logger.info(`Scripts for model ${id} (${tableName}) by ${user.username}: ${logParts.join(' | ')}`);
-
-        res.json({
-            success: true,
-            message: savedFiles.length > 0
-                ? `已保存 ${savedFiles.length} 个脚本${archivedFiles.length ? `（${archivedFiles.length} 个旧版本已归档）` : ''}`
-                : `所有脚本内容无变化，无需保存`,
-            scriptPath,
-            savedFiles,
-            archivedFiles,
-            skippedFiles,
-            taskId: task?.id || null,
-            configRevBumped
-        });
-    } catch (err) {
-        logger.error('Save scripts error:', err.message);
-        res.status(500).json({ error: '保存脚本失败: ' + err.message });
-    }
-});
-
-// 获取模型已保存的脚本列表
-app.get('/api/models/:id/scripts', authenticateToken, async (req, res) => {
-    const { id } = req.params;
-
-    try {
-        const model = await dbGetAsync('SELECT table_name, script_path, script_saved_at, script_saved_by FROM data_models WHERE id = ?', [id]);
-        if (!model) {
-            return res.status(404).json({ error: '模型不存在' });
-        }
-
-        if (!model.script_path) {
-            return res.json({ scripts: [], savedAt: null, savedBy: null });
-        }
-
-        const scriptDir = path.join(UPLOAD_DIR, model.script_path);
-        if (!fs.existsSync(scriptDir)) {
-            return res.json({ scripts: [], savedAt: model.script_saved_at, savedBy: model.script_saved_by });
-        }
-
-        // 列出目录下所有 .sql 文件
-        const files = fs.readdirSync(scriptDir).filter(f => f.endsWith('.sql'));
-        const scripts = files.map(fileName => ({
-            fileName,
-            filePath: `${model.script_path}/${fileName}`,
-            downloadUrl: `/uploads/${model.script_path}/${fileName}`
-        }));
-
-        res.json({
-            scripts,
-            savedAt: model.script_saved_at,
-            savedBy: model.script_saved_by
-        });
-    } catch (err) {
-        logger.error('Get scripts error:', err.message);
-        res.status(500).json({ error: err.message });
-    }
-});
-
-// 更新脚本修改标记（前端批量保存后同步状态）
-app.put('/api/models/:id/script-modified', authenticateToken, requireNonViewer, async (req, res) => {
-    const { id } = req.params;
-    const { modified } = req.body;
-    const user = req.user;
-    const userName = user.display_name || user.username;
-
-    try {
-        // 业务权限检查：admin/publisher OR tech_owner OR 当前活跃任务 owner
-        const model = await dbGetAsync('SELECT id, tech_owner, created_by_id FROM data_models WHERE id = ?', [id]);
-        if (!model) {
-            return res.status(404).json({ error: '模型不存在' });
-        }
-        const latestOwnerId = await getLatestActiveTaskOwnerId(id);
-        if (!canOperateModel(req.user, model, latestOwnerId)) {
-            return res.status(403).json({ error: '权限不足：只有技术负责人、当前任务负责人或管理员可以更新脚本状态' });
-        }
-
-        if (modified) {
-            await dbRunAsync(
-                'UPDATE data_models SET script_modified = 1, script_modified_by = ?, script_modified_at = datetime("now", "localtime") WHERE id = ?',
-                [userName, id]
-            );
-        } else {
-            await dbRunAsync(
-                'UPDATE data_models SET script_modified = 0, script_modified_by = NULL, script_modified_at = NULL WHERE id = ?',
-                [id]
-            );
-        }
-        res.json({ success: true });
-    } catch (err) {
-        res.status(500).json({ error: err.message });
-    }
-});
-
-// 编辑并保存脚本内容（人工修改）
-app.put('/api/models/:id/edit-script', authenticateToken, requireNonViewer, async (req, res) => {
-    const { id } = req.params;
-    const { fileName, content, autoSave } = req.body;
-    const user = req.user;
-    const userName = user.display_name || user.username;
-
-    if (!fileName || content === undefined) {
-        return res.status(400).json({ error: '缺少 fileName 或 content 参数' });
-    }
-
-    // K2：命名空间不相交的写入侧保证——任务附件由上传处理器强制命名 `${任务号}_${类型}_${8位日期}${扩展名}`，
-    //   edit-script 拒绝同形文件名，使 save-scripts 按文件名排除「未登记孤儿附件」时不会误排除手工脚本（见 save-scripts 的 isOrphanAttachmentName）。
-    //   放在任何 DB / 文件系统写入之前（含下方 script_path 回填），命中即零写入。
-    if (/^\d+_[A-Za-z_]+_\d{8}\.[A-Za-z0-9]+$/.test(String(fileName))) {
-        return res.status(400).json({ error: '文件名与任务附件命名格式冲突，请换一个名字' });
-    }
-    // L2：NTFS 备用数据流（`x.sql::$DATA`、`a.sql:x`）与 Windows 会吞掉的结尾 `.` / 空格，都能绕过上面按字面文件名的命名校验——含 `:`、以 `.` 或空格结尾一律拒绝
-    if (String(fileName).includes(':') || /[. ]$/.test(String(fileName))) {
-        return res.status(400).json({ error: '文件名不合法' });
-    }
-
-    try {
-        const model = await dbGetAsync(
-            'SELECT id, table_name, script_path, script_modified, tech_owner, created_by_id FROM data_models WHERE id = ? AND is_deleted = 0',
-            [id]
-        );
-        if (!model) {
-            return res.status(404).json({ error: '模型不存在' });
-        }
-
-        // 业务权限检查：admin/publisher OR tech_owner OR 当前活跃任务 owner
-        const latestOwnerId = await getLatestActiveTaskOwnerId(id);
-        if (!canOperateModel(req.user, model, latestOwnerId)) {
-            return res.status(403).json({ error: '权限不足：只有技术负责人、当前任务负责人或管理员可以编辑脚本' });
-        }
-
-        let scriptPath = model.script_path;
-        if (!scriptPath) {
-            // 自定义模式允许自动创建脚本目录
-            const safeTableName = model.table_name.replace(/[\\/:*?"<>|]/g, '_');
-            scriptPath = `${userName}/${safeTableName}`;
-            await dbRunAsync(
-                'UPDATE data_models SET script_path = ?, script_saved_at = datetime("now","localtime"), script_saved_by = ? WHERE id = ?',
-                [scriptPath, userName, id]
-            );
-        }
-
-        const scriptDir = path.join(UPLOAD_DIR, scriptPath);
-        const filePath = path.join(scriptDir, fileName);
-
-        // 安全检查：确保文件名不包含路径遍历
-        if (fileName.includes('..') || fileName.includes('/') || fileName.includes('\\')) {
-            return res.status(400).json({ error: '非法文件名' });
-        }
-
-        // 读取旧内容（用于变更日志和内容对比）
-        let beforeContent = null;
-        if (fs.existsSync(filePath)) {
-            beforeContent = fs.readFileSync(filePath, 'utf8');
-        }
-
-        // 对比内容：只有真正发生变化才写文件和记录
-        const isNewFile = beforeContent === null;
-        const contentChanged = isNewFile || beforeContent !== content;
-
-        if (!contentChanged) {
-            // 内容未变化，无需写文件和标记
-            return res.json({ success: true, message: `脚本 ${fileName} 内容未变化，跳过保存`, fileName, changed: false });
-        }
-
-        // #77 C1a（A 表）：内容确实会变 → 先递增 config_rev（单条 UPDATE，自动提交），再写文件（fail-closed 顺序）。
-        //   不挂在上面 script_path 的条件 UPDATE 或下面 script_modified 的条件语句上：
-        //   前者早于文件名检查与写文件，后者在 autoSave / isNewFile 时不执行。
-        await bumpConfigRev(db, [id]);
-
-        // 写入新内容
-        if (!fs.existsSync(scriptDir)) {
-            fs.mkdirSync(scriptDir, { recursive: true });
-        }
-        fs.writeFileSync(filePath, content, 'utf8');
-
-        // 标记修改状态：仅当人工编辑（非 autoSave 批量备份）且修改已有文件时标记
-        if (!isNewFile && !autoSave) {
-            await dbRunAsync(
-                'UPDATE data_models SET script_modified = 1, script_modified_by = ?, script_modified_at = datetime("now", "localtime") WHERE id = ?',
-                [userName, id]
-            );
-        }
-
-        // 写入变更日志：区分"初始化"和"编辑修改"
-        const changeType = isNewFile ? 'script_init' : 'script_edit';
-        const changeSummary = generateChangeSummary('UPDATE', null, null, changeType, fileName);
-        insertModelChangeLog({
-            modelId: model.id,
-            modelName: model.table_name,
-            action: isNewFile ? 'CREATE' : 'UPDATE',
-            changeType,
-            beforeValue: isNewFile ? null : { fileName, content: beforeContent },
-            afterValue: { fileName, content },
-            changeSummary,
-            operatorId: user.id,
-            operatorName: userName
-        });
-
-        logger.info(`Script edited for model ${id} (${model.table_name}), file: ${fileName}, by ${userName}`);
-
-        res.json({
-            success: true,
-            message: `脚本 ${fileName} 已保存`,
-            fileName,
-            modifiedBy: userName,
-            modifiedAt: new Date().toISOString()
-        });
-    } catch (err) {
-        logger.error('Edit script error:', err.message);
-        res.status(500).json({ error: '保存脚本失败: ' + err.message });
-    }
-});
-
-// 获取单个脚本文件内容
-app.get('/api/models/:id/script-content', authenticateToken, async (req, res) => {
-    const { id } = req.params;
-    const { fileName } = req.query;
-
-    if (!fileName) {
-        return res.status(400).json({ error: '缺少 fileName 参数' });
-    }
-
-    // 安全检查
-    if (fileName.includes('..') || fileName.includes('/') || fileName.includes('\\')) {
-        return res.status(400).json({ error: '非法文件名' });
-    }
-
-    try {
-        const model = await dbGetAsync(
-            'SELECT id, table_name, script_path, script_modified, script_modified_by, script_modified_at FROM data_models WHERE id = ? AND is_deleted = 0',
-            [id]
-        );
-        if (!model) {
-            return res.status(404).json({ error: '模型不存在' });
-        }
-
-        if (!model.script_path) {
-            return res.json({ content: null, exists: false, modified: false });
-        }
-
-        const filePath = path.join(UPLOAD_DIR, model.script_path, fileName);
-
-        if (!fs.existsSync(filePath)) {
-            return res.json({ content: null, exists: false, modified: !!model.script_modified });
-        }
-
-        const content = fs.readFileSync(filePath, 'utf8');
-        res.json({
-            content,
-            exists: true,
-            modified: !!model.script_modified,
-            modifiedBy: model.script_modified_by,
-            modifiedAt: model.script_modified_at
-        });
-    } catch (err) {
-        logger.error('Get script content error:', err.message);
-        res.status(500).json({ error: err.message });
-    }
-});
-
-// ==================== 模型交付物状态检测 API ====================
-
-app.get('/api/models/:id/dev-status', authenticateToken, async (req, res) => {
-    const { id } = req.params;
-
-    try {
-        const model = await dbGetAsync(
-            'SELECT id, table_name, layer, config_mode, dim_config, script_path, status, script_modified, script_modified_by, script_modified_at, config_rev, companion_of FROM data_models WHERE id = ? AND (is_deleted = 0 OR is_deleted IS NULL)',
-            [id]
-        );
-        if (!model) {
-            return res.status(404).json({ error: '模型不存在' });
-        }
-
-        const layer = (model.layer || '').toLowerCase();
-        const safeTableName = model.table_name.replace(/[\\/:*?"<>|]/g, '_');
-        const deliverables = {};
-
-        // 1. 检查字段配置（DIM/DWD 适用）
-        if (['dim', 'dwd'].includes(layer)) {
-            let configReady = false;
-            let configDetail = '未配置';
-            if (model.config_mode === 'custom') {
-                configReady = true;
-                configDetail = '自定义脚本模式（无需标准配置）';
-            } else if (model.dim_config) {
-                try {
-                    const cfg = typeof model.dim_config === 'string' ? JSON.parse(model.dim_config) : model.dim_config;
-
-                    // 计算字段数量（兼容三种配置结构）
-                    // 1. ODS/DIM 标准模式：sourceTables[].fields[].selected
-                    let fieldCount = (cfg.sourceTables || []).reduce((sum, t) => sum + (t.fields || []).filter(f => f.selected).length, 0);
-                    // 2. DIM SCD 高级配置：scdConfig.fieldMappings + derivedFields
-                    const scdFieldCount = (cfg.scdConfig?.fieldMappings || []).length + (cfg.scdConfig?.derivedFields || []).length;
-                    if (scdFieldCount > fieldCount) fieldCount = scdFieldCount;
-                    // 3. DWD 配置：selectedFields + derivedFields
-                    const dwdFieldCount = (cfg.selectedFields || []).length + (cfg.derivedFields || []).length;
-                    if (dwdFieldCount > fieldCount) fieldCount = dwdFieldCount;
-
-                    const hasConfig = fieldCount > 0 || (cfg.sourceTables && cfg.sourceTables.length > 0 && cfg.scdConfig);
-                    if (hasConfig && fieldCount > 0) {
-                        configReady = true;
-                        const extras = [];
-                        const scdType = cfg.scdConfig?.scdType || cfg.scdType;
-                        if (scdType) extras.push(scdType);
-                        if (cfg.dwdConfig?.updateStrategy) extras.push(cfg.dwdConfig.updateStrategy === 'FULL_OVERWRITE' ? '全量覆盖' : cfg.dwdConfig.updateStrategy === 'INCREMENTAL_APPEND' ? '增量追加' : '分区覆盖');
-                        configDetail = `${fieldCount} 个字段已定义` + (extras.length ? `，${extras.join('、')}` : '');
-                    } else {
-                        configDetail = '配置为空或无有效字段';
-                    }
-                } catch (e) {
-                    configDetail = '配置解析异常';
-                }
-            }
-            deliverables.config = { ready: configReady, detail: configDetail };
-        }
-
-        // 2. 检查 DDL 脚本（DIM/DWD 适用，ODS 无需）
-        if (['dim', 'dwd'].includes(layer)) {
-            let ddlReady = false;
-            let ddlDetail = '未生成';
-            if (model.script_path) {
-                const ddlFileName = `${safeTableName}_DDL.sql`;
-                const ddlPath = path.join(UPLOAD_DIR, model.script_path, ddlFileName);
-                if (fs.existsSync(ddlPath)) {
-                    const stat = fs.statSync(ddlPath);
-                    if (stat.size > 0) {
-                        ddlReady = true;
-                        ddlDetail = `${ddlFileName} (${(stat.size / 1024).toFixed(1)}KB)`;
-                    }
-                }
-            }
-            // 标准配置模式 + 配置就绪 → DDL 可由平台自动生成，视为就绪
-            if (!ddlReady && model.config_mode !== 'custom' && deliverables.config?.ready) {
-                ddlReady = true;
-                ddlDetail = '可自动生成（基于字段配置）';
-            }
-            deliverables.ddl = { ready: ddlReady, detail: ddlDetail };
-        }
-
-        // 3. 检查 ETL 脚本（DIM/DWD 适用，ODS 无需）
-        if (['dim', 'dwd'].includes(layer)) {
-            let etlReady = false;
-            let etlDetail = '未生成';
-            if (model.script_path) {
-                const scriptDir = path.join(UPLOAD_DIR, model.script_path);
-                if (fs.existsSync(scriptDir)) {
-                    const etlFiles = fs.readdirSync(scriptDir).filter(f =>
-                        f.endsWith('.sql') && !f.includes('_DDL') && !f.includes('_tabs_manifest')
-                    );
-                    if (etlFiles.length > 0) {
-                        etlReady = true;
-                        etlDetail = `${etlFiles.length} 个脚本文件`;
-                    }
-                }
-            }
-            // 标准配置模式 + 配置就绪 → ETL 可由平台自动生成，视为就绪
-            if (!etlReady && model.config_mode !== 'custom' && deliverables.config?.ready) {
-                etlReady = true;
-                etlDetail = '可自动生成（基于字段配置）';
-            }
-            deliverables.etl = { ready: etlReady, detail: etlDetail };
-        }
-
-        // 4. 检查验收记录（可选项）
-        //    #77 C1a：改调统一判定服务（只看版本，不带 opts.task；optional 不影响 canSubmit）
-        const accEv = evaluateAcceptance(model, await fetchRecordsByModelId(db, id));
-        const accDetailByState = {
-            pass: '通过',
-            warn: '通过(有警告)',
-            fail: '未通过',
-            partial: '仅完成部分阶段验收',
-            stale: '配置已变更，需重新验收',
-            companion: '伴生表不独立验收',
-            none: '未执行验收'
-        };
-        deliverables.validation = {
-            ready: accEv.gatePass,
-            detail: (accDetailByState[accEv.state] || '未执行验收') + (accEv.at && ['pass', 'warn', 'fail', 'partial'].includes(accEv.state) ? ` (${accEv.at})` : ''),
-            optional: true,
-            state: accEv.state,
-            gatePass: accEv.gatePass
-        };
-
-        // 计算是否可提交（必要项全部就绪）
-        // ODS 层无需 DDL/ETL 交付物（FDL 直接从源表同步），仅需数据量核对
-        const requiredItems = ['dim', 'dwd'].includes(layer) ? ['ddl', 'etl'] : [];
-        if (deliverables.config) requiredItems.push('config');
-        const canSubmit = requiredItems.every(k => deliverables[k]?.ready);
-        const missingItems = requiredItems.filter(k => !deliverables[k]?.ready);
-
-        res.json({
-            model: {
-                table_name: model.table_name,
-                layer: model.layer,
-                config_mode: model.config_mode || 'standard',
-                status: model.status,
-                script_modified: !!model.script_modified,
-                script_modified_by: model.script_modified_by || null,
-                script_modified_at: model.script_modified_at || null
-            },
-            deliverables,
-            canSubmit,
-            missingItems
-        });
-    } catch (err) {
-        logger.error('Dev-status check error:', err.message);
-        res.status(500).json({ error: err.message });
-    }
-});
-
 // ==================== 管理员待办 API ====================
 
 // 获取全部待办
@@ -11626,55 +7227,6 @@ app.post('/api/admin/dingtalk-config/test', authenticateToken, requireAdmin, asy
         res.status(500).json({ ok: false, error: err.message });
     }
 });
-
-// ==================== 任务提示配置 API ====================
-
-// 获取所有任务提示配置 (公开接口，无需登录)
-app.get('/api/task-tips', (req, res) => {
-    db.all("SELECT * FROM task_tips WHERE enabled = 1 ORDER BY sort_order", [], (err, rows) => {
-        if (err) return res.status(500).json({ error: err.message });
-        // 解析 tips JSON 字符串
-        const result = rows.map(row => ({
-            ...row,
-            tips: JSON.parse(row.tips || '[]')
-        }));
-        res.json(result);
-    });
-});
-
-// 获取所有任务提示配置（管理员，包含禁用的）
-app.get('/api/task-tips/all', authenticateToken, requireAdmin, (req, res) => {
-    db.all("SELECT * FROM task_tips ORDER BY sort_order", [], (err, rows) => {
-        if (err) return res.status(500).json({ error: err.message });
-        const result = rows.map(row => ({
-            ...row,
-            tips: JSON.parse(row.tips || '[]')
-        }));
-        res.json(result);
-    });
-});
-
-// 更新任务提示配置 (管理员)
-app.put('/api/task-tips/:id', authenticateToken, requireAdmin, (req, res) => {
-    const { id } = req.params;
-    const { icon, title, tips, enabled } = req.body;
-
-    if (!title) return res.status(400).json({ error: "标题不能为空" });
-    if (!Array.isArray(tips)) return res.status(400).json({ error: "提示内容必须是数组" });
-
-    const tipsJson = JSON.stringify(tips);
-
-    db.run(
-        "UPDATE task_tips SET icon = ?, title = ?, tips = ?, enabled = ?, updated_at = datetime('now', 'localtime') WHERE id = ?",
-        [icon || 'lightbulb', title, tipsJson, enabled ? 1 : 0, id],
-        function (err) {
-            if (err) return res.status(500).json({ error: err.message });
-            if (this.changes === 0) return res.status(404).json({ error: "配置不存在" });
-            res.json({ message: "提示配置更新成功" });
-        }
-    );
-});
-
 // ==================== 域管理 API ====================
 
 // 获取所有域 (需要登录)
@@ -11767,260 +7319,6 @@ app.delete('/api/source-systems/:id', authenticateToken, requireAdmin, (req, res
     });
 });
 
-// ==================== 个人工作台 API ====================
-// 获取个人工作台数据
-app.get('/api/my-workspace', authenticateToken, async (req, res) => {
-    const userId = req.user.id;
-    const userRole = req.user.role;
-    const now = new Date();
-
-    try {
-        // 1. 我认领的任务（进行中）
-        const myClaimedTasks = await dbAllAsync(`
-            SELECT t.*,
-                   dm.table_name as linked_model_name,
-                   dm.table_comment as linked_model_comment,
-                   dm.is_deleted as linked_model_is_deleted
-            FROM task_pool t
-            LEFT JOIN data_models dm ON t.linked_model_id = dm.id
-            WHERE t.owner_id = ? AND t.status IN ('CLAIMED', 'ON_HOLD', 'TRANSFERRING')
-            ORDER BY
-                CASE WHEN t.priority = 'P0' THEN 0 WHEN t.priority = 'P1' THEN 1 ELSE 2 END,
-                t.created_at DESC
-        `, [userId]);
-
-        // 2. 我发布的任务（管理员/发布者）
-        let myPublishedTasks = [];
-        if (userRole === 'admin' || userRole === 'publisher') {
-            myPublishedTasks = await dbAllAsync(`
-                SELECT t.*,
-                       u.display_name as owner_name,
-                       dm.table_name as linked_model_name,
-                       dm.is_deleted as linked_model_is_deleted
-                FROM task_pool t
-                LEFT JOIN users u ON t.owner_id = u.id
-                LEFT JOIN data_models dm ON t.linked_model_id = dm.id
-                WHERE t.created_by = ? AND t.status NOT IN ('ARCHIVED')
-                ORDER BY t.created_at DESC
-                LIMIT 50
-            `, [userId]);
-        }
-
-        // 3. 待我验收的任务（我发布的且状态为DONE）- 仅管理员/发布者
-        let pendingConfirmTasks = [];
-        if (userRole === 'admin' || userRole === 'publisher') {
-            pendingConfirmTasks = await dbAllAsync(`
-                SELECT t.*,
-                       u.display_name as owner_name,
-                       dm.table_name as linked_model_name,
-                       dm.is_deleted as linked_model_is_deleted
-                FROM task_pool t
-                LEFT JOIN users u ON t.owner_id = u.id
-                LEFT JOIN data_models dm ON t.linked_model_id = dm.id
-                WHERE t.created_by = ? AND t.status = 'DONE'
-                ORDER BY t.done_at DESC
-            `, [userId]);
-        }
-
-        // 3.1 我的待审任务（我提交后等待验收的）- 所有用户
-        const myPendingReviewTasks = await dbAllAsync(`
-            SELECT t.*,
-                   dm.table_name as linked_model_name,
-                   dm.table_comment as linked_model_comment,
-                   dm.is_deleted as linked_model_is_deleted
-            FROM task_pool t
-            LEFT JOIN data_models dm ON t.linked_model_id = dm.id
-            WHERE t.owner_id = ? AND t.status = 'DONE'
-            ORDER BY t.done_at DESC
-        `, [userId]);
-
-        // 4. 我的已完成任务（最近归档的，用于展示成就）
-        const myCompletedTasks = await dbAllAsync(`
-            SELECT t.*,
-                   dm.table_name as linked_model_name,
-                   dm.table_comment as linked_model_comment,
-                   dm.is_deleted as linked_model_is_deleted
-            FROM task_pool t
-            LEFT JOIN data_models dm ON t.linked_model_id = dm.id
-            WHERE t.owner_id = ? AND t.status = 'ARCHIVED'
-            ORDER BY t.done_at DESC
-            LIMIT 10
-        `, [userId]);
-
-        // 5. 转发给我的待处理请求
-        const pendingTransfers = await dbAllAsync(`
-            SELECT tt.*,
-                   t.title as task_title,
-                   t.category as task_category,
-                   t.priority as task_priority,
-                   u.display_name as from_user_name
-            FROM task_transfers tt
-            JOIN task_pool t ON tt.task_id = t.id
-            JOIN users u ON tt.from_user_id = u.id
-            WHERE tt.to_user_id = ? AND tt.status = 'pending'
-            ORDER BY tt.created_at DESC
-        `, [userId]);
-
-        // 5. 统计数据 (使用 done_at 替代不存在的 archived_at)
-        const stats = await dbGetAsync(`
-            SELECT
-                COUNT(CASE WHEN owner_id = ? AND status IN ('CLAIMED', 'ON_HOLD', 'TRANSFERRING') THEN 1 END) as in_progress,
-                COUNT(CASE WHEN owner_id = ? AND status = 'DONE' THEN 1 END) as pending_confirm,
-                COUNT(CASE WHEN owner_id = ? AND status = 'ARCHIVED'
-                           AND done_at >= date('now', '-7 days') THEN 1 END) as completed_week,
-                COUNT(CASE WHEN owner_id = ? AND status = 'ARCHIVED'
-                           AND done_at >= date('now', 'start of month') THEN 1 END) as completed_month,
-                COUNT(CASE WHEN owner_id = ? AND status = 'ARCHIVED' THEN 1 END) as completed_total,
-                COUNT(CASE WHEN created_by = ? THEN 1 END) as published_count
-            FROM task_pool
-        `, [userId, userId, userId, userId, userId, userId]);
-
-        // 计算工时和逾期状态
-        const processTask = (task) => {
-            let elapsed_hours = 0;
-            let is_overdue = false;
-
-            if (['CLAIMED', 'ON_HOLD', 'TRANSFERRING'].includes(task.status) && task.claimed_at) {
-                const claimedAt = parseLocalDateTime(task.claimed_at);
-                elapsed_hours = (now - claimedAt) / (1000 * 60 * 60);
-                elapsed_hours = Math.round(elapsed_hours * 10) / 10;
-
-                if (task.estimated_hours > 0 && elapsed_hours > task.estimated_hours) {
-                    is_overdue = true;
-                }
-            }
-
-            if (task.deadline && !['DONE', 'ARCHIVED'].includes(task.status)) {
-                if (now > parseLocalDateTime(task.deadline)) {
-                    is_overdue = true;
-                }
-            }
-
-            return { ...task, elapsed_hours, is_overdue };
-        };
-
-        res.json({
-            claimed: myClaimedTasks.map(processTask),
-            published: myPublishedTasks.map(processTask),
-            pending_confirm: pendingConfirmTasks,
-            my_pending_review: myPendingReviewTasks,
-            my_completed: myCompletedTasks,
-            transfers: pendingTransfers,
-            stats: {
-                in_progress: stats.in_progress || 0,
-                pending_confirm: stats.pending_confirm || 0,
-                completed_week: stats.completed_week || 0,
-                completed_month: stats.completed_month || 0,
-                completed_total: stats.completed_total || 0,
-                published_count: stats.published_count || 0
-            }
-        });
-    } catch (err) {
-        logger.error('获取个人工作台数据失败:', err);
-        res.status(500).json({ error: err.message });
-    }
-});
-
-// 工作台统计详情 API
-app.get('/api/my-workspace/stats-detail', authenticateToken, async (req, res) => {
-    const userId = req.user.id;
-    const type = req.query.type;
-
-    try {
-        let sql = '';
-        let params = [];
-
-        switch (type) {
-            case 'in_progress':
-                // 进行中的任务
-                sql = `
-                    SELECT t.*, dm.table_name as linked_model_name, dm.is_deleted as linked_model_is_deleted
-                    FROM task_pool t
-                    LEFT JOIN data_models dm ON t.linked_model_id = dm.id
-                    WHERE t.owner_id = ? AND t.status IN ('CLAIMED', 'ON_HOLD', 'TRANSFERRING')
-                    ORDER BY t.claimed_at DESC
-                `;
-                params = [userId];
-                break;
-
-            case 'pending':
-                // 待验收的任务（我提交的）
-                sql = `
-                    SELECT t.*, dm.table_name as linked_model_name, dm.is_deleted as linked_model_is_deleted
-                    FROM task_pool t
-                    LEFT JOIN data_models dm ON t.linked_model_id = dm.id
-                    WHERE t.owner_id = ? AND t.status = 'DONE'
-                    ORDER BY t.done_at DESC
-                `;
-                params = [userId];
-                break;
-
-            case 'week':
-                // 本周完成的
-                sql = `
-                    SELECT t.*, dm.table_name as linked_model_name, dm.is_deleted as linked_model_is_deleted
-                    FROM task_pool t
-                    LEFT JOIN data_models dm ON t.linked_model_id = dm.id
-                    WHERE t.owner_id = ? AND t.status = 'ARCHIVED'
-                          AND t.done_at >= date('now', '-7 days')
-                    ORDER BY t.done_at DESC
-                `;
-                params = [userId];
-                break;
-
-            case 'month':
-                // 本月完成的
-                sql = `
-                    SELECT t.*, dm.table_name as linked_model_name, dm.is_deleted as linked_model_is_deleted
-                    FROM task_pool t
-                    LEFT JOIN data_models dm ON t.linked_model_id = dm.id
-                    WHERE t.owner_id = ? AND t.status = 'ARCHIVED'
-                          AND t.done_at >= date('now', 'start of month')
-                    ORDER BY t.done_at DESC
-                `;
-                params = [userId];
-                break;
-
-            case 'total':
-                // 累计完成的（最多显示50条）
-                sql = `
-                    SELECT t.*, dm.table_name as linked_model_name, dm.is_deleted as linked_model_is_deleted
-                    FROM task_pool t
-                    LEFT JOIN data_models dm ON t.linked_model_id = dm.id
-                    WHERE t.owner_id = ? AND t.status = 'ARCHIVED'
-                    ORDER BY t.done_at DESC
-                    LIMIT 50
-                `;
-                params = [userId];
-                break;
-
-            case 'published':
-                // 我发布的所有任务
-                sql = `
-                    SELECT t.*, dm.table_name as linked_model_name, dm.is_deleted as linked_model_is_deleted,
-                           u.display_name as owner_name
-                    FROM task_pool t
-                    LEFT JOIN data_models dm ON t.linked_model_id = dm.id
-                    LEFT JOIN users u ON t.owner_id = u.id
-                    WHERE t.created_by = ?
-                    ORDER BY t.created_at DESC
-                    LIMIT 50
-                `;
-                params = [userId];
-                break;
-
-            default:
-                return res.status(400).json({ error: '无效的统计类型' });
-        }
-
-        const tasks = await dbAllAsync(sql, params);
-        res.json(tasks);
-
-    } catch (err) {
-        logger.error('获取统计详情失败:', err);
-        res.status(500).json({ error: err.message });
-    }
-});
 
 // ==================== 全局错误处理中间件 ====================
 // 404 处理 - 未匹配的路由
@@ -12044,313 +7342,6 @@ function resolveStatsDateRange({ start_date, end_date, days }) {
     }
     return { startDate: null, endDate: null };
 }
-
-// 6.1 统计汇总数据
-app.get('/api/statistics/summary', authenticateToken, (req, res) => {
-    const { startDate, endDate } = resolveStatsDateRange(req.query);
-
-    let dateFilter = '';
-    const params = [];
-
-    if (startDate && endDate) {
-        dateFilter = `AND created_at BETWEEN ? AND ?`;
-        params.push(startDate, endDate + ' 23:59:59');
-    }
-
-    const sql = `
-        SELECT
-            COUNT(*) as total,
-            SUM(CASE WHEN status = 'OPEN' THEN 1 ELSE 0 END) as open_count,
-            SUM(CASE WHEN status = 'CLAIMED' THEN 1 ELSE 0 END) as claimed_count,
-            SUM(CASE WHEN status = 'DONE' THEN 1 ELSE 0 END) as done_count,
-            SUM(CASE WHEN status = 'ARCHIVED' THEN 1 ELSE 0 END) as archived_count,
-            SUM(CASE WHEN status = 'ON_HOLD' THEN 1 ELSE 0 END) as hold_count,
-            SUM(CASE WHEN status = 'TRANSFERRING' THEN 1 ELSE 0 END) as transferring_count,
-            ROUND(AVG(CASE WHEN actual_hours > 0 THEN actual_hours / 3600.0 END), 1) as avg_hours,
-            ROUND(AVG(CASE WHEN estimated_hours > 0 AND actual_hours > 0
-                THEN (actual_hours / 3600.0 - estimated_hours) / estimated_hours * 100 END), 1) as avg_deviation
-        FROM task_pool
-        WHERE 1=1 ${dateFilter}
-    `;
-
-    db.get(sql, params, (err, row) => {
-        if (err) {
-            logger.error('统计汇总查询失败:', err);
-            return res.status(500).json({ error: '查询失败' });
-        }
-
-        // 计算完成率
-        const completed = (row.done_count || 0) + (row.archived_count || 0);
-        const inProgress = completed + (row.claimed_count || 0) + (row.transferring_count || 0);
-        const completionRate = inProgress > 0 ? Math.round(completed / inProgress * 100) : 0;
-
-        res.json({
-            total: row.total || 0,
-            open: row.open_count || 0,
-            claimed: row.claimed_count || 0,
-            done: row.done_count || 0,
-            archived: row.archived_count || 0,
-            hold: row.hold_count || 0,
-            transferring: row.transferring_count || 0,
-            completionRate,
-            avgHours: row.avg_hours || 0,
-            avgDeviation: row.avg_deviation || 0
-        });
-    });
-});
-
-// 6.2 任务趋势数据 (按日/周统计)
-app.get('/api/statistics/trend', authenticateToken, (req, res) => {
-    const { group_by = 'day' } = req.query;
-    const resolved = resolveStatsDateRange(req.query);
-
-    // 默认最近30天（trend 接口无论是否传参都需要日期范围用于 BETWEEN）
-    const defaultEnd = new Date().toISOString().split('T')[0];
-    const defaultStart = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
-
-    const startDate = resolved.startDate || defaultStart;
-    const endDate = resolved.endDate || defaultEnd;
-
-    // 按日期分组
-    const dateFormat = group_by === 'week' ? '%Y-W%W' : '%Y-%m-%d';
-
-    const sql = `
-        SELECT
-            strftime('${dateFormat}', created_at) as date,
-            COUNT(*) as created,
-            SUM(CASE WHEN status IN ('DONE', 'ARCHIVED') THEN 1 ELSE 0 END) as completed
-        FROM task_pool
-        WHERE created_at BETWEEN ? AND ?
-        GROUP BY strftime('${dateFormat}', created_at)
-        ORDER BY date
-    `;
-
-    db.all(sql, [startDate, endDate + ' 23:59:59'], (err, rows) => {
-        if (err) {
-            logger.error('趋势数据查询失败:', err);
-            return res.status(500).json({ error: '查询失败' });
-        }
-
-        // 补充完成时间统计
-        const completedSql = `
-            SELECT
-                strftime('${dateFormat}', done_at) as date,
-                COUNT(*) as completed_at_date
-            FROM task_pool
-            WHERE done_at BETWEEN ? AND ?
-                AND status IN ('DONE', 'ARCHIVED')
-            GROUP BY strftime('${dateFormat}', done_at)
-            ORDER BY date
-        `;
-
-        db.all(completedSql, [startDate, endDate + ' 23:59:59'], (err2, completedRows) => {
-            if (err2) {
-                logger.error('完成趋势查询失败:', err2);
-                return res.status(500).json({ error: '查询失败' });
-            }
-
-            // 合并数据：需要包含所有日期（创建或完成）
-            const createdMap = {};
-            const completedMap = {};
-
-            rows.forEach(r => { createdMap[r.date] = r.created; });
-            completedRows.forEach(r => { completedMap[r.date] = r.completed_at_date; });
-
-            // 合并所有日期
-            const allDates = new Set([...Object.keys(createdMap), ...Object.keys(completedMap)]);
-            const sortedDates = Array.from(allDates).sort();
-
-            const result = sortedDates.map(date => ({
-                date: date,
-                created: createdMap[date] || 0,
-                completed: completedMap[date] || 0
-            }));
-
-            res.json(result);
-        });
-    });
-});
-
-// 6.3 团队产能排行
-app.get('/api/statistics/team', authenticateToken, (req, res) => {
-    const { startDate, endDate } = resolveStatsDateRange(req.query);
-
-    let dateFilter = '';
-    const params = [];
-
-    if (startDate && endDate) {
-        dateFilter = `AND done_at BETWEEN ? AND ?`;
-        params.push(startDate, endDate + ' 23:59:59');
-    }
-
-    const sql = `
-        SELECT
-            owner,
-            COUNT(*) as completed_count,
-            ROUND(SUM(actual_hours / 3600.0), 1) as total_hours,
-            ROUND(AVG(actual_hours / 3600.0), 1) as avg_hours,
-            SUM(CASE WHEN category = 'ODS_SYNC' THEN 1 ELSE 0 END) as ods_count,
-            SUM(CASE WHEN category = 'DIM_DEV' THEN 1 ELSE 0 END) as dim_count,
-            SUM(CASE WHEN category = 'DWD_DEV' THEN 1 ELSE 0 END) as dwd_count,
-            SUM(CASE WHEN category = 'ADS_RPT' THEN 1 ELSE 0 END) as ads_count,
-            SUM(CASE WHEN category = 'DATA_FIX' THEN 1 ELSE 0 END) as fix_count
-        FROM task_pool
-        WHERE status IN ('DONE', 'ARCHIVED')
-            AND owner IS NOT NULL
-            AND owner != ''
-            ${dateFilter}
-        GROUP BY owner
-        ORDER BY completed_count DESC, total_hours ASC
-        LIMIT 20
-    `;
-
-    db.all(sql, params, (err, rows) => {
-        if (err) {
-            logger.error('团队产能查询失败:', err);
-            return res.status(500).json({ error: '查询失败' });
-        }
-        res.json(rows);
-    });
-});
-
-// 6.4 任务类型分布
-app.get('/api/statistics/category', authenticateToken, (req, res) => {
-    const { startDate, endDate } = resolveStatsDateRange(req.query);
-
-    let dateFilter = '';
-    const params = [];
-
-    if (startDate && endDate) {
-        dateFilter = `AND created_at BETWEEN ? AND ?`;
-        params.push(startDate, endDate + ' 23:59:59');
-    }
-
-    const sql = `
-        SELECT
-            category,
-            COUNT(*) as count,
-            SUM(CASE WHEN status IN ('DONE', 'ARCHIVED') THEN 1 ELSE 0 END) as completed,
-            SUM(CASE WHEN status = 'CLAIMED' THEN 1 ELSE 0 END) as in_progress,
-            SUM(CASE WHEN status = 'OPEN' THEN 1 ELSE 0 END) as pending,
-            ROUND(AVG(CASE WHEN actual_hours > 0 THEN actual_hours / 3600.0 END), 1) as avg_hours
-        FROM task_pool
-        WHERE 1=1 ${dateFilter}
-        GROUP BY category
-        ORDER BY count DESC
-    `;
-
-    db.all(sql, params, (err, rows) => {
-        if (err) {
-            logger.error('类型分布查询失败:', err);
-            return res.status(500).json({ error: '查询失败' });
-        }
-
-        const categoryNames = {
-            'ODS_SYNC': 'ODS同步',
-            'DIM_DEV': 'DIM开发',
-            'DWD_DEV': 'DWD开发',
-            'ADS_RPT': 'ADS报表',
-            'DATA_FIX': '数据运维'
-        };
-
-        const result = rows.map(r => ({
-            category: r.category,
-            name: categoryNames[r.category] || r.category,
-            count: r.count,
-            completed: r.completed,
-            inProgress: r.in_progress,
-            pending: r.pending,
-            avgHours: r.avg_hours || 0
-        }));
-
-        res.json(result);
-    });
-});
-
-// 6.5 优先级分布
-app.get('/api/statistics/priority', authenticateToken, (req, res) => {
-    const { startDate, endDate } = resolveStatsDateRange(req.query);
-
-    let dateFilter = '';
-    const params = [];
-
-    if (startDate && endDate) {
-        dateFilter = `AND created_at BETWEEN ? AND ?`;
-        params.push(startDate, endDate + ' 23:59:59');
-    }
-
-    const sql = `
-        SELECT
-            COALESCE(priority, 'P2') as priority,
-            COUNT(*) as count,
-            SUM(CASE WHEN status IN ('DONE', 'ARCHIVED') THEN 1 ELSE 0 END) as completed,
-            SUM(CASE WHEN status = 'CLAIMED' THEN 1 ELSE 0 END) as in_progress
-        FROM task_pool
-        WHERE 1=1 ${dateFilter}
-        GROUP BY COALESCE(priority, 'P2')
-        ORDER BY priority
-    `;
-
-    db.all(sql, params, (err, rows) => {
-        if (err) {
-            logger.error('优先级分布查询失败:', err);
-            return res.status(500).json({ error: '查询失败' });
-        }
-        res.json(rows);
-    });
-});
-
-// 6.6 工时统计
-app.get('/api/statistics/hours', authenticateToken, (req, res) => {
-    const { startDate, endDate } = resolveStatsDateRange(req.query);
-
-    let dateFilter = '';
-    const params = [];
-
-    if (startDate && endDate) {
-        dateFilter = `AND done_at BETWEEN ? AND ?`;
-        params.push(startDate, endDate + ' 23:59:59');
-    }
-
-    const sql = `
-        SELECT
-            ROUND(SUM(actual_hours / 3600.0), 1) as total_actual,
-            ROUND(SUM(estimated_hours), 1) as total_estimated,
-            ROUND(AVG(actual_hours / 3600.0), 1) as avg_actual,
-            ROUND(AVG(estimated_hours), 1) as avg_estimated,
-            COUNT(*) as task_count,
-            SUM(CASE WHEN actual_hours / 3600.0 > estimated_hours THEN 1 ELSE 0 END) as overdue_count,
-            SUM(CASE WHEN actual_hours / 3600.0 <= estimated_hours THEN 1 ELSE 0 END) as on_time_count
-        FROM task_pool
-        WHERE status IN ('DONE', 'ARCHIVED')
-            AND actual_hours > 0
-            ${dateFilter}
-    `;
-
-    db.get(sql, params, (err, row) => {
-        if (err) {
-            logger.error('工时统计查询失败:', err);
-            return res.status(500).json({ error: '查询失败' });
-        }
-
-        const onTimeRate = row.task_count > 0
-            ? Math.round(row.on_time_count / row.task_count * 100)
-            : 0;
-
-        res.json({
-            totalActual: row.total_actual || 0,
-            totalEstimated: row.total_estimated || 0,
-            avgActual: row.avg_actual || 0,
-            avgEstimated: row.avg_estimated || 0,
-            taskCount: row.task_count || 0,
-            overdueCount: row.overdue_count || 0,
-            onTimeCount: row.on_time_count || 0,
-            onTimeRate
-        });
-    });
-});
-
-// ==================== 统计中心·效率统计 API（v1.0） ====================
 // 方案：docs/local/统计中心/统计中心效率统计_方案_20260710_v1.0.md
 // 从建单到最终归档，四业务模块（数据修正/数据开发/数据协作/系统迭代）分阶段耗时统计，评估处理效率。
 // 阶段计算 + DB Loader + 聚合逻辑全部抽到 utils/efficiency-stats.js（依赖注入 dbAllAsync/dbGetAsync，
@@ -15395,6 +10386,7 @@ const collabUpload = multer({
     },
     fileFilter: collabFileFilter
 });
+if (mcProbeLib) mcProbeLib.bindMulterForProbe(collabUpload);   // #121 C1a1：测试实例的探针上下文保持（见文件前部 mcProbeLib）
 
 // 数据协作·开发完成交付提交专用 multer（多文件上传 M2，方案 §B/§五.1）
 //   独立实例与全局 collabUpload（files:5）物理隔离，避免改一处影响其余 3 个 collabUpload 入口（M-3/M-5）。
@@ -15409,6 +10401,7 @@ const submitUpload = multer({
     },
     fileFilter: collabFileFilter
 });
+if (mcProbeLib) mcProbeLib.bindMulterForProbe(submitUpload);
 
 // ── 需求跟踪录入附件 multer 配置（C4a / v1.0.5 方案 §1.3a）────────────────────
 // 「机制复用、各建一张表/各落一个目录」：复用 collab 的 filename 防重名（ts_rand_safeOriginal +
@@ -15479,6 +10472,7 @@ const issueUpload = multer({
         cb(null, true);
     }
 });
+if (mcProbeLib) mcProbeLib.bindMulterForProbe(issueUpload);
 
 // ── 数据开发换壳 issue_lite 附件（D3）─────────────────────────────────────────
 // 复用 collab 白名单 + 加压缩类型(zip/rar/7z)；直接落 uploads/issue-lite/（低频·不做 _pending 暂存，
@@ -15510,6 +10504,7 @@ const issueLiteUpload = multer({
         cb(null, true);
     }
 });
+if (mcProbeLib) mcProbeLib.bindMulterForProbe(issueLiteUpload);
 
 // 附件列表（可见性：内部透明口径——对齐 issues/collab 既有范式，任意登录用户可见；D3-H-2 codex 审：
 //   列表只暴露 original_name 不暴露内部 file_name·下载走 res.download attachment disposition·白名单无
@@ -22348,11 +17343,13 @@ app.use('/api', legacyArchiveModule.router);
 // 模型实现对象（#77 C2b-1，方案 v0.9 §4.3）：对象 / 挂接 API、输入校验、权限、整组替换互斥与事务、config_rev 递增与留痕。
 //   工厂 / DI 范式对齐上方各模块；两表建在 initTable（model_change_logs 之后），本模块无 initSchema。
 //   请求体上限中间件在文件前部、全局 bodyParser 之前（IMPL_OBJECT_BODY_PATHS）。
-//   removeLinksForDeletedModel 供 DELETE /api/models/:id 在软删除之后删关系。
+//   C1b2 起 DELETE /api/models/:id 在 lifecycle.js 的删除事务里直接调事务内层 removeLinksForDeletedModelTx 删关系，不再经本模块返回的 removeLinksForDeletedModel（保留给 P57 用例）。
 //   ⚠️ 路由按 /api/model-impl-objects* 与 /api/models/:id/impl-links 注册，未匹配自动 next()，不拦截其他 /api/*。
 // ============================================================
 const implObjectsModule = require('./routes/model-center/impl-objects')({
+    purgeAccount: lifecycleModule.purgeAccount,
   db, logger, authenticateToken, requireAdmin, requireNonViewer, canEditModel,
+  writeLock: mcWriteLock,   // #121 C1a1：共用写锁（必填，缺了工厂抛错）
   verifyEnabled: true,   // C2b-2：三端核验显式开关（仿 expirySweepEnabled，只有严格等于 true 才启用）；本地副本想关闭就改成 false 或删掉本行
   getMssqlPool, decryptPassword,   // C2b-2 三端核验：读生产定义（参数化）与连接解密，沿用平台既有函数，不新增依赖
   // [#106 S1a] 隔离实例默认关闭三端核验（会连外部库；SDH_BACKGROUND_JOBS=on 才开）。正常模式展开空对象，上面的 true 原样生效；
@@ -22580,7 +17577,7 @@ app.post('/api/mcp-demo/chat', authenticateToken, async (req, res) => {
             if (!valid) {
                 return res.json({ type: 'error', message: `表 \`${parsed.table}\` 不存在，请检查表名是否正确。` });
             }
-            const sqlText = `SELECT c.COLUMN_NAME, c.DATA_TYPE + CASE WHEN c.DATA_TYPE IN ('varchar','nvarchar','char','nchar') THEN '(' + CASE WHEN c.CHARACTER_MAXIMUM_LENGTH = -1 THEN 'MAX' ELSE CAST(c.CHARACTER_MAXIMUM_LENGTH AS VARCHAR) END + ')' WHEN c.DATA_TYPE IN ('decimal','numeric') THEN '(' + CAST(c.NUMERIC_PRECISION AS VARCHAR) + ',' + CAST(c.NUMERIC_SCALE AS VARCHAR) + ')' ELSE '' END AS DATA_TYPE_FULL, c.IS_NULLABLE, ISNULL(CAST(ep.value AS NVARCHAR(500)),'') AS COLUMN_COMMENT FROM INFORMATION_SCHEMA.COLUMNS c LEFT JOIN sys.columns sc ON sc.name = c.COLUMN_NAME AND sc.object_id = OBJECT_ID('${tSchema}.${tName}') LEFT JOIN sys.extended_properties ep ON ep.major_id = sc.object_id AND ep.minor_id = sc.column_id AND ep.name = 'MS_Description' WHERE c.TABLE_SCHEMA = '${tSchema}' AND c.TABLE_NAME = '${tName}' ORDER BY c.ORDINAL_POSITION`;
+            const sqlText = `SELECT c.COLUMN_NAME, c.DATA_TYPE + CASE WHEN c.DATA_TYPE IN ('varchar','nvarchar','char','nchar') THEN '(' + CASE WHEN c.CHARACTER_MAXIMUM_LENGTH = -1 THEN 'MAX' ELSE CAST(c.CHARACTER_MAXIMUM_LENGTH AS VARCHAR) END + ')' WHEN c.DATA_TYPE IN ('decimal','numeric') THEN '(' + CAST(c.NUMERIC_PRECISION AS VARCHAR) + ',' + CAST(c.NUMERIC_SCALE AS VARCHAR) + ')' ELSE '' END AS DATA_TYPE_FULL, c.IS_NULLABLE, ISNULL(CAST(ep.value AS NVARCHAR(500)),'') AS COLUMN_COMMENT FROM INFORMATION_SCHEMA.COLUMNS c LEFT JOIN sys.columns sc ON sc.name = c.COLUMN_NAME AND sc.object_id = OBJECT_ID('${tSchema}.${tName}') LEFT JOIN sys.extended_properties ep ON ep.major_id = sc.object_id AND ep.minor_id = sc.column_id AND ep.name = 'MS_Description' AND ep.class = 1 WHERE c.TABLE_SCHEMA = '${tSchema}' AND c.TABLE_NAME = '${tName}' ORDER BY c.ORDINAL_POSITION`;
             // 实际执行使用参数化
             const result = await pool.request()
                 .input('schema', sql.NVarChar, tSchema)
@@ -22603,7 +17600,7 @@ app.post('/api/mcp-demo/chat', authenticateToken, async (req, res) => {
                         AND sc.object_id = OBJECT_ID(@schema + '.' + @table)
                     LEFT JOIN sys.extended_properties ep ON ep.major_id = sc.object_id
                         AND ep.minor_id = sc.column_id
-                        AND ep.name = 'MS_Description'
+                        AND ep.name = 'MS_Description' AND ep.class = 1
                     WHERE c.TABLE_SCHEMA = @schema AND c.TABLE_NAME = @table
                     ORDER BY c.ORDINAL_POSITION
                 `);
@@ -22829,9 +17826,9 @@ app.listen(PORT, '0.0.0.0', function onListening() {
     if (PORT !== 0 && actualPort !== PORT) {
         logger.warn(`[instance] 实际监听端口 ${actualPort} 与期望端口 ${PORT} 不一致`);
     }
-    logger.info(`Task Pool Server running at http://localhost:${PORT}`);
-    logger.info(`Local access: http://localhost:${PORT}/Task_Pool.html`);
-    logger.info(`Remote access: http://192.168.1.100:${PORT}/Task_Pool.html`);
+    logger.info(`Smart Data Hub running at http://localhost:${PORT}`);
+    logger.info(`Local access: http://localhost:${PORT}/login.html`);
+    logger.info(`Remote access: http://192.168.1.100:${PORT}/login.html`);
 
     // v1.74.3 codex 60 审 M-3 部分采纳：启动期打印纯只读领导名单（前后端双常量漂移时日志可查；
     //   前端 Data_Collab.html 须保持 READONLY_LEADER_IDS 与此一致，verify-readonly-leader-exporter-block.js 卡同源）
@@ -22926,13 +17923,7 @@ app.listen(PORT, '0.0.0.0', function onListening() {
         }
     }, 3000);
     if (configRevCheckTimer.unref) configRevCheckTimer.unref();
-
-    // #77 C1 对抗审 F5：时区一致性自检。归档门禁「验收晚于任务创建」比较的是两边的字符串时间：
-    //   验收 test_time 由 SQLite datetime('now','localtime') 写入，任务创建时间走 JS 北京时间（toLocaleString sv-SE / Asia/Shanghai）。
-    //   服务器本地时区不是北京时间时两边口径错开，判断会失真。启动后取两边「现在」比一次，差超过 120 秒只告警，
-    //   不阻断启动。
-    //   K4：数据库已打开，监听回调里立即执行（不再延迟 3 秒，消除启动头 3 秒的未判定窗口）；查询 / 解析异常同样 markTzMismatch（fail-closed，不再只打日志）。
-    //   N3：状态初值 unknown（见 tzGate）；自检查询异常按 1s / 2s / 4s 退避重试 3 次，仍失败才置 mismatch；确认一致置 ok。unknown 期间带任务时间的门禁同样拒绝（「服务启动中」文案）。
+    // 记录 SQLite 本地时间与北京时间的偏差，供运维排查。
     (async () => {
         const retryDelaysMs = [1000, 2000, 4000];
         for (let attempt = 0; ; attempt++) {
@@ -22943,17 +17934,14 @@ app.listen(PORT, '0.0.0.0', function onListening() {
                 const toMs = s => Date.parse(String(s).replace(' ', 'T') + 'Z');
                 const diffSec = Math.abs(toMs(sqliteLocal) - toMs(jsBeijing)) / 1000;
                 if (!Number.isFinite(diffSec) || diffSec > 120) {
-                    markTzMismatch('startup-sqlite-check');   // G1：写入时区状态，带任务时间条件的门禁判定随之 fail-closed
-                    console.error(`[model-center][TZ-MISMATCH] ★★★ 时区不一致告警：SQLite datetime('now','localtime')=${sqliteLocal}，JS 北京时间=${jsBeijing}，相差 ${Number.isFinite(diffSec) ? Math.round(diffSec) + ' 秒' : '无法解析'}（阈值 120 秒）。验收时间与任务创建时间时区不一致，归档门禁的「验收晚于任务创建」判断会失真，请核对服务器时区。`);
+                    console.error(`[model-center][TZ-MISMATCH] ★★★ 时区不一致告警：SQLite datetime('now','localtime')=${sqliteLocal}，JS 北京时间=${jsBeijing}，相差 ${Number.isFinite(diffSec) ? Math.round(diffSec) + ' 秒' : '无法解析'}（阈值 120 秒）。请核对服务器时区。`);
                 } else {
-                    markTzOk('startup-sqlite-check');
-                    console.log(`[model-center] 时区一致性自检通过（第 ${attempt + 1} 次）：归档门禁时区状态 = ${tzGate.state}`);
+                    console.log(`[model-center] 时区一致性自检通过（第 ${attempt + 1} 次）`);
                 }
                 return;
             } catch (e) {
                 if (attempt >= retryDelaysMs.length) {
-                    markTzMismatch('startup-sqlite-check-error');   // K4：自检重试 3 次仍失败 = 无法证明一致，按不一致处理（fail-closed）
-                    console.error(`[model-center] 时区一致性自检失败，按时区不一致处理（带任务时间条件的门禁 fail-closed）: ${e.message}`);
+                    console.error(`[model-center] 时区一致性自检失败: ${e.message}`);
                     return;
                 }
                 console.error(`[model-center] 时区一致性自检第 ${attempt + 1} 次失败，${retryDelaysMs[attempt]}ms 后重试: ${e.message}`);

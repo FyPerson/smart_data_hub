@@ -29,10 +29,14 @@ module.exports=async function verifyR4({check,withTimeout,rawAllOn,rawRunOn,logg
     const app=express();app.use(express.json());
     // F1 uses verbatim production static middleware with only filesystem roots/app injected.
     const serverSource=fs.readFileSync(path.resolve(__dirname,'../server.js'),'utf8');
-    const start="app.use(express.static(path.join(__dirname, 'public'), {",end="app.use('/archive', express.static(ARCHIVE_DIR));";
+    const start="app.use(express.static(path.join(__dirname, 'public'), {",end="app.use('/archive', uploadsGuard.archiveMiddleware);";
     assert.equal(serverSource.split(start).length,2);assert.equal(serverSource.split(end).length,2);
     const staticSource=serverSource.slice(serverSource.indexOf(start),serverSource.indexOf(end)+end.length);
-    vm.runInNewContext(staticSource,{app,express,path,fs,__dirname:serverRoot,UPLOAD_DIR:uploads,ARCHIVE_DIR:archive},{timeout:5000});
+    const staticContext=vm.createContext({app,express,path,fs,__dirname:serverRoot,UPLOAD_DIR:uploads,ARCHIVE_DIR:archive,logger,require:require('module').createRequire(path.resolve(__dirname,'../server.js'))});
+    vm.runInContext(staticSource,staticContext,{timeout:5000});
+    // C2清单加载仅读：本夹具没有迁移表，真实守卫进入未迁移状态；不以503冒充私有目录隔离。
+    const uploadGuard=vm.runInContext('uploadsGuard',staticContext);await uploadGuard.start(async()=>[]);
+    assert.equal(uploadGuard.getReadiness().ready,true);assert.equal(uploadGuard.getReadiness().migrated,false);uploadGuard.stop();
     const allowedSource=serverSource.match(/const ALLOWED_FILE_DIRS = \[UPLOAD_DIR, ARCHIVE_DIR\];/g);assert.equal(allowedSource.length,1);
     const allowed=vm.runInNewContext(allowedSource[0]+' ALLOWED_FILE_DIRS;',{UPLOAD_DIR:uploads,ARCHIVE_DIR:archive});
     check('R4 F1私有物理目录不在任何公开根或白名单', [publicRoot,...allowed].every(dir=>path.relative(dir,store).startsWith('..'+path.sep)));
@@ -97,9 +101,10 @@ module.exports=async function verifyR4({check,withTimeout,rawAllOn,rawRunOn,logg
     const sourceText=(await all('SELECT source_meta FROM it_reconciles WHERE id=?',[b.id]))[0].source_meta;await run('UPDATE it_reconciles SET source_meta=? WHERE id=?',[JSON.stringify({...JSON.parse(sourceText),stored_name:'../public/public.txt'}),b.id]);check('R4恶意存储名不能越界',(await download(b.id)).status===500);await run('UPDATE it_reconciles SET source_meta=? WHERE id=?',[sourceText,b.id]);
     // F1 direct HTTP requests keep raw URL encodings (fetch would normalize some dot segments).
     const rawRequest=url=>withTimeout(new Promise((resolve,reject)=>{const req=http.get({hostname:'127.0.0.1',port:server.address().port,path:url},res=>{const chunks=[];res.on('data',b=>chunks.push(b));res.on('end',()=>resolve({status:res.statusCode,bytes:Buffer.concat(chunks)}));});req.on('error',reject);}),10000,'R4 F1 raw HTTP');
-    for(const [dir,url]of [[publicRoot,'/public.txt'],[uploads,'/uploads/public.txt'],[archive,'/archive/public.txt']]){fs.writeFileSync(path.join(dir,'public.txt'),'R4 PUBLIC');const r=await rawRequest(url);check('R4 F1公开路由阳性 '+url,r.status===200&&r.bytes.toString()==='R4 PUBLIC');}
+    for(const [dir,url]of [[publicRoot,'/public.txt'],[uploads,'/uploads/public.txt']]){fs.writeFileSync(path.join(dir,'public.txt'),'R4 PUBLIC');const r=await rawRequest(url);check('R4 F1公开路由阳性 '+url,r.status===200&&r.bytes.toString()==='R4 PUBLIC');}
+    fs.writeFileSync(path.join(archive,'public.txt'),'R4 PUBLIC');const archivedPublic=await rawRequest('/archive/public.txt');check('R4 F1 archive按C2契约整体403',archivedPublic.status===403&&archivedPublic.bytes.toString()!=='R4 PUBLIC');
     // serve-static's default fallthrough passes pre-file 4xx to next(), so Express finally returns 404.
-    const probes=[['/uploads/it-reconcile/'+stored,404],['/archive/it-reconcile/'+stored,404],['/routes/it-ledger/uploads/it-reconcile/'+stored,404],['/uploads/IT-RECONCILE/'+stored,404],['/uploads/it%2Dreconcile/'+stored,404],['/uploads/%69t-reconcile/'+stored,404],['/uploads/it-reconcile%2F'+stored,404],['/uploads/%2e%2e%2froutes%2fit-ledger%2fuploads%2fit-reconcile%2f'+stored,404],['/uploads/%2e%2e%5croutes%5cit-ledger%5cuploads%5cit-reconcile%5c'+stored,404],['/uploads/%252e%252e/routes/it-ledger/uploads/it-reconcile/'+stored,404]];
+    const probes=[['/uploads/it-reconcile/'+stored,404],['/archive/it-reconcile/'+stored,403],['/routes/it-ledger/uploads/it-reconcile/'+stored,404],['/uploads/IT-RECONCILE/'+stored,404],['/uploads/it%2Dreconcile/'+stored,404],['/uploads/%69t-reconcile/'+stored,404],['/uploads/it-reconcile%2F'+stored,404],['/uploads/%2e%2e%2froutes%2fit-ledger%2fuploads%2fit-reconcile%2f'+stored,404],['/uploads/%2e%2e%5croutes%5cit-ledger%5cuploads%5cit-reconcile%5c'+stored,404],['/uploads/%252e%252e/routes/it-ledger/uploads/it-reconcile/'+stored,404]];
     for(const [url,status]of probes){const r=await rawRequest(url);check('R4 F1原件旁路 '+url,r.status===status&&!r.bytes.equals(original),`status=${r.status}`);}
     // F1 real attachExport -> browser vendor SheetJS -> actual XLSX bytes -> workbook readback.
     const vendor=require('../public/assets/vendor/xlsx.mini.min.js');let click,captured,error;

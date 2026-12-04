@@ -57,14 +57,15 @@ const COUNTERS = Object.freeze([
   Object.freeze({
     name: 'endpoints',
     re: /\bapp\s*\.\s*(get|post|put|patch|delete|all|options|head)\s*\(/g,
-    baseline: 207,
+    // 2026-11-10：C1d 迁出三个端点（207→204），C1e1 删除独立 DIM 验收（204→203）。
+    baseline: 149, // 2026-12-01 #121 C7d：退役两个无调用方的模型读接口（151→149）。
     meaning: 'app.<方法>( 形式的端点注册（空白 / 换行宽容，含 options / head）',
   }),
   // 基线提交 f9133118（#106 S13，2026-10-23）：48 = 代码 39 + 注释 9（含注释 9 处：第 346 1876 2006 2183 2625 2639 2688 2694 3008 行）；TEMP / VIRTUAL / 跨行写法为 0
   Object.freeze({
     name: 'createTable',
     re: /\bCREATE\s+(?:TEMP\s+|TEMPORARY\s+|VIRTUAL\s+)?TABLE\b/gi,
-    baseline: 48,
+    baseline: 43, // 2026-12-01 #121 C7d：移除旧任务四表和 task_tips 的启动建表。
     meaning: 'CREATE [TEMP|TEMPORARY|VIRTUAL] TABLE（大小写不敏感，含注释 9 处）',
   }),
   // 基线提交 f9133118（#106 S13，2026-10-23）：0
@@ -99,7 +100,7 @@ const COUNTERS = Object.freeze([
   Object.freeze({
     name: 'inlineUse',
     re: /\bapp\s*\.\s*use\s*\(\s*(?:(?:(['"\x60])[^'"\x60\r\n]*\1|\[[^\]]*\]|\/(?:[^/\\\r\n]|\\.)+\/[a-z]*|[A-Za-z_$][\w$.]*)\s*,\s*)?(?:[A-Za-z_$][\w$.]*(?:\([^()]*\))?\s*,\s*)*(?:\(|async\b|function\b)/g,
-    baseline: 4,
+    baseline: 3, // 2026-11-16 C2a：uploads 内联中间件原样迁入模型模块。
     meaning: '带内联函数的 app.use( （[路径,] [中间件,] 紧跟 ( / async / function；内联中间件里可以藏端点，挂载路由器的 app.use 不计）',
   }),
   // 基线提交 f9133118（#106 S13，2026-10-23）：0（派单事实 router.METHOD( 为 0；本项把「app 以外任何标识符 .METHOD('/…'」都收进来，防止新路由器换个变量名绕过）

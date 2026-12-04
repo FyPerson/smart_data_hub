@@ -2,19 +2,17 @@
  * S-SEC verify e2e · /uploads 附件直连拦截 %编码绕过修复 回归验证
  *
  * 背景：server.js 的 /uploads 直连拦截早前按模块各挂一条**字面前缀**中间件
- *   `app.use('/uploads/<模块>', ...)`（issue-lite / quick-log / legacy-archive 三处）。
+ *   `app.use('/uploads/<模块>', ...)`（历史三处；现有四目录含 sysbuild）。
  *   express@4.22.1 下 app.use(prefix,...) 的挂载点前缀匹配用**未解码**的原始 req.url 做判断，而
  *   下方 express.static→send 取文件前会先 decodeURIComponent 一次——两处解码时机不一致，
  *   `/uploads/issue%2Dlite/...`（%2D=-）、`/uploads/%69ssue-lite/...`（%69=i）、
  *   `/uploads/issue-lite%2F...`（%2F=/）等编码变体均可绕过字面前缀判断，直接落到无鉴权的
  *   express.static 吐出原文。
  *
- * 修复（server.js:786 附近）：三模块合并挂在更宽的 `/uploads` 前缀下一条中间件，中间件内先
- *   decodeURIComponent(req.path) 一次再用正则 `^/(issue-lite|quick-log|legacy-archive)(\/|$)/i`
- *   判定——解码时机与 send 模块对齐，明文与全部编码变体一并堵死；decodeURIComponent 本身抛出的
- *   畸形 %序列直接 400 BAD_PATH_ENCODING。collab/issues 等其余 /uploads/* 路径不匹配三前缀正则，
- *   next() 照常走静态服务，不受影响（这三模块数据敏感收紧为鉴权唯一入口，collab/issues 老附件
- *   沿用文件名不可猜的静态服务，是有意的架构差异，不是遗漏）。
+ * 修复：统一挂在 `/uploads`，原解析已迁入 routes/model-center/uploads-guard.js：
+ *   decodeURIComponent(req.path) 一次，随后用 realpath 容器归属判定四目录（issue-lite / quick-log /
+ *   legacy-archive / sysbuild），不用前缀正则另开路径解析。解码时机与 send 对齐；畸形编码和控制字符400。
+ *   #121 C2a 随后叠加保护清单；本套快照库未迁移时 collab 仍200，已迁移清单与启动503另由 verify-mc-access-guard 覆盖。
  *
  * 二次收口（codex 13 HIGH + codex 14 建议·guard 终态=realpath 容器归属）：仅 decode+正则 会陷入
  *   逐个对齐 send/Windows 路径规范化 quirk 的打地鼠——已实证漏过反斜杠分隔符、真 ./.. 横切、%2F/%5C
@@ -24,7 +22,7 @@
  *   realpath 与 send 同源，故 realpath 解不到的非规范 quirk（段尾点/空格、..%20）本平台亦不泄漏。
  *
  * 本脚本覆盖（≥40 条断言）：
- *   ① 三模块前缀 %编码变体全堵（核心回归）——issue-lite / quick-log / legacy-archive 各造一个
+ *   ① 四目录编码变体全堵（核心回归）——issue-lite / quick-log / legacy-archive / sysbuild 各造一个
  *      带 SECRET 标记的真实探针文件，每模块测明文 / %2D连字符编码 / 首字母编码 / %2F分隔符编码
  *      四种变体，逐条断言拦截 + 聚合断言全部响应体均不含任一探针 SECRET（无一变体泄漏原文）。
  *      %2F 变体收紧为严格 403（codex 13 MED-1：早前放宽 403/404 会让"落到 404"掩盖真绕过）。
@@ -34,10 +32,10 @@
  *      noLeak 档（本平台非规范 quirk）=段尾点 / 段尾空格 / ..%20 排序横切 → 允许 403/404 但绝不泄漏。
  *      聚合断言 27 变体全部响应体均不含 SECRET（修复前反斜杠/横切类 7 变体 200 吐原文·本轮 HIGH 回归面）。
  *   ② 畸形编码 → 400 BAD_PATH_ENCODING（decodeURIComponent 自身抛异常的兜底分支）。
- *      注（codex 13 LOW）：collab/issues 的畸形 %序列本轮起也归 400（decode 抛异常在三前缀判定之前），
+ *      注（codex 13 LOW）：collab/issues 的畸形 %序列也归 400（decode 抛异常在四目录判定之前），
  *      系有意——畸形 URL 判 400 比静默落 static 404 更正确，非误伤。
- *   ③ collab 老附件不被误伤（回归·防误拦）——collab 目录下造一个不属于三模块的探针，断言明文
- *      直连仍 200 正常返回（证明正则只拦三前缀、不误伤 /uploads 下其余路径）。
+ *   ③ collab 老附件不被误伤（回归·防误拦）——collab 目录下造一个不属于四目录的探针，断言明文
+ *      未迁移模式直连仍 200（证明四目录保护不误伤公共路径；迁移清单另测）。
  *   ④ 可选加固：issue-lite 鉴权下载端点本身不受本次合并影响。
  *      [#106 S4c-C] 原先读真实库找「真实非作废附件样本」并只读验证（无样本时打 NOTE 不计入断言）；隔离实例里没有真实附件文件，
  *      改为脚本自己经 API 造样本：admin 建一张 issue-lite 登记单 → 上传一个带唯一标记的小文本附件 → 经鉴权下载端点取回，
@@ -147,8 +145,8 @@ function assertUnderDataDir(p, what) {
 }
 
 // ---------------------------------------------------------------------------
-// 探针 fixture 定义：三模块各一个真实文件（内容带唯一 SECRET 标记，用于断言"没泄漏原文"）+
-// collab 一个不属于三模块前缀的探针（用于断言"没被误拦"）。
+// 探针 fixture 定义：四目录各一个真实文件（内容带唯一 SECRET 标记，用于断言"没泄漏原文"）+
+// collab 一个不属于四个受保护目录的探针（未迁移模式应放行）。
 // ---------------------------------------------------------------------------
 const PROBES = [
   {
@@ -168,6 +166,12 @@ const PROBES = [
     secret: 'SECRET_LEGACY_ARCHIVE_9f8e7d3a2b1c',
     encHyphen: 'legacy%2Darchive',
     encFirst: '%6Cegacy-archive', // %6C = 'l'
+  },
+  {
+    mod: 'sysbuild', file: 'SEC_PROBE_SYSBUILD.txt',
+    secret: 'SECRET_SYSBUILD_9f8e7d3a2b1c',
+    encHyphen: 'sys%62uild',
+    encFirst: '%73ysbuild',
   },
 ];
 
@@ -242,7 +246,7 @@ async function main() {
     const adminTok = await testEnv.signToken(ADMIN_ID);
     const allRawBodies = [];
 
-    // ===== ① 三模块前缀 %编码变体全堵（核心回归） =====
+    // ===== ① 四目录编码变体全堵（核心回归） =====
     for (const p of PROBES) {
       // 明文直连
       let r = await rawGet(`/uploads/${p.mod}/${p.file}`, adminTok);
@@ -263,7 +267,7 @@ async function main() {
         r.status === 403 && r.body && r.body.code === 'DIRECT_ACCESS_FORBIDDEN', JSON.stringify(r.body || r.raw));
 
       // %2F 分隔符编码（原始洞的核心变体：字面前缀 `/uploads/<模块>/` 检查在这里失效）。
-      // 修复后先 decode 再 path.posix.normalize，%2F 解码为 / 后严格命中三前缀正则 → 严格 403
+      // 解码后沿共用真实路径解析；编码分隔符同样落入受保护容器 → 403。
       // （codex 13 MED-1：早前放宽为 403/404 会让"落到 404"掩盖真绕过，归一修复后收紧为严格 403）。
       r = await rawGet(`/uploads/${p.mod}%2F${p.file}`, adminTok);
       allRawBodies.push(r.raw);
@@ -272,9 +276,9 @@ async function main() {
         `status=${r.status} bodyHead=${(r.raw || '').slice(0, 200)}`);
     }
 
-    // 聚合断言：三模块 × 四变体共 12 次响应，没有任何一条泄漏了对应探针的 SECRET 内容
+    // 聚合断言：四目录 × 四变体共16次响应，均不得泄漏探针 SECRET。
     const anyLeak = PROBES.some(p => allRawBodies.some(b => b.includes(p.secret)));
-    check('聚合校验：三模块×四编码变体全部响应体均不含任一探针 SECRET 标记（无一变体泄漏原文）',
+    check('聚合校验：四目录×四编码变体全部响应体均不含任一探针 SECRET 标记（无一变体泄漏原文）',
       !anyLeak, anyLeak ? '发现泄漏，见上方逐条明细' : '12 次响应均无泄漏');
 
     // ===== ⑤ 横切 / 文件系统别名类绕过全堵（codex 13 HIGH + codex 14 建议·realpath 容器归属回归）=====
@@ -350,7 +354,7 @@ async function main() {
 
     // ===== ③ collab 老附件不被误拦（回归·防误伤）=====
     r = await rawGet('/uploads/collab/SEC_PROBE_COLLAB_TEST/probe.txt', adminTok);
-    check('collab 探针明文直连 → 200（不属于三前缀正则，未被新中间件误拦）', r.status === 200, `status=${r.status}`);
+    check('collab 探针明文直连 → 200（未迁移库、未命中四目录，公共路径不误拦）', r.status === 200, `status=${r.status}`);
     check('collab 探针响应体与写入内容逐字节一致（非误伤成 403/404 空壳）', r.raw === COLLAB_SECRET, `raw=${(r.raw || '').slice(0, 100)}`);
 
     // ===== ④ 可选加固：issue-lite 鉴权下载端点本身不受合并影响（自造样本：建单 + 上传，再经鉴权端点下载）=====

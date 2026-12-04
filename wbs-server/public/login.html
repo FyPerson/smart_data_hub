@@ -203,6 +203,7 @@
         </div>
     </div>
 
+    <script src="assets/js/auth-landing.js?v=auto"></script>
     <script>
         const API_URL = '/api';
 
@@ -229,10 +230,10 @@
                         'Authorization': `Bearer ${token}`
                     }
                 })
-                    .then(res => {
+                    .then(async res => {
                         if (res.ok) {
-                            // token有效,跳转到主页
-                            window.location.href = '/Task_Pool.html';
+                            const user = await res.json();
+                            window.location.href = signedInLanding(user.role);
                         } else {
                             // token无效,清除
                             localStorage.removeItem('token');
@@ -285,14 +286,7 @@
                     localStorage.setItem('token', data.token);
                     localStorage.setItem('user', JSON.stringify(data.user));
 
-                    // 根据角色跳转到不同页面
-                    if (data.user.role === 'viewer') {
-                        // 查看者跳转到统计中心
-                        window.location.href = '/Statistics.html';
-                    } else {
-                        // 其他角色跳转到任务池
-                        window.location.href = '/Task_Pool.html';
-                    }
+                    window.location.href = signedInLanding(data.user.role);
                 } else {
                     showError(data.error || '登录失败');
                 }

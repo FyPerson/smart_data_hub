@@ -378,7 +378,7 @@ function navSelfTest(publicDir) {
             return change(h.replace(entry, ''), iterationRe, (e) => entry + '\n            ' + e);
         }, '应紧跟在「系统迭代」链接之后'],
         ['从导航里删掉「统计中心」应红', (h) => change(h, /<a href="\/Statistics\.html"[^>]*>[\s\S]*?<\/a>/, () => ''), '不逐字相等'],
-        ['改掉标准导航项「数仓任务池」的文字应红', (h) => change(h, /数仓任务池<\/a>/, () => '数仓任务</a>'), '不逐字相等'],
+        ['改掉标准导航项「数据协作」的文字应红', (h) => change(h, /数据协作<\/a>/, () => '协作中心</a>'), '不逐字相等'],
         ['复制一份项目管理入口应红', (h) => change(h, entryRe, (e) => e + '\n            ' + e), '入口（href="/Sys_Build.html"）应恰好 1 个'],
         ['项目管理入口去掉 aria-current 应红', (h) => change(h, entryRe, (e) => e.replace(' aria-current="page"', '')), '应带 aria-current="page"'],
         ['项目管理入口去掉选中样式应红', (h) => change(h, entryRe, (e) => e.replace(' ' + NAV_ENTRY_STYLE, '')), '应带选中样式'],

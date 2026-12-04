@@ -16,7 +16,7 @@
  *   ③ Playwright `page.on('request')` 的请求 URL 列表：浏览器**实际要请求**的 URL（含被缓存满足的），用来核对请求路径与指纹文件一致。
  *
  * A 合成页（主判据）：a.html 引用 js/one.js?v=auto、js/two.js?v=auto、css/s.css?v=auto。A1 首开 / A2 请求路径与指纹文件一致 / A3 不改文件再开 / A4 改 one.js 再开 / A5 只改 mtime / A6 旧 ETag 手工条件请求。
- * B 真实页抽查：仓库 wbs-server/public 逐文件复制到另一临时目录（只读源），打开 Task_Pool / Data_Collab / IT_Ledger。
+ * B 真实页抽查：仓库 wbs-server/public 逐文件复制到另一临时目录（只读源），打开 Dashboard / Data_Collab / IT_Ledger。
  *   先读复制出的**原始** HTML 建本地 JS/CSS 引用清单（独立基准），与响应 HTML 的清单逐条对比（顺序 / 路径 / 除 v 外的查询参数 / 片段 / 出现次数一致；原始 v 恒为 auto、响应 v 为 12 位十六进制）；
  *   再核对浏览器实际发出的每个本地 JS / CSS 请求都带正确的 12 位指纹（= 该文件字节 sha256 前 12 位）。
  *
@@ -343,7 +343,7 @@ async function partA(mod, staticBlock) {
 }
 
 // ───────────────────────── B 真实页抽查 ─────────────────────────
-const B_PAGES = ['Task_Pool.html', 'Data_Collab.html', 'IT_Ledger.html'];
+const B_PAGES = ['Dashboard.html', 'Data_Collab.html', 'IT_Ledger.html'];
 const NON_LOCAL_RE = /^(?:[a-z][a-z0-9+.\-]*:|\/\/)/i;
 /** 公网域名之外的主机（回环 / localhost / IP 字面量 / 无点主机名）：被拦下就是越界，不是 CDN */
 const isNonCdnHost = (host) => host === 'localhost' || host.includes(':') || /^\d+(?:\.\d+){3}$/.test(host) || !host.includes('.');

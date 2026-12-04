@@ -434,7 +434,9 @@ function selfTest() {
   const check = (name, ok, detail) => { if (ok) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name}  ${detail || ''}`); } };
   const J2 = (v) => JSON.stringify(v);
 
-  const wbFile = path.join(PUBLIC_DIR, 'Model_Workbench.html');
+  // 自检语料：旧配置台页面的冻结副本（#121 C3g 切换提交里旧页面被删除，内容取自提交 ef762254 的 public/Model_Workbench.html，一个字节没改）。
+  // 它有 100 多个内联处理器，是自检逐个变异的语料；public 下现在的页面（含 Model_Workbench.html，已是没有内联处理器的新模型页）不再当语料。
+  const wbFile = path.join(__dirname, 'fixtures', 'inline-handler-selftest', 'model-workbench-legacy.html');
   const wb = fs.readFileSync(wbFile, 'utf8');
   const base = analyze(wb, { file: 'Model_Workbench.html' });
   check('前提：配置台抽到的处理器数 ≥ 100', base.handlers.length >= 100, `n=${base.handlers.length}`);

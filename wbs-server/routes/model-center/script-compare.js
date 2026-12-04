@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * save-scripts 的脚本「内容是否实质变化」比较（#77 C1a，从 server.js 抽出）。
+ * 版本包编解码与脚本生成共用的「内容是否实质变化」比较（#77 C1a 从 server.js 抽出）。
  *
  * 只剔脚本「头部生成信息行」里随生成时刻 / 配置版本变化的值，不碰业务 SQL。
  * 头部行清单（全部来自 public/assets/js/model-script-gen.js 的脚本生成器，按函数名定位；#77 C3a 前在 Model_Center.html 内联）：

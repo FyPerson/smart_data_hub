@@ -1,0 +1,198 @@
+1		
+2		
+3		
+4		
+5		
+6		
+7		
+8		
+9		
+10		
+11		
+12		
+13		
+14		
+15		
+16		
+17		
+18		
+19		
+20		
+21		
+22		
+23		
+24		
+25		
+26		
+27		
+28		
+29		
+30		
+31		
+32		
+33		
+34		
+35		
+36		
+37		
+38		
+39		
+40		
+41		
+42		
+43		
+44		
+45		
+46		
+47		
+48		
+49		
+50		
+51		
+52		
+53		
+54		
+55		
+56		
+57		
+58		
+59		
+60		
+61		
+62		
+63		
+64		
+65		
+66		
+67		
+68		
+69		
+70		
+71		
+72		
+73		
+74		
+75		
+76		
+77		
+78		
+79		
+80		
+81		
+82		
+83		
+84		
+85		
+86		
+87		
+88		
+89		
+90		
+91		
+92		
+93		
+94		
+95		
+96		
+97		
+98		
+99		
+100		
+101		
+102		
+103		
+104		
+105		
+106		
+107		
+108		
+109		
+110		
+111		
+112		
+113		
+114		
+115		
+116		
+117		
+118	field	f:w0037_id
+119	field	f:w0037_code
+120	field	f:w0037_name
+121	field	f:w0037_full_name
+122	field	f:w0037_w0129
+123	field	f:w0037_type
+124	field	f:w0009_id
+125	field	f:w0120_id
+126	field	f:w0037_id_w0130
+127	field	f:w0131
+128	field	f:w0094
+129	field	f:is_w0077
+130	field	f:w0037_w0132
+131	field	f:w0016_status
+132	field	f:is_w0133
+133	field	f:w0134_w0037_type
+134	field	f:w0134_w0037_type_str
+135	field	f:w0018
+136	field	f:create_time
+137	der	f:w0037_type_name
+138	der	f:w0037_type_name
+139	der	f:w0037_type_name
+140	der	f:w0037_type_name
+141	der	f:w0037_type_name
+142	der	f:w0037_type_name
+143	der	f:w0037_type_name
+144	der	f:w0037_w0132_name
+145	der	f:w0016_status_name
+146	der	f:w0016_status_name
+147	der	f:w0016_status_name
+148	der	f:w0016_status_name
+149	der	f:w0016_status_name
+150	der	f:w0016_status_name
+151	der	f:w0037_status
+152	der	f:is_w0136
+153	der	f:is_current_w0137
+154	der	f:w0009_name
+155	der	f:w0120_name
+156	der	f:w0139_w0037_id
+157	der	f:w0139_w0037_name
+158	der	f:w0037_name_w0130
+159	sys	
+160	sys	
+161	sys	
+162	sys	
+163	src	src:src
+164	join	join:p
+165		
+166	join	join:w0138
+167		
+168	join	join:w0141
+169		
+170	join	join:w0142
+171		
+172		
+173		
+174		
+175		
+176		
+177		
+178		
+179		
+180		
+181		
+182		
+183		
+184		
+185		
+186		
+187		
+188		
+189		
+190		
+191		
+192		
+193		
+194		
+195		
+196		
+197		
+198		

@@ -74,8 +74,7 @@ const MUTATIONS = [
     from: "model.acceptance.prevResult = accEv.state === 'stale' ? (accEv.prevResult ?? null) : null;", to: "model.acceptance.prevResult = accEv.prevResult ?? 'pass';" },
   { id: 'detail-no-reason', label: 'D3 详情不带 reason（置空串）', expectPrefix: '六·', file: SRV,
     from: "model.acceptance.reason = accEv.reason || '';", to: "model.acceptance.reason = '';" },
-  { id: 'detail-with-task', label: 'D4 详情判定误带 opts.task（门禁口径，与列表不同口径）', expectPrefix: '六·', file: SRV,
-    from: 'const accEv = evaluateAcceptance(model, await fetchRecordsByModelId(db, model.id));', to: "const accEv = evaluateAcceptance(model, await fetchRecordsByModelId(db, model.id), { task: { created_at: '2099-01-01 00:00:00' } });" },
+  // C1e1退役D4 detail-with-task：第三参数已不影响判定。verify-model-acceptance逐结果验证同口径。
   { id: 'detail-no-try-catch', label: 'D5 详情去掉 acceptance 的 try / catch（取数抛错拖垮详情）', expectPrefix: '六·', file: SRV,
     from: ['        } catch (accErr) {', "            logger.error('Failed to attach acceptance to model detail:', accErr);", '            model.acceptance = null;', '        }'].join(NL),
     to: ['        } finally {', '            void 0;', '        }'].join(NL) },
@@ -331,7 +330,7 @@ async function main() {
       if (o1) console.log('语句序列（1 行）：' + NL + o1.stmts.map((s, i) => `  ${i + 1}. ${s}`).join(NL));
       check('五·SQL 条数：两种请求各 3 次都得到有效记录（行数符合：恰 1 行 / ≥ 80 行）', good(one).length === 3 && good(all).length === 3, J({ one, all: all.map((x) => x.bad || x.rows) }));
       check('五·SQL 条数：恰 1 行与 ≥ 80 行的最小条数相等且 === 5（与模型数无关）', !!o1 && !!oa && o1.n === oa.n && o1.n === 5, J({ one: o1 && o1.n, all: oa && oa.n }));
-      const PRE = ['SELECT dm.*,', 'SELECT id, model_id, test_time', 'SELECT l.model_id AS model_id, o.schema_name', 'SELECT l.model_id AS model_id, COUNT(*)', 'SELECT id, table_name, table_comment, layer, status, config_mode, dim_config, is_deleted FROM data_models'];
+      const PRE = ['SELECT dm.* FROM data_models dm WHERE', 'SELECT id, model_id, test_time', 'SELECT l.model_id AS model_id, o.schema_name', 'SELECT l.model_id AS model_id, COUNT(*)', 'SELECT id, table_name, table_comment, layer, status, config_mode, dim_config, is_deleted FROM data_models'];
       const seqOk = (x) => !!x && x.stmts.length === PRE.length && PRE.every((p, i) => x.stmts[i].startsWith(p));
       check('五·SQL 条数：最小那次的语句前缀序列与手写清单逐条相同（主查询 → 验收记录 → 对象名聚合 → 对象计数 → 全量模型）', seqOk(o1) && seqOk(oa), J({ one: o1 && o1.stmts, all: oa && oa.stmts }));
     }

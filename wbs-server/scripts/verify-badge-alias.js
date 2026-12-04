@@ -150,35 +150,6 @@ const STYLE_TAIL_WHITELIST = Object.freeze({
 //     backendSource  后端状态源 { label, mode:'equal'|'subset', extract(serverJsSrc)=>string[] }（B-H7②③）
 //     rawConcatForbidden  禁止出现的"原值直拼 class"正则
 // ============================================================
-// ── S4：任务池 / 工作台共用的期望表 ────────────────────────────────────────
-//   两页共用 app.js 的同一个白名单（TASK_STATUS_BADGE），期望表只写一份、两个 spec 同引，
-//   免得"改了一页忘了另一页"——这类双份手抄表正是本守卫一直在防的漂移形态。
-const TASK_STATUS_EXPECT = Object.freeze({
-    OPEN: 'sem-wait',
-    CLAIMED: 'sem-active',
-    ON_HOLD: 'sem-hold',
-    TRANSFERRING: 'sem-staging',
-    DONE: 'sem-review',
-    ARCHIVED: 'sem-archived',
-});
-// 文案表：卡片文案 label / 抽屉文案 drawerLabel，取值来自 S0 双矩阵实测的**现网各分支实际文案**。
-//   DONE 两处不同（卡片「待确认」/ 抽屉「已提交」）是历史现状，S4 原样保留、逐字钉死。
-const TASK_STATUS_LABELS = Object.freeze({
-    OPEN: { label: '待认领', drawerLabel: '待认领' },
-    CLAIMED: { label: '进行中', drawerLabel: '进行中' },
-    ON_HOLD: { label: '存疑', drawerLabel: '存疑' },
-    TRANSFERRING: { label: '转发中', drawerLabel: '转发中' },
-    DONE: { label: '待确认', drawerLabel: '已提交' },
-    ARCHIVED: { label: '已归档', drawerLabel: '已归档' },
-});
-// 两页共同的旧类禁令。
-//   ⚠️ 作用域：只对本 spec 的源（该页 HTML + app.js）生效。`status-badge` 在
-//   Asset_Center / Domain_Manager 页内仍是合法输出（它们不在 spec 里，不被扫），
-//   style.css 的 `.status-badge` base 也**有意保留**（P1 口径），由 verify-unify-static.js 的
-//   "退场不过头"断言单独看住。这里禁的是"这两页 + app.js 里还残留旧徽章类"。
-const TASK_LEGACY_BADGE_CLASSES = Object.freeze([
-    'badge-open', 'badge-claimed', 'badge-done', 'badge-hold', 'badge-archived', 'status-badge',
-]);
 
 // server.js 里 keys===values 形态的状态常量提取器（MODEL_STATUS / TASK_STATUS 同款）。
 //   先断言"键与值逐项相等"这条契约，再拿 **value 集**去比——只比 key 的话，把 ONLINE 的值
@@ -496,11 +467,15 @@ const PAGE_ALIAS_SPECS = [
         file: 'Model_Center.html',
         mode: 'sem',
         // #77 C4a：目录列表代码抽到 model-catalog.js（经典脚本，逐字搬迁）。进 sharedJs（逐行解析），不进 SCRIPT_REGISTRY（那只是豁免）
-        sharedJs: ['assets/js/model-catalog.js'],
+        // #121 C3a-1（2026-11-19）：状态对应表（MDC_STATUS_CLASS / mdcStatusClass / MODEL_STATUS_MAP）从页内脚本搬到 assets/js/model-status.js
+        //   （模型页也要用同一份，且按守卫不能引用 model-catalog.js），所以该文件进 sharedJs；页内不再有这四个定义。
+        // #121 C5c（2026-11-30）：目录页退役变更历史弹窗，脚本引用随页面删除。
+        sharedJs: ['assets/js/model-status.js', 'assets/js/model-catalog.js'],
         // 方案 §2.5 明文五值（原实现只有 ONLINE/非 ONLINE 二值 → 正向行为变更）
+        // 2026-11-19 用户定：OFFLINE 已下线由 sem-archived 改 sem-wait（灰），随 #121 C3a-1 同批
         expectStatuses: {
             CREATED: 'sem-wait', DEVELOPING: 'sem-active', REVIEWING: 'sem-review',
-            ONLINE: 'sem-done', OFFLINE: 'sem-archived',
+            ONLINE: 'sem-done', OFFLINE: 'sem-wait',
         },
         mapConst: 'MDC_STATUS_CLASS',
         statusSource: { const: 'MODEL_STATUS_MAP', kind: 'objectKeys' },
@@ -533,81 +508,42 @@ const PAGE_ALIAS_SPECS = [
         rawConcatForbidden: [/u-status-badge (?:sem-)?\$\{(?!mdcStatusClass\()/],
         requiresComponentsCss: true,
     },
+    {
+        // #121 C3a-3（2026-11-19）：新模型页（C3g 切换提交之前叫临时文件 Model_Workbench_next.html，现为 Model_Workbench.html）。页内没有内联脚本，徽章全在 model-page-shell.js 里用 DOM API 写；
+        //   状态对应表与文案表同样来自 model-status.js（与目录页同一份）。其余本地脚本：app.js 与 model-page-core.js 在 SCRIPT_REGISTRY 里登记为不产出徽章 class。
+        file: 'Model_Workbench.html',
+        mode: 'sem',
+        sharedJs: ['assets/js/model-status.js', 'assets/js/model-page-shell.js'],
+        expectStatuses: {
+            CREATED: 'sem-wait', DEVELOPING: 'sem-active', REVIEWING: 'sem-review',
+            ONLINE: 'sem-done', OFFLINE: 'sem-wait',
+        },
+        mapConst: 'MDC_STATUS_CLASS',
+        statusSource: { const: 'MODEL_STATUS_MAP', kind: 'objectKeys' },
+        backendSources: [
+            {
+                label: 'server.js MODEL_STATUS 常量',
+                mode: 'equal',
+                astExtract: keysEqualValuesConstExtract('MODEL_STATUS'),
+            },
+        ],
+        classGate: 'mdcStatusClass',
+        // 状态徽章的类只经 mdcStatusClass(model.status) 取（model-page-shell.js 的 statusBadge，恰 1 处）；验收标记另写 className = 'u-status-badge ' + MP_ACCEPT_CLASS[accState]（见 domApiAllow）
+        renderGate: ['mdcStatusClass', 'mdcStatusClass(model.status)'],
+        renderGateCount: { mdcStatusClass: 1, 'mdcStatusClass(model.status)': 1 },
+        domApiAllow: ["className = 'u-status-badge ' + mdcStatusClass(model.status)", "className = 'u-status-badge ' + MP_ACCEPT_CLASS[accState]"],
+        // 验收标记的类不是模型状态对应表的成员：按白名单常量登记（结构校验同其他页：声明恰一处、Object.freeze(对象字面量)、无重复键、值域与这里逐项全等）
+        extraWhitelistConsts: [
+            {
+                name: 'MP_ACCEPT_CLASS', shape: 'stringValues', values: ['sem-done', 'sem-failed'],
+                why: '页头验收标记：pass / warn → sem-done，fail → sem-failed',
+            },
+        ],
+        forbiddenClasses: ['b-status', 'b-status-off'],
+        rawConcatForbidden: [/u-status-badge (?:sem-)?\$\{(?!mdcStatusClass\()/],
+        requiresComponentsCss: true,
+    },
 
-    // ══ 以下两页走 **sem 模式 + 共享 JS 源**（S4 遗留层切换）════════════════════════
-    //   与 PF/MC 的差别只有一个：徽章代码不在页内，而在 13 页共享的 assets/js/app.js。
-    //   Task_Pool 页面自身**零徽章代码**（S0 实测 grep `badge` = 0 命中），
-    //   My_Workspace 只有一处页内抽屉副本，其余同样来自 app.js。
-    //   故两 spec 都声明 sharedJs，把 app.js 纳入解析源——否则断言全落在空源上一路假绿。
-    {
-        file: 'Task_Pool.html',
-        mode: 'sem',
-        sharedJs: ['assets/js/app.js'],
-        expectStatuses: TASK_STATUS_EXPECT,
-        mapConst: 'TASK_STATUS_BADGE',
-        // 本页 map 的 value 是对象（{cls,label,drawerLabel}），class 片段取 .cls
-        mapValueField: 'cls',
-        expectLabels: TASK_STATUS_LABELS,
-        backendSources: [
-            {
-                // task_pool 表的 status 列**没有 CHECK**（`status TEXT DEFAULT 'OPEN'`），
-                //   真正的枚举真相源是 server.js 的 TASK_STATUS 常量（keys===values，6 值）。
-                //   后端加状态而前端没接线 → 这条红。
-                label: 'server.js TASK_STATUS 常量',
-                mode: 'equal',
-                astExtract: keysEqualValuesConstExtract('TASK_STATUS'),
-            },
-        ],
-        // 渲染点：app.js 内 createCard 1 处（1 参）+ 抽屉 1 处（2 参）；class 出口 taskStatusClass 恰 1 次
-        //   （只被 taskStatusBadge 调用——"唯一出口"这条不变量就落在这个 1 上）。
-        // ⚠️〔B13 维护性风险·先看这段再动手〕这里的次数是**全文件计数**，而 app.js 是 13 页共享文件：
-        //   S5 扩到别的徽章族、或任何人在 app.js 里新加一处 taskStatusBadge/taskStatusClass 调用，
-        //   这两条恰等断言会立刻红——**红得对，但顺序不能反**。
-        //   正确顺序：先改本 spec 的期望次数（把新调用点写进来，顺手想清楚它该不该存在），
-        //   再改代码；反过来做的话，一片红灯里很容易顺手把数字改大了事，恰等断言就退化成了计数器。
-        //   若将来调用点多到"改一次代码要动一次 spec"变成负担，正确的走法是把徽章渲染从 app.js
-        //   拆成独立模块再按模块计数，而不是放宽这条断言。
-        classGate: 'taskStatusClass',
-        renderGate: ['taskStatusClass', 'taskStatusBadge', 'taskStatusBadge(task.status)', "taskStatusBadge(task.status, 'drawer')"],
-        renderGateCount: {
-            taskStatusClass: 1,
-            taskStatusBadge: 2,
-            'taskStatusBadge(task.status)': 1,
-            "taskStatusBadge(task.status, 'drawer')": 1,
-        },
-        forbiddenClasses: TASK_LEGACY_BADGE_CLASSES,
-        rawConcatForbidden: [/u-status-badge (?:sem-)?\$\{(?!taskStatusClass\()/],
-        requiresComponentsCss: true,
-    },
-    {
-        file: 'My_Workspace.html',
-        mode: 'sem',
-        sharedJs: ['assets/js/app.js'],
-        expectStatuses: TASK_STATUS_EXPECT,
-        mapConst: 'TASK_STATUS_BADGE',
-        mapValueField: 'cls',
-        expectLabels: TASK_STATUS_LABELS,
-        backendSources: [
-            {
-                label: 'server.js TASK_STATUS 常量',
-                mode: 'equal',
-                astExtract: keysEqualValuesConstExtract('TASK_STATUS'),
-            },
-        ],
-        // 本页比 Task_Pool 多一处**页内抽屉副本**的调用（乙3：只改 app.js 覆盖不到它），
-        //   故 taskStatusBadge 总数 3 = app.js 2 + 页内 1，drawer 形态 2 = app.js 1 + 页内 1。
-        classGate: 'taskStatusClass',
-        renderGate: ['taskStatusClass', 'taskStatusBadge', "taskStatusBadge(task.status, 'drawer')"],
-        extraSinkGates: ['mwPriClass'],
-        renderGateCount: {
-            taskStatusClass: 1,
-            taskStatusBadge: 3,
-            "taskStatusBadge(task.status, 'drawer')": 2,
-        },
-        forbiddenClasses: TASK_LEGACY_BADGE_CLASSES,
-        rawConcatForbidden: [/u-status-badge (?:sem-)?\$\{(?!taskStatusClass\()/],
-        requiresComponentsCss: true,
-    },
 ];
 
 // ============================================================
@@ -1235,15 +1171,35 @@ const SCRIPT_REGISTRY = Object.freeze({
     },
     'Periodic_Fetch.html': {
         'assets/js/app.js': '同上，本页无任务卡/任务抽屉；徽章由页内 pfStatusClass 产出',
+        'assets/js/auth-landing.js': '只返回按角色选择的页面路径，不碰 DOM',
     },
     'Model_Center.html': {
-        'assets/js/app.js': '同上，本页无任务卡/任务抽屉；徽章由页内 mdcStatusClass 经 mdcEl 产出',
+        'assets/js/app.js': '同上，本页无任务卡/任务抽屉；徽章由 model-status.js 的 mdcStatusClass 产出（抽屉经页内 mdcEl、列表经 model-catalog.js 的 catalogEl）',
         'assets/js/model-detail-normalize.js': '模型详情数据归一化，纯数据变换，不碰 DOM',
         'assets/js/model-catalog-core.js': '目录列表纯函数核心（#77 C4b）：分组 / 命中 / 排序 / 分页 / 事件顺序，纯数据变换，不碰 DOM、不写任何 class',
-        'assets/js/model-script-gen.js': '脚本生成器（#77 C3a 自本页内联抽出）：配置对象 → DDL / ETL / FDL / ODS 脚本文本的纯字符串函数，不碰 DOM、不写任何 class，不产出徽章',
     },
-    'Task_Pool.html': {},        // app.js 必须走 sharedJs，此处有意留空
-    'My_Workspace.html': {},     // 同上
+    'Model_Workbench.html': {
+        'assets/js/app.js': '同上，本页无任务卡/任务抽屉；徽章由 model-page-shell.js 经 model-status.js 的 mdcStatusClass 产出',
+        'assets/js/model-catalog-core.js': '目录列表纯函数核心（#77 C4b；#121 C3c-1 起新模型页「来源关联」页签取它的 IMPL_BADGE_LABELS / IMPL_BADGE_TONE 文案与色调表）：纯数据变换，不碰 DOM、不写任何 class',
+        'assets/js/model-page-sources.js': '新模型页「来源关联」页签（#121 C3c-1）：来源链 / 关联表与基数 / 上下游 / 实现与一致性；只写 .mp-src* 前缀的页面类与 data-* 属性（一致性与基数的色块是 mp-src-pill 加 mp-src-t-<色调>，不是状态徽章），不写任何徽章相关 class（u-status-badge / sem-*），徽章的类仍只在 model-page-shell.js 里经 mdcStatusClass / MP_ACCEPT_CLASS 产出',
+        'assets/js/model-history.js': '「变更历史」页签取用 LABELS 与 appendActions。版本包在行下方展开，只写 u-btn-secondary 按钮与 mc-history-* 节点，不写徽章 class',
+        'assets/js/model-page-history.js': '新模型页「变更历史」页签（#121 C3c-2）：变更记录与验收记录合并的时间线 / 类型筛选 / 版本包页内展开；只写 .mp-his* 前缀的页面类与 data-* 属性（类型是 mp-his-type 的灰色小标签，不是状态徽章），不写任何徽章相关 class（u-status-badge / sem-*），徽章的类仍只在 model-page-shell.js 里经 mdcStatusClass / MP_ACCEPT_CLASS 产出',
+        'assets/js/model-page-ods.js': '新模型页 ODS 查看视角的「来源」「字段对照」页签（#121 C4d）：来源链 / 下游引用 / 字段表；只写 .mp-od* 前缀与复用 .mp-src* / .mp-fl* 的页面类与 data-* 属性（「主键」「审计」是 .mp-tag 的中性灰色小标记，不是状态徽章；实现与一致性卡由 model-page-sources.js 的 implCard 产出），不写任何徽章相关 class（u-status-badge / sem-*），徽章的类仍只在 model-page-shell.js 里经 mdcStatusClass / MP_ACCEPT_CLASS 产出',
+        'assets/js/model-page-core.js': '新模型页核心（#121 C3a-3）：地址参数 / 取数 / 分支 / 状态对象 / 摘要与提醒文字，只产出字符串与数据，不碰 DOM、不写任何 class（徽章的类由 model-page-shell.js 写）',
+        'assets/js/model-script-gen.js': '脚本生成器（#77 C3a 自 Model_Center.html 内联抽出，#121 C3b-2 起新模型页「完整 SQL」页签在没有版本包时用它现场生成语句）：配置对象 → DDL / ETL / FDL 脚本文本的纯字符串函数，不碰 DOM、不写任何 class，不产出徽章',
+        'assets/js/model-page-sql.js': '新模型页「完整 SQL」页签（#121 C3b-2）：语句来源 / 子切换 / SQL 高亮与来源色条 / 复制；只写 .mp-sql* 前缀的页面类与 data-* 属性，不写任何徽章相关 class（u-status-badge / sem-*），徽章的类仍只在 model-page-shell.js 里经 mdcStatusClass / MP_ACCEPT_CLASS 产出',
+        'assets/js/model-page-impl.js': '新模型页「完整 SQL」页签里登记实现没有版本包时的实现对象展示（#121 C3c-3）：按实现对象分块显示登记源码（代码块与复制按钮由 model-page-sql.js 交进来）；只写 .mp-impl* 前缀的页面类与 data-* 属性（类型是 mp-impl-type 的小标签，不是状态徽章），不写任何徽章相关 class（u-status-badge / sem-*），徽章的类仍只在 model-page-shell.js 里经 mdcStatusClass / MP_ACCEPT_CLASS 产出',
+        'assets/js/model-page-draft.js': '新模型页开发视角的草稿 / 保存条 / 保存版本 / 编辑信息 / 离开提醒（#121 C3d-1）：保存条与提示行只写 .mp-savebar / .mp-hint / .mp-notice* 前缀的页面类与 data-* 属性，不写任何徽章相关 class（u-status-badge / sem-*），徽章的类仍只在 model-page-shell.js 里经 mdcStatusClass / MP_ACCEPT_CLASS 产出',
+        'assets/js/model-page-steps.js': '新模型页开发视角第 1 步「粒度与主键」（#121 C3d-1）与第 2 步「来源与关联」（#121 C3d-2）表单：自己新增的页面类只用 .mp-gr* / .mp-sx* 前缀（外加 data-* 属性；主键标签是 mp-gr-chip 的灰色小标签），另复用已有的 .mp-src-* 类：「来源关联」页签的 .mp-src-pill 加 .mp-src-t-<色调>（第 2 步的基数色块）、.mp-src-warn / .mp-src-warn-row / .mp-src-mono（整页提醒）——这些 .mp-src-* 是基数色块与提醒，不是状态徽章；不写任何状态徽章相关 class（u-status-badge / sem-*），徽章的类仍只在 model-page-shell.js 里经 mdcStatusClass / MP_ACCEPT_CLASS 产出',
+        'assets/js/model-page-step-fields.js': '新模型页开发视角第 3 步「字段口径」的字段映射（#121 C3e-1a）：字段表 / 搜索与筛选 / 批量选择菜单 / 本地提示；自己新增的页面类只用 .mp-fm* 前缀（外加 data-* 属性），另复用已有的 .mp-seg（顶部分段）、.mp-tag（来源格里的灰色小标签，不是状态徽章）、.mp-btn / .mp-link / .mp-hint / .mp-sp / .mp-mono / .mp-gr-hint / .mp-panel 等通用类；不写任何状态徽章相关 class（u-status-badge / sem-*），徽章的类仍只在 model-page-shell.js 里经 mdcStatusClass / MP_ACCEPT_CLASS 产出',
+        'assets/js/model-page-step-rules.js': '新模型页开发视角第 4 步「取数规则」（#121 C3e-2）：取数过滤、哈希检测、变更追踪（DWD）、变更检测、索引、版本链与一致性（DIM）、高级取数（共用）；自己新增的页面类只用 .mp-rl* 前缀（外加 data-* 属性），另复用已有的 .mp-fm-hint（本地提示）、.mp-btn / .mp-link / .mp-gr-sec / .mp-gr-h / .mp-gr-hint / .mp-gr-input / .mp-gr-text / .mp-na / .mp-mono / .mp-panel 等通用类；不写任何状态徽章相关 class（u-status-badge / sem-*），徽章的类仍只在 model-page-shell.js 里经 mdcStatusClass / MP_ACCEPT_CLASS 产出',
+        'assets/js/model-page-step-save.js': '新模型页开发视角第 5 步「检查与保存」（#121 C3f-1）：本地检查清单（错误 / 提醒 / 通过）、「保存后会发生什么」、保存前拦截的检查函数；自己新增的页面类只用 .mp-sv* 前缀（外加 data-* 属性），另复用已有的 .mp-btn / .mp-link / .mp-gr-sec / .mp-gr-h / .mp-gr-hint / .mp-panel 等通用类；不写任何状态徽章相关 class（u-status-badge / sem-*），徽章的类仍只在 model-page-shell.js 里经 mdcStatusClass / MP_ACCEPT_CLASS 产出',
+        'assets/js/model-page-ods-steps.js': '新模型页 ODS 开发视角第 1 步「来源登记」与第 2 步「字段对照」（#121 C4e）：来源三分区、获取源表结构的结果说明与提醒；只用 .mp-gr-* / .mp-src-warn / .mp-panel 等已有通用类与 data-* 属性（字段表复用 model-page-ods.js 的 .mp-od* / .mp-fl*），不写任何徽章相关 class（u-status-badge / sem-*），徽章的类仍只在 model-page-shell.js 里经 mdcStatusClass / MP_ACCEPT_CLASS 产出',
+        'assets/js/model-page-step-accept.js': '新模型页开发视角第 6 步「验收上线」（#121 C3f-2b）：四张版本卡、验收卡（验收结果逐条列出）、上线卡（条件说明 / 提醒确认 / 上线）、下线展开区、底部变更历史链接；自己新增的页面类只用 .mp-ac* 前缀（外加 data-* 属性）与 .mp-btn-danger（危险按钮，不是徽章），另复用已有的 .mp-btn / .mp-btn-pri / .mp-link / .mp-gr-sec / .mp-gr-h / .mp-callout / .mp-panel 等通用类；不写任何状态徽章相关 class（u-status-badge / sem-*），徽章的类仍只在 model-page-shell.js 里经 mdcStatusClass / MP_ACCEPT_CLASS 产出',
+        'assets/js/model-page-step-derived.js':'新模型页开发视角第 3 步「字段口径」的「派生口径」（#121 C3e-1b）：左列表加右编辑区、各表达式类型的编辑形态、语句预览与定位；自己新增的页面类只用 .mp-dv* 前缀（外加 data-* 属性），另复用已有的 .mp-fm-hint（本地提示）、.mp-btn / .mp-link / .mp-gr-hint / .mp-na / .mp-mono / .mp-notice-text 等通用类；不写任何状态徽章相关 class（u-status-badge / sem-*），徽章的类仍只在 model-page-shell.js 里经 mdcStatusClass / MP_ACCEPT_CLASS 产出',
+        'assets/js/model-page-new.js': '新模型页新建流程（#121 C3d-3）：选分层 / 命名与基本信息 / 表名预览 / 注册并继续；自己新增的页面类只用 .mp-nw* 前缀（外加 data-* 属性），另复用已有的 .mp-gr* 表单行类与 .mp-lyr* 分层标签（分层标签不是状态徽章）；不写任何状态徽章相关 class（u-status-badge / sem-*），徽章的类仍只在 model-page-shell.js 里经 mdcStatusClass / MP_ACCEPT_CLASS 产出',
+        'assets/js/model-page-fields.js': '新模型页「字段口径」页签（#121 C3b-3）：字段清单 / 分类过滤与搜索 / 与「完整 SQL」双向定位；只写 .mp-fl* 前缀的页面类与 data-* 属性，不写任何徽章相关 class（u-status-badge / sem-*），徽章的类仍只在 model-page-shell.js 里经 mdcStatusClass / MP_ACCEPT_CLASS 产出',
+    },
 });
 
 // 远程脚本**精确 URL 允许表**（含理由）。未登记的远程源判红——
@@ -1251,9 +1207,6 @@ const SCRIPT_REGISTRY = Object.freeze({
 const REMOTE_SCRIPT_ALLOW = Object.freeze({
     'Statistics.html': {
         'https://cdn.jsdelivr.net/npm/echarts@5.4.3/dist/echarts.min.js': '图表库，渲染在 <canvas> 内，不产出 DOM class',
-    },
-    'Task_Pool.html': {
-        'https://cdn.jsdelivr.net/npm/marked@11.1.1/marked.min.js': 'Markdown 解析库，只做文本→HTML 转换，输出不含徽章类名',
     },
 });
 
@@ -3348,39 +3301,6 @@ const SECONDARY_FAMILY_SPECS = [
                 return [...m[1].matchAll(/^\s*(\w+)\s*:/gm)].map((x) => x[1]);
             },
         },
-    },
-    {
-        // 优先级族：色值住在共享层 components.css 的 .u-pri（本任务禁区），页面侧只剩"用哪个 class"。
-        //   故本族不做 token 化断言，改为盯**迁移是否真的完成**：新类在册 + 两套旧类连同
-        //   内联取色函数一起退场。〔S5a 自查补入〕最初把本族整个排除在表外，双向证明③
-        //   （把旧的 .task-priority 规则加回去）当场不红——排除得太干净，等于这一族没人看。
-        family: '优先级 u-pri（My_Workspace）',
-        file: 'My_Workspace.html',
-        selector: (c) => c,               // 本族直接写完整选择器
-        classes: {},
-        tokenized: false,
-        tokenizedWhy: 'u-pri 的 P0-P3 色值在共享层 components.css，是本任务的禁区；页面侧无色值可 token 化',
-        requiredSelectors: ['.stats-detail-item .u-pri', '.task-item .u-pri'],
-        retiredClasses: [
-            '.stats-detail-item .priority-badge',
-            '.task-item .task-priority',
-            '.task-item .task-priority.P0',
-            '.task-item .task-priority.P1',
-            '.task-item .task-priority.P2',
-        ],
-        // 渲染点与内联取色函数一并退场（内联 style 的优先级最高，是"共享层说了不算"的来源）
-        //   末条为 MED-4 否定前瞻：插进 u-pri class 位的必须是 gate 调用，或 H1 引入的**规范值单变量**
-        //   `priorityKey`（它的唯一写入就是 `mwPriClass(task.priority)`——这一步由 AST class sink
-        //   溯源逐个证明，本正则只是快速失败层，不重复承担溯源职责）。
-        rawConcatForbidden: [
-            /getPriorityColor\s*\(/, /class="priority-badge/, /class="task-priority/,
-            /u-pri \$\{(?!mwPriClass\(|priorityKey\b)/,
-        ],
-        mapConst: 'MW_PRI_CLASS',
-        expectedMap: { P0: 'P0', P1: 'P1', P2: 'P2', P3: 'P3' },
-        gate: 'mwPriClass',
-        gateCount: 2,
-        mapValueSet: ['P0', 'P1', 'P2', 'P3'],   // 本族 map 的 value 集不等于 classes（classes 有意为空）
     },
     {
         family: '验收徽章 val-badge（Data_Collab）',

@@ -17,11 +17,11 @@
  *     focusCatalogModel，以及内部的 catalogEventState / catalogWritesInFlight / catalogWritesDone / catalogListSeen / catalogListReqSeen / catalogListReqSeq / catalogCoreVersionWarned / catalogViewRaw / catalogSyncState / getCatalogQuery。
  *
  * C4c-2：
- *   · 行 DOM 契约（data-id / data-group / data-act / data-entry / data-menu、菜单与置灰规则、分发表、同步要求等）冻结在 scripts/test-model-catalog-baseline-playwright.js 头部「C4c DOM 契约」，改它须同步改那里与 W 套件；
+ *   · 行 DOM 契约（data-id / data-group / data-act / data-entry / data-menu、菜单与置灰规则、动作表（catalogActPlan，C5b-1 R1 起代替原来的分发 switch）、同步要求等）冻结在 scripts/test-model-catalog-baseline-playwright.js 头部「C4c DOM 契约」，改它须同步改那里与 W 套件；
  *   · 行用 catalogEl 白名单构建函数建 DOM：文本类数据只经 textContent / el.title 写入；data-* 属性只放行白名单键（id / group / entry / model-id / act / menu / sort-by / catalog-state / focus-highlight / domain-code，C4c-3 起另有 expand-toggle / pane-act / catalog-act / open-model），
  *     其值是模型 id、组 id、动作词或业务域代码，经 setAttribute 写入（不经 HTML 解析）；domain-code 是比派单白名单多出的一项：映射到达后就地改文字时要找回该条目的原始业务域代码；
  *     本文件列表区不使用 innerHTML 拼数据（renderPagination 只插数字与固定文案，showDesignNotesPopover 只接收已转义的文本）；
- *   · 列表容器上一个 click 委托（catalogBindList，由 initListSorting 绑定）按 data-act / data-entry 分发，处理函数调用时经全局名取，不缓存引用；open-drawer 只由 Model_Center.html 的 C7 委托处理；
+ *   · 列表容器上一个 click 委托（catalogBindList，由 initListSorting 绑定）按 data-act / data-entry 分发：data-act 经 catalogDispatchAct 现算规格、在规格里找被点的项、再查动作表（catalogActPlan）执行，处理函数调用时经全局名取，不缓存引用；open-drawer 只由 Model_Center.html 的 C7 委托处理；
  *   · 菜单管理器（catalogToggleMenu / catalogCloseMenus 与 document 级 click、capture 阶段 keydown 监听）全部同步执行；任何一次 renderModelsPage 都关闭全部菜单；
  *   · 权限：每行只在 renderModelsPage 内经页内同源函数算一次，结果作为参数传给构建函数（verify-model-permission-id-types.js 守）；
  *   · 新增全局名一律 catalog 前缀（同源守卫 ⑦）。
@@ -95,7 +95,7 @@
  *   · 列表容器 #modelListBody[role="list"] 的每个直接子元素都是 role="listitem"：每个组包装 [data-group]，以及「暂无模型数据」空态；列头 div.catalog-head 去掉 role="row"、各格去掉 role="columnheader"（它们不是表格结构，这两个角色在此无效）；aria-sort 留在排序按钮上（P39）；
  *   · 焦点移出菜单关闭（LOW-9）：document 级 focusin 监听 catalogOnFocusIn——有菜单打开、新获得焦点的元素既不在该菜单内也不在它的触发按钮内（Tab / Shift+Tab 走出去）→ 关闭全部菜单，不抢焦点；菜单项之间、触发按钮 ↔ 菜单项移动不关。至此 document 级监听共三条（click、capture 阶段 keydown、focusin），回调都同步；
  *   · P40：点「清除 N 项」（catalogRailClear）之后焦点移到左栏「全部模型」（[data-rail="view:"]）——清除按钮随筛选清空被「全部」字样替换，焦点否则落回 body；
- *   · 带入项 ⑤：highlightModel 开头先退出未归属模式（MC 初始化里 ?id=X（无 edit / validate）与 dev=1 的 ODS / ADS 两条路径直接调它，未归属模式下列表被隐藏，高亮会落在看不见的列表上）。
+ *   · 带入项 ⑤：highlightModel 开头先退出未归属模式（MC 初始化里只带 ?id=X（无 edit / validate / dev）的路径直接调它；C5b-1 R2 起 validate=1 / dev=1 置灰时的定位改走 focusCatalogModel，未归属模式下列表被隐藏，高亮会落在看不见的列表上）。
  *
  * C4d fix42b（复看收口，缓存串 mcat14 → mcat15；mcat14 已随 9a34ad40 提交，提交后再改 CAT 必须 bump）：
  *   · catalog-mobile-meta 里的状态徽章包进 span.catalog-status-m（徽章仍只由 catalogBuildStatusBadge 构建一处）：窄屏长状态值的收缩约束写在页面自己的包装层上，不再用结构选择器去改共享层徽章的盒模型；
@@ -107,14 +107,20 @@
  *
  * C5 修复批 2（缓存串 mcat16 → mcat17；mcat16 已随 2330460d 提交，提交后再改 CAT 必须 bump）：
  *   · 对外事件：catalogTrackWrite 的 finally 里，在 catalogWritesDone++ 与 reloadCatalogIfStale() 之后向 document 派发 'modelcatalog:write-settled'——每个写请求结束（成败都算）派发一次；
- *     Model_Center.html 的抽屉监听它：在「写结束」这个因果时点判定要不要重载已打开的抽屉（与弹窗关闭时点互补）。CAT 其他任何地方零改动。
+ *     当时 Model_Center.html 的抽屉监听它，在写结束时判断是否重载。#121 C5d-1 删除监听，C5c 随旧弹窗一起退役该事件。
+ *
+ * C5b-1 R2（codex 135 号，2026-11-29）：
+ *   · catalogIsViewer：renderModelsPage 与 catalogRowAbilities 共用的只读账号判法；只读账号在 catalogRowAbilities 里一律按「不能编辑、不能验收」算（不调两个能力函数），地址参数入口因此不会给它任何能力；
+ *   · catalogResolveAct(m, specs, act, area)：点击分发与地址参数入口共用的规格查找（各入口只算一次规格 catalogRowSpecs）；项可点而动作表没有分支时，点击侧按规格过期处理，地址参数侧给 blocked「暂不支持」；
+ *   · catalogDispatchAct：这一行已不在数据里、规格里没有或置灰、动作表没有分支，一律零调用 + 重渲染，再由 catalogFocusAfterStale 把焦点放回同一行的触发按钮（置灰则表名按钮，行不在则列表里第一个可聚焦元素）。
  *
  * 依赖（调用时才读）：
  *   app.js：currentUser、authFetch、escapeHtml、formatDateTimeUnified、showToast；
  *   model-catalog-core.js：ModelCatalogCore（须在本文件之前加载）；
- *   页面内联：MODEL_STATUS_MAP、mdcStatusClass、userCanEditModel、userCanValidateModel，以及分发时按全局名取的目标函数
- *     （openValidationModal / openDimETLModal / openDwdScriptModal / openDDLModal / openDimDDLModal / openDwdDDLModal / openDimConfigViewModal /
- *      openDwdConfigViewModal / openWorkbench / openEditModal / viewModelChangeLogs / deleteModel）。
+ *   assets/js/model-status.js：MODEL_STATUS_MAP、mdcStatusClass（须在本文件之前加载）；
+ *   页面内联：userCanEditModel、userCanValidateModel，以及分发时按全局名取的目标函数
+ *     （#121 C5b-1 起：openValidationModal / openWorkbench / openEditModal / deleteModel；行菜单改为 打开 / 开发 / 语义确认 / 编辑信息 / 下线 / 重新上线 / 删除，
+ *      DDL / ETL / 配置 / 变更历史的菜单入口与对应处理函数调用已删）。
  *
  * 页面引用的缓存串（?v=auto）由服务端按文件内容自动注入，改本文件无需手改页面（页面缓存串由 scripts/verify-shared-css-cache-bust.js 的 S1–S6 静态守卫把关）。
  */
@@ -131,6 +137,9 @@
         let currentSortBy = null;
 
         let currentSortDir = 'desc';
+
+        let catalogReturnPending = false;
+        let catalogReturnModelId = null;
 
         // 字段类型表、状态优先级、parseSqliteTs、sortByField 已搬进 ModelCatalogCore（C4b）；目录排序一律经 ModelCatalogCore.computeView / toggleSort。
 
@@ -152,7 +161,7 @@
         //   catalogListSeen：所有成功到达（令牌通过、listArrived 已应用）的列表请求里，「请求发出时的 catalogWritesDone」的最大值；
         //   catalogListReqSeen：最新一次在途列表请求发出时的 catalogWritesDone（没有在途请求为 -1）；catalogListReqSeq：列表请求序号，只用来判断「这次请求是否仍是最新的」。
         //   过期 ⇔ catalogListSeen < catalogWritesDone（catalogIsStale()）。重载只在「无在途写请求、没有带钩子的弹窗开着、列表过期、且没有已覆盖全部写入的列表请求在途」时发出；
-        //   关闭钩子（五个关闭函数的最后一条语句）与每个写请求结束时都调用同一个 reloadCatalogIfStale()。任何路径的 loadModels()（删除 / 注册 / 批量导入 / 回退 / 本函数）成功都会推进 catalogListSeen；
+        //   验收弹窗关闭与每个写请求结束时都调用 reloadCatalogIfStale()。loadModels() 成功套用列表才推进 catalogListSeen。
         //   失败或被取代什么都不改变（仍过期，下一次关闭钩子 / 写请求结束再试），所以旧请求的失败不会污染新请求的结果。
         //   例外的入口：列表失败提示里的「重试」按钮（catalogRetryList）直接调 loadModels()，不经 reloadCatalogIfStale，因此不受上面的去重条件限制——钩子重载在途时点重试会多发一次请求，
         //   由列表序号取代（先发的那次返回 'discarded'），最终结果仍由最后一次请求决定，正确；这次多出来的请求是已知且接受的（失败后不自动重试，重试只由用户点击触发）。
@@ -184,6 +193,37 @@
         function getCatalogQuery() {
             const el = document.getElementById('searchKeyword');
             return el ? el.value : '';
+        }
+
+        function catalogRememberModel(id) {
+            const number = Number(id);
+            if (Number.isSafeInteger(number) && number > 0) catalogReturnModelId = number;
+        }
+
+        function catalogRestoreReturn() {
+            if (!catalogReturnPending) return;
+            catalogReturnPending = false;
+            const url = new URL(window.location.href);
+            if (url.searchParams.get('return') !== '1') return;
+            const saved = catalogReadReturn();
+            for (const key of ['return', 'id', 'validate', 'dev', 'edit']) url.searchParams.delete(key);
+            if (saved) url.searchParams.delete('search');
+            window.history.replaceState({}, '', url.pathname + url.search + url.hash);
+            if (!saved) return;
+            document.getElementById('searchKeyword').value = saved.query;
+            currentSortBy = saved.sortBy;
+            currentSortDir = saved.sortDir;
+            catalogAdoptFilters(saved);
+            const view = catalogFullView();
+            currentPage = Math.min(saved.page, Math.max(1, view.totalPages));
+            catalogReturnModelId = saved.id;
+            renderModelsPage();
+            catalogSetUnownedMode(saved.unowned);
+            if (saved.id !== null && !ModelCatalogCore.locate(view, saved.id)) {
+                showToast('该模型不在当前筛选结果中', 'info');
+            } else if (saved.id !== null && !saved.unowned) {
+                highlightModel(saved.id);
+            }
         }
 
         /** 由页面全局构造事件态（令牌与序号沿用 catalogEventState） */
@@ -257,11 +297,10 @@
             el.addEventListener('compositionend', applyCatalogSearch);
         }
 
-        /** 带钩子的弹窗此刻是否开着：验收弹窗（静态元素，display 切换）与四个 DDL / ETL 注入式弹窗（存在即开） */
+        /** 有写入且关闭后需要重载目录的验收弹窗是否打开。 */
         function catalogHookModalOpen() {
             const v = document.getElementById('validationModal');
-            if (v && v.style.display !== 'none' && v.style.display !== '') return true;
-            return ['dimDdlPreviewModal', 'dimEtlPreviewModal', 'dwdDdlModal', 'dwdEtlPreviewModal'].some(id => !!document.getElementById(id));
+            return !!v && v.style.display !== 'none' && v.style.display !== '';
         }
 
         /** 列表是否过期：已结束的写请求里，还有没被任何成功到达的列表请求覆盖的 */
@@ -279,7 +318,6 @@
                 catalogWritesInFlight--;
                 catalogWritesDone++;
                 reloadCatalogIfStale();
-                document.dispatchEvent(new CustomEvent('modelcatalog:write-settled'));   // 对外事件（修复批 2）：每个写请求结束（成败都算）派发一次；此刻在途数已 −1、已结束数已 +1，监听方（Model_Center.html 的抽屉重载）读到的是结束之后的计数
             });
         }
 
@@ -403,6 +441,7 @@
                 renderModelsPage(); // 渲染当前页
                 catalogRunEffects(arrived.effects);   // C4c-3：保留下来的展开项重新请求关系（旧内容已被核心置为加载态，renderModelsPage 刚按它渲染）
                 catalogListSeen = Math.max(catalogListSeen, seen);   // 只有成功应用才推进；失败 / 被取代不改变
+                catalogRestoreReturn();
                 return 'arrived';
             } catch (e) {
                 if (myToken !== 0 && catalogEventState.listToken === myToken) { console.warn('[模型目录] 列表加载失败：', e && e.message); return catalogFailList(myToken); }   // C4c-3（3b）：网络错误 / 非 JSON / 核心事件抛出的程序错误，且本请求仍是最新请求：记 warn 后按失败处理
@@ -459,6 +498,7 @@
             // 用当前条件下的核心视图算目标所在组页（与 renderModelsPage 的渲染顺序一致；id 按 String 比较）
             const loc = ModelCatalogCore.locate(catalogFullView(), modelId);   // 全量视图（与当前页无关）：跨页、过滤后、落单伴生都由核心按组定位
             if (!loc) return;
+            catalogRememberModel(modelId);
 
             // 目标所在的页码
             const targetPage = loc.page;
@@ -508,10 +548,14 @@
         // 分层徽章 class（静态白名单；颜色沿用改前的五色，C4e 再改配色）
         const catalogLayerClass = { ODS: 'catalog-layer-ods', DIM: 'catalog-layer-dim', DWD: 'catalog-layer-dwd', DWS: 'catalog-layer-dws', ADS: 'catalog-layer-ads' };
 
-        // 菜单项文案（动作词 → 可见标签）
+        // 菜单项文案（动作词 → 可见标签）。按「所在菜单」分两张表，不让同一个键在一张表里对应两个文案：
+        //   · catalogActLabel：行内「⋯」菜单（#121 C5b-1：打开 / 开发 / 语义确认 / 编辑信息 / 下线 / 重新上线 / 删除；「验收」是行内直接按钮，不在菜单里）
+        //   · catalogValidateMenuLabel：登记实现的 DWD / DIM 上保留的「验收 ▾」阶段下拉（结构 / 数据 / 语义，文案仍是「语义验收」）
         const catalogActLabel = {
-            'etl': 'ETL 脚本', 'ddl': 'DDL', 'edit-config': '编辑配置', 'view-config': '配置（只读）', 'edit-info': '编辑信息', 'history': '变更历史', 'delete': '删除',
-            'validate-structure': '结构验收', 'validate-data': '数据验收', 'validate-semantic': '语义验收', 'validate': '验收',
+            'open': '打开', 'dev': '开发', 'validate-semantic': '语义确认', 'edit-info': '编辑信息', 'offline': '下线', 'online': '重新上线', 'delete': '删除',
+        };
+        const catalogValidateMenuLabel = {
+            'validate-structure': '结构验收', 'validate-data': '数据验收', 'validate-semantic': '语义验收',
         };
 
         // 业务域：code → name 映射（GET /api/domains；到达前或失败时 null，显示代码）
@@ -916,49 +960,46 @@
             return rows === null ? 'failed' : 'ok';
         }
 
-        /** 一行的操作规格（手写规则，对应改前 6 按钮布局 + P-U1 / D-18 / D-19）：{ validate: { kind: direct|menu|disabled, item | items }, more: [项…] }；项 = { act, enabled, reason } */
+        /**
+         * 一行的操作规格（#121 C5b-1，冻结做法 F2；期望表手写在 test-model-catalog-playwright.js W116）：{ validate: { kind: direct|menu|disabled, item | items }, more: [项…] }；项 = { act, enabled, reason }
+         * 种类：伴生表 = companion_of 有值；登记实现 = config_mode 严格等于 'custom'；其余为标准。分层认不得（不是 ODS / DIM / DWD）一律走最保守的一档：行内验收 / 开发置灰「暂不支持」，
+         * 语义确认 / 下线 / 重新上线不显示（它们只属于「分层认得的标准模型」）。「验收」只有行内这一个入口，⋯ 菜单里不放重复项。
+         */
         function catalogActionSpecs(m, layer, canEdit, canValidate) {
             const isCompanion = !!m.companion_of;
+            const isCustom = m.config_mode === 'custom';
             const isODS = layer === 'ODS';
             const isDIM = layer === 'DIM';
             const isDWD = layer === 'DWD';
+            const known = isODS || isDIM || isDWD;
+            const isStd = !isCompanion && !isCustom && known;   // 标准模型（分层认得、非伴生、非登记实现）
             const it = (act, enabled, reason) => ({ act: act, enabled: enabled, reason: reason || '' });
             let validate;
-            if (isCompanion) validate = { kind: 'disabled', item: it('validate', false, '伴生表无需独立验收') };
-            else if (canValidate) {
-                if (isODS) validate = { kind: 'direct', item: it('validate', true) };
-                else if (isDIM) validate = { kind: 'menu', items: [it('validate-structure', true), it('validate-data', true), it('validate-semantic', true)] };
-                else validate = { kind: 'menu', items: [it('validate-structure', true), it('validate-data', true)] };
-            } else validate = { kind: 'disabled', item: it('validate', false, '无验收权限') };
+            if (isCompanion) validate = { kind: 'disabled', item: it('validate', false, '伴生表随主表管理') };
+            else if (!known) validate = { kind: 'disabled', item: it('validate', false, '暂不支持') };
+            else if (!canValidate) validate = { kind: 'disabled', item: it('validate', false, '无验收权限') };
+            else if (isCustom && isDIM) validate = { kind: 'menu', items: [it('validate-structure', true), it('validate-data', true), it('validate-semantic', true)] };   // 登记实现 DIM：保留分阶段下拉
+            else if (isCustom && isDWD) validate = { kind: 'menu', items: [it('validate-structure', true), it('validate-data', true)] };                              // 登记实现 DWD
+            else validate = { kind: 'direct', item: it('validate', true) };   // 标准 ODS / DWD / DIM（分发为跳转验收地址）与登记实现 ODS（分发为目录页验收弹窗）
             const more = [];
-            if (isCompanion) more.push(it('etl', false, '伴生表写入逻辑在主表增量 ETL 的 Step 3 中'));
-            else if (isODS) more.push(it('etl', false, 'ODS 同步由 FDL 工具管理'));
-            else if (isDIM || isDWD) more.push(it('etl', true));
-            else more.push(it('etl', false, '暂不支持'));
-            if (isCompanion) more.push(it('ddl', false, '请在主表 DDL 弹窗中切换「伴生表 DDL」标签页查看'));
-            else if (isODS || isDIM || isDWD) more.push(it('ddl', true));
-            else more.push(it('ddl', false, '暂不支持'));
-            if (isCompanion) {
-                more.push(it('view-config', true, '伴生表配置由主表自动管理（只读）'));
-                more.push(canEdit ? it('edit-info', true) : it('edit-info', false, '无编辑权限'));   // P-U1 / Q7：伴生行开放「编辑信息」，按编辑权限
-            } else if ((isDIM || isDWD) && canEdit) {
-                more.push(it('edit-config', true));
-                more.push(it('edit-info', true));
-            } else if (isDIM || isDWD) {
-                more.push(it('view-config', true, isDIM ? '查看 DIM 配置（只读）' : '查看 DWD 配置（只读）'));
-            } else {
-                if (isODS) more.push(it('edit-config', false, 'ODS 无平台配置，请用编辑信息'));   // D-18
-                more.push(canEdit ? it('edit-info', true) : it('edit-info', false, '无编辑权限'));
-            }
-            more.push(it('history', true, '查看变更历史'));
-            if (isCompanion) more.push(it('delete', false, '伴生表随主模型的变更追踪开关增删'));   // P-U1：伴生行删除一律置灰，原因优先于权限文案
+            more.push(it('open', true));
+            if (isCompanion) more.push(it('dev', false, '伴生表随主表管理'));
+            else if (!known) more.push(it('dev', false, '暂不支持'));
+            else if (isCustom && isODS) more.push(it('dev', false, '登记实现的 ODS 暂不支持在页面上修改'));
+            else if (canEdit || canValidate) more.push(it('dev', true));
+            else more.push(it('dev', false, '无编辑或验收权限'));
+            if (isStd && isDIM) more.push(canValidate ? it('validate-semantic', true) : it('validate-semantic', false, '无验收权限'));
+            more.push(canEdit ? it('edit-info', true) : it('edit-info', false, '无编辑权限'));   // 伴生表也按能力
+            if (isStd && m.status === 'ONLINE') more.push(canValidate ? it('offline', true) : it('offline', false, '无验收权限'));
+            else if (isStd && m.status === 'OFFLINE') more.push(canValidate ? it('online', true) : it('online', false, '无验收权限'));
+            if (isCompanion) more.push(it('delete', false, '伴生表随主表管理'));   // 伴生行删除一律置灰，原因优先于权限文案
             else more.push(canEdit ? it('delete', true) : it('delete', false, '无删除权限'));
             return { validate: validate, more: more };
         }
 
-        /** 菜单项：button[role=menuitem][data-act]；置灰项 = disabled + aria-disabled，原因同时写在 title 与可见的 .model-menu-reason 里（文本逐字相同） */
-        function catalogMenuItem(spec) {
-            const kids = [catalogEl('span', { className: 'catalog-menu-label', text: catalogActLabel[spec.act] })];
+        /** 菜单项：button[role=menuitem][data-act]；置灰项 = disabled + aria-disabled，原因同时写在 title 与可见的 .model-menu-reason 里（文本逐字相同）；文案按所在菜单的标签表取（labels） */
+        function catalogMenuItem(spec, labels) {
+            const kids = [catalogEl('span', { className: 'catalog-menu-label', text: labels[spec.act] })];
             if (!spec.enabled && spec.reason) kids.push(catalogEl('span', { className: 'model-menu-reason', text: spec.reason }));
             return catalogEl('button', {
                 className: 'catalog-menu-item', type: 'button', role: 'menuitem', 'data-act': spec.act,
@@ -966,14 +1007,15 @@
             }, kids);
         }
 
-        /** 触发按钮 + 同条目内部渲染时建好的菜单（关闭带 hidden）；菜单 id 用模型 id 拼出，全页唯一 */
+        /** 触发按钮 + 同条目内部渲染时建好的菜单（关闭带 hidden）；菜单 id 用模型 id 拼出，全页唯一；kind 'validate' 用阶段下拉标签表，'more' 用行菜单标签表 */
         function catalogBuildMenu(kind, modelId, triggerText, ariaLabel, items) {
             const menuId = 'catalog-menu-' + kind + '-' + modelId;
+            const labels = kind === 'validate' ? catalogValidateMenuLabel : catalogActLabel;
             const trigger = catalogEl('button', {
                 className: 'catalog-menu-trigger', type: 'button', 'data-menu': kind, 'aria-haspopup': 'menu',
                 'aria-expanded': 'false', 'aria-controls': menuId, 'aria-label': ariaLabel, text: triggerText,
             });
-            const menu = catalogEl('div', { className: 'catalog-menu', id: menuId, role: 'menu', hidden: true }, items.map(catalogMenuItem));
+            const menu = catalogEl('div', { className: 'catalog-menu', id: menuId, role: 'menu', hidden: true }, items.map(spec => catalogMenuItem(spec, labels)));
             return catalogEl('span', { className: 'catalog-menu-wrap' }, [trigger, menu]);
         }
 
@@ -1295,7 +1337,7 @@
 
         /** 一个模型条目（主模型与伴生都是 [data-id]）：首行 = 展开按钮 / 分层 / 表名+中文短名+标签 / 状态 / 最近验收 / 负责人 / 操作；第二行 = #id / 实现说明首句 / 业务域 / 更新时间 / 关系计数；展开区（pane）由 renderModelsPage / catalogApplyPane 追加 */
         function catalogBuildEntry(m, canEdit, canValidate, isViewer, expanded) {
-            const layer = String(m.layer === null || m.layer === undefined ? '' : m.layer).toUpperCase();
+            const layer = catalogLayerOf(m);
             const isCompanion = !!m.companion_of;
             const isCustom = m.config_mode === 'custom';
             const modelId = String(m.id);
@@ -1357,7 +1399,7 @@
             if (!catalogComposing) { catalogRenderedQuery = getCatalogQuery(); }   // C4c-4（4a，P36）：记下这次画面所用的搜索词；4d：组字期间不记（列表照常渲染，但旧词仍是组字前的词）
 
             // 角色说明：viewer=只读, user=数据开发, publisher=发布者, admin=管理员
-            const isViewer = !!(currentUser && currentUser.role === 'viewer');
+            const isViewer = catalogIsViewer();
             const list = document.getElementById('modelListBody');
 
             // 列头「操作」格：viewer 隐藏但节点保留
@@ -1377,6 +1419,7 @@
                 if (g.orphan) kids.push(catalogEl('div', { className: 'catalog-group-head', text: '主模型不在列表中' }));   // D-15：落单伴生组头
                 g.members.forEach(m => {
                     // 权限判断（#77 P22）：页内内联的同源函数，经全局名调用，每行只算一次；ID 一律 String() 比较
+                    //   R1：点击分发与地址参数入口经 catalogRowAbilities 现算同样两个函数（取法相同）；这里保持直接调用——verify-model-permission-id-types.js 与 verify-model-catalog-core.js 的 W:perm 钉着「renderModelsPage 里各恰一次」，不在本批围栏内改
                     const canEditThisModel = userCanEditModel(m);
                     const canValidateThisModel = userCanValidateModel(m);
                     const entryEl = catalogBuildEntry(m, canEditThisModel, canValidateThisModel, isViewer, expandedSet.has(String(m.id)));
@@ -1396,6 +1439,7 @@
 
             catalogSyncListState();   // 契约 11：数据至少成功套用过一次后才是 "ready"（失败 "error"，数据到达前不设）；之后每次重渲染都不清
             catalogLoadDomains();   // 业务域映射：首次渲染时发一次请求
+            document.dispatchEvent(new CustomEvent('modelcatalog:view-rendered', { detail: view }));
         }
 
         // 渲染分页控件
@@ -1583,42 +1627,130 @@
             return window[name].apply(window, args);
         }
 
-        /** data-act 分发（参数个数与改前逐字段相同）：id 取 m.id（数字）；layer 分支一律 String(...).toUpperCase() */
+        // ==================== #121 C5b-1 R1：规格与分发只有一份条件（codex 134 号 M3、H1、H2、M2）====================
+        // 「这一行现在有哪些操作、哪些可点」只由 catalogActionSpecs 决定。渲染（catalogBuildEntry）、点击分发、地址参数（?validate=1 / ?dev=1，Model_Center.html）三处都用同一个 catalogActionSpecs；分发与地址参数经 catalogRowSpecs 现算一次，
+        // 分发与地址参数入口把算好的规格交给同一个 catalogResolveAct 找被点的那一项：找不到或置灰就什么都不做；找到且可点，由「动作词 + 种类」查下面的动作表得出要做什么（goto / call），表里不再判分层 / 伴生 / 状态；
+        // 项可点而动作表没有对应分支（catalogActPlan 返回 null）时：点击侧按「规格过期」处理（零调用 + 重渲染），地址参数侧报 blocked「暂不支持」。
+
+        /** 一行的分层（大写；缺失 / null 按空串，即「分层不认得」） */
+        function catalogLayerOf(m) {
+            return String(m.layer === null || m.layer === undefined ? '' : m.layer).toUpperCase();
+        }
+
+        /** 当前账号是不是只读账号（renderModelsPage 与 catalogRowAbilities 共用这一个判法；只读账号不建行操作区） */
+        function catalogIsViewer() {
+            return !!(currentUser && currentUser.role === 'viewer');
+        }
+
+        /** 一行当前的两种能力：点击分发与地址参数入口用（页内内联的同源函数，经全局名调用）；渲染在 renderModelsPage 里按同样的两个调用逐行取（静态守卫钉着那里各恰一次） */
+        function catalogRowAbilities(m) {
+            if (catalogIsViewer()) return { canEdit: false, canValidate: false };   // R2（codex 135 号 H1）：只读账号没有行操作区，地址参数入口同样按「不能编辑、不能验收」算（不调两个能力函数）
+            return { canEdit: userCanEditModel(m), canValidate: userCanValidateModel(m) };
+        }
+
+        /** 用当前行数据与当前能力现算一次规格（分发、地址参数用；渲染按同一取法逐行算） */
+        function catalogRowSpecs(m) {
+            const ab = catalogRowAbilities(m);
+            return catalogActionSpecs(m, catalogLayerOf(m), ab.canEdit, ab.canValidate);
+        }
+
+        /** 被点元素属于哪一组：「验收 ▾」下拉里的项与行内验收按钮都是 'validate'，「⋯」菜单里的项是 'more'（按所在菜单判断，不按动作词：validate-semantic 两组里都可能有） */
+        function catalogActArea(el) {
+            const menu = el.closest('[role="menu"]');
+            return menu && String(menu.id).indexOf('catalog-menu-more-') === 0 ? 'more' : 'validate';
+        }
+
+        /** 在规格里找某一组的某个动作项；没有返回 null */
+        function catalogFindSpecItem(specs, act, area) {
+            if (area === 'more') return specs.more.find(i => i.act === act) || null;
+            const v = specs.validate;
+            if (v.kind === 'menu') return v.items.find(i => i.act === act) || null;
+            return v.item.act === act ? v.item : null;
+        }
+
+        /**
+         * 动作表：动作词 + 种类 → 要做什么。{ kind: 'goto', id, mode, step? }（进模型页，经 openWorkbench / location.replace 执行）或 { kind: 'call', fn, args }（调页内处理函数）。
+         * 这里不再判分层 / 伴生 / 状态（规格已经决定「这一项存在且可点」）；唯一用到种类的地方：行内 validate 是跳转（标准）还是开验收弹窗（登记实现，只会是 ODS 的直接按钮）。分层只作验收弹窗的参数。
+         */
+        function catalogActPlan(m, act) {
+            const layer = catalogLayerOf(m);
+            switch (act) {
+                case 'open': return { kind: 'goto', id: m.id, mode: 'view' };
+                case 'dev': return { kind: 'goto', id: m.id, mode: 'dev' };
+                case 'offline':
+                case 'online': return { kind: 'goto', id: m.id, mode: 'dev', step: 'accept' };   // 下线 / 重新上线在模型页验收步骤里做
+                case 'edit-info': return { kind: 'call', fn: 'openEditModal', args: [catalogRowCopy(m)] };
+                case 'delete': return { kind: 'call', fn: 'deleteModel', args: [m.id] };
+                case 'validate-structure': return { kind: 'call', fn: 'openValidationModal', args: [m.id, m.table_name, m.status, layer, 'structure'] };
+                case 'validate-data': return { kind: 'call', fn: 'openValidationModal', args: [m.id, m.table_name, m.status, layer, 'data'] };
+                case 'validate-semantic': return { kind: 'call', fn: 'openValidationModal', args: [m.id, m.table_name, m.status, layer, 'semantic'] };   // 标准 DIM 的「⋯」与登记实现 DIM 的「验收 ▾」两处同一调用
+                case 'validate':
+                    // 行内「验收」直接按钮：标准 ODS / DWD / DIM → 模型页验收地址；登记实现的 ODS → 目录页验收弹窗（登记实现的 DWD / DIM 走下拉，不会有直接按钮）
+                    if (m.config_mode === 'custom') return { kind: 'call', fn: 'openValidationModal', args: [m.id, m.table_name, m.status, layer] };
+                    return { kind: 'goto', id: m.id, mode: 'dev', step: 'accept' };
+                default: return null;
+            }
+        }
+
+        /**
+         * 在已经算好的规格里找被点的项：{ item, plan }（点击分发与地址参数入口共用这一个函数；各入口只算一次规格，经 catalogRowSpecs，再传进来）。
+         * item = 规格项或 null（这一行现在没有这一项）；plan = 项可点且动作表有对应分支时的动作，其余（没有项 / 置灰 / 动作表没有这一分支）为 null。
+         */
+        function catalogResolveAct(m, specs, act, area) {
+            const item = catalogFindSpecItem(specs, act, area);
+            return { item: item, plan: item && item.enabled ? catalogActPlan(m, act) : null };
+        }
+
+        /** 执行行内点击的导航或弹窗。 */
+        function catalogRunPlan(plan) {
+            if (plan.kind === 'goto') catalogCall('openWorkbench', plan.step ? [plan.id, plan.mode, plan.step] : [plan.id, plan.mode]);
+            else catalogCall(plan.fn, plan.args);
+        }
+
+        /** 地址栏编辑与行菜单中的「编辑信息」共用权限和调用参数。 */
+        function catalogAddressPlan(m) {
+            const r = catalogResolveAct(m, catalogRowSpecs(m), 'edit-info', 'more');
+            if (r.plan) return r.plan;
+            return { kind: 'blocked', reason: r.item && r.item.reason ? r.item.reason : '暂不支持' };   // 置灰 → 规格给的原因；项可点而动作表没有分支（r.item.reason 为空）→ 「暂不支持」，不抛异常
+        }
+
+        /**
+         * 规格过期后的焦点（冻结做法 F2「规格过期时」）：重渲染之后把焦点放回同一行的触发按钮。
+         * area 'validate'（行内验收按钮或「验收 ▾」里的项）→ 该行现在的行内验收按钮，或「验收 ▾」触发按钮；area 'more'（⋯ 菜单里的项）→ 该行「⋯」触发按钮；
+         * 目标按钮现在是 disabled（拿不到焦点）→ 该行的表名按钮；这一行不在当前页的 DOM 里（数据里已经没有，或被筛选 / 翻页挪走）→ 列表里第一个可聚焦的元素；列表里没有可聚焦的元素就不动焦点。
+         * 菜单没有指向旧节点的引用：打开状态只存在节点上（hidden / aria-expanded），每次渲染 replaceChildren 之前先 catalogCloseMenus。
+         */
+        function catalogFocusAfterStale(modelId, area) {
+            const list = document.getElementById('modelListBody');
+            if (!list) return;
+            const focusable = (b) => !!b && !b.disabled && b.getAttribute('aria-disabled') !== 'true' && !b.closest('[hidden]');
+            const entry = catalogEntryEl(String(modelId));
+            let target = null;
+            if (entry) {
+                target = area === 'more'
+                    ? entry.querySelector('[data-menu="more"]')
+                    : (entry.querySelector('.model-row-actions > [data-act="validate"]') || entry.querySelector('[data-menu="validate"]'));
+                if (!focusable(target)) target = entry.querySelector('.model-open-btn');
+            } else {
+                target = Array.from(list.querySelectorAll('button, a[href], input, select, textarea, [tabindex]')).find(b => focusable(b) && b.tabIndex >= 0) || null;
+            }
+            if (focusable(target)) target.focus();
+        }
+
+        /**
+         * data-act 分发：点击时用当前行与当前能力重新算一次规格（catalogRowSpecs）、经 catalogResolveAct 在规格里找被点的项；
+         * 这一行已不在数据里、被点的动作在规格里没有 / 置灰、或动作表没有对应分支，一律什么都不调用，并重渲染列表让用户看到当前状态（渲染后行数据变了、旧 DOM 过期的情形），再把焦点放回这一行的触发按钮（catalogFocusAfterStale）；
+         * 否则按动作表执行。id 取 m.id（数字）。所有进模型页的跳转都经全局 openWorkbench(id, mode, step)。
+         */
         function catalogDispatchAct(el) {
             const entry = el.closest('[data-id]');
             if (!entry) return;
-            const m = catalogRowOf(entry.getAttribute('data-id'));
-            if (!m) return;
-            const layer = String(m.layer === null || m.layer === undefined ? '' : m.layer).toUpperCase();
-            const isODS = layer === 'ODS';
-            const isDIM = layer === 'DIM';
-            const isDWD = layer === 'DWD';
-            // ddl / etl / view-config 按层级闭合：只有明确的层级才调用对应处理函数，未知层级不落到 DWD 兜底（动作规格对未知层级本来就生成禁用项，正常路径行为不变；39 号 L2）
-            switch (el.getAttribute('data-act')) {
-                case 'ddl':
-                    if (isODS) catalogCall('openDDLModal', [catalogRowCopy(m)]);
-                    else if (isDIM) catalogCall('openDimDDLModal', [m.id]);
-                    else if (isDWD) catalogCall('openDwdDDLModal', [m.id]);
-                    break;
-                case 'etl':
-                    if (isDIM) catalogCall('openDimETLModal', [m.id]);
-                    else if (isDWD) catalogCall('openDwdScriptModal', [m.id]);
-                    break;
-                case 'edit-config': catalogCall('openWorkbench', [m.id, 'edit']); break;
-                case 'view-config':
-                    if (m.companion_of) catalogCall('openDwdConfigViewModal', [m.id]);   // 伴生（含 DIM 伴生）一律走 DWD 只读配置
-                    else if (isDIM) catalogCall('openDimConfigViewModal', [m.id]);
-                    else if (isDWD) catalogCall('openDwdConfigViewModal', [m.id]);
-                    break;
-                case 'edit-info': catalogCall('openEditModal', [catalogRowCopy(m)]); break;
-                case 'history': catalogCall('viewModelChangeLogs', [m.id]); break;
-                case 'delete': catalogCall('deleteModel', [m.id]); break;
-                case 'validate-structure': catalogCall('openValidationModal', [m.id, m.table_name, m.status, isDIM ? 'DIM' : 'DWD', 'structure']); break;
-                case 'validate-data': catalogCall('openValidationModal', [m.id, m.table_name, m.status, isDIM ? 'DIM' : 'DWD', 'data']); break;
-                case 'validate-semantic': catalogCall('openValidationModal', [m.id, m.table_name, m.status, isDIM ? 'DIM' : 'DWD', 'semantic']); break;
-                case 'validate': catalogCall('openValidationModal', [m.id, m.table_name, m.status, 'ODS']); break;
-                default: break;
-            }
+            const modelId = entry.getAttribute('data-id');
+            const area = catalogActArea(el);
+            const m = catalogRowOf(modelId);
+            const plan = m ? catalogResolveAct(m, catalogRowSpecs(m), el.getAttribute('data-act'), area).plan : null;
+            if (!plan) { renderModelsPage(); catalogFocusAfterStale(modelId, area); return; }
+            catalogRunPlan(plan);
         }
 
         /** 设计说明入口：气泡内容是转义后的文本（唯一的 escapeHtml 调用点；showDesignNotesPopover 用 innerHTML 拼它，所以必须在这里转义） */
@@ -1682,6 +1814,46 @@
             if (trigger) trigger.focus();
             e.stopPropagation();
         }, true);
+
+        // #121 C5b-1（F2 最后一段）：菜单方向键。置灰项带 disabled、本来就拿不到焦点，所以只在「可用项」之间移动；同步执行（不经 rAF / setTimeout / await，DOM 契约 14）；带 Ctrl / Alt / Meta 的不处理。
+        //   触发按钮上 ↓ / ↑：菜单没开就打开（同时关掉别的菜单），焦点到第一个 / 最后一个可用项；没有可用项时只打开、焦点留在触发按钮。
+        //   菜单项上 ↓ / ↑：下一个 / 上一个可用项，到头循环；Home / End：首 / 末可用项。这几个键都 preventDefault（页面不滚动）。Esc、Tab、点外部的关闭由上面与下面的现有监听负责，这里不碰。
+        function catalogUsableItems(menu) {
+            return Array.from(menu.querySelectorAll('[role="menuitem"]')).filter(b => !b.disabled && b.getAttribute('aria-disabled') !== 'true');
+        }
+
+        document.addEventListener('keydown', function (e) {
+            if (e.ctrlKey || e.altKey || e.metaKey) return;
+            const key = e.key;
+            if (key !== 'ArrowDown' && key !== 'ArrowUp' && key !== 'Home' && key !== 'End') return;
+            const t = e.target;
+            if (!(t instanceof Element)) return;
+            const list = document.getElementById('modelListBody');
+            if (!list || !list.contains(t)) return;
+            const trigger = t.closest('[data-menu]');
+            if (trigger && list.contains(trigger)) {
+                if (key !== 'ArrowDown' && key !== 'ArrowUp') return;   // Home / End 在触发按钮上不处理
+                const menu = document.getElementById(trigger.getAttribute('aria-controls'));
+                if (!menu) return;
+                e.preventDefault();
+                if (menu.hasAttribute('hidden')) { catalogCloseMenus(); catalogSetMenu(trigger, menu, true); }
+                const usable = catalogUsableItems(menu);
+                if (usable.length) (key === 'ArrowDown' ? usable[0] : usable[usable.length - 1]).focus();
+                return;
+            }
+            const menu = t.closest('[role="menu"]');
+            if (!menu || !list.contains(menu) || menu.hasAttribute('hidden')) return;
+            const usable = catalogUsableItems(menu);
+            if (!usable.length) return;
+            e.preventDefault();
+            const at = usable.indexOf(t.closest('[role="menuitem"]'));
+            let next;
+            if (key === 'Home') next = usable[0];
+            else if (key === 'End') next = usable[usable.length - 1];
+            else if (key === 'ArrowDown') next = usable[at < 0 ? 0 : (at + 1) % usable.length];
+            else next = usable[at < 0 ? usable.length - 1 : (at - 1 + usable.length) % usable.length];
+            next.focus();
+        });
 
         // C4d-b（LOW-9）：焦点移出菜单关闭——Tab / Shift+Tab 把焦点移到菜单与它的触发按钮之外时关闭全部菜单；不抢焦点（不调 focus）；菜单项之间、触发按钮 ↔ 菜单项移动不关。回调同步
         function catalogOnFocusIn(e) {

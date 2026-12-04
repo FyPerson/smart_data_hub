@@ -153,6 +153,10 @@ function buildFamilyMembers(root, serviceMembers) {
   //   本体只 readFileSync 一次 server.js 原文做正则计数（不读 git / 不起服务 / 不开库 / 不起进程）；--self-test 在内存里对原文做加一处 / 删一处 / 换行尾 / 空文件变异，约 1 秒。不进 GUARDS（verify-test-batch-suite U.3 钉死 7 个名字）。
   add('verify-server-js-growth', scripts('verify-server-js-growth'));
   add('verify-server-js-growth --self-test', scripts('verify-server-js-growth'), ['--self-test']);
+  // #121 C5a / #241：sys.extended_properties 关联必带 class = 1 的静态守卫——server.js 恰 8 处且每处带 <别名>.class = 1，routes/ utils/ 下新写的同样要带；
+  //   只 readFileSync 读源码文本（不起服务 / 不开库 / 不起进程），--self-test 在内存里对原文做改写（去掉 / 写成 class = 7 / 新增第 9 处 / 删一处 + 写法差异不判红的对照），约 1 秒。不进 GUARDS（U.3 钉死 7 个名字）。
+  add('verify-mc-extended-properties-class-static', scripts('verify-mc-extended-properties-class-static'));
+  add('verify-mc-extended-properties-class-static --self-test', scripts('verify-mc-extended-properties-class-static'), ['--self-test']);
   // #106 S8a（W10）：部署备份脚本 scripts/deploy/backup-db.js（VACUUM INTO + 校验 + link 发布）与发布记录 scripts/deploy/release-record.js 的自检。
   //   全部在 os.tmpdir() 下自建夹具库与目录，子进程跑被测脚本，不碰业务库 / 备份目录 / 真实控制根，不读 .env，不起服务；含 46 个变异自证（临时副本上改被测脚本，四路并发；每个变异登记期望变红的用例名前缀，须命中；个数由自检与 MUTATIONS 条数核对）。
   add('verify-deploy-backup', scripts('verify-deploy-backup'));
@@ -167,6 +171,35 @@ function buildFamilyMembers(root, serviceMembers) {
   // #77 C1a: 验收判定统一服务 + 脚本比较 + 恢复 API（config_rev 记账）——显式登记为 FAMILY 成员（纯 node，不起服务）。
   // #77 C1b: 迁移脚本（config_rev 保守回填）同样登记在此，夹具库自建自删，纯 node。
   for (const name of ['verify-model-acceptance', 'verify-model-script-compare', 'verify-model-restore-api', 'verify-model-config-rev-migration']) add(name, scripts(name));
+  add('verify-mc-version-packages', scripts('verify-mc-version-packages'));
+  add('verify-mc-save-version-http', scripts('verify-mc-save-version-http'));
+  add('verify-mc-info-versions-http', scripts('verify-mc-info-versions-http'));
+  // #121 C3a-2：模型页只读接口 page-state 的 HTTP 验证（自起隔离实例）+ 变异自证（隔离守卫要求入口先 ready()，所以也会起一次隔离实例，但变异自证本身只用进程内临时库与只挂本路由的临时应用）。
+  add('verify-mc-page-state-http', scripts('verify-mc-page-state-http'));
+  add('verify-mc-page-state-http --self-test', scripts('verify-mc-page-state-http'), ['--self-test']);
+  add('verify-mc-workspace-http', scripts('verify-mc-workspace-http'));
+  add('verify-c7-retired-http', scripts('verify-c7-retired-http'));
+  add('test-c7-task-retirement-playwright', scripts('test-c7-task-retirement-playwright'));
+  // #121 C3a-3：新模型页临时文件的静态守卫（纯 node，不起服务）+ 变异自证。
+  add('verify-model-page-static', scripts('verify-model-page-static'));
+  add('verify-model-page-static --self-test', scripts('verify-model-page-static'), ['--self-test']);
+  // #121 C3b-2：「完整 SQL」页签的纯逻辑守卫（纯 node，不起服务、不连库）：现场生成与服务端逐字相同 + 来源色条覆盖率 / 类别 + 子页小函数，另有分类结果的金样快照逐行全等（scripts/fixtures/model-page-sql/ 共 12 份，只能用 --write-golden 生成；逐行差异 golden-classify、缺失 golden-missing、多余 golden-extra）；被测页面函数与期望侧的服务端生成都带时限（分类 / 生成 / 固定例子走 vm，服务端生成走子进程，挂起判红不挂住）。判别力的变异自证由浏览器套件 test-model-page-playwright.js 的 --self-test 承担，本守卫不再带 --self-test。
+  add('verify-model-page-sql', scripts('verify-model-page-sql'));
+  // #121 C3b-3：「字段口径」页签的纯逻辑守卫（纯 node，不起服务、不连库）：全部 DWD / DIM 夹具（含造的变体）的字段行与守卫独立算出的期望逐行一致（行名 / 类别 / 说明 / 类型 / 口径文字 / dup 标记；同名的映射行与派生行各用自己的类别），不同名的行类别与 categoryMap 一致；双向定位（全量与增量语句里每个字段都定位得到、定位行都落在「写进目标表的那段 SELECT」里——守卫自己按语句切分与括号深度独立判断，不走「退回最后一个 f:<名> 行」；语句里每个 f:<名> 都有字段行）；固定小例子（字典翻译的各种条件写法、关联取值的原始条件、DIM 来源别名、派生表达式复用生成器、非法条目、同名行、原型链同名字段、过滤与搜索、outputSpan / locateField 的固定语句）；源码形态（不写第二份分类逻辑、REQUIRED_SQL / REQUIRED_GEN 登记完整）。被测模块与每次调用都在 vm 里带超时，参数是深拷贝，返回形状逐次检查（超时 / 抛错 / 返回 undefined / 形状不对 / 导出读取失败都判红）；期望侧的服务端生成走子进程带时限。另有字段口径与定位结果的金样快照逐行全等（scripts/fixtures/model-page-fields/ 共 6 份，只能用 --write-golden 生成；逐行差异 golden-fields、缺失 golden-missing、多余 golden-extra）。判别力的变异自证由浏览器套件承担，本守卫不再带 --self-test。
+  add('verify-model-page-fields', scripts('verify-model-page-fields'));
+  // #121 C3f-1：第 5 步「保存前检查」的真实样本守卫（纯 node，不起服务、不连库）：全部真实 DWD / DIM 样本配置跑检查函数，除逐个注明原因的空壳名单外不得有「错误」。
+  add('verify-model-page-save-check', scripts('verify-model-page-save-check'));
+  add('verify-mc-acceptance-http', scripts('verify-mc-acceptance-http'));
+  add('verify-mc-publish-http', scripts('verify-mc-publish-http'));
+  add('verify-mc-access-guard', scripts('verify-mc-access-guard'));
+  add('verify-mc-migration-tasks', scripts('verify-mc-migration-tasks'));
+  add('verify-mc-migration-packages', scripts('verify-mc-migration-packages'));
+  add('verify-mc-migration-inventory', scripts('verify-mc-migration-inventory'));
+  add('verify-mc-retirement-preflight', scripts('verify-mc-retirement-preflight'));
+  add('verify-mc-retirement-preflight --self-test', scripts('verify-mc-retirement-preflight'), ['--self-test']);
+  add('verify-mc-retire-migration', scripts('verify-mc-retire-migration'));
+  add('verify-mc-legacy-attachments-http', scripts('verify-mc-legacy-attachments-http'));
+  add('verify-mc-rollback-schema', scripts('verify-mc-rollback-schema'));
   // #77 C1c: data_models 写入点分类守卫（基线 + --self-test 变异自证各跑一次）与 config_rev HTTP 级性质断言（自起隔离实例，含两例变异自证）。
   for (const [label, rel, args] of [
     ['verify-model-write-classification', 'verify-model-write-classification.js', []],
@@ -182,6 +215,15 @@ function buildFamilyMembers(root, serviceMembers) {
     ['verify-model-impl-note-ui-static --self-test', 'verify-model-impl-note-ui-static.js', ['--self-test']],
     // #77 C2b-1：实现对象两表 + API + 校验 + 权限 + 请求体上限 + 整组替换（自起隔离实例，夹具库自建自删，约 1–2 分钟）
     ['verify-model-impl-objects', 'verify-model-impl-objects.js', []],
+    // #121 C1a1：模型中心共用写锁（锁语义 / 事务助手 runExpect / 错误码两套）+ 测试期运行时持锁探针；进程内临时库，不起服务；--self-test 为 29 个变异，每个登记期望首条失败的完整断言名特征（编号 + 空格开头、不是异常行）；含实例停止时读探针日志的收口点（scripts/lib/probe-log.js）自证
+    ['verify-mc-write-lock', 'verify-mc-write-lock.js', []],
+    ['verify-mc-write-lock --self-test', 'verify-mc-write-lock.js', ['--self-test']],
+    // #121 C1a2：7 个模型写路由（comment-split / change-log / validate / semantic-review / save-scripts / script-modified / edit-script）入共用写锁后的真实 HTTP 驱动（自起隔离实例，探针随实例自动装上）；每个用例组后读探针日志，断言无 violation、也无这 7 个路由键的 pending 行；validate 在测试实例没有数仓连接，写记录段驱动不到（静态守卫覆盖）
+    ['verify-mc-c1a2-lock-http', 'verify-mc-c1a2-lock-http.js', []],
+    // #121 C1b1：注册 / 批量注册入共用写锁后的真实 HTTP 驱动（自起隔离实例，探针随实例自动装上）：INSERT / EXISTS / REPLACE / HELD / AMBIGUOUS 五分支 + 故障注入整体回滚 + 预检不开事务 + 并发 + 批量逐行事务 + 恢复 / check / 伴生按名查找的不区分大小写口径；每组后读探针日志，断言无 violation、也无这两个路由键的 pending 行
+    ['verify-mc-c1b1-register-http', 'verify-mc-c1b1-register-http.js', []],
+    // #121 C1b2：删除 / 恢复入共用写锁后的真实 HTTP 驱动 + 进程内单元（自起隔离实例，探针随实例自动装上）：删除（原因 / 日志 / 清关系 / 级联伴生 / 伴生目标 409 零写入 / 关联任务 warning / 权限）+ 恢复（恒增版 / 幂等 / 拒绝 / 方案 §3.1.1 五种伴生情形 / 状态规则 / 全链）+ 触发器故障注入整体回滚 + 快照冲突（onPrechecked 钩子）事务语句核对 + 并发；每组后读探针日志，断言无 violation、也无这两个路由键的 pending 行
+    ['verify-mc-c1b2-delete-restore-http', 'verify-mc-c1b2-delete-restore-http.js', []],
     // #77 C2b-2：norm_v1 规范化 + 三端核验（落库三态 / 参数化 / 徽章降级 / 记账 / 调度）+ C2b-1 审查遗留三项；进程内夹具库 + 桩读取器，不连任何 SQL Server
     ['verify-model-impl-verify', 'verify-model-impl-verify.js', []],
     ['verify-model-impl-verify --self-test', 'verify-model-impl-verify.js', ['--self-test']],
@@ -208,7 +250,7 @@ function buildFamilyMembers(root, serviceMembers) {
     // #77 C4c-0a：目录纯函数核心扩展件（扩展排序键 / 新筛选 / railCounts / listFailed / 显示映射）手写期望 + 12 个变异自证（子进程）。纯 node，不起服务
     ['verify-model-catalog-core-ext', 'verify-model-catalog-core-ext.js', []],
     ['verify-model-catalog-core-ext --self-test', 'verify-model-catalog-core-ext.js', ['--self-test']],
-    // #77 C3c：17 页导航 +「模型配置台」项（含配置台自身）的静态守卫：页面集合双向清单 / 紧跟「模型中心」 / 逐字相等 / 高亮归属 + 变异自证（git ls-files 取文件集合）
+    // #77 C3c 起、#121 C5b-2 改判据：18 页导航里没有「模型配置台」这一项（已整项删除）的静态守卫：页面集合双向清单 / 「模型中心」后紧跟的那一项 18 页一致 / 高亮只在目录页与模型页的「模型中心」项 + 变异自证（git ls-files 取文件集合）
     ['verify-model-workbench-nav-static', 'verify-model-workbench-nav-static.js', []],
     ['verify-model-workbench-nav-static --self-test', 'verify-model-workbench-nav-static.js', ['--self-test']],
     // #77 末次合并审（codex 46 / 48 / 49 / 50）：内联事件处理器语法守卫（静态 HTML 属性与 JS 字面量里拼出的处理器按所在字面量类型读取；标签模板按语法树 ∪ 词法判定）+ 变异自证。纯 node，不起服务（§9 P50 ⑬：S末 接入 FAMILY）

@@ -1,0 +1,153 @@
+# rows：序号<TAB>名字<TAB>类别<TAB>dup(1/0)<TAB>类型<TAB>说明<TAB>口径（类型 / 说明 / 口径是 JSON 字符串）
+1	change_id	field	0	"int"	"字段说明4ID（字段说明5）"	"w0052.ChangeID"
+2	w0007_w0008_id	field	0	"int"	"字段说明6ID"	"w0052.W0007W0008ID"
+3	w0009_id	field	0	"int"	"字段说明7ID"	"w0052.W0009ID"
+4	w0010_w0011	field	0	"nvarchar(64)"	"字段说明8"	"w0052.W0010W0011"
+5	w0012_id	field	0	"int"	"字段说明9ID"	"w0052.W0012ID"
+6	w0013_w0008_name	field	0	"nvarchar(64)"	"字段说明10"	"w0052.W0013W0007W0008Name"
+7	w0007_w0008_name	field	0	"nvarchar(128)"	"字段说明11"	"w0052.W0007W0008Name"
+8	w0007_w0008_code	field	0	"varchar(64)"	"字段说明12"	"w0052.W0007W0008Code"
+9	w0014_id	field	0	"int"	"字段说明13ID"	"w0052.W0014ID"
+10	w0008_w0015_id	field	0	"int"	"字段说明14"	"w0052.W0008W0015ID"
+11	w0016	field	0	"int"	"字段说明15:-1字段说明16、0-字段说明17、1-字段说明15"	"w0052.W0016"
+12	is_w0017	field	0	"bit"	"字段说明18：0-字段说明19，1-字段说明20"	"w0052.IsW0017"
+13	w0018	field	0	"nvarchar(2048)"	"字段说明21"	"w0052.W0018"
+14	w0010_w0019	field	0	"varchar(64)"	"字段说明22"	"w0052.W0010W0019"
+15	create_by	field	0	"int"	"字段说明23"	"w0052.CreateBy"
+16	w0020	field	0	"nvarchar(1024)"	"字段说明24"	"w0052.W0020"
+17	w0008_w0021_id	field	0	"int"	"字段说明25"	"w0052.W0008W0021"
+18	w0022_w0023_over	field	0	"decimal(6,4)"	"字段说明26"	"w0052.W0022W0023Over"
+19	w0022_w0023_in	field	0	"decimal(6,4)"	"字段说明27"	"w0052.W0022W0023In"
+20	w0024_w0025	field	0	"decimal(6,4)"	"字段说明28"	"w0052.W0024W0025"
+21	w0026_w0027	field	0	"nvarchar(150)"	"字段说明29"	"w0052.W0026W0027"
+22	w0028_w0029_code	field	0	"nvarchar(150)"	"字段说明30"	"w0052.W0028W0029Code"
+23	w0030_code	field	0	"nvarchar(100)"	"字段说明31"	"w0052.W0030Code"
+24	modify_time	field	0	"datetime"	""	"w0052.ModifyTime"
+25	modify_by	field	0	"int"	"字段说明32"	"w0052.ModifyBy"
+26	is_w0008	field	0	"bit"	"字段说明33"	"w0052.IsW0008"
+27	w0031_union_code	field	0	"nvarchar(1024)"	"字段说明34"	"w0052.W0031UnionCode"
+28	w0028_field	field	0	"int"	"字段说明35"	"w0052.W0028Field"
+29	w0032	field	0	"int"	"字段说明36"	"w0052.W0032"
+30	w0033	field	0	"int"	"字段说明37"	"w0052.W0033"
+31	w0008_type	field	0	"int"	"字段说明38"	"w0052.W0008Type"
+32	w0034_w0028_fields	field	0	"varchar(50)"	"字段说明39"	"w0052.W0034W0028Fields"
+33	w0044_id	field	0	"int"	"字段说明40"	"w0052.W0035"
+34	w0045_id	field	0	"int"	"字段说明41id"	"w0052.W0036"
+35	w0037_id	field	0	"int"	"字段说明42ID"	"w0052.W0037ID"
+36	w0038	field	0	"int"	"字段说明43"	"w0052.W0038"
+37	w0039_w0040_ids	field	0	"nvarchar(4000)"	"字段说明44"	"w0052.W0039W0040IW0041"
+38	w0042_time	field	0	"datetime"	""	"w0052.W0042Time"
+39	default_w0044_id	field	0	"int"	"字段说明13id"	"w0052.defaultW0035"
+40	default_w0045_id	field	0	"int"	"字段说明41id"	"w0052.defaultW0036"
+41	w0043_type_id	field	0	"int"	"字段说明45ID"	"w0052.W0043TypeID"
+42	w0008_w0021_name	der	0	"NVARCHAR(64)"	"字段说明46"	"w0046.W0004W0047Name"
+43	w0008_w0015_name	der	0	"NVARCHAR(64)"	"字段说明47"	"w0048.W0004W0047Name"
+44	w0044_name	der	0	"NVARCHAR(64)"	"字段说明48"	"w0044.W0004W0047Name"
+45	w0045_name	der	0	"NVARCHAR(64)"	"字段说明49"	"w0045.W0004W0047Name"
+46	w0014_name	der	0	"NVARCHAR(64)"	"字段说明50"	"w0049.W0004W0047Name"
+47	w0037_name	der	0	"NVARCHAR(64)"	"字段说明51"	"w0037.W0037Name"
+48	w0028_field_name	der	0	"NVARCHAR(64)"	"字段说明52"	"w0050.W0004W0047Name"
+49	w0008_type_name	der	0	"NVARCHAR(64)"	"字段说明53"	"ct.W0004W0047Name"
+50	w0008_create_dt	der	0	"DATE"	"字段说明54（字段说明55CreateDate）"	"NULL"
+# locate-full：名字<TAB>行号（1 起，0 = 没定位到）<TAB>via
+change_id	223	span
+w0007_w0008_id	222	span
+w0009_id	224	span
+w0010_w0011	225	span
+w0012_id	226	span
+w0013_w0008_name	227	span
+w0007_w0008_name	228	span
+w0007_w0008_code	229	span
+w0014_id	230	span
+w0008_w0015_id	231	span
+w0016	232	span
+is_w0017	233	span
+w0018	234	span
+w0010_w0019	235	span
+create_by	236	span
+w0020	237	span
+w0008_w0021_id	238	span
+w0022_w0023_over	239	span
+w0022_w0023_in	240	span
+w0024_w0025	241	span
+w0026_w0027	242	span
+w0028_w0029_code	243	span
+w0030_code	244	span
+modify_time	245	span
+modify_by	246	span
+is_w0008	247	span
+w0031_union_code	248	span
+w0028_field	249	span
+w0032	250	span
+w0033	251	span
+w0008_type	252	span
+w0034_w0028_fields	253	span
+w0044_id	254	span
+w0045_id	255	span
+w0037_id	256	span
+w0038	257	span
+w0039_w0040_ids	258	span
+w0042_time	259	span
+default_w0044_id	260	span
+default_w0045_id	261	span
+w0043_type_id	262	span
+w0008_w0021_name	263	span
+w0008_w0015_name	264	span
+w0044_name	265	span
+w0045_name	266	span
+w0014_name	267	span
+w0037_name	268	span
+w0028_field_name	269	span
+w0008_type_name	270	span
+w0008_create_dt	271	span
+# locate-incr：名字<TAB>行号（1 起，0 = 没定位到）<TAB>via
+change_id	239	span
+w0007_w0008_id	238	span
+w0009_id	240	span
+w0010_w0011	241	span
+w0012_id	242	span
+w0013_w0008_name	243	span
+w0007_w0008_name	244	span
+w0007_w0008_code	245	span
+w0014_id	246	span
+w0008_w0015_id	247	span
+w0016	248	span
+is_w0017	249	span
+w0018	250	span
+w0010_w0019	251	span
+create_by	252	span
+w0020	253	span
+w0008_w0021_id	254	span
+w0022_w0023_over	255	span
+w0022_w0023_in	256	span
+w0024_w0025	257	span
+w0026_w0027	258	span
+w0028_w0029_code	259	span
+w0030_code	260	span
+modify_time	261	span
+modify_by	262	span
+is_w0008	263	span
+w0031_union_code	264	span
+w0028_field	265	span
+w0032	266	span
+w0033	267	span
+w0008_type	268	span
+w0034_w0028_fields	269	span
+w0044_id	270	span
+w0045_id	271	span
+w0037_id	272	span
+w0038	273	span
+w0039_w0040_ids	274	span
+w0042_time	275	span
+default_w0044_id	276	span
+default_w0045_id	277	span
+w0043_type_id	278	span
+w0008_w0021_name	279	span
+w0008_w0015_name	280	span
+w0044_name	281	span
+w0045_name	282	span
+w0014_name	283	span
+w0037_name	284	span
+w0028_field_name	285	span
+w0008_type_name	286	span
+w0008_create_dt	287	span

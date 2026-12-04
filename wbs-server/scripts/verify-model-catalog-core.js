@@ -40,6 +40,8 @@
  *     W:rail 补 catalogRailPatch 的执行条件（属性对齐分支 oldEl.getAttribute(a.name) !== a.value、叶子文字分支 oldEl.textContent !== freshEl.textContent，运算符与操作数都核）——变异 WZ3–WZ4，catalogRenderRail 焦点归还（41-L1）——变异 WZ5–WZ6；
  *     W:unowned 补 catalogRenderUnowned 就地更新（不得对面板整体 replaceChildren / innerHTML / textContent，以 catalogRailReconcile(panel, […]) 收尾；41-M1）——变异 WZ7–WZ8，类型列走 catalogOrDash（41-L2）——变异 WZ9；清旧文字语句（fix41b 预筛 LOW-2，页面层由 W81 钉住）——变异 WZ10；
  *     P36 的「条件不变」用例补完整返回状态与入参逐字段相等的比较（含 query 原值，当前词为 null / undefined 的对照；41Td-M4）——变异 P36k–P36n。
+ *   十 提醒规则两页一致（#121 C5d-1，QA:*）：抽屉用的 ModelCatalogCore.quickAlert 与模型页页头 pickAlert（page-state 缺失）对 17 种模型 × 12 种验收 × 10 种范围说明逐字对拍；手写锚点；
+ *     提醒文字只在核心里写一次、模型页三个包装函数调用共享那一份、核心缺失时抛清楚的错；对拍函数自己在内存里改模型页源码的变体上判红。变异 QA1–QA8。
  *   八 不修改入参：深冻结全部入参后跑一遍（I1）；导出表冻结（Z1）。
  *   行尾：自证读入核心与 normalize 源码后先统一成 LF 再定位锚点（工作区可能是 CRLF），并带一个「整体转 CRLF」的对照组。
  * 用法：node scripts/verify-model-catalog-core.js [--self-test]
@@ -170,14 +172,38 @@ const MUTATIONS = [
   ['W24', 'C4c-2：空态文案里夹带 onclick= 字面量（内联事件属性回潮）', "text: '暂无模型数据'", "text: '暂无模型数据<span onclick=x>'", 'W:onclick', undefined, 'cat'],
   ['W25', 'C4c-2：给列表容器赋 onclick 属性（el.onclick = …）', 'catalogListBound = true;', 'catalogListBound = true; list.onclick = function () {};', 'W:onclick', undefined, 'cat'],
   ['W26', 'C4c-2：renderModelsPage 里 userCanValidateModel(m) 调用两次（权限判断不再恰一次）', 'const canValidateThisModel = userCanValidateModel(m);', 'const canValidateThisModel = userCanValidateModel(m) && userCanEditModel(m);', 'W:perm', undefined, 'cat'],
+  ['W26b', 'C5b-1 R1 新增：catalogRowAbilities（点击分发与地址参数入口的权限取法）里 canValidate 多算一次 userCanEditModel(m)', 'canValidate: userCanValidateModel(m) };', 'canValidate: userCanValidateModel(m) && userCanEditModel(m) };', 'W:perm', undefined, 'cat'],
+  ['W26c', 'C5b-1 R2 新增：catalogRowAbilities 里去掉只读账号的提前返回（只读账号带地址参数又能得到能力）', "if (catalogIsViewer()) return { canEdit: false, canValidate: false };", '', 'W:perm', undefined, 'cat'],
+  ['W26d', 'C5b-1 R2 新增：renderModelsPage 的 isViewer 不再取自 catalogIsViewer()（渲染与地址入口各用各的判法）', 'const isViewer = catalogIsViewer();', "const isViewer = !!(currentUser && currentUser.role === 'viewer');", 'W:perm', undefined, 'cat'],
+  ['W26e', 'C5b-1 R2 新增：catalogIsViewer 的判法被改（role 换成别的值）', "return !!(currentUser && currentUser.role === 'viewer');", "return !!(currentUser && currentUser.role === 'guest');", 'W:perm', undefined, 'cat'],
+  ['W26f', 'C5b-1 R2 新增：catalogRowAbilities 的提前返回条件被反过来（非只读账号被挡、只读账号放行；只有执行才发现，形状还在）', 'if (catalogIsViewer()) return { canEdit: false, canValidate: false };', 'if (!catalogIsViewer()) return { canEdit: false, canValidate: false };', 'W:perm', undefined, 'cat'],
+  ['W27a', 'C5b-1 R2 新增：catalogRunPlan 里 catalogCall 的首参换成表达式（plan[\'fn\']，仍是 1 处，但原文不是 plan.fn）', 'else catalogCall(plan.fn, plan.args);', "else catalogCall(plan['fn'], plan.args);", 'W:handlers', undefined, 'cat'],
+  ['W27b', 'C5b-1 R2 新增：CAT 里多一处非字面量首参的 catalogCall 调用（绕开 catalogRunPlan 另起一处分发）', 'function catalogOpenModel(btn) {', 'function catalogOpenModel(btn) { catalogCall(btn.getAttribute("x"), []);', 'W:handlers', undefined, 'cat'],
+  ['W27c', 'C5b-1 R2 新增：catalogActPlan 里多一个分支，fn 的值是表达式（字面量集合看不见它，处理函数数量仍是 4）', "case 'delete': return { kind: 'call', fn: 'deleteModel', args: [m.id] };", "case 'delete': return { kind: 'call', fn: 'deleteModel', args: [m.id] };\n                case 'x-act': return { kind: 'call', fn: String('openEditModal'), args: [] };", 'W:handlers', undefined, 'cat'],
+  ['W27d', 'C5b-1 R2 新增：MC 地址参数入口的 catalogCall 首参换成表达式（原文不是 plan.fn）', 'catalogCall(plan.fn, plan.args);', "catalogCall(plan['fn'], plan.args);", 'W:handlers', undefined, 'page'],
+  ['W27e', 'C5b-1 R2 新增：MC 里多一处非字面量首参的 catalogCall 调用（原文恰为 plan.fn 也不放行第二处）', 'function mdcRenderParentLink(detail) {', (src) => src.replace('function mdcRenderParentLink(detail) {', 'function mdcRenderParentLink(detail) { catalogCall(plan.fn, []);'), 'W:handlers', undefined, 'page'],
+  // —— C5b-1 R3 新增（预筛 L2，集合级硬门的自证；第 8 项 = 首条失败那一句必须含的文字）：旁路写法各一个，每个红在预期的那一句；另有一个对照组（只加注释）必须全绿
+  ['W27f', 'C5b-1 R3 新增：MC 地址参数入口改成 window.catalogCall(plan.fn, plan.args)（成员表达式；首参原文仍是 plan.fn，计数那道门放行，只有引用门能抓）', 'catalogCall(plan.fn, plan.args);', 'window.catalogCall(plan.fn, plan.args);', 'W:handlers', undefined, 'page', 'MC 内联脚本里 catalogCall 这个标识符只出现在直接调用'],
+  ['W27g', 'C5b-1 R3 新增：MC 地址参数入口改成 (0, catalogCall)(plan.fn, plan.args)（序列表达式）', 'catalogCall(plan.fn, plan.args);', '(0, catalogCall)(plan.fn, plan.args);', 'W:handlers', undefined, 'page', 'MC 内联脚本里 catalogCall 这个标识符只出现在直接调用'],
+  ['W27h', 'C5b-1 R3 新增：MC 地址参数入口改成 window[\'catalogCall\'](plan.fn, plan.args)（计算属性里的字符串）', 'catalogCall(plan.fn, plan.args);', "window['catalogCall'](plan.fn, plan.args);", 'W:handlers', undefined, 'page', 'MC 内联脚本里 catalogCall 这个标识符只出现在直接调用'],
+  ['W27i', 'C5b-1 R3 新增：CAT 的 catalogRunPlan 改成 catalogCall.call(null, plan.fn, plan.args)（.call 形式被计进「非字面量首参」那一组，首参原文是 null 不是 plan.fn）', 'else catalogCall(plan.fn, plan.args);', 'else catalogCall.call(null, plan.fn, plan.args);', 'W:handlers', undefined, 'cat', '首参不是字符串字面量的 catalogCall( 调用：CAT 里恰 1 处'],
+  ['W27j', 'C5b-1 R3 新增：CAT 里 catalogCall 被赋给别的名字（const cc = catalogCall）', 'function catalogOpenModel(btn) {', 'function catalogOpenModel(btn) { const cc = catalogCall; void cc;', 'W:handlers', undefined, 'cat', 'CAT 里 catalogCall 这个标识符只出现在两种位置'],
+  ['W27k', 'C5b-1 R3 新增：CAT 里 catalogCall 作为对象属性值传走', 'function catalogOpenModel(btn) {', 'function catalogOpenModel(btn) { void { f: catalogCall };', 'W:handlers', undefined, 'cat', 'CAT 里 catalogCall 这个标识符只出现在两种位置'],
+  ['W27l', 'C5b-1 R3 新增：CAT 里 catalogCall 作为实参传给别的函数', 'function catalogOpenModel(btn) {', 'function catalogOpenModel(btn) { [0].forEach(catalogCall);', 'W:handlers', undefined, 'cat', 'CAT 里 catalogCall 这个标识符只出现在两种位置'],
+  ['W27m', 'C5b-1 R3 新增：CAT 里多一处 (0, catalogCall)(\'openWorkbench\', [])（序列表达式 + 字面量首参：计数那道门看不见）', 'function catalogOpenModel(btn) {', "function catalogOpenModel(btn) { (0, catalogCall)('openWorkbench', []);", 'W:handlers', undefined, 'cat', 'CAT 里 catalogCall 这个标识符只出现在两种位置'],
+  ['W27n', 'C5b-1 R3 新增：CAT 里多一处 window.catalogCall(\'openWorkbench\', [])（成员表达式 + 字面量首参）', 'function catalogOpenModel(btn) {', "function catalogOpenModel(btn) { window.catalogCall('openWorkbench', []);", 'W:handlers', undefined, 'cat', 'CAT 里 catalogCall 这个标识符只出现在两种位置'],
+  ['W27o', 'C5b-1 R3 新增：catalogActPlan 的一个 return 返回别的函数的调用结果（fn 属性仍是字面量）', "case 'delete': return { kind: 'call', fn: 'deleteModel', args: [m.id] };", "case 'delete': return Object.assign({ kind: 'call', fn: 'deleteModel', args: [m.id] }, {});", 'W:handlers', undefined, 'cat', 'catalogActPlan 函数体里每个 return'],
+  ['W27p', 'C5b-1 R3 新增：catalogActPlan 先建变量、再改属性、再返回变量', "case 'open': return { kind: 'goto', id: m.id, mode: 'view' };", "case 'open': { const r = { kind: 'goto', id: m.id }; r.mode = 'view'; return r; }", 'W:handlers', undefined, 'cat', 'catalogActPlan 函数体里每个 return'],
+  ['W27q', 'C5b-1 R3 新增：catalogActPlan 的一个 return 是三元表达式（一支是对象字面量）', "case 'online': return { kind: 'goto', id: m.id, mode: 'dev', step: 'accept' };", "case 'online': return m.id ? { kind: 'goto', id: m.id, mode: 'dev', step: 'accept' } : null;", 'W:handlers', undefined, 'cat', 'catalogActPlan 函数体里每个 return'],
+  ['W27r', 'C5b-1 R3 对照组：只在 CAT 的 catalogRunPlan 末尾加一句注释，必须全绿（证明上面的红来自写法，不是来自「改过」）', 'else catalogCall(plan.fn, plan.args);', 'else catalogCall(plan.fn, plan.args); /* 对照 */', null, undefined, 'cat'],
   ['W27', 'C4c-2：菜单打开改成 setTimeout 延迟（契约 14：须同步）', 'if (!wasOpen) catalogSetMenu(trigger, menu, true);', 'if (!wasOpen) setTimeout(function () { catalogSetMenu(trigger, menu, true); }, 0);', 'W:sync', undefined, 'cat'],
   ['W28', 'C4c-2 2c：CAT 里某个 renderModelsPage 调用点传了手拼视图（参数不是 catalogViewRaw() 的结果）', 'renderModelsPage(); // 渲染当前页', 'renderModelsPage({ pageGroups: [], totalModels: 0, totalGroups: 0, totalPages: 1 }); // 渲染当前页', 'W:render-args', undefined, 'cat'],
-  ['W28b', 'C4c-2 2c：Model_Center.html 内联脚本里某处调用 renderModelsPage 并传手拼视图（MC 里原本没有调用点）', 'function mdcRenderFootSection(detail, model) {', (src) => src.replace('function mdcRenderFootSection(detail, model) {', 'function mdcRenderFootSection(detail, model) { renderModelsPage({ pageGroups: [], totalModels: 0, totalGroups: 0, totalPages: 1 });'), 'W:render-args', undefined, 'page'],
+  ['W28b', 'C4c-2 2c：Model_Center.html 内联脚本里某处调用 renderModelsPage 并传手拼视图（MC 里原本没有调用点）', 'function mdcRenderParentLink(detail) {', (src) => src.replace('function mdcRenderParentLink(detail) {', 'function mdcRenderParentLink(detail) { renderModelsPage({ pageGroups: [], totalModels: 0, totalGroups: 0, totalPages: 1 });'), 'W:render-args', undefined, 'page'],
   ['W29', 'C4c-2 2c：分页统计文案的 innerHTML 模板里插入搜索词（getCatalogQuery() 的返回值，非数值类插值）', '显示第 ${startNum}-${endNum} 组`;', '显示第 ${startNum}-${endNum} 组${getCatalogQuery()}`;', 'W:innerhtml', undefined, 'cat'],
-  ['W30', 'C4c-2 2c：Model_Center.html 内联脚本里用原文调用 showDesignNotesPopover（第 2 实参不是 escapeHtml(...)）', 'function mdcRenderFootSection(detail, model) {', (src) => src.replace('function mdcRenderFootSection(detail, model) {', 'function mdcRenderFootSection(detail, model) { showDesignNotesPopover(document.body, model.design_notes);'), 'W:escape', undefined, 'page'],
-  ['W31', 'C4c-2 2c：catalogMenuItem（渲染路径函数，W:sync 新增清单）里出现 setTimeout', 'function catalogMenuItem(spec) {', 'function catalogMenuItem(spec) { setTimeout(function () {}, 0);', 'W:sync', undefined, 'cat'],
+  ['W30', 'C4c-2 2c：Model_Center.html 内联脚本里用原文调用 showDesignNotesPopover（第 2 实参不是 escapeHtml(...)）', 'function mdcRenderParentLink(detail) {', (src) => src.replace('function mdcRenderParentLink(detail) {', 'function mdcRenderParentLink(detail) { showDesignNotesPopover(document.body, model.design_notes);'), 'W:escape', undefined, 'page'],
+  ['W31', 'C4c-2 2c：catalogMenuItem（渲染路径函数，W:sync 新增清单）里出现 setTimeout', 'function catalogMenuItem(spec, labels) {', 'function catalogMenuItem(spec, labels) { setTimeout(function () {}, 0);', 'W:sync', undefined, 'cat'],
   ['W32', 'C4c-2 2c：catalogBuildAcceptance（渲染路径函数，W:sync 新增清单）里出现 Promise', 'function catalogBuildAcceptance(v, rootClass) {', 'function catalogBuildAcceptance(v, rootClass) { void Promise.resolve();', 'W:sync', undefined, 'cat'],
-  ['W33', 'C4c-2 2c：处理函数 openWorkbench 在 MC 里从 function 声明改成 const 赋值（window[name] 取不到）', 'function openWorkbench(modelId, mode) {', 'const openWorkbench = function (modelId, mode) {', 'W:handlers', undefined, 'page'],
+  ['W33', 'C4c-2 2c：处理函数 openWorkbench 在 MC 里从 function 声明改成 const 赋值（window[name] 取不到）', 'function openWorkbench(modelId, mode, step) {', 'const openWorkbench = function (modelId, mode, step) {', 'W:handlers', undefined, 'page'],
   ['W34', 'C4c-2 2e：Model_Center.html 多一个无法解析的内联脚本块，里面含 showDesignNotesPopover（旧判据解析失败即 continue，会蒙混过关）', '</body>', '<script>showDesignNotesPopover(document.body, ;</script></body>', 'W:escape', undefined, 'page'],
   ['WX1', 'C4c-3 3a：catalogFetchRelations 的令牌取事件态里当前令牌（迟到响应永远通过核对）', 'token: token, ok: got.ok, data: got.data', 'token: catalogEventState.expandTokens[String(id)], ok: got.ok, data: got.data', 'W:expand-token', undefined, 'cat'],
   ['WX2', 'C4c-3 3a：catalogApplyPane 直接写事件态里的关系数据（不按不可变对待）', 'function catalogApplyPane(id) {', 'function catalogApplyPane(id) { catalogEventState.relations[String(id)] = null;', 'W:expand-state', undefined, 'cat'],
@@ -212,24 +238,13 @@ const MUTATIONS = [
   ['W16', 'seen-on-failure：失败 / 被取代时也推进 catalogListSeen（移到 finally）', 'if (catalogListReqSeq === reqId) catalogListReqSeen = -1;', 'if (catalogListReqSeq === reqId) catalogListReqSeen = -1;\n                catalogListSeen = Math.max(catalogListSeen, seen);', 'W:track', undefined, 'cat'],
   ['W17', 'done-not-counted：finally 里不递增 catalogWritesDone', 'catalogWritesDone++;\n                reloadCatalogIfStale();', 'reloadCatalogIfStale();', 'W:track', undefined, 'cat'],
   ['W18', 'finally 里不再清「最新请求」的在途记录', 'if (catalogListReqSeq === reqId) catalogListReqSeen = -1;', '', 'W:track', undefined, 'cat'],
-  ['WR1', 'D-7 静态判据：saveCustomDDL 的第一个写请求不再被 catalogTrackWrite 包住（改名 catalogTrackWriteX）', 'function saveCustomDDL(', (src) => { const i = src.indexOf('function saveCustomDDL('); if (i < 0) throw new Error('找不到 saveCustomDDL'); const j = src.indexOf('catalogTrackWrite(', i); if (j < 0) throw new Error('saveCustomDDL 里找不到 catalogTrackWrite('); return src.slice(0, j) + 'catalogTrackWriteX(' + src.slice(j + 'catalogTrackWrite('.length); }, 'W:write', undefined, 'page'],
-  ['WR2', 'D-7 静态判据：saveAllCustomETL 的第一个写请求不再被 catalogTrackWrite 包住（改名 catalogTrackWriteX）', 'function saveAllCustomETL(', (src) => { const i = src.indexOf('function saveAllCustomETL('); if (i < 0) throw new Error('找不到 saveAllCustomETL'); const j = src.indexOf('catalogTrackWrite(', i); if (j < 0) throw new Error('saveAllCustomETL 里找不到 catalogTrackWrite('); return src.slice(0, j) + 'catalogTrackWriteX(' + src.slice(j + 'catalogTrackWrite('.length); }, 'W:write', undefined, 'page'],
-  ['WR3', 'D-7 静态判据：saveEtlEdits 的第一个写请求不再被 catalogTrackWrite 包住（改名 catalogTrackWriteX）', 'function saveEtlEdits(', (src) => { const i = src.indexOf('function saveEtlEdits('); if (i < 0) throw new Error('找不到 saveEtlEdits'); const j = src.indexOf('catalogTrackWrite(', i); if (j < 0) throw new Error('saveEtlEdits 里找不到 catalogTrackWrite('); return src.slice(0, j) + 'catalogTrackWriteX(' + src.slice(j + 'catalogTrackWrite('.length); }, 'W:write', undefined, 'page'],
-  ['WR4', 'D-7 静态判据：saveAllDwdEtl 的第一个写请求不再被 catalogTrackWrite 包住（改名 catalogTrackWriteX）', 'function saveAllDwdEtl(', (src) => { const i = src.indexOf('function saveAllDwdEtl('); if (i < 0) throw new Error('找不到 saveAllDwdEtl'); const j = src.indexOf('catalogTrackWrite(', i); if (j < 0) throw new Error('saveAllDwdEtl 里找不到 catalogTrackWrite('); return src.slice(0, j) + 'catalogTrackWriteX(' + src.slice(j + 'catalogTrackWrite('.length); }, 'W:write', undefined, 'page'],
-  ['WR5', 'D-7 静态判据：silentSaveScripts 的第一个写请求不再被 catalogTrackWrite 包住（改名 catalogTrackWriteX）', 'function silentSaveScripts(', (src) => { const i = src.indexOf('function silentSaveScripts('); if (i < 0) throw new Error('找不到 silentSaveScripts'); const j = src.indexOf('catalogTrackWrite(', i); if (j < 0) throw new Error('silentSaveScripts 里找不到 catalogTrackWrite('); return src.slice(0, j) + 'catalogTrackWriteX(' + src.slice(j + 'catalogTrackWrite('.length); }, 'W:write', undefined, 'page'],
   ['WR6', 'D-7 静态判据：runValidation 的第一个写请求不再被 catalogTrackWrite 包住（改名 catalogTrackWriteX）', 'function runValidation(', (src) => { const i = src.indexOf('function runValidation('); if (i < 0) throw new Error('找不到 runValidation'); const j = src.indexOf('catalogTrackWrite(', i); if (j < 0) throw new Error('runValidation 里找不到 catalogTrackWrite('); return src.slice(0, j) + 'catalogTrackWriteX(' + src.slice(j + 'catalogTrackWrite('.length); }, 'W:write', undefined, 'page'],
-  ['WR7', 'D-7 静态判据：autoSaveOdsScripts 的第一个写请求不再被 catalogTrackWrite 包住（改名 catalogTrackWriteX）', 'function autoSaveOdsScripts(', (src) => { const i = src.indexOf('function autoSaveOdsScripts('); if (i < 0) throw new Error('找不到 autoSaveOdsScripts'); const j = src.indexOf('catalogTrackWrite(', i); if (j < 0) throw new Error('autoSaveOdsScripts 里找不到 catalogTrackWrite('); return src.slice(0, j) + 'catalogTrackWriteX(' + src.slice(j + 'catalogTrackWrite('.length); }, 'W:write', undefined, 'page'],
-  ['WR8', 'D-7 静态判据：selfArchiveFromValidation 的第一个写请求不再被 catalogTrackWrite 包住（改名 catalogTrackWriteX）', 'function selfArchiveFromValidation(', (src) => { const i = src.indexOf('function selfArchiveFromValidation('); if (i < 0) throw new Error('找不到 selfArchiveFromValidation'); const j = src.indexOf('catalogTrackWrite(', i); if (j < 0) throw new Error('selfArchiveFromValidation 里找不到 catalogTrackWrite('); return src.slice(0, j) + 'catalogTrackWriteX(' + src.slice(j + 'catalogTrackWrite('.length); }, 'W:write', undefined, 'page'],
   ['WR9', 'D-7 静态判据：confirmSemanticReview 的第一个写请求不再被 catalogTrackWrite 包住（改名 catalogTrackWriteX）', 'function confirmSemanticReview(', (src) => { const i = src.indexOf('function confirmSemanticReview('); if (i < 0) throw new Error('找不到 confirmSemanticReview'); const j = src.indexOf('catalogTrackWrite(', i); if (j < 0) throw new Error('confirmSemanticReview 里找不到 catalogTrackWrite('); return src.slice(0, j) + 'catalogTrackWriteX(' + src.slice(j + 'catalogTrackWrite('.length); }, 'W:write', undefined, 'page'],
   ['HK1', 'D-7 静态判据：closeValidationModal 删掉 reloadCatalogIfStale() 钩子', 'function closeValidationModal(', (src) => { const i = src.indexOf('function closeValidationModal('); if (i < 0) throw new Error('找不到 closeValidationModal'); const j = src.indexOf('reloadCatalogIfStale();', i); if (j < 0) throw new Error('closeValidationModal 里找不到 reloadCatalogIfStale();'); return src.slice(0, j) + '' + src.slice(j + 'reloadCatalogIfStale();'.length); }, 'W:hook', undefined, 'page'],
-  ['HK2', 'D-7 静态判据：closeDimDdlPreviewModal 删掉 reloadCatalogIfStale() 钩子', 'function closeDimDdlPreviewModal(', (src) => { const i = src.indexOf('function closeDimDdlPreviewModal('); if (i < 0) throw new Error('找不到 closeDimDdlPreviewModal'); const j = src.indexOf('reloadCatalogIfStale();', i); if (j < 0) throw new Error('closeDimDdlPreviewModal 里找不到 reloadCatalogIfStale();'); return src.slice(0, j) + '' + src.slice(j + 'reloadCatalogIfStale();'.length); }, 'W:hook', undefined, 'page'],
-  ['HK3', 'D-7 静态判据：closeDimEtlPreviewModal 删掉 reloadCatalogIfStale() 钩子', 'function closeDimEtlPreviewModal(', (src) => { const i = src.indexOf('function closeDimEtlPreviewModal('); if (i < 0) throw new Error('找不到 closeDimEtlPreviewModal'); const j = src.indexOf('reloadCatalogIfStale();', i); if (j < 0) throw new Error('closeDimEtlPreviewModal 里找不到 reloadCatalogIfStale();'); return src.slice(0, j) + '' + src.slice(j + 'reloadCatalogIfStale();'.length); }, 'W:hook', undefined, 'page'],
-  ['HK4', 'D-7 静态判据：closeDwdDdlModal 删掉 reloadCatalogIfStale() 钩子', 'function closeDwdDdlModal(', (src) => { const i = src.indexOf('function closeDwdDdlModal('); if (i < 0) throw new Error('找不到 closeDwdDdlModal'); const j = src.indexOf('reloadCatalogIfStale();', i); if (j < 0) throw new Error('closeDwdDdlModal 里找不到 reloadCatalogIfStale();'); return src.slice(0, j) + '' + src.slice(j + 'reloadCatalogIfStale();'.length); }, 'W:hook', undefined, 'page'],
-  ['HK5', 'D-7 静态判据：closeDwdEtlPreviewModal 删掉 reloadCatalogIfStale() 钩子', 'function closeDwdEtlPreviewModal(', (src) => { const i = src.indexOf('function closeDwdEtlPreviewModal('); if (i < 0) throw new Error('找不到 closeDwdEtlPreviewModal'); const j = src.indexOf('reloadCatalogIfStale();', i); if (j < 0) throw new Error('closeDwdEtlPreviewModal 里找不到 reloadCatalogIfStale();'); return src.slice(0, j) + '' + src.slice(j + 'reloadCatalogIfStale();'.length); }, 'W:hook', undefined, 'page'],
   ['W13', 'A3：focusCatalogModel 直接清输入框（不取核心结果的 state.query）', 'if (el) el.value = r.state.query;', "if (el) el.value = '';", 'W:focus', undefined, 'cat'],
   ['W14', 'A3：focusCatalogModel 不再调用核心 focus 事件（改名）', 'ModelCatalogCore.focus(catalogSyncState()', 'ModelCatalogCore.focusX(catalogSyncState()', 'W:focus', undefined, 'cat'],
-  ['WR10', 'T5：silentSaveScripts 里加一个未包装的变量 opts 写请求（const opts = { method: POST }; authFetch(url, opts)）', 'function silentSaveScripts(', (src) => { const i = src.indexOf('function silentSaveScripts('); const j = src.indexOf('{', src.indexOf(')', i)); return src.slice(0, j + 1) + " const __o = { method: 'POST' }; authFetch('/api/models/0/save-scripts', __o);" + src.slice(j + 1); }, 'W:write', undefined, 'page'],
-  ['WR11', 'T5：silentSaveScripts 里加一个 method 非字面量的未包装请求', 'function silentSaveScripts(', (src) => { const i = src.indexOf('function silentSaveScripts('); const j = src.indexOf('{', src.indexOf(')', i)); return src.slice(0, j + 1) + " const __m = 'PO' + 'ST'; authFetch('/api/models/0/save-scripts', { method: __m });" + src.slice(j + 1); }, 'W:write', undefined, 'page'],
+  ['WR10', 'T5：runValidation 里加一个未包装的变量 opts 写请求（const opts = { method: POST }; authFetch(url, opts)）', 'function runValidation(', (src) => { const i = src.indexOf('function runValidation('); const j = src.indexOf('{', src.indexOf(')', i)); return src.slice(0, j + 1) + " const __o = { method: 'POST' }; authFetch('/api/models/0/validate', __o);" + src.slice(j + 1); }, 'W:write', undefined, 'page'],
+  ['WR11', 'T5：runValidation 里加一个 method 非字面量的未包装请求', 'function runValidation(', (src) => { const i = src.indexOf('function runValidation('); const j = src.indexOf('{', src.indexOf(')', i)); return src.slice(0, j + 1) + " const __m = 'PO' + 'ST'; authFetch('/api/models/0/validate', { method: __m });" + src.slice(j + 1); }, 'W:write', undefined, 'page'],
   ["P36a", "C4c-4 P36：setQuery 去掉同词守卫（同词也回第 1 页并清空）", "if (String(q === null || q === undefined ? '' : q).trim() === String(S.query === null || S.query === undefined ? '' : S.query).trim()) {", "if (false) {", "P36:q.same"],
   ["P36b", "C4c-4 P36：gotoPage 去掉同页守卫（翻到当前页也清空展开）", "if (p === S.page) return { state: c, effects: [] };", "", "P36:p.same"],
   ["P36c", "C4c-4 P36：setQuery 的比较改成大小写不敏感（大小写不同应按「改搜索」处理）", "if (String(q === null || q === undefined ? '' : q).trim() === String(S.query === null || S.query === undefined ? '' : S.query).trim()) {", "if (String(q === null || q === undefined ? '' : q).trim().toLowerCase() === String(S.query === null || S.query === undefined ? '' : S.query).trim().toLowerCase()) {", "P36:q.case"],
@@ -355,6 +370,28 @@ const MUTATIONS = [
   ["WS7", "C4c-4 4d：catalogRailReconcile（W:sync 清单）里出现 Promise", "function catalogRailReconcile(parent, fresh) {", "function catalogRailReconcile(parent, fresh) { void Promise.resolve();", "W:sync", undefined, "cat"],
   ["WS8", "C4c-4 4d：catalogRailPatch（W:sync 清单）里出现 setTimeout", "function catalogRailPatch(oldEl, freshEl) {", "function catalogRailPatch(oldEl, freshEl) { setTimeout(function () {}, 0);", "W:sync", undefined, "cat"],
   ["WS9", "C4c-4 4d：catalogRailKey（W:sync 清单）里出现 queueMicrotask", "function catalogRailKey(el) {", "function catalogRailKey(el) { queueMicrotask(function () {});", "W:sync", undefined, "cat"],
+  ['W27t', 'C5d-1 预筛 LOW：MC 地址参数入口改成 window[`catalogCall`](plan.fn, plan.args)（无插值的模板字面量做计算属性；原来的两道门只认字符串字面量，会判绿）', 'catalogCall(plan.fn, plan.args);', 'window[`catalogCall`](plan.fn, plan.args);', 'W:handlers', undefined, 'page', 'MC 内联脚本里 catalogCall 这个标识符只出现在直接调用'],
+  ['W27u', 'C5d-1 预筛 LOW：CAT 里多一处 window[`catalogCall`](\'openWorkbench\', [])（模板字面量计算属性 + 字面量首参：计数那道门看不见，只有引用门能抓）', 'function catalogOpenModel(btn) {', "function catalogOpenModel(btn) { window[`catalogCall`]('openWorkbench', []);", 'W:handlers', undefined, 'cat', 'CAT 里 catalogCall 这个标识符只出现在两种位置'],
+  ['DV1', 'C5d-1 R1：mdcDevPlan 绕开只读规则，直接用两个能力函数算（预筛给的改法；没有 catalogRowSpecs / catalogResolveAct）', "return catalogResolveAct(merged, catalogRowSpecs(merged), 'dev', 'more').plan;", "return (userCanEditModel(merged) || userCanValidateModel(merged)) ? { kind: 'goto', id: merged.id, mode: 'dev' } : null;", 'W:devplan', undefined, 'page', '恰好调用一次 catalogRowSpecs('],
+  ['DV2', 'C5d-1 R1：mdcDevPlan 里多算一次 catalogRowSpecs(（规格算了两遍）', "return catalogResolveAct(merged, catalogRowSpecs(merged), 'dev', 'more').plan;", "catalogRowSpecs(row);\n            return catalogResolveAct(merged, catalogRowSpecs(merged), 'dev', 'more').plan;", 'W:devplan', undefined, 'page', '恰好调用一次 catalogRowSpecs('],
+  ['DV3', 'C5d-1 R1：mdcDevPlan 里多一句 userCanEditModel(', 'const merged = Object.assign({}, row, mdcKindFields(model));', 'const merged = Object.assign({}, row, mdcKindFields(model)); void userCanEditModel(merged);', 'W:devplan', undefined, 'page', '不出现 userCanEditModel'],
+  ['DV4', 'C5d-1 R1：mdcDevPlan 里多一句 catalogActionSpecs(（自己再建一份规格）', 'const merged = Object.assign({}, row, mdcKindFields(model));', "const merged = Object.assign({}, row, mdcKindFields(model)); void catalogActionSpecs(merged, 'ODS', true, true);", 'W:devplan', undefined, 'page', '不出现 userCanEditModel'],
+  ['DV5', 'C5d-1 R1：「开发」点击写死 catalogCall(\'openWorkbench\', [id, \'dev\'])，不执行解析出的动作', 'catalogRunPlan(plan);', "catalogCall('openWorkbench', [id, 'dev']);", 'W:devplan', undefined, 'page', 'catalogRunPlan( 恰 1 处'],
+  ['DV6', 'C5d-1 R1：「开发」点击先执行解析出的动作、再多写死一次 openWorkbench dev', 'catalogRunPlan(plan);', "catalogRunPlan(plan); catalogCall('openWorkbench', [id, 'dev']);", 'W:devplan', undefined, 'page', "没有首参 'openWorkbench'"],
+  ['DV7', 'C5d-1 R2：调用共享规格后丢弃结果，最后返回别的动作', "return catalogResolveAct(merged, catalogRowSpecs(merged), 'dev', 'more').plan;", "catalogResolveAct(merged, catalogRowSpecs(merged), 'dev', 'more'); return null;", 'W:devplan', undefined, 'page', '最后一条 return'],
+  ['DV8', 'C5d-1 R2：传给规格与解析的行不一致', "return catalogResolveAct(merged, catalogRowSpecs(merged), 'dev', 'more').plan;", "return catalogResolveAct(row, catalogRowSpecs(merged), 'dev', 'more').plan;", 'W:devplan', undefined, 'page', '最后一条 return'],
+  ['DV9', 'C5d-1 R2：按钮渲染又引用能力函数', 'if (mdcDevPlan(id, model)) {', 'if (mdcDevPlan(id, model) && catalogRowAbilities(model)) {', 'W:devplan', undefined, 'page', '不出现 userCanEditModel'],
+  ['DV10', 'C5d-1 R2：种类字段复制间接引用动作规划', 'const kind = {};', 'const kind = {}; void catalogActPlan;', 'W:devplan', undefined, 'page', '不出现 userCanEditModel'],
+  ['DV11', 'C5d-1 R2：种类字段复制额外调用函数', 'const kind = {};', 'const kind = {}; Object.assign(kind, model);', 'W:devplan', undefined, 'page', '只调用 forEach'],
+  ['DV-CTRL', 'C5d-1 R1 对照组：mdcDevPlan 里只加一句注释（注释里写着被禁的名字），必须全绿——证明红来自代码、不来自文字', 'const merged = Object.assign({}, row, mdcKindFields(model));', 'const merged = Object.assign({}, row, mdcKindFields(model)); /* 对照：userCanEditModel userCanValidateModel catalogActionSpecs( catalogRowSpecs( */', null, undefined, 'page'],
+  ['QA1', 'C5d-1 提醒：抽屉的 quickAlert 伴生表也出验收提醒（页头不出）', 'if (hasText(model.companion_of)) return null;', '', 'QA:table'],
+  ['QA2', 'C5d-1 提醒：quickAlert 分层不认得（ADS 等）也出验收提醒', "if (layer !== 'ODS' && layer !== 'DWD' && layer !== 'DIM') return null;", '', 'QA:table'],
+  ['QA3', 'C5d-1 提醒：quickAlert 分层不转大写（小写 dwd 认不得）', "var layer = String(model.layer === null || model.layer === undefined ? '' : model.layer).toUpperCase();", "var layer = String(model.layer === null || model.layer === undefined ? '' : model.layer);", 'QA:table'],
+  ['QA4', 'C5d-1 提醒：quickAlert 优先级反了（有范围说明时需复验排在前面）', 'if (scope) return scope;', "if (scope && !(model.acceptance && model.acceptance.state === 'stale' && hasText(model.layer))) return scope;", 'QA:table'],
+  ['QA5', 'C5d-1 提醒：scopeFirstSentence 不再在半角分号处截断', '/^[^。；;\\n\\r]*。?/', '/^[^。；\\n\\r]*。?/', 'QA:anchor'],
+  ['QA6', 'C5d-1 提醒：需复验文案漂移（核心里一处改，两页同时变，只有手写锚点能发现）', "var ALERT_TEXT_STALE = '当前版本需复验';", "var ALERT_TEXT_STALE = '当前版本待复验';", 'QA:anchor'],
+  ['QA7', 'C5d-1 提醒：范围说明提醒标成需处理（need: true）', 'return text ? { text: text, need: false } : null;', 'return text ? { text: text, need: true } : null;', 'QA:anchor'],
+  ['QA8', 'C5d-1 提醒：recheckAlertByState 把 none 也当成需复验文案', "if (state === 'none') return { text: ALERT_TEXT_NONE, need: true };", "if (state === 'none') return { text: ALERT_TEXT_STALE, need: true };", 'QA:anchor'],
   ['CRLF', '对照组：核心整体转 CRLF（锚点仍可定位、本体全绿）', null, (src) => src.replace(/\n/g, '\r\n'), null],
   ['CTRL', '对照组：只加注释与空行', 'var hasOwn = Object.prototype.hasOwnProperty;', 'var hasOwn = Object.prototype.hasOwnProperty;\n\n    // 对照组：注释与空行不应改变任何结果\n\n', null],
 ];
@@ -387,7 +424,7 @@ function selfTest() {
   const base = runWith(coreSrc, 'base');
   if (base.timedOut || base.status !== 0 || base.first) { console.log('[self-test] 未变异的核心应全绿，实得 ' + (base.timedOut ? '超时' : (base.first || ('退出码 ' + base.status + ' ' + base.stderr)))); return 1; }
   console.log('[self-test] 未变异：全绿');
-  for (const [id, desc, anchor, repl, want, timeoutMs, target] of MUTATIONS) {
+  for (const [id, desc, anchor, repl, want, timeoutMs, target, sentence] of MUTATIONS) {   // sentence（可选，R3 起）：首条失败的那一句必须含这段文字（把「红在预期的那一句」钉死，不只钉到节）
     let mutated;
     let catMutated;
     let pageMutated;
@@ -416,6 +453,7 @@ function selfTest() {
     }
     if (r.status === 0 || !r.first) { console.log('[self-test] FAIL ' + id + '（' + desc + '）：变异后仍全绿（判别力不足）'); bad++; continue; }
     if (!r.first.startsWith('FAIL ' + want + ' ') && !r.first.startsWith('FAIL ' + want + ':') && !(want.endsWith('.') && r.first.startsWith('FAIL ' + want))) { console.log('[self-test] FAIL ' + id + '（' + desc + '）：首条失败应以 ' + want + ' 开头，实得 ' + r.first.slice(0, 160)); bad++; continue; }
+    if (sentence && !r.first.includes(sentence)) { console.log('[self-test] FAIL ' + id + '（' + desc + '）：首条失败应是含「' + sentence + '」的那一句，实得 ' + r.first.slice(0, 200)); bad++; continue; }
     console.log('[self-test] OK   ' + id + '（' + desc + '）：首条判红 ' + r.first.slice(0, 120));
   }
   try { fs.rmSync(root, { recursive: true, force: true }); } catch (e) { /* 临时目录清理失败不影响结论 */ }
@@ -1203,7 +1241,23 @@ section('九 接线静态', () => {
     const onAssign = nodesOf(n => n.type === 'AssignmentExpression' && /^on[a-z]+$/.test(memberName(n.left) || '')).map(n => memberName(n.left));
     check('W:onclick', '全文不出现 el.on<事件> = … 属性赋值', onAssign.length === 0, J(onAssign)); }
   { const b = bodyOf('renderModelsPage');
-    check('W:perm', 'renderModelsPage 函数体里 userCanEditModel(m) / userCanValidateModel(m) 各恰一次（权限只在这里每行算一次，结果传给构建函数）', b !== null && (b.match(/\buserCanEditModel\(m\)/g) || []).length === 1 && (b.match(/\buserCanValidateModel\(m\)/g) || []).length === 1); }
+    check('W:perm', 'renderModelsPage 函数体里 userCanEditModel(m) / userCanValidateModel(m) 各恰一次（权限只在这里每行算一次，结果传给构建函数）', b !== null && (b.match(/\buserCanEditModel\(m\)/g) || []).length === 1 && (b.match(/\buserCanValidateModel\(m\)/g) || []).length === 1);
+    // #121 C5b-1 R1（2026-11-29）新增：点击分发与地址参数入口共用的 catalogRowAbilities 里两个权限函数也各恰一次（取法与渲染相同，不多算、不换函数）。上面那条原断言不改。
+    const ab = bodyOf('catalogRowAbilities');
+    check('W:perm', 'catalogRowAbilities 函数体里 userCanEditModel(m) / userCanValidateModel(m) 各恰一次', ab !== null && (ab.match(/\buserCanEditModel\(m\)/g) || []).length === 1 && (ab.match(/\buserCanValidateModel\(m\)/g) || []).length === 1);
+    // #121 C5b-1 R2（2026-11-29，codex 135 号 H1）新增：只读账号不建行操作区，地址参数入口同样不能给它任何能力——catalogRowAbilities 在只读账号时直接返回两个 false，一个能力函数都不调。
+    //   判法与渲染共用 catalogIsViewer（renderModelsPage 里 isViewer 取自它）；这里把两个函数体原样取出来执行（不是正则看形状）：只读账号 → 两个 false、两个能力函数 0 次调用；其余账号（user / admin / 未登录）→ 两个能力函数各 1 次、结果原样透传。
+    const isV = bodyOf('catalogIsViewer');
+    check('W:perm', 'catalogIsViewer 恰有 1 个声明且判法为 currentUser.role === \'viewer\'；renderModelsPage 里的 isViewer 取自 catalogIsViewer()（两处共用一个判法）', isV !== null && /currentUser\s*&&\s*currentUser\.role\s*===\s*'viewer'/.test(isV) && b !== null && /const isViewer = catalogIsViewer\(\);/.test(b));
+    let viewerRun = null;
+    if (isV !== null && ab !== null) {
+      try {
+        const run = (user, edit, validate) => { const calls = []; const f = new Function('currentUser', 'userCanEditModel', 'userCanValidateModel', isV + '\n' + ab + '\nreturn catalogRowAbilities;')(user, () => { calls.push('edit'); return edit; }, () => { calls.push('validate'); return validate; }); return { res: f({ id: 1 }), calls }; };
+        viewerRun = { viewer: run({ role: 'viewer' }, true, true), user: run({ role: 'user' }, true, false), admin: run({ role: 'admin' }, false, true), anon: run(null, true, true) };
+      } catch (e) { viewerRun = { error: String(e && e.message) }; }
+    }
+    check('W:perm', 'catalogRowAbilities 执行：只读账号（role=viewer，两个能力函数即使都返回 true）→ { canEdit: false, canValidate: false }，两个能力函数 0 次调用', !!viewerRun && !viewerRun.error && J(viewerRun.viewer.res) === J({ canEdit: false, canValidate: false }) && viewerRun.viewer.calls.length === 0, J(viewerRun));
+    check('W:perm', 'catalogRowAbilities 执行：非只读账号（user / admin / 未登录）→ userCanEditModel / userCanValidateModel 各 1 次、结果原样透传（对照：证明只读分支不是把所有账号都挡了）', !!viewerRun && !viewerRun.error && ['user', 'admin', 'anon'].every(k => viewerRun[k].calls.length === 2 && viewerRun[k].calls[0] === 'edit' && viewerRun[k].calls[1] === 'validate') && J(viewerRun.user.res) === J({ canEdit: true, canValidate: false }) && J(viewerRun.admin.res) === J({ canEdit: false, canValidate: true }) && J(viewerRun.anon.res) === J({ canEdit: true, canValidate: true }), J(viewerRun)); }
   // 2c：renderModelsPage 的调用点只能是 0 个参数，或参数恰为 catalogViewRaw() 的调用结果（不得传手拼视图）；MC 内联脚本的调用点在下面 inl 块里同口径检查
   const okRenderCall = (c) => c.arguments.length === 0 || (c.arguments.length === 1 && c.arguments[0].type === 'CallExpression' && c.arguments[0].callee.type === 'Identifier' && c.arguments[0].callee.name === 'catalogViewRaw' && c.arguments[0].arguments.length === 0);
   { const calls = nodesOf(n => n.type === 'CallExpression' && n.callee.type === 'Identifier' && n.callee.name === 'renderModelsPage');
@@ -1253,9 +1307,12 @@ section('九 接线静态', () => {
       check('W:sync', name + '：恰有 1 个声明，函数体没有 setTimeout / requestAnimationFrame / queueMicrotask / await / Promise / .then（契约 14：同步）', b !== null && !ASYNC.test(b));
     }
     const docL = nodesOf(n => n.type === 'ExpressionStatement' && n.expression.type === 'CallExpression' && memberName(n.expression.callee) === 'addEventListener' && n.expression.callee.object.type === 'Identifier' && n.expression.callee.object.name === 'document' && n.expression.arguments[0] && n.expression.arguments[0].type === 'Literal' && ['click', 'keydown'].includes(n.expression.arguments[0].value));
-    check('W:sync', 'document 级监听恰两条（click 一条、capture 阶段 keydown 一条），回调体同步', docL.length === 2 && docL.every(n => !ASYNC.test(code.slice(n.start, n.end))), 'n=' + docL.length);
-    const kd = docL.find(n => n.expression.arguments[0].value === 'keydown');
-    check('W:sync', 'keydown 监听在 capture 阶段注册（第 3 实参为 true；Esc 关菜单时抽屉的 Esc 不同时触发）', !!kd && kd.expression.arguments[2] && kd.expression.arguments[2].type === 'Literal' && kd.expression.arguments[2].value === true); }
+    // #121 C5b-1（2026-11-29）：由两条改为三条——新增菜单方向键的 keydown（冒泡阶段，无第 3 实参）；click 一条、capture 阶段 keydown（Esc）一条不变
+    check('W:sync', 'document 级监听恰三条（click 一条、capture 阶段 keydown 一条、冒泡阶段 keydown 一条），回调体同步', docL.length === 3 && docL.every(n => !ASYNC.test(code.slice(n.start, n.end))), 'n=' + docL.length);
+    const kds = docL.filter(n => n.expression.arguments[0].value === 'keydown');
+    const kdCap = kds.filter(n => n.expression.arguments[2] && n.expression.arguments[2].type === 'Literal' && n.expression.arguments[2].value === true);
+    const kdBub = kds.filter(n => n.expression.arguments.length === 2);
+    check('W:sync', 'keydown 监听：恰一条在 capture 阶段注册（第 3 实参为 true；Esc 关菜单时抽屉的 Esc 不同时触发）、恰一条在冒泡阶段（方向键，只两个实参）', kds.length === 2 && kdCap.length === 1 && kdBub.length === 1); }
   // ---- C4c-3 3a：展开区静态判据（威胁模型：防诚实实现写错——不核令牌、自己改事件态、渲染不取交集、委托接错函数；不防故意绕开，例如把 catalogEventState 先赋给别名再写）----
   { const ft = bodyOf('catalogFetchRelations'), rq = bodyOf('catalogRequestRelations');
     check('W:expand-token', 'catalogFetchRelations：函数体恰一处 ModelCatalogCore.relationsArrived(，位于 await 之后；参数对象里的令牌取自本函数形参（token: token），不读事件态里的当前令牌（expandTokens）', ft !== null && (ft.match(/ModelCatalogCore\.relationsArrived\(/g) || []).length === 1 && ft.indexOf('await') >= 0 && ft.indexOf('await') < ft.indexOf('relationsArrived(') && /\btoken:\s*token\b/.test(ft) && !/expandTokens/.test(ft));
@@ -1465,7 +1522,7 @@ section('九 接线静态', () => {
     check('W:unowned', 'catalogUnownedMode 只在 catalogSetUnownedMode 里被赋值；catalogUnownedRows / catalogUnownedStatus 只在 catalogLoadUnowned 里被赋值（实得：' + J({ m: writes('catalogUnownedMode'), r: writes('catalogUnownedRows'), s: writes('catalogUnownedStatus') }) + '）', J(writes('catalogUnownedMode')) === J(['catalogSetUnownedMode']) && J(writes('catalogUnownedRows')) === J(['catalogLoadUnowned']) && J(writes('catalogUnownedStatus')) === J(['catalogLoadUnowned']));
     check('W:unowned', "catalogRetryUnowned：「if (catalogUnownedBusy) return;」先于 catalogLoadUnowned( 调用（在途时不重复请求）；catalogRenderUnowned 的重试按钮带 disabled: catalogUnownedBusy（在途置灰）", rt !== null && ru !== null && rt.indexOf('if (catalogUnownedBusy) return;') >= 0 && rt.indexOf('if (catalogUnownedBusy) return;') < rt.indexOf('catalogLoadUnowned(') && /disabled:\s*catalogUnownedBusy/.test(ru));
     check('W:unowned', "loadModels / renderModelsPage 的函数体不出现 catalogLoadUnowned / catalogSetUnownedMode / catalogUnowned（模型列表重载不重取未归属清单、不退出未归属模式、渲染不因模式跳过）", lm3 !== null && rm3 !== null && !/catalogLoadUnowned|catalogSetUnownedMode|catalogUnowned/.test(lm3) && !/catalogLoadUnowned|catalogSetUnownedMode|catalogUnowned/.test(rm3));
-    check('W:unowned', 'catalogSetUnownedMode 只在 catalogLeaveUnowned / catalogRailClear / catalogRailPick / catalogToggleUnowned / focusCatalogModel / highlightModel 里调用（4d 加 focusCatalogModel：?focus= 先退出未归属模式；C4d-b 加 highlightModel：?id=X / dev=1 的高亮定位也先退出）（实得：' + J(calls('catalogSetUnownedMode')) + '）', J(calls('catalogSetUnownedMode')) === J(['catalogLeaveUnowned', 'catalogRailClear', 'catalogRailPick', 'catalogToggleUnowned', 'focusCatalogModel', 'highlightModel']));
+    check('W:unowned', 'catalogSetUnownedMode 只在 catalogLeaveUnowned / catalogRailClear / catalogRailPick / catalogToggleUnowned / focusCatalogModel / highlightModel / catalogRestoreReturn 里调用（4d 加 focusCatalogModel：?focus= 先退出未归属模式；C4d-b 加 highlightModel：?id=X / dev=1 的高亮定位也先退出）（实得：' + J(calls('catalogSetUnownedMode')) + '）', J(calls('catalogSetUnownedMode')) === J(['catalogLeaveUnowned', 'catalogRailClear', 'catalogRailPick', 'catalogRestoreReturn', 'catalogToggleUnowned', 'focusCatalogModel', 'highlightModel']));
     { const fcm = bodyOf('focusCatalogModel');
       check('W:unowned', 'focusCatalogModel：catalogSetUnownedMode(false) 恰 1 次，且先于函数体里第一处 ModelCatalogCore.（核心 focus 事件等；先退出未归属模式，再清搜索 / 跳页 / 高亮）', fcm !== null && (fcm.match(/catalogSetUnownedMode\(false\)/g) || []).length === 1 && fcm.indexOf('ModelCatalogCore.') > fcm.indexOf('catalogSetUnownedMode(false)')); }
     const pk = bodyOf('catalogRailPick'), cl = bodyOf('catalogRailClear');
@@ -1564,7 +1621,8 @@ section('九 接线静态', () => {
     const fnNodes = new Map();
     for (const body of inl) { let a; try { a = acorn.parse(body, { ecmaVersion: 2022, allowAwaitOutsideFunction: true }); } catch (e) { continue; } for (const n of a.body) if (n.type === 'FunctionDeclaration') fnNodes.set(n.id.name, n); }
     const walkP = (node, fn, parent) => { fn(node, parent || null); for (const k of Object.keys(node)) { const v = node[k]; if (Array.isArray(v)) v.forEach(c => { if (c && typeof c.type === 'string') walkP(c, fn, node); }); else if (v && typeof v.type === 'string') walkP(v, fn, node); } };
-    const WRITE_EXPECT = { saveCustomDDL: 1, saveAllCustomETL: 3, saveEtlEdits: 2, saveAllDwdEtl: 3, silentSaveScripts: 1, runValidation: 1, autoSaveOdsScripts: 1, selfArchiveFromValidation: 1, confirmSemanticReview: 1 };
+    // #121 C5c（2026-11-30）：已退役旧脚本与自行归档写入口，剩余验收与语义确认各一次。
+    const WRITE_EXPECT = { runValidation: 1, confirmSemanticReview: 1 };
     for (const [name, expectN] of Object.entries(WRITE_EXPECT)) {
       const f = fnNodes.get(name);
       check('W:write', name + ' 在页面内联脚本里恰有 1 个顶层声明', !!f);
@@ -1587,7 +1645,8 @@ section('九 接线静态', () => {
       check('W:write', name + '：没有无法判定请求方法的 fetch / authFetch 调用（第二参数须是对象字面量且 method 为字面量，或无 method = GET；否则请改为字面量或登记）（实得 ' + undetermined + ' 个）', undetermined === 0);
       check('W:write', name + '：非 GET 的写请求恰 ' + expectN + ' 个，且全部被 catalogTrackWrite(...) 包住（实得 ' + writes + ' 个 / 包住 ' + wrapped + ' 个）', writes === expectN && wrapped === writes);
     }
-    for (const name of ['closeValidationModal', 'closeDimDdlPreviewModal', 'closeDimEtlPreviewModal', 'closeDwdDdlModal', 'closeDwdEtlPreviewModal']) {
+    {
+      const name = 'closeValidationModal';
       const f = fnNodes.get(name);
       const st = f ? f.body.body : [];
       const last = st[st.length - 1];
@@ -1611,11 +1670,232 @@ section('九 接线静态', () => {
       check('W:escape', 'MC 内联脚本：showDesignNotesPopover 的每个调用点（共 ' + mcShows + ' 个）第 2 实参都是 escapeHtml(...)', mcShowsBad === 0);
       check('W:escape', 'MC：showDesignNotesPopover 在内联脚本代码里的文本出现次数 = AST 调用点数（没有字符串 / 模板里藏的调用），静态 HTML（含内联属性）里一次都没有', mcShowsText === mcShows && !/showDesignNotesPopover/.test(htmlStatic), { text: mcShowsText, calls: mcShows, staticHtml: /showDesignNotesPopover/.test(htmlStatic) }); }
     // 2c：catalogCall(name, …) 经 window[name] 调用，处理函数必须是 MC 内联脚本里的 function 声明（顶层 const / let 不挂 window，调用时才会取不到）
-    { const used = new Set(nodesOf(n => n.type === 'CallExpression' && n.callee.type === 'Identifier' && n.callee.name === 'catalogCall' && n.arguments[0] && n.arguments[0].type === 'Literal').map(n => n.arguments[0].value));
-      check('W:handlers', 'CAT 里 catalogCall 的处理函数名恰为 12 个（DOM 契约 8 的分发表）（实得 ' + used.size + ' 个）', used.size === 12, J(Array.from(used)));
+    //   #121 C5b-1 R1（2026-11-29）：分发改成「动作表返回 { kind: 'call', fn: '<名>', args }，由 catalogRunPlan 统一 catalogCall(plan.fn, …)」，处理函数名从 catalogCall 的字面量实参
+    //   挪到动作表（catalogActPlan）里的 fn: '<字面量>' 属性。集合 = catalogCall 的字面量首实参 ∪ 属性名为 fn 且值为字符串字面量的属性值（不放宽：名字个数仍恰为 4、仍要求 MC 里是 function 声明）。
+    { const used = new Set(nodesOf(n => n.type === 'CallExpression' && n.callee.type === 'Identifier' && n.callee.name === 'catalogCall' && n.arguments[0] && n.arguments[0].type === 'Literal').map(n => n.arguments[0].value)
+        .concat(nodesOf(n => n.type === 'Property' && !n.computed && n.key && ((n.key.type === 'Identifier' && n.key.name === 'fn') || (n.key.type === 'Literal' && n.key.value === 'fn')) && n.value && n.value.type === 'Literal' && typeof n.value.value === 'string').map(n => n.value.value)));
+      // #121 C5b-1（2026-11-29）：12 → 4（DDL / ETL / 配置 / 变更历史的入口随行菜单改版删除，剩 openWorkbench / openEditModal / deleteModel / openValidationModal）
+      check('W:handlers', 'CAT 里 catalogCall 的处理函数名恰为 4 个（DOM 契约 8 的分发表）（实得 ' + used.size + ' 个）', used.size === 4, J(Array.from(used)));
       const missing = Array.from(used).filter(nm => !fnNodes.has(nm));
       check('W:handlers', 'catalogCall 的每个处理函数在 MC 内联脚本里都是 function 声明（不是 const / let 赋值；缺失：' + J(missing) + '）', used.size > 0 && missing.length === 0); }
+    // #121 C5b-1 R2（2026-11-29，codex 135 号 L）新增两条硬门，补上面「处理函数集合只收字面量」的旁路（不做聪明解析：登记在册的才放行，其余一律判红）：
+    //   ① 首参不是字符串字面量的 catalogCall( 调用（分发表里的 fn 名经变量传进去的那种）只允许两处：CAT 的 catalogRunPlan 一处、MC 内联脚本（地址参数入口）一处，每处首参原文恰为 plan.fn；多一处、少一处、换写法都判红；
+    //   ② catalogActPlan 函数体里每个 fn: 属性的值必须是字符串字面量（计算键 / 展开 / 简写 / 变量值都判红）——① 放行的 plan.fn 的来源只有这里，字面量集合才算得全。
+    //   #121 C5b-1 R3（2026-11-29，预筛 L2）把两道门补成集合级的（旁路：换个写法让「名字是 catalogCall 的调用」不被当成 catalogCall 调用，或把 catalogCall 交给别的名字）：
+    //   ① 的「被调方」不只认裸标识符——成员表达式（window.catalogCall(…) / window['catalogCall'](…)）、catalogCall.call / .apply / .bind(…)、序列表达式 (0, catalogCall)(…) 里名字是 catalogCall 的也计进「非字面量首参」那一组；
+    //      另加一道引用门：整个文件（CAT 与 MC 每个内联脚本）里 catalogCall 这个标识符，除了「函数声明自己的名字」和「直接调用的被调方」之外一处引用都不许有（赋给别的名字 / 作为实参传走 / 作为对象属性值或键 / 作为成员表达式的对象或属性 / 序列表达式里 / 计算属性里的字符串 'catalogCall'）；
+    //   ② catalogActPlan 函数体里每个 return 的实参只能是对象字面量或 null（不许返回别的函数的调用结果、不许先建变量再改属性后返回、不许三元 / 逻辑表达式拼出返回值）。
+    //   不证明的事：拼接字面量（window['catalog' + 'Call']）、经 eval / new Function 取名字——这类写法本身要先通过「不许任何动态取名」的审查，不在这道门的范围内。
+    { const isStrLit = (e) => !!e && e.type === 'Literal' && typeof e.value === 'string';
+      // C5d-1（预筛 LOW）：计算属性里的名字除了字符串字面量 'catalogCall'，没有插值的模板字面量（window[`catalogCall`]）也算——两道门（callsCC / ccRefBad）都认 isCCName
+      const isCCName = (p) => !!p && ((p.type === 'Literal' && p.value === 'catalogCall') || (p.type === 'TemplateLiteral' && p.expressions.length === 0 && p.quasis.length === 1 && p.quasis[0].value.cooked === 'catalogCall'));
+      const callsCC = (c) => !!c && ((c.type === 'Identifier' && c.name === 'catalogCall')
+        || (c.type === 'MemberExpression' && ((!c.computed && c.property.type === 'Identifier' && c.property.name === 'catalogCall') || (c.computed && isCCName(c.property))))
+        || (c.type === 'MemberExpression' && c.object.type === 'Identifier' && c.object.name === 'catalogCall')
+        || (c.type === 'SequenceExpression' && c.expressions.length > 0 && callsCC(c.expressions[c.expressions.length - 1])));
+      const ccRefBad = (root) => { const bad = []; let defs = 0, calls = 0; walkP(root, (n, parent) => {
+        const ident = n.type === 'Identifier' && n.name === 'catalogCall';
+        const lit = isCCName(n) && !!parent && parent.type === 'MemberExpression' && parent.computed && parent.property === n;
+        if (!ident && !lit) return;
+        if (ident && parent && parent.type === 'FunctionDeclaration' && parent.id === n) { defs++; return; }
+        if (ident && parent && parent.type === 'CallExpression' && parent.callee === n) { calls++; return; }
+        bad.push(parent ? parent.type + (lit ? '[\'catalogCall\']' : '') : '(根)');
+      }); return { bad, defs, calls }; };
+      const catNL = nodesOf(n => n.type === 'CallExpression' && callsCC(n.callee) && !isStrLit(n.arguments[0]));
+      const catNLbad = catNL.filter(n => !(topFnOf(n.start) === 'catalogRunPlan' && !!n.arguments[0] && cat.slice(n.arguments[0].start, n.arguments[0].end) === 'plan.fn'));
+      let mcNL = 0, mcNLbad = 0, mcUnparsedCall = 0;
+      const mcRefs = { bad: [], defs: 0, calls: 0 };
+      for (const body of inl) {
+        let a; try { a = acorn.parse(body, { ecmaVersion: 2022, allowAwaitOutsideFunction: true }); } catch (e) { if (/catalogCall/.test(body)) mcUnparsedCall++; continue; }
+        walkP(a, (n) => {
+          if (n.type !== 'CallExpression' || !callsCC(n.callee) || isStrLit(n.arguments[0])) return;
+          mcNL++;
+          if (!(n.arguments[0] && body.slice(n.arguments[0].start, n.arguments[0].end) === 'plan.fn')) mcNLbad++;
+        });
+        const rr = ccRefBad(a); mcRefs.bad.push(...rr.bad); mcRefs.defs += rr.defs; mcRefs.calls += rr.calls;
+      }
+      check('W:handlers', '首参不是字符串字面量的 catalogCall( 调用：CAT 里恰 1 处且在 catalogRunPlan 里、首参原文恰为 plan.fn（实得 ' + catNL.length + ' 处，不合规 ' + catNLbad.length + ' 处）', catNL.length === 1 && catNLbad.length === 0, J(catNL.map(n => [topFnOf(n.start), cat.slice(n.arguments[0] ? n.arguments[0].start : n.start, n.arguments[0] ? n.arguments[0].end : n.end)])));
+      check('W:handlers', '首参不是字符串字面量的 catalogCall( 调用：MC 内联脚本里恰 1 处（地址参数入口）、首参原文恰为 plan.fn；解析失败的内联块里没有 catalogCall 字样（实得 ' + mcNL + ' 处，不合规 ' + mcNLbad + ' 处，解析失败且含 catalogCall ' + mcUnparsedCall + ' 块）', mcNL === 1 && mcNLbad === 0 && mcUnparsedCall === 0);
+      const cap = decls('catalogActPlan');
+      const inCap = (n) => cap.length === 1 && n.start >= cap[0].start && n.end <= cap[0].end;
+      const capProps = nodesOf(n => n.type === 'Property' && inCap(n));
+      const fnProps = capProps.filter(n => n.key && ((n.key.type === 'Identifier' && !n.computed && n.key.name === 'fn') || (n.key.type === 'Literal' && n.key.value === 'fn')));
+      const fnBad = fnProps.filter(n => !isStrLit(n.value));
+      const capOpaque = capProps.filter(n => n.computed && !(n.key && n.key.type === 'Literal')).length + nodesOf(n => n.type === 'SpreadElement' && inCap(n)).length;
+      check('W:handlers', 'catalogActPlan 恰有 1 个声明，函数体里每个 fn: 属性（至少 1 个；实得 ' + fnProps.length + ' 个）的值都是字符串字面量，且没有计算键 / 展开（不合规 ' + fnBad.length + ' 个，计算键与展开 ' + capOpaque + ' 个）', cap.length === 1 && fnProps.length > 0 && fnBad.length === 0 && capOpaque === 0);
+      // R3 新增（集合级补全，见上面的说明）
+      const catRefs = ccRefBad(ast);
+      check('W:handlers', 'CAT 里 catalogCall 这个标识符只出现在两种位置：函数声明自己的名字（恰 1 处）与直接调用的被调方；赋给别的名字 / 作为实参传走 / 对象属性 / 成员表达式 / 序列表达式 / 计算属性里的字符串都判红（实得声明 ' + catRefs.defs + ' 处、直接调用 ' + catRefs.calls + ' 处、其它引用 ' + catRefs.bad.length + ' 处）', catRefs.defs === 1 && catRefs.bad.length === 0, J(catRefs.bad));
+      check('W:handlers', 'MC 内联脚本里 catalogCall 这个标识符只出现在直接调用的被调方（没有声明、没有任何别的引用：赋给别的名字 / 作为实参传走 / 对象属性 / 成员表达式 / 序列表达式 / 计算属性里的字符串都判红）（实得声明 ' + mcRefs.defs + ' 处、直接调用 ' + mcRefs.calls + ' 处、其它引用 ' + mcRefs.bad.length + ' 处）', mcRefs.defs === 0 && mcRefs.bad.length === 0, J(mcRefs.bad));
+      const capRets = nodesOf(n => n.type === 'ReturnStatement' && inCap(n));
+      const capRetBad = capRets.filter(n => !(n.argument && (n.argument.type === 'ObjectExpression' || (n.argument.type === 'Literal' && n.argument.raw === 'null'))));
+      check('W:handlers', 'catalogActPlan 函数体里每个 return（至少 1 个；实得 ' + capRets.length + ' 个）的实参只能是对象字面量或 null（不许返回别的函数的调用结果、变量、三元 / 逻辑表达式，不许无实参 return；不合规 ' + capRetBad.length + ' 个）', cap.length === 1 && capRets.length > 0 && capRetBad.length === 0, J(capRetBad.map(n => (n.argument ? n.argument.type : '(无实参)') + '@' + cat.slice(n.start, Math.min(n.end, n.start + 60))))); }
+    // #121 C5d-1：抽屉「开发」用行菜单的规格，点击执行解析出的动作。核对函数剥掉注释后的正文。
+    { const fnOf = (name) => {
+        let found = null, n = 0;
+        for (const body of inl) {
+          const cm = []; let a; try { a = acorn.parse(body, { ecmaVersion: 2022, allowAwaitOutsideFunction: true, onComment: cm }); } catch (e) { continue; }
+          let bcode = body; for (const c of cm.slice().reverse()) bcode = bcode.slice(0, c.start) + ' '.repeat(c.end - c.start) + bcode.slice(c.end);
+          for (const f of a.body) if (f.type === 'FunctionDeclaration' && f.id.name === name) { n++; found = { node: f, text: bcode.slice(f.start, f.end) }; }
+        }
+        return n === 1 ? found : null; };
+      const kf = fnOf('mdcKindFields'), dp = fnOf('mdcDevPlan'), ra = fnOf('mdcRenderActions');
+      check('W:devplan', 'MC 内联脚本里 mdcKindFields、mdcDevPlan 与 mdcRenderActions 各恰有 1 个声明', [kf, dp, ra].every(Boolean));
+      const cnt = (t, re) => (t.match(re) || []).length;
+      check('W:devplan', 'mdcDevPlan 的函数体恰好调用一次 catalogRowSpecs( 与一次 catalogResolveAct(（规格只经行菜单那一份算；实得 ' + (dp ? cnt(dp.text, /\bcatalogRowSpecs\(/g) + ' / ' + cnt(dp.text, /\bcatalogResolveAct\(/g) : '无声明') + '）', !!dp && cnt(dp.text, /\bcatalogRowSpecs\(/g) === 1 && cnt(dp.text, /\bcatalogResolveAct\(/g) === 1);
+      check('W:devplan', '三个抽屉函数的正文不出现 userCanEditModel / userCanValidateModel / catalogActionSpecs / catalogRowAbilities / catalogActPlan', [kf, dp, ra].every(f => f && !/\b(?:userCanEditModel|userCanValidateModel|catalogActionSpecs|catalogRowAbilities|catalogActPlan)\b/.test(f.text)));
+      const last = dp && dp.node.body.body.at(-1);
+      const lastText = last && dp.text.slice(last.start - dp.node.start, last.end - dp.node.start);
+      check('W:devplan', "mdcDevPlan 最后一条 return 恰为 catalogResolveAct(X, catalogRowSpecs(X), 'dev', 'more').plan，两处 X 是同一个标识符", !!lastText && /^return catalogResolveAct\(([A-Za-z_$][\w$]*), catalogRowSpecs\(\1\), 'dev', 'more'\)\.plan;$/.test(lastText), lastText);
+      const kindCalls = [];
+      if (kf) {
+        walkP(kf.node, (n) => {
+          if (n.type === 'CallExpression' || n.type === 'NewExpression' || n.type === 'TaggedTemplateExpression' || n.type === 'ImportExpression') {
+            const callee = n.callee || n.tag || n;
+            kindCalls.push(kf.text.slice(callee.start - kf.node.start, callee.end - kf.node.start));
+          }
+        });
+      }
+      check('W:devplan', 'mdcKindFields 只调用 forEach 和 Object.prototype.hasOwnProperty.call 各一次', kindCalls.length === 2 && /\]\.forEach$/.test(kindCalls[0]) && kindCalls[1] === 'Object.prototype.hasOwnProperty.call', kindCalls);
+      let raRun = 0, raDevLit = 0, raView = 0;
+      if (ra) {
+        walkP(ra.node, (n) => {
+          if (n.type !== 'CallExpression' || n.callee.type !== 'Identifier') return;
+          if (n.callee.name === 'catalogRunPlan') raRun++;
+          if (n.callee.name === 'catalogCall' && n.arguments[0] && n.arguments[0].type === 'Literal' && n.arguments[0].value === 'openWorkbench') {
+            const arr = n.arguments[1];
+            const lits = arr && arr.type === 'ArrayExpression' ? arr.elements.filter(e => e && e.type === 'Literal').map(e => e.value) : [];
+            if (lits.includes('dev')) raDevLit++;
+            if (lits.includes('view')) raView++;
+          }
+        });
+      }
+      check('W:devplan', 'mdcRenderActions 里 catalogRunPlan( 恰 1 处（「开发」点击执行 mdcDevPlan 解析出的动作；实得 ' + raRun + ' 处）', !!ra && raRun === 1);
+      check('W:devplan', 'mdcRenderActions 里没有首参 \'openWorkbench\'、数组含字面量 \'dev\' 的 catalogCall 调用（实得 ' + raDevLit + ' 处）；「查看完整」的 catalogCall(\'openWorkbench\', [.., \'view\']) 恰 1 处（实得 ' + raView + ' 处）', !!ra && raDevLit === 0 && raView === 1); }
   }
+});
+
+// ═════════ 十 提醒规则只写一份（#121 C5d-1）：抽屉的 quickAlert 与模型页页头的 pickAlert 逐字相同 ═════════
+// 两个模块在 node 里都能加载：核心用 require（受 MC_CORE_DIR 指向的变异副本影响），模型页核心 model-page-core.js 放进 vm 沙箱（window 即沙箱，window.ModelCatalogCore = 上面那份核心）。
+// 判据三层：① 表驱动对拍（quickAlert(model) = pickAlert(model, classify(model), null)；page-state 取 null，模型页另两条规则不成立）；
+//   ② 手写锚点（两边一起错也相等，所以另写期望值，不由被测函数生成）；③ 文字只在核心里写一次、模型页三个包装函数调用共享那一份、核心缺失时抛清楚的错、对拍函数自己能判红（内存里改模型页源码的两个变体 + 一个只加注释的对照）。
+section('十 提醒规则两页一致', () => {
+  const MPC_FILE = path.join(REAL_JS_DIR, 'model-page-core.js');
+  const mpcSrc = fs.readFileSync(MPC_FILE, 'utf8').replace(/\r\n/g, '\n');
+  const loadPage = (src, withCore) => {
+    const noop = () => {};
+    const doc = { addEventListener: noop, removeEventListener: noop, querySelector: () => null, querySelectorAll: () => [], getElementById: () => null, createElement: () => ({ setAttribute: noop, appendChild: noop, addEventListener: noop, style: {}, classList: { add: noop, remove: noop, toggle: noop } }), body: {} };
+    const sandbox = { console, structuredClone, setTimeout, clearTimeout, document: doc, Event: function Event() {}, location: { search: '' }, navigator: {} };
+    sandbox.window = sandbox;
+    sandbox.addEventListener = noop;
+    if (withCore) sandbox.ModelCatalogCore = core;
+    vm.createContext(sandbox);
+    new vm.Script(src, { filename: 'model-page-core.js' }).runInContext(sandbox, { timeout: 10000 });
+    return sandbox.window.ModelPage.core;
+  };
+  const page = loadPage(mpcSrc, true);
+  check('QA:load', '模型页核心加载后导出 pickAlert / classify / firstSentence', typeof page.pickAlert === 'function' && typeof page.classify === 'function' && typeof page.firstSentence === 'function');
+  check('QA:load', '核心导出四个新函数（scopeFirstSentence / scopeNoteAlert / recheckAlertByState / quickAlert）', ['scopeFirstSentence', 'scopeNoteAlert', 'recheckAlertByState', 'quickAlert'].every(k => typeof core[k] === 'function'));
+
+  // ① 表驱动：种类 × 验收状态 × 范围说明
+  const KINDS = [
+    ['伴生（DWD，companion_of 有值）', { layer: 'DWD', config_mode: 'companion', companion_of: 22 }],
+    ['伴生（companion_of 为数字 0 也算有值）', { layer: 'DIM', config_mode: 'companion', companion_of: 0 }],
+    ['ODS 标准', { layer: 'ODS', config_mode: 'standard' }],
+    ['ODS 登记实现', { layer: 'ODS', config_mode: 'custom' }],
+    ['DWD 标准', { layer: 'DWD', config_mode: 'standard' }],
+    ['DWD 登记实现', { layer: 'DWD', config_mode: 'custom' }],
+    ['DIM 标准', { layer: 'DIM', config_mode: 'standard' }],
+    ['DIM 登记实现', { layer: 'DIM', config_mode: 'custom' }],
+    ['config_mode 写伴生但 companion_of 空（按标准）', { layer: 'DWD', config_mode: 'companion', companion_of: null }],
+    ['companion_of 为纯空白（无值）', { layer: 'DWD', config_mode: 'standard', companion_of: '   ' }],
+    ['ADS', { layer: 'ADS', config_mode: 'standard' }],
+    ['未知分层 XYZ', { layer: 'XYZ', config_mode: 'standard' }],
+    ['分层小写 dwd', { layer: 'dwd', config_mode: 'standard' }],
+    ['分层小写 ods 登记实现', { layer: 'ods', config_mode: 'custom' }],
+    ['分层带空格 "DWD "（两边都不 trim，都按未知）', { layer: 'DWD ', config_mode: 'standard' }],
+    ['分层空串', { layer: '', config_mode: 'standard' }],
+    ['分层 null', { layer: null, config_mode: 'standard' }],
+  ];
+  const ACCS = [['缺键', undefined], ['null', null], ['pass', { state: 'pass' }], ['warn', { state: 'warn' }], ['fail', { state: 'fail' }], ['stale', { state: 'stale' }], ['none', { state: 'none' }], ['partial', { state: 'partial' }], ['companion', { state: 'companion' }], ['未知取值', { state: 'weird' }], ['无 state 键', {}], ['state 为空串', { state: '' }]];
+  const SCOPES = [['缺键', undefined], ['null', null], ['空串', ''], ['纯空白', '   \n '], ['多句', '范围甲。范围乙。'], ['分号截断', '甲；乙。丙'], ['半角分号', 'a;b。c'], ['换行截断', '第一行\n第二行。'], ['无句号', '  只有一句  '], ['只有句号', '。']];
+  const compareAll = (pg) => {
+    const bad = [];
+    let n = 0;
+    for (const [kname, kbase] of KINDS) {
+      for (const [aname, acc0] of ACCS) {
+        for (const [sname, sc] of SCOPES) {
+          const m = Object.assign({ id: 1, table_name: 't', scope_note: undefined }, kbase);
+          if (acc0 !== undefined) m.acceptance = acc0;
+          if (sc !== undefined) m.scope_note = sc;
+          const a = J(core.quickAlert(m)), b = J(pg.pickAlert(m, pg.classify(m), null));
+          n += 1;
+          if (a !== b) bad.push(kname + ' / 验收 ' + aname + ' / 范围 ' + sname + '：抽屉 ' + a + ' ≠ 页头 ' + b);
+        }
+      }
+    }
+    return { n, bad };
+  };
+  const real = compareAll(page);
+  check('QA:table', '对拍 ' + real.n + ' 个组合（17 种 × 12 种验收 × 10 种范围说明）：抽屉与页头逐字相同（不一致 ' + real.bad.length + ' 个）', real.n === KINDS.length * ACCS.length * SCOPES.length && real.bad.length === 0, real.bad.slice(0, 3).join(' | '));
+  // 页头另两条规则只在 page-state 给了包信息时才成立；对拍用 null，所以这里另证「页头在 page-state 缺失时的答案就是共享函数的答案」已由上一条覆盖，不再重复。
+
+  // ② 手写锚点（期望值手写，不由任何一边生成）
+  const M = (o) => Object.assign({ id: 1, table_name: 't', layer: 'DWD', config_mode: 'standard', companion_of: null, scope_note: null, acceptance: { state: 'pass' } }, o);
+  const STALE = { text: '当前版本需复验', need: true }, NONE = { text: '当前版本未验收', need: true };
+  const ANCH = [
+    ['DWD 标准 + 需复验 → 需复验提示（需处理）', M({ acceptance: { state: 'stale' } }), STALE],
+    ['DWD 标准 + 未验收 → 未验收提示（需处理）', M({ acceptance: { state: 'none' } }), NONE],
+    ['ODS 登记实现 + 未验收 → 也出（与页头 hasAcceptMark 同口径）', M({ layer: 'ODS', config_mode: 'custom', acceptance: { state: 'none' } }), NONE],
+    ['DIM 登记实现 + 需复验 → 出', M({ layer: 'DIM', config_mode: 'custom', acceptance: { state: 'stale' } }), STALE],
+    ['小写 dwd + 需复验 → 转大写后认得', M({ layer: 'dwd', acceptance: { state: 'stale' } }), STALE],
+    ['范围说明多句 → 只取首句且带句号（需处理 = false）', M({ scope_note: '范围甲。范围乙。' }), { text: '范围甲。', need: false }],
+    ['范围说明压过需复验（优先级：范围说明在前）', M({ scope_note: '范围甲。范围乙。', acceptance: { state: 'stale' } }), { text: '范围甲。', need: false }],
+    ['范围说明在分号处截断且不带分号', M({ scope_note: '甲；乙。丙' }), { text: '甲', need: false }],
+    ['范围说明在半角分号处截断', M({ scope_note: 'a;b。c' }), { text: 'a', need: false }],
+    ['范围说明在换行处截断', M({ scope_note: '第一行\n第二行。' }), { text: '第一行', need: false }],
+    ['范围说明无句号 → 取 trim 后全文', M({ scope_note: '  只有一句  ' }), { text: '只有一句', need: false }],
+    ['范围说明只有句号 → 就是「。」（沿用页头现有行为，不特判）', M({ scope_note: '。' }), { text: '。', need: false }],
+    ['范围说明纯空白 → 落到验收那条', M({ scope_note: '  \n ', acceptance: { state: 'none' } }), NONE],
+    ['伴生表 + 需复验 → 没有', M({ companion_of: 22, config_mode: 'companion', acceptance: { state: 'stale' } }), null],
+    ['伴生表有范围说明 → 仍显示范围说明首句', M({ companion_of: 22, config_mode: 'companion', scope_note: '伴生说明。后文' }), { text: '伴生说明。', need: false }],
+    ['companion_of 纯空白按无值 → 出验收提示', M({ companion_of: '  ', acceptance: { state: 'stale' } }), STALE],
+    ['ADS + 未验收 → 没有', M({ layer: 'ADS', acceptance: { state: 'none' } }), null],
+    ['未知分层 + 需复验 → 没有', M({ layer: 'XYZ', acceptance: { state: 'stale' } }), null],
+    ['分层 null → 没有', M({ layer: null, acceptance: { state: 'stale' } }), null],
+    ['验收通过且无范围说明 → 没有', M({ acceptance: { state: 'pass' } }), null],
+    ['验收有提醒（warn）→ 没有', M({ acceptance: { state: 'warn' } }), null],
+    ['验收未通过（fail）→ 没有', M({ acceptance: { state: 'fail' } }), null],
+    ['acceptance 缺失 → 没有', M({ acceptance: undefined }), null],
+    ['acceptance 为 null → 没有', M({ acceptance: null }), null],
+    ['state 是未知取值 → 没有', M({ acceptance: { state: 'weird' } }), null],
+  ];
+  ANCH.forEach(([name, m, want]) => eq('QA:anchor', '抽屉提醒：' + name, core.quickAlert(m), want));
+  ANCH.forEach(([name, m, want]) => eq('QA:anchor', '页头提醒（page-state 缺失）与上一条同一答案：' + name, page.pickAlert(m, page.classify(m), null), want));
+  eq('QA:anchor', 'recheckAlertByState：stale / none / 其它', [core.recheckAlertByState('stale'), core.recheckAlertByState('none'), core.recheckAlertByState('pass'), core.recheckAlertByState(undefined), core.recheckAlertByState(null)], [STALE, NONE, null, null, null]);
+  eq('QA:anchor', 'scopeFirstSentence 期望表', [null, undefined, '', '  ', '甲。乙', '甲；乙', 'a;b。c', '甲\n乙。', ' 无句号 ', '。'].map(core.scopeFirstSentence), [null, null, null, null, '甲。', '甲', 'a', '甲', '无句号', '。']);
+  eq('QA:anchor', '模型页 firstSentence 与核心 scopeFirstSentence 同一个行为', ['甲。乙', '甲；乙', '甲\n乙。', ' 无句号 ', '', null, '。'].map(page.firstSentence), ['甲。', '甲', '甲', '无句号', null, null, '。']);
+  eq('QA:anchor', '对照：列表行用的 firstSentence（核心原有）不带句号、空返回空串——两种切法不合并', [core.firstSentence('甲。乙'), core.firstSentence('')], ['甲', '']);
+
+  // ③ 文字只写一份；包装函数调用共享那一份；核心缺失时抛清楚的错
+  const coreSrcLF = fs.readFileSync(CORE_FILE, 'utf8').replace(/\r\n/g, '\n');
+  const count = (src, s) => src.split(s).length - 1;
+  eq('QA:single', '「当前版本需复验」「当前版本未验收」在核心源码各出现 1 次，在模型页核心源码各出现 0 次', [count(coreSrcLF, '当前版本需复验'), count(coreSrcLF, '当前版本未验收'), count(mpcSrc, '当前版本需复验'), count(mpcSrc, '当前版本未验收')], [1, 1, 0, 0]);
+  check('QA:single', '模型页核心里 firstSentence / scopeNoteAlert / recheckAlert 三个包装函数都调用共享的那一份', /function firstSentence\(text\) \{\n    return sharedCore\(\)\.scopeFirstSentence\(text\);\n  \}/.test(mpcSrc) && /function scopeNoteAlert\(model\) \{\n    return sharedCore\(\)\.scopeNoteAlert\(model\);\n  \}/.test(mpcSrc) && /return sharedCore\(\)\.recheckAlertByState\(mark\.state\);/.test(mpcSrc));
+  check('QA:single', '模型页核心里 ALERT_RULES 与导出名没变（firstSentence 仍在 NS.core 里导出）', /const ALERT_RULES = \[scopeNoteAlert, recheckAlert, commentChangedAlert, legacyFilesAlert\];/.test(mpcSrc) && /pickAlert, firstSentence,/.test(mpcSrc));
+  const noCore = loadPage(mpcSrc, false);
+  const thrown = (fn) => { try { fn(); return ''; } catch (e) { return String(e && e.message || e); } };
+  const m1 = thrown(() => noCore.firstSentence('甲。乙')), m2 = thrown(() => noCore.pickAlert(M({ scope_note: '甲' }), 'standard', null)), m3 = thrown(() => noCore.pickAlert(M({ acceptance: { state: 'stale' } }), 'standard', null));
+  check('QA:nocore', '核心缺失时 firstSentence / pickAlert 抛出说明原因的错误（含 model-catalog-core.js），不静默返回', /model-catalog-core\.js/.test(m1) && /model-catalog-core\.js/.test(m2) && /model-catalog-core\.js/.test(m3), J([m1, m2, m3]));
+
+  // 对拍函数自己能判红：内存里改模型页源码（不落盘），两个变体必须对出不一致，一个只加注释的对照必须仍一致
+  const variant = (anchor, repl) => { if (count(mpcSrc, anchor) !== 1) throw new Error('对拍自检锚点不唯一：' + anchor); return mpcSrc.split(anchor).join(repl); };
+  const v1 = compareAll(loadPage(variant('return sharedCore().recheckAlertByState(mark.state);', 'return null;'), true));
+  const v2 = compareAll(loadPage(variant('return sharedCore().scopeNoteAlert(model);', "const t = String(model.scope_note === null || model.scope_note === undefined ? '' : model.scope_note).trim(); return t ? { text: t, need: false } : null;"), true));
+  const v3 = compareAll(loadPage(variant('  function sharedCore() {', '  // 对照：只加注释\n  function sharedCore() {'), true));
+  check('QA:selfcmp', '对拍自检：页头验收提醒被改成恒无 → 对出不一致（' + v1.bad.length + ' 个）', v1.bad.length > 0);
+  check('QA:selfcmp', '对拍自检：页头范围说明改成不截断 → 对出不一致（' + v2.bad.length + ' 个）', v2.bad.length > 0);
+  check('QA:selfcmp', '对拍自检对照：只加注释 → 仍全部一致', v3.bad.length === 0, v3.bad.slice(0, 2).join(' | '));
 });
 
 // ═════════ 八 不修改入参 ═════════

@@ -23,7 +23,7 @@
  *
  * 覆盖（45 项理论满值断言，动态扣减环境依赖分支后对拍，含 codex 10/11 两号审查采纳的加固）：
  *   T0  无 active 批次时（导入前）：横幅显示 notice + 不渲染任何 tab
- *   T1  admin-only 页面级守卫：非 admin 直接 goto 被拒（alert+跳转 Task_Pool.html）+ 全程零
+ *   T1  admin-only 页面级守卫：非 admin 直接 goto 被拒（alert+跳转 My_Workspace.html）+ 全程零
  *       /api/legacy-archive/* 请求 + 全局导航 admin 下拉含「历史台账归档」入口 → /Legacy_Archive.html，
  *       非 admin 下拉不含；admin 正常进入不被跳转
  *   T2  8 个数据集 tab 渲染 + bug_list tab 显示 row_count=8232
@@ -410,7 +410,7 @@ async function main() {
         await naPage.waitForLoadState('networkidle');
         await naPage.waitForTimeout(500);
         const naFinalUrl = naPage.url();
-        await shotOnFail(naPage, naFinalUrl.includes('/Task_Pool.html'), 't1a-na-redirected', `T1a 非 admin 访问 Legacy_Archive.html 被拒并跳转 Task_Pool.html（实得落地=${naFinalUrl}）`);
+        await shotOnFail(naPage, naFinalUrl.includes('/My_Workspace.html'), 't1a-na-redirected', `T1a 非 admin 访问 Legacy_Archive.html 被拒并跳转 My_Workspace.html（实得落地=${naFinalUrl}）`);
         await shotOnFail(naPage, naPage._dialogMessages.some(m => m.includes('需要管理员权限')), 't1a-na-alert', `T1a 弹出「需要管理员权限」提示（实得=${JSON.stringify(naPage._dialogMessages)}）`);
         const naHitApi = naRequests.some(u => u.includes('/api/legacy-archive/'));
         await shotOnFail(naPage, naHitApi === false, 't1a-na-no-request', `T1a 非 admin 全程零 /api/legacy-archive/* 请求（实得命中=${naHitApi}，请求总数=${naRequests.length}）`);
@@ -667,9 +667,9 @@ async function main() {
         await shotOnFail(page, page._consoleErrors.length === 0, 't9-console-clean-admin',
             `T9 admin page（T1-T8 全流程）无 JS 报错（实得=${page._consoleErrors.length}${page._consoleErrors.length ? '：' + page._consoleErrors.map(e => e.text).slice(0, 3).join(' | ') : ''}）`);
 
-        const naLandedOnTaskPool = /Task_Pool\.html/.test(naPage.url());
+        const naLandedOnWorkspace = /My_Workspace\.html/.test(naPage.url());
         const naAllowlistedErrors = naPage._consoleErrors.filter(e =>
-            naLandedOnTaskPool && /at authFetch \(.*\/assets\/js\/app\.js/.test(e.text) && /TypeError: Failed to fetch/.test(e.text));
+            naLandedOnWorkspace && /at authFetch \(.*\/assets\/js\/app\.js/.test(e.text) && /TypeError: Failed to fetch/.test(e.text));
         const naUnexpectedErrors = naPage._consoleErrors.filter(e => !naAllowlistedErrors.includes(e));
         await shotOnFail(naPage, naUnexpectedErrors.length === 0, 't9-console-clean-nonadmin',
             `T9 非 admin page（守卫拦截+跳转全流程，豁免 ${naAllowlistedErrors.length} 条落地页既有噪音）无意外 JS 报错（实得=${naUnexpectedErrors.length}${naUnexpectedErrors.length ? '：' + naUnexpectedErrors.map(e => e.text).slice(0, 3).join(' | ') : ''}）`);

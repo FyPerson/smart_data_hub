@@ -48,12 +48,21 @@ const MUTATIONS = [
   { id: 'read-concat', label: 'V-8 读定义改为字符串拼接', expectPrefix: '参数化静态断言', file: VER,
     from: 'const r = await req.query(SQL_READ_BY_SCHEMA);',
     to: `const r = await req.query(SQL_READ_BY_SCHEMA.split('@s').join("N'" + obj.schema_name + "'").split('@n').join("N'" + obj.obj_name + "'"));` },
-  { id: 'purge-no-recheck', label: 'V-9 purgeLinksOfModel 去掉目标状态复核（0a）', expectPrefix: '0a 目标仍是独立模型', file: OBJ,
+  { id: 'purge-no-recheck', label: 'V-9 purgeLinksOfModel 去掉目标状态复核（0a）', expectPrefix: '0a 目标仍是独立模型', file: ['routes', 'model-center', 'lifecycle.js'],
     from: "if (!target || target.companion_of !== expectedParentId || target.is_deleted === 1) {", to: 'if (false) {' },
-  { id: 'server-no-expected-parent', label: 'V-10 服务端入口转伴生一处不传 expectedParentId（0a）', expectPrefix: '0a server.js：每处 account: true', file: ['server.js'],
-    from: 'purgeLinksOfModel(existing.id, { account: true, expectedParentId: parentId, user: { id: userId, display_name: userName } }).catch((pErr) => logger.error(`伴生转换：清理 id=${existing.id} 的实现对象关系失败: ${pErr && pErr.message}`));\n                        updateCompanionModelId',
-    to: 'purgeLinksOfModel(existing.id, { account: true, user: { id: userId, display_name: userName } }).catch((pErr) => logger.error(`伴生转换：清理 id=${existing.id} 的实现对象关系失败: ${pErr && pErr.message}`));\n                        updateCompanionModelId' },
-  { id: 'hooks-unchecked', label: 'V-11 工厂不校验观察钩子类型（0b）', expectPrefix: '0b 钩子', file: OBJ, from: "if (v !== undefined && typeof v !== 'function') throw new Error(`impl-objects：钩子", to: "if (false) throw new Error(`impl-objects：钩子" },
+  { id: 'server-no-expected-parent', label: 'V-10 保存事务清理不传父id', expectPrefix: '0a lifecycle：保存直接清理', file: ['routes', 'model-center', 'lifecycle.js'],
+    from: 'companionId, parent.id, input.user, true);', to: 'companionId, null, input.user, true);' },
+  { id: 'hooks-unchecked', label: 'V-11 工厂不校验观察钩子类型（0b）', expectPrefix: '0b 钩子', file: ['routes', 'model-center', 'write-lock.js'], from: "if (v !== undefined && typeof v !== 'function') throw new Error(`write-lock：钩子", to: "if (false) throw new Error(`write-lock：钩子" },
+  { id: 'h1-boundDb-exec', label: 'V-80 impl-objects 里经 writeLock.boundDb 直接对原始连接调 exec（修复批 2 MED-1：.boundDb 按句柄表达式处理）', expectPrefix: 'H1 静态：对数据库句柄', file: OBJ,
+    from: 'const router = express.Router();', to: "const router = express.Router();\n    writeLock.boundDb.exec('SELECT 1');" },
+  { id: 'h1-boundDb-alias', label: 'V-81 impl-objects 里 const x = writeLock.boundDb; x.each(...)（别名旁路）', expectPrefix: 'H1 静态：对数据库句柄', file: OBJ,
+    from: 'const router = express.Router();', to: "const router = express.Router();\n    const rawX = writeLock.boundDb;\n    rawX.each('SELECT 1', () => {});" },
+  { id: 'h1-boundDb-computed', label: 'V-82 impl-objects 里 writeLock[\'boundDb\'].run(...) 计算属性字面量旁路', expectPrefix: 'H1 静态：对数据库句柄', file: OBJ,
+    from: 'const router = express.Router();', to: "const router = express.Router();\n    writeLock['boundDb'].exec('SELECT 1');" },
+  { id: 'h1-boundDb-stray-literal', label: 'V-83 write-lock.js 里 createWriteLock 的返回对象之外，别处再出现 `boundDb: db`（局部对象字面量）', expectPrefix: 'H1 静态：对数据库句柄', file: ['routes', 'model-center', 'write-lock.js'],
+    from: 'return { scoped, runExpect, boundDb: db };', to: 'const strayExposure = { boundDb: db };\n    return { scoped, runExpect, boundDb: db, strayExposure };' },
+  { id: 'h1-boundDb-nested-in-return', label: 'V-84 write-lock.js 里 createWriteLock 的返回对象内再嵌套一个 `boundDb: db`（不是返回对象的直接属性）', expectPrefix: 'H1 静态：对数据库句柄', file: ['routes', 'model-center', 'write-lock.js'],
+    from: 'return { scoped, runExpect, boundDb: db };', to: 'return { scoped, runExpect, boundDb: db, nested: { boundDb: db } };' },
   { id: 'compare-raw-text', label: 'V-12 源码变化改按原文比较（空白 / 换行 / 对象头大小写也递增）', expectPrefix: '记账·norm_v1：只改空白', file: OBJ,
     from: 'if (!isBlank(oldHash) && oldHash !== newHash) {', to: 'if (!isBlank(oldHash) && obj.reg_source !== t.value.text) {' },
   { id: 'badge-time-compare', label: 'V-16 徽章第 3 行恢复成按时间列比较', expectPrefix: '徽章·行 3 边界', file: VER, from: 'if (hasError) {', to: 'if (hasError && (!hasVerified || (nonEmpty(obj.last_attempt_at) && obj.last_attempt_at > obj.verified_at))) {' },
@@ -247,6 +256,8 @@ async function main() {
   const Ver = require(mc('impl-verify.js'));
   const { createDailySweep, nextAt } = require(mc('daily-sweep.js'));
   const createImplObjects = require(mc('impl-objects.js'));
+  const { createWriteLock } = require(mc('write-lock.js'));
+  const { createLifecycle } = require(mc('lifecycle.js'));
   const express = require('express');
   const { listenOnSafePort } = require('./lib/listen-safe-port');
   const srvText = fs.readFileSync(path.join(copyRoot, 'server.js'), 'utf8');
@@ -373,7 +384,7 @@ async function main() {
     {
       const acorn = require('acorn');
       const TIMER_NAMES = new Set(['setTimeout', 'setInterval', 'setImmediate', 'queueMicrotask', 'clearTimeout', 'clearInterval', 'clearImmediate', 'setTimer', 'clearTimer', 'setT', 'clearT']);
-      const analyze = (text, handleSeed) => {
+      const analyze = (text, handleSeed, opts = {}) => {
         const ast = acorn.parse(text, { ecmaVersion: 'latest', sourceType: 'script' });
         const nodes = []; const fnStack = [];
         const fnNameOf = (n, parent) => (n.id && n.id.name) || (parent && parent.type === 'VariableDeclarator' && parent.id.type === 'Identifier' && parent.id.name) || (parent && parent.type === 'Property' && !parent.computed && parent.key.name) || (parent && parent.type === 'MethodDefinition' && !parent.computed && parent.key.name) || (parent && parent.type === 'AssignmentExpression' && parent.left.type === 'Identifier' && parent.left.name) || '<anon>';
@@ -389,7 +400,9 @@ async function main() {
         const parentOf = new Map(nodes.map((x) => [x.n, x.parent]));
         // 数据库句柄集合 = 种子（工厂参数名）+ 别名（声明器 init 是句柄表达式；对象解构里 key 为 db 的目标）；`.db` 成员（deps.db）本身也按句柄表达式处理
         const H = new Set(handleSeed);
-        const isDbMember = (n) => n.type === 'MemberExpression' && ((!n.computed && n.property.type === 'Identifier' && n.property.name === 'db') || (n.computed && n.property.type === 'Literal' && n.property.value === 'db'));
+        // [#121 C1a1 修复批 2 · MED-1] `.db` 与写锁暴露的 `.boundDb`（含计算属性字面量）一律是句柄表达式：writeLock.boundDb.exec(...) / const x = writeLock.boundDb; x.each(...) 与 conn.exec 同样判红
+        const HANDLE_MEMBERS = ['db', 'boundDb'];
+        const isDbMember = (n) => n.type === 'MemberExpression' && ((!n.computed && n.property.type === 'Identifier' && HANDLE_MEMBERS.includes(n.property.name)) || (n.computed && n.property.type === 'Literal' && HANDLE_MEMBERS.includes(n.property.value)));
         const isHandleExpr = (n) => (n.type === 'Identifier' && H.has(n.name)) || isDbMember(n);
         for (let round = 0; round < 4; round++) {
           for (const { n } of nodes) {
@@ -397,6 +410,17 @@ async function main() {
             if (n.type === 'ObjectPattern') for (const p of n.properties) if (p.type === 'Property' && !p.computed && p.key.name === 'db') { const v = p.value.type === 'AssignmentPattern' ? p.value.left : p.value; if (v.type === 'Identifier') H.add(v.name); }
           }
         }
+        // [#121 C1a1 修复批 4] `boundDb: <句柄>` 的专门放行收窄到唯一的结构位置：顶层 `function createWriteLock(…) { … return { …, boundDb: db }; }` 的函数体末层 return 语句返回的对象字面量的直接属性，且至多放行一处。
+        //   write-lock.js 里别处再出现 `boundDb: db`（局部对象、嵌套对象、别的函数的返回对象、第二个同名属性）都判红。
+        let boundDbPropAllowed = 0;
+        const isReturnedBoundDbProp = (p, n) => {
+          if (!(p.type === 'Property' && !p.computed && p.key.type === 'Identifier' && p.key.name === 'boundDb' && p.value === n)) return false;
+          const obj = parentOf.get(p); const ret = obj && parentOf.get(obj); const blk = ret && parentOf.get(ret); const fn = blk && parentOf.get(blk); const top = fn && parentOf.get(fn);
+          if (!(obj && obj.type === 'ObjectExpression' && ret && ret.type === 'ReturnStatement' && ret.argument === obj && blk && blk.type === 'BlockStatement' && fn && fn.type === 'FunctionDeclaration' && fn.body === blk && fn.id && fn.id.name === 'createWriteLock' && top && top.type === 'Program')) return false;
+          if (boundDbPropAllowed >= 1) return false;
+          boundDbPropAllowed++;
+          return true;
+        };
         const declPos = (n, p) => !!p && ((/Function/.test(p.type) && p.params.includes(n)) || (p.type === 'VariableDeclarator' && p.id === n) || (p.type === 'AssignmentPattern' && p.left === n) || (p.type === 'Property' && parentOf.get(p) && parentOf.get(p).type === 'ObjectPattern') || ((p.type === 'FunctionDeclaration' || p.type === 'FunctionExpression' || p.type === 'ClassDeclaration') && p.id === n) || (p.type === 'CatchClause' && p.param === n));
         const skipPos = (n, p) => !!p && ((p.type === 'MemberExpression' && !p.computed && p.property === n) || (p.type === 'Property' && !p.computed && p.key === n) || ((p.type === 'MethodDefinition' || p.type === 'PropertyDefinition') && !p.computed && p.key === n) || ((p.type === 'LabeledStatement' || p.type === 'BreakStatement' || p.type === 'ContinueStatement') && p.label === n));
         const out = { handleViolations: [], loadViolations: [], thisMembers: new Set(), timers: [], requires: [], free: [], banned: [] };
@@ -438,13 +462,18 @@ async function main() {
             if (!isDecl && TIMER_NAMES.has(n.name)) out.timers.push(n.name + '@' + fn);
             if (!isDecl && H.has(n.name)) {   // 句柄作为「值」只允许：成员访问的对象、传给 bumpConfigRev 的实参、`db: 句柄` 属性值、别名声明的 init
               const p = parent;
-              const ok = (p.type === 'MemberExpression' && p.object === n) || (p.type === 'CallExpression' && p.callee.type === 'Identifier' && p.callee.name === 'bumpConfigRev' && p.arguments.includes(n)) || (p.type === 'Property' && !p.computed && p.key.name === 'db' && p.value === n) || (p.type === 'VariableDeclarator' && p.init === n);
+              const ok = (p.type === 'MemberExpression' && p.object === n) || (p.type === 'CallExpression' && p.callee.type === 'Identifier' && p.callee.name === 'bumpConfigRev' && p.arguments.includes(n)) || (p.type === 'Property' && !p.computed && p.key.name === 'db' && p.value === n) || (p.type === 'VariableDeclarator' && p.init === n)
+                // 恒等比较（=== / !==）只比较、不泄漏句柄：impl-objects 里 `writeLock.boundDb !== conn` 的两侧（MED-1：不再专门放行 `.boundDb` 成员，它按句柄表达式处理）
+                || (p.type === 'BinaryExpression' && (p.operator === '!==' || p.operator === '==='))
+                // 唯一的专门放行：write-lock.js 里 createWriteLock 返回的那个对象字面量的 `boundDb: db` 属性（该文件就是暴露绑定连接的那一处；opts.allowBoundDbProp 只在 ALLOW 表里给它一个文件开；位置限定见 isReturnedBoundDbProp）
+                || (opts.allowBoundDbProp === true && isReturnedBoundDbProp(p, n));
               if (!ok) out.handleViolations.push('value-use:' + n.name + '@' + p.type);
             }
           }
           if (isDbMember(n)) {
             const p = parent;
-            const ok = (p.type === 'MemberExpression' && p.object === n) || (p.type === 'VariableDeclarator' && p.init === n) || (p.type === 'CallExpression' && p.callee.type === 'Identifier' && p.callee.name === 'bumpConfigRev' && p.arguments.includes(n));
+            const ok = (p.type === 'MemberExpression' && p.object === n) || (p.type === 'VariableDeclarator' && p.init === n) || (p.type === 'CallExpression' && p.callee.type === 'Identifier' && p.callee.name === 'bumpConfigRev' && p.arguments.includes(n))
+              || (p.type === 'BinaryExpression' && (p.operator === '!==' || p.operator === '==='));
             if (!ok) out.handleViolations.push('value-use:.db@' + p.type);
           }
         }
@@ -457,15 +486,21 @@ async function main() {
       const ALLOW = {
         'impl-verify.js': { handle: ['conn'], req: ['./sql-normalize'], free: ['Date', 'Error', 'Map', 'NaN', 'Number', 'Object', 'Promise', 'String', 'Symbol', 'clearTimeout', 'module', 'require', 'setTimeout', 'undefined'], thisM: ['changes'],
           timers: ['clearTimeout@stop', 'setTimeout@<anon>'] },
-        'impl-objects.js': { handle: ['conn'], req: ['path', 'express', './config-rev', './sql-normalize', './impl-verify', './daily-sweep'], free: ['Array', 'Buffer', 'Error', 'JSON', 'Map', 'Number', 'Object', 'Promise', 'Set', 'String', 'Symbol', 'clearTimeout', 'module', 'require', 'setTimeout', 'undefined'], thisM: ['changes', 'code', 'extra', 'lastID', 'status'],
-          timers: ['clearT@<anon>', 'clearTimeout@<anon>', 'clearTimeout@release', 'clearTimeout@stopDailyVerify', 'setT@<anon>', 'setTimeout@<anon>', 'setTimeout@<anon>', 'setTimeout@<anon>', 'setTimeout@<anon>'] },
+        // [#121 C1a1] 互斥量与事务边界（原 implWriteMutex / withWriteLock）抽到 write-lock.js：该文件按原 impl-objects 的同一套规则纳入（句柄种子 db，只许 run；定时器只剩互斥量的等锁超时）
+        'impl-objects.js': { handle: ['conn'], req: ['path', 'express', './config-rev', './save-snapshots', './sql-normalize', './impl-verify', './daily-sweep', './write-lock'], free: ['Array', 'Buffer', 'Error', 'JSON', 'Map', 'Number', 'Object', 'Promise', 'Set', 'String', 'Symbol', 'clearTimeout', 'module', 'require', 'setTimeout', 'undefined'], thisM: ['changes', 'lastID'],
+          timers: ['clearT@<anon>', 'clearTimeout@<anon>', 'clearTimeout@stopDailyVerify', 'setT@<anon>', 'setTimeout@<anon>', 'setTimeout@<anon>', 'setTimeout@<anon>'] },
+        'write-lock.js': { handle: ['db'], req: ['node:async_hooks'], free: ['Error', 'Number', 'Object', 'Promise', 'Symbol', 'TypeError', 'clearTimeout', 'module', 'require', 'setTimeout', 'undefined'], thisM: ['changes', 'code', 'extra', 'lastID', 'status'],
+          timers: ['clearTimeout@release', 'setTimeout@<anon>'] },
         'daily-sweep.js': { handle: [], req: [], free: ['Date', 'Error', 'Math', 'Number', 'Object', 'String', 'clearTimeout', 'module', 'setTimeout'], thisM: [],
           timers: ['clearTimeout@createDailySweep', 'clearTimer@stop', 'setTimeout@createDailySweep', 'setTimer@schedule'] },
         'sql-normalize.js': { handle: [], req: ['crypto'], free: ['Buffer', 'RegExp', 'String', 'TypeError', 'module', 'require'], thisM: [], timers: [] },
         'config-rev.js': { handle: ['db'], req: [], free: ['Array', 'Number', 'Promise', 'module'], thisM: ['<bare>', 'changes'], timers: [] },   // 被测模块把连接传给的唯一外部函数 bumpConfigRev 所在文件，同样纳入
+        // #241: free-text 只检查、替换控制字符，不读取数据库或加载其他模块。
+        'lifecycle.js': { handle: ['conn'], req: ['./write-lock', './lock-http', './change-log', './free-text', './config-rev', './impl-objects', './register', './version-codec', './prepare-output', './save-snapshots', './companion-plan', './info-fields'],
+          free: ['Array', 'Date', 'Error', 'JSON', 'Number', 'Object', 'String', 'TypeError', 'module', 'require', 'undefined'], thisM: [], timers: [] },
       };
       const got = {};
-      for (const fname of Object.keys(ALLOW)) got[fname] = analyze(fs.readFileSync(mc(fname), 'utf8'), ALLOW[fname].handle);
+      for (const fname of Object.keys(ALLOW)) got[fname] = analyze(fs.readFileSync(mc(fname), 'utf8'), ALLOW[fname].handle, { allowBoundDbProp: fname === 'write-lock.js' });
       const per = (fn) => JSON.stringify(Object.fromEntries(Object.keys(ALLOW).map((f) => [f, fn(f)])));
       check('G1a 静态：被测源文件（四个 + 接收连接的 config-rev.js）的 require 全在手写名单内（不 require sqlite3 或任何数据库驱动；所有数据库访问只能经工厂参数 deps.db / conn 进来）',
         Object.keys(ALLOW).every((f) => isDeepStrictEqual([...got[f].requires].sort(), [...ALLOW[f].req].sort())), per((f) => got[f].requires));
@@ -770,11 +805,22 @@ async function main() {
   const openServers = [];
   // K2：被测模块的注入定时器（手动核验 20 秒上限、每日任务）在测试里一律传入测试自己的可控定时器（不触发、只登记 / 清除），不使用 setTimeout 默认值；默认值路径只在专门的 K2 用例里出现
   const ctlTimers = { all: [], setTimer: (fn, ms) => { const tm = { fn, ms, cleared: false }; ctlTimers.all.push(tm); return tm; }, clearTimer: (tm) => { if (tm) tm.cleared = true; } };
+  // [#121 C1a1] 观察钩子现在注入共用写锁（createWriteLock），不再注入 impl-objects；其余参数照旧
+  const HOOK_KEYS = ['onLockQueued', 'onLockAcquired', 'onPrechecked', 'onTxBegun'];
   const build = async (extra, { withRouter = true } = {}) => {
+    const hooks = {}, rest = {};
+    for (const [k, v] of Object.entries(extra || {})) { if (HOOK_KEYS.includes(k)) hooks[k] = v; else rest[k] = v; }
+    const writeLock = createWriteLock({ db: rest.db || db.mod, logger, ...hooks });   // 写锁的 BEGIN / COMMIT 必须走与被测模块同一个连接（extra.db 覆盖时跟着覆盖）
+    const bound = rest.db || db.mod;
+    const lcRun = (sql, p = []) => new Promise((resolve, reject) => bound.run(sql, p, function (err) { err ? reject(err) : resolve(this); }));
+    const lcGet = (sql, p = []) => new Promise((resolve, reject) => bound.get(sql, p, (err, value) => err ? reject(err) : resolve(value)));
+    const lcAll = (sql, p = []) => new Promise((resolve, reject) => bound.all(sql, p, (err, value) => err ? reject(err) : resolve(value)));
+    const lifecycle = createLifecycle({ writeLock, run: lcRun, get: lcGet, all: lcAll, logger, canEditModel: () => true });
     const mod = createImplObjects({
+      purgeAccount: lifecycle.purgeAccount,
       db: db.mod, manualVerifyTimers: ctlTimers, dailyVerifyTimers: ctlTimers, logger, authenticateToken: (req, res, next) => { req.user = { id: 1, role: 'admin', username: 'a', display_name: 'a' }; next(); },
-      requireAdmin: pass3, requireNonViewer: pass3, canEditModel: () => true,
-      badgeNow: () => badgeClock, verifyEnabled: (extra && extra.readDefinition) ? true : undefined, ...(extra || {}),
+      requireAdmin: pass3, requireNonViewer: pass3, canEditModel: () => true, writeLock,
+      badgeNow: () => badgeClock, verifyEnabled: (extra && extra.readDefinition) ? true : undefined, ...rest,
     });
     if (!withRouter) return { mod };
     const app = express(); app.use(express.json({ limit: '2.5mb' })); app.use('/api', mod.router);
@@ -820,9 +866,9 @@ async function main() {
       check('0a 目标确是 expectedParentId 的未删除伴生表 ⇒ 照常清理并记账：关系清空、config_rev +1、1 条 impl_object 日志', r.accounted === true && r.skipped === undefined && (await linksOf(C)) === 0 && (await revOf(C)) === 2 && !!lg && /转为伴生表/.test(lg.change_summary), JSON.stringify(r));
       const e1 = await mod.purgeLinksOfModel(C, { account: true, user: null }).then(() => 'resolved', (err) => err.message);
       check('0a account 模式缺 expectedParentId ⇒ 抛错（调用方必须传父表 id，不静默放行）', /expectedParentId/.test(String(e1)), String(e1));
-      // server.js 两处调用点都传了 expectedParentId
-      const callSites = srvText.split(/\r?\n/).filter((l) => /purgeLinksOfModel\(/.test(l) && /account:\s*true/.test(l));
-      check('0a server.js：每处 account: true 的 purgeLinksOfModel 调用都带 expectedParentId（共 2 处：link-existing / link-by-name）', callSites.length === 2 && callSites.every((l) => /expectedParentId:\s*parentId/.test(l)), JSON.stringify(callSites.map((l) => l.trim().slice(0, 120))));
+      const lifecycleText = fs.readFileSync(mc('lifecycle.js'), 'utf8').replace(/\r\n/g, '\n');
+      const callSites = lifecycleText.split('\n').filter(l => /await purgeAccountTx\(/.test(l));
+      check('0a lifecycle：保存直接清理显式传当前父id、旧包装继续传expectedParentId', callSites.length === 1 && callSites[0].includes('companionId, parent.id, input.user, true') && /return purgeAccountTx\(pre, targetId, expectedParentId, user\)/.test(lifecycleText), JSON.stringify(callSites));
     }
 
     // ── 核验模块：三态落库 + NULL 定义 ──

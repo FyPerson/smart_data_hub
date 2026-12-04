@@ -376,6 +376,29 @@ const port = Number(process.env.PORT);
 const instance = process.env.SDH_INSTANCE;
 http.createServer((req, res) => {
   res.setHeader('Content-Type', 'application/json');
+  // 只在套件自建的回环桩服务里模拟探针因日志无法追加而立即退出。
+  if (req.method === 'POST' && req.url === '/fixture/probe-fatal') {
+    return res.end('{}', () => process.exit(${require('./lib/probe-log').PROBE_FATAL_EXIT_CODE}));
+  }
+  if (req.method === 'POST' && req.url === '/fixture/arm-probe') {
+    const fs = require('fs'), path = require('path');
+    const root = process.env.SDH_DATA_DIR;
+    const probe = require(${JSON.stringify(require.resolve('../routes/model-center/write-lock-probe'))});
+    const db = new (require(${JSON.stringify(require.resolve('sqlite3'))}).Database)(':memory:');
+    const dir = path.join(root, 'fixture-probe');
+    const logFile = path.join(dir, probe.PROBE_LOG_FILE);
+    fs.mkdirSync(dir);
+    probe.installWriteProbe(db, { als: new (require('async_hooks').AsyncLocalStorage)(), pending: [], logFile });
+    fs.unlinkSync(logFile);
+    fs.rmdirSync(dir);  // 真探针追加将失败，实例根也没有能报告故障的 JSONL
+    res.end('{}');
+    const timer = setInterval(() => {
+      if (!fs.existsSync(path.join(root, 'fixture-go'))) return;
+      clearInterval(timer);
+      db.run('UPDATE data_models SET id = 1');
+    }, 10);
+    return;
+  }
   if (req.url === '/api/version') return res.end(JSON.stringify({ version: 'stub', mode: 'isolated', instance }));
   if (req.url === '/api/health/ready') return res.end(JSON.stringify({ ok: true, instance, mode: 'isolated', modules: { core: { ready: true, code: null } } }));
   res.end(JSON.stringify({ path: req.url, auth: req.headers.authorization || null, instance }));
@@ -501,6 +524,37 @@ if (process.env.HELPER_WAIT_MS) tiHooks.terminateWaitMs = Number(process.env.HEL
   const e = await te.ready(mode === 'dropsource' ? {} : SELF());
   const info = { pid: e._handle.pid, startTime: e._handle.startTime, dataDir: e.dataDir, port: e._handle.port };
   await emit(info);
+  if (mode === 'probe-fatal' || mode === 'probe-race') {
+    const race = mode === 'probe-race';
+    await new Promise((resolve, reject) => {
+      const req = require('http').request(e.baseUrl + (race ? '/fixture/arm-probe' : '/fixture/probe-fatal'), { method: 'POST', agent: false }, res => {
+        res.on('error', reject);
+        res.on('end', resolve);
+        res.resume();
+      });
+      req.on('error', reject);
+      req.end();
+    });
+    const until = Date.now() + 10000;
+    if (race) {
+      const fs = require('fs'), path = require('path'), wait = new Int32Array(new SharedArrayBuffer(4));
+      fs.writeFileSync(path.join(e.dataDir, 'fixture-go'), '');
+      let dead = false;
+      while (!dead && Date.now() < until) {
+        try { process.kill(e._handle.pid, 0); } catch (err) { if (err.code !== 'ESRCH') throw err; dead = true; }
+        if (!dead) Atomics.wait(wait, 0, 0, 10);  // 子进程 exit 事件没有机会分派
+      }
+      fs.writeSync(1, JSON.stringify({ dead, undispatched: e._handle.serviceExitCode === null,
+        noProbeLog: !fs.existsSync(path.join(e.dataDir, te._internals.testInstance._internals.PROBE_LOG_FILE)) }) + '\n');
+      process.exit(0);
+    }
+    while (e._handle.serviceExitCode === null && Date.now() < until) {
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    const log = require('path').join(e.dataDir, te._internals.testInstance._internals.PROBE_LOG_FILE);
+    await emit({ observedExit: e._handle.serviceExitCode, logAbsent: !require('fs').existsSync(log) });
+    process.exit(Number(process.argv[3]));  // 走真实同步退出钩子
+  }
   if (mode === 'exit') process.exit(0);
   if (mode === 'throw') { setImmediate(() => { throw new Error('boom'); }); return; }
   if (mode === 'teardownend') { await te.teardown(); await emit({ tornDown: true }); return; }   // 显式 teardown 之后什么都不做，自然结束（不调 process.exit）
@@ -1050,6 +1104,24 @@ async function sectionF() {
     check('F.9', '收尾后 TMP 下没有遗留的 sdh-test-* 目录', tmpInstanceDirs().length === dirsBefore.length, tmpInstanceDirs());
 
     // 退出路径：process.exit / 未捕获异常
+    {
+        const h = await runHelper('probe-race', {});
+        const j = h.info;
+        check('F.10probeRace', '同步退出：真实探针追加失败，服务已死但 exit 事件未分派，凭服务日志判红并清理',
+            h.lines.some(l => l.dead && l.undispatched && l.noProbeLog) && h.exited && h.code === 1 && h.stderr.includes('探针写日志失败')
+            && j && gone(j.pid, j.startTime) && lstatOrNull(j.dataDir) === null && h.violations.length === 0,
+            { evidence: h.lines.at(-1), code: h.code, err: h.stderr.slice(-300) });
+    }
+    for (const prior of [0, 7]) {
+        const h = await runHelper('probe-fatal', {}, { args: [String(prior)] });
+        const j = h.info;
+        const code = require('./lib/probe-log').PROBE_FATAL_EXIT_CODE;
+        const observed = h.lines.some(line => line.observedExit === code && line.logAbsent);
+        check('F.10probe' + prior, `同步退出：服务以探针专用码退出且日志缺失，父退出码 ${prior} → ${prior || 1}，报告探针并清理实例`,
+            observed && h.exited && h.code === (prior || 1) && h.stderr.includes('服务进程以退出码 ' + code)
+            && j && gone(j.pid, j.startTime) && lstatOrNull(j.dataDir) === null && h.violations.length === 0,
+            { observed, code: h.code, err: h.stderr.slice(-300) });
+    }
     for (const mode of ['exit', 'throw']) {
         const h = await runHelper(mode, {});
         const j = h.info;

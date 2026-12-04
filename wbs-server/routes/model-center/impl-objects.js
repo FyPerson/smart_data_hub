@@ -8,7 +8,7 @@
  *
  * 结构：
  *   · 纯函数校验器（无 IO，ctx 缺失一律 fail-closed）——module.exports.validators，供验证脚本直接断言；
- *   · 模块级互斥锁 implWriteMutex + 锁内 BEGIN IMMEDIATE 事务（照 server.js dbConnectionsWriteMutex 先例）；
+ *   · 共用写锁（#121 C1a1 起抽到 ./write-lock.js；原模块级互斥锁 implWriteMutex + 锁内 BEGIN IMMEDIATE 事务，照 server.js dbConnectionsWriteMutex 先例），经工厂参数 writeLock 注入；
  *   · createImplObjects(deps)：工厂，返回 { router, removeLinksForDeletedModel }。
  *
  * 递增规则（方案 §4.1.1 A 表，原句）：
@@ -26,9 +26,11 @@
 const nodePath = require('path');
 const express = require('express');
 const { bumpConfigRev } = require('./config-rev');
+const { TARGET_LINKS_SQL, CHILD_LINKS_SQL } = require('./save-snapshots');
 const { normalizeSqlDefinition, findGoSeparatorLine, GO_REJECT_MESSAGE, ALGO } = require('./sql-normalize');
 const { createImplVerify, createSqlServerDefinitionReader, computeBadges, civilNow } = require('./impl-verify');
 const { createDailySweep } = require('./daily-sweep');
+const { ApiError, SKIP_TXN, skipTxn, IMPL_CODES } = require('./write-lock');   // #121 C1a1：互斥锁 / 事务助手 / ApiError 抽到共用写锁模块（instanceof 一致）
 
 // ───────────────────────────── 常量 ─────────────────────────────
 const OBJ_TYPES = Object.freeze(['PROC', 'VIEW', 'TRIGGER', 'FDL_TASK', 'TABLE']);
@@ -236,8 +238,9 @@ function validateLinksInput(body) {
 /** 规范化后求哈希（norm_v1）：源码 / 文档原文的唯一哈希入口 */
 const normHash = (text) => normalizeSqlDefinition(text).hash;
 
-// ───────────────────────────── 模块级互斥锁 ─────────────────────────────
-// 〔照 server.js dbConnectionsWriteMutex 先例，同款 IIFE 闭包 acquire / release；5 秒等锁超时 → 调用方返回 503〕
+// ───────────────────────────── 共用写锁（实现在 ./write-lock.js）─────────────────────────────
+// 〔#121 C1a1：原模块级互斥锁 implWriteMutex 已抽成 write-lock.js 的 createMutex（FIFO，5 秒等锁超时 → 503），由 server.js 建唯一实例经工厂参数 writeLock 注入；
+//   下面的风险说明与应对仍然适用，其中「本模块」指经本锁串行的全部写入〕
 //
 // ⚠️ 平台风险说明（与 dbConnectionsWriteMutex 注释同源，原因相同，此处照实重述）：
 //   server.js 全文件只有一个共享 sqlite 连接（非连接池）。本模块在这条连接上开显式事务（BEGIN IMMEDIATE … COMMIT / ROLLBACK）
@@ -253,92 +256,72 @@ const normHash = (text) => normalizeSqlDefinition(text).hash;
 //   事务体里 UPDATE 的 changes 为 0 不可能发生，发生即表示有锁外写入）；这类失败仍整体 ROLLBACK，此时被卷入同一未提交事务的他人写入仍会随之回滚。
 //   缓解：① 锁内事务体只含数据库语句、不含任何文件 / 网络 / 其他慢操作，耗时毫秒级，卷入窗口极小；
 //        ② 本模块全部对 model_impl_* 的写与 bumpConfigRev 调用都在锁内（含单语句写：它们若在他人事务里执行同样会被一起回滚）；
-//        ③ 事务绑定在工厂捕获的连接（deps.db）上，BEGIN / COMMIT / ROLLBACK 与事务体语句全部走同一个连接对象。
+//        ③ 事务边界（写锁的 BEGIN / COMMIT / ROLLBACK，走 createWriteLock 的 db）与事务体语句（本模块的 conn）必须是同一个连接对象：
+//           写锁从工厂参数进来后连接不再同源，所以工厂构造时核对 writeLock.boundDb === conn，不一致直接抛错（fail-closed）。
 //   这是平台层既有风险（方案 §4.1.1「原子性靠单条语句，不开显式事务」一段的例外：对象软删除连带删关系与整组替换天然是多语句），
 //   不是本模块新引入；根治方案是平台改独立连接 / 连接池，不在本批范围。
 //
 // ⚠️ 风险的另一个方向（C2b-1 修复 1 补）：他模块在本事务期间执行 BEGIN 会失败（「cannot start a transaction within a transaction」），
-//   若其 catch 里无条件 ROLLBACK，滚掉的是**本模块的事务**。server.js 的 POST /api/create/batch 与 POST /api/models/batch 已改为
-//   「BEGIN 成功才 ROLLBACK」（transactionActive，同 12477 / 14248 先例）；其余仍无条件 ROLLBACK 的他模块写法不在本批范围。
+//   若其 catch 里无条件 ROLLBACK，滚掉的是**本模块的事务**。server.js 的 POST /api/create/batch 已改为
+//   「BEGIN 成功才 ROLLBACK」（transactionActive，同 12477 / 14248 先例；POST /api/models/batch 自 C1b1 起已入共用写锁、逐行事务，不再有整批事务）；其余仍无条件 ROLLBACK 的他模块写法不在本批范围。
 //   本模块的应对：① BEGIN 失败 ⇒ 不 ROLLBACK，返回 503 IMPL_TX_BUSY（可重试）；② COMMIT / ROLLBACK 报「no transaction is active」
 //   ⇒ 记 ERROR，返回 503 IMPL_TX_LOST（结果未知：可能部分落库，先 GET 核对再决定是否重放）。丢失之前的写入已被撤销，丢失之后的写入可能已按自动提交落库——
 //   所以不要假定「全无」或「全有」，以 GET 到的当前集合为准。平台级根治（独立连接或统一事务锁）不在本批范围。
-const implWriteMutex = (() => {
-    let locked = false;
-    const waiters = [];
-
-    function acquire(timeoutMs = 5000) {
-        return new Promise((resolve, reject) => {
-            const node = { resolve, timer: null, acquired: false };
-            if (!locked) {
-                locked = true;
-                node.acquired = true;
-                return resolve(makeRelease(node));
-            }
-            waiters.push(node);
-            node.timer = setTimeout(() => {
-                if (node.acquired) return;
-                const idx = waiters.indexOf(node);
-                if (idx >= 0) waiters.splice(idx, 1);
-                const e = new Error('IMPL_OBJECTS_MUTEX_WAIT_TIMEOUT');
-                e.code = 'IMPL_OBJECTS_MUTEX_WAIT_TIMEOUT';
-                reject(e);
-            }, timeoutMs);
-        });
-    }
-
-    function makeRelease(node) {
-        let released = false;
-        return function release() {
-            if (released) return;
-            released = true;
-            while (waiters.length > 0) {
-                const next = waiters.shift();
-                if (next.acquired) continue;
-                if (next.timer) clearTimeout(next.timer);
-                next.acquired = true;
-                return next.resolve(makeRelease(next));
-            }
-            locked = false;
-        };
-    }
-
-    return { acquire };
-})();
-
-/** 锁内预检的「无事可做」返回值：withWriteLock 看到它就不开事务、直接返回 value（见 withWriteLock 注释） */
-const SKIP_TXN = Symbol('impl-objects.skipTxn');
-const skipTxn = (value) => ({ [SKIP_TXN]: true, value });
-
-/** 业务错误：`txn = true` 的四处路由（source / delete / links / purge-account）在锁内预检阶段（BEGIN 之前）抛出——不发 BEGIN、不发 ROLLBACK；这四处事务体内只有数据库错误与内部不变量错误（IMPL_INVARIANT）才会触发 ROLLBACK。
- *  `txn = false` 的 create / summary / doc 在 `fn` 里抛业务错误（无 BEGIN，故无 ROLLBACK）。由路由层映射成 HTTP 响应 */
-class ApiError extends Error {
-    constructor(status, code, message, extra) {
-        super(message);
-        this.status = status;
-        this.code = code;
-        this.extra = extra || null;
-    }
-}
+// 〔#121 C1a1：互斥量实现（FIFO、5 秒等锁超时）、SKIP_TXN / skipTxn、ApiError 已抽到 ./write-lock.js；本文件经 require 取用。
+//   业务错误语义不变：`txn = true` 的四处路由（source / delete / links / purge-account）在锁内预检阶段（BEGIN 之前）抛业务错误——不发 BEGIN、不发 ROLLBACK；
+//   这四处事务体内只有数据库错误与内部不变量错误（IMPL_INVARIANT）才会触发 ROLLBACK；`txn = false` 的 create / summary / doc 在 `fn` 里抛业务错误（无 BEGIN，故无 ROLLBACK）。〕
 const apiErrorFromValidation = (v) => new ApiError(v.code === 'FIELD_TOO_LARGE' ? 413 : 400, v.code, v.message,
     v.field ? Object.assign({ field: v.field }, v.line ? { line: v.line } : {}) : null);
+
+// ───────────────────────────── 事务内函数（#121 C1b1，方案 §3.0.3）─────────────────────────────
+/**
+ * 清掉某模型的实现对象关系——**事务内层**（非 account 三种）：只组 SQL 并 `await run(sql, params)`，不取锁、不开事务，返回 run 的结果（含 changes）。
+ * 调用方必须已持有共用写锁（路由级包装 purgeLinksOfModel 在 withWriteLock('purge') 里调它；注册的同名替换分支在自己的事务体里调它）。
+ * opts.onlyIfDeleted：只在该模型当前确为已删除时才清；opts.companionsOnly：传入的是主表 id，只清它的伴生子表（companion_of = id）的关系；缺省 = 清该模型自己的全部关系。
+ * account 模式不在这里（带记账的清理要先查后写；C1b2 起拆成工厂内的 purgeAccountPrecheck / purgeAccountTx，由 purgeLinksOfModel 的 account 分支组装）。
+ * 写点分类守卫（verify-model-write-classification.js）把它登记为 LOCK_ONLY_CALLEES：每个调用点都必须在共用写锁回调或登记过的事务内函数里。
+ */
+async function purgeLinksOfModelTx(run, modelId, opts) {
+    if (typeof run !== 'function') throw new Error('purgeLinksOfModelTx：run 必须是函数');   // 本文件的自由标识符名单不含 TypeError（verify-model-impl-verify G1a），所以用 Error
+    const id = Number(modelId);
+    if (!Number.isInteger(id) || id <= 0) throw new Error('purgeLinksOfModel：模型 id 非法');
+    const o = opts || {};
+    if (o.saveLinksSnapshot !== undefined) return await run(`DELETE FROM model_impl_links WHERE model_id = ? AND ${TARGET_LINKS_SQL} IS ?`, [modelId, modelId, o.saveLinksSnapshot]);
+    if (o.saveChildLinksSnapshot !== undefined) return await run(`DELETE FROM model_impl_links WHERE model_id IN (SELECT id FROM data_models WHERE companion_of = ?) AND ${CHILD_LINKS_SQL} IS ?`, [modelId, modelId, o.saveChildLinksSnapshot]);
+    if (o.account) throw new Error('purgeLinksOfModelTx：account 模式不走事务内层（走 purgeLinksOfModel 的 account 分支）');
+    let sql, params;
+    if (o.onlyIfDeleted) { sql = 'DELETE FROM model_impl_links WHERE model_id = ? AND EXISTS (SELECT 1 FROM data_models WHERE id = ? AND is_deleted = 1)'; params = [id, id]; }
+    else if (o.companionsOnly) { sql = 'DELETE FROM model_impl_links WHERE model_id IN (SELECT id FROM data_models WHERE companion_of = ?)'; params = [id]; }
+    else { sql = 'DELETE FROM model_impl_links WHERE model_id = ?'; params = [id]; }
+    return await run(sql, params);
+}
+
+/**
+ * 模型软删除后删关系——**事务内层**（#121 C1b2，方案 §3.0.3）：只发一条 DELETE 并返回 run 的结果（含 changes），不取锁、不开事务。
+ * 调用方（lifecycle.js 的 deleteModelTx）必须已持有共用写锁，且已在**同一事务里**把主表与其伴生表软删除——本语句的条件依赖「此刻 is_deleted = 1」：
+ *   第一部分只在该模型此刻确为已删除时才删（P57①：排队等锁期间模型被恢复并重新挂接时无条件 DELETE 会误删合法关系）；第二部分（其已删伴生表）原本就带 is_deleted = 1 条件。
+ * 路由级包装 removeLinksForDeletedModel（工厂内）在 withWriteLock('model-delete') 回调里调它，SQL 只此一份。写点分类守卫把它登记为 LOCK_ONLY_CALLEES。
+ */
+async function removeLinksForDeletedModelTx(run, modelId) {
+    if (typeof run !== 'function') throw new Error('removeLinksForDeletedModelTx：run 必须是函数');
+    const id = Number(modelId);
+    if (!Number.isInteger(id) || id <= 0) throw new Error('removeLinksForDeletedModel：模型 id 非法');
+    return await run(
+        `DELETE FROM model_impl_links WHERE (model_id = ? AND EXISTS (SELECT 1 FROM data_models WHERE id = ? AND is_deleted = 1))
+            OR model_id IN (SELECT id FROM data_models WHERE companion_of = ? AND is_deleted = 1)`, [id, id, id]);
+}
 
 // ───────────────────────────── 工厂 ─────────────────────────────
 function createImplObjects(deps) {
     const { db: conn, logger, authenticateToken, requireAdmin, requireNonViewer, canEditModel } = deps;
-    // 可选的观察钩子（只能经工厂参数注入；server.js 正式挂载不传，不读任何环境变量）：验证脚本在进程内构造本模块时，
-    //   用它们精确安排「预检通过 → 排队等锁 → 他人持锁 → 放行 → 锁内复核」与「本模块事务已开」的先后（确定性同步点，不靠毫秒延迟）。钩子可返回 Promise，本模块会等它。
-    //   onLockQueued(label)：已准备好占锁、尚未取得锁（锁外预检已完成）；onLockAcquired(label)：刚取得锁、尚未做锁内预检、尚未 BEGIN；
-    //   onPrechecked(label)：锁内预检已通过（只有带预检的调用才触发）、尚未 BEGIN；onTxBegun(label)：BEGIN IMMEDIATE 已成功。事件顺序：queued → acquired → prechecked → txBegun。
-    const { onLockQueued, onLockAcquired, onPrechecked, onTxBegun } = deps;
-    for (const [k, v] of Object.entries({ db: conn, logger, authenticateToken, requireAdmin, requireNonViewer, canEditModel })) {
+    // 共用写锁（#121 C1a1）：必填，进程内只有一个实例（server.js 的 mcWriteLock）；缺了直接抛错（fail-closed，不做「缺了就自己建一个」的回退）。
+    //   观察钩子（onLockQueued / onLockAcquired / onPrechecked / onTxBegun）原来由本工厂参数注入，现在改由 createWriteLock 的参数注入（见 ./write-lock.js 头注释）。
+    const { writeLock } = deps;
+    for (const [k, v] of Object.entries({ db: conn, logger, authenticateToken, requireAdmin, requireNonViewer, canEditModel, writeLock })) {
         if (!v) throw new Error(`impl-objects：缺少依赖 ${k}`);
     }
-    // 钩子在初始化时校验类型（C2b-2·codex 25-R LOW）：必须是函数或 undefined；其他值（含 null、字符串）一律抛错，
-    //   避免把拼错的钩子悄悄当成「没传」或等到第一次占锁才以 TypeError 暴露。
-    for (const [k, v] of Object.entries({ onLockQueued, onLockAcquired, onPrechecked, onTxBegun })) {
-        if (v !== undefined && typeof v !== 'function') throw new Error(`impl-objects：钩子 ${k} 必须是函数或 undefined`);
-    }
+    if (typeof writeLock.scoped !== 'function') throw new Error('impl-objects：writeLock 必须是 createWriteLock 的返回对象');
+    if (writeLock.boundDb !== conn) throw new Error('impl-objects：writeLock 绑定的连接（boundDb）与 db 不是同一个连接对象：BEGIN / COMMIT 与事务体语句会落在不同连接上');
     const router = express.Router();
 
     // 一律走工厂捕获的连接 conn；事务边界与事务体语句同连接
@@ -353,73 +336,12 @@ function createImplObjects(deps) {
      * 等锁超时 → 抛 ApiError(503)。无论成功 / 异常 / 提前抛出，finally 一律释放锁。
      *
      * 锁内预检（P52 = C，用户裁定「事务里只剩写入，不再有业务性回滚」；范围＝txn = true 的四处 source / delete / links / purge-account，txn = false 的 create / summary / doc 在 fn 里抛业务错误、无 BEGIN 故无 ROLLBACK）：
-     *   precheck 是可选的第四个参数，在取得 implWriteMutex 之后、BEGIN IMMEDIATE 之前执行，
+     *   precheck 是可选的第四个参数，在取得共用写锁（./write-lock.js；原 implWriteMutex）之后、BEGIN IMMEDIATE 之前执行，
      *   读的是锁内最新行；它的返回值作为 fn 的参数传入事务体。这四处所有「可因业务原因失败」的检查（对象 / 模型存在性、类型、权限、目标状态复核）都放在预检里：
      *   预检抛错 ⇒ 直接 finally 释放锁，**不发 BEGIN、不发 ROLLBACK**，别人（共享连接上同时发出的）写入因此不会被本请求的业务失败撤销。
      *   预检也可以返回 skipTxn(value) 表示「无事可做」：不开事务，withWriteLock 直接返回 value（不再开一个空事务）。
      */
-    async function withWriteLock(label, txn, fn, precheck) {
-        let release;
-        if (onLockQueued) await onLockQueued(label);
-        try {
-            release = await implWriteMutex.acquire(5000);
-        } catch (e) {
-            logger.warn(`[impl-objects:${label}] 等待 implWriteMutex 超时: ${e.message}`);
-            throw new ApiError(503, 'IMPL_OBJECTS_MUTEX_BUSY', '系统繁忙，请稍后重试');
-        }
-        let active = false;
-        try {
-            if (onLockAcquired) await onLockAcquired(label);
-            let pre;
-            if (precheck) {
-                pre = await precheck();
-                if (onPrechecked) await onPrechecked(label);
-                if (pre && pre[SKIP_TXN] === true) return pre.value;
-            }
-            if (txn) {
-                // BEGIN 失败（撞上他模块已开的事务 / SQLITE_BUSY）：本请求没有开成事务，绝不能 ROLLBACK（会滚掉别人的事务）；
-                //   报可重试的 503 IMPL_TX_BUSY（整组替换幂等，重放安全）。其他错误照常抛出。
-                try { await run('BEGIN IMMEDIATE'); } catch (beginErr) {
-                    if (/within a transaction|SQLITE_BUSY|database is locked/i.test((beginErr && (beginErr.code + ' ' + beginErr.message)) || '')) {
-                        logger.warn(`[impl-objects:${label}] BEGIN IMMEDIATE 失败（他模块事务或库被占用）: ${beginErr.message}`);
-                        throw new ApiError(503, 'IMPL_TX_BUSY', '系统繁忙（数据库事务被占用），请稍后重试');
-                    }
-                    throw beginErr;
-                }
-                active = true;
-                if (onTxBegun) await onTxBegun(label);
-            }
-            const out = await fn(pre);
-            if (active) {
-                try { await run('COMMIT'); } catch (commitErr) {
-                    if (/no transaction is active/i.test(commitErr && commitErr.message)) {
-                        // 本事务期间他模块执行了无条件 ROLLBACK（其 BEGIN 撞上本事务失败后的 catch），本事务已被滚掉；
-                        //   事务体里在丢失之前的写入已撤销，之后的写入可能已按自动提交落库——结果未知，调用方须先 GET 核对当前集合再决定是否重放。
-                        active = false;
-                        logger.error(`[impl-objects:${label}] COMMIT 报 no transaction is active：事务被他模块的 ROLLBACK 滚掉（IMPL_TX_LOST）`);
-                        throw new ApiError(503, 'IMPL_TX_LOST', '结果未知：本次写入可能部分落库，请先 GET 核对当前集合再决定是否重放');
-                    }
-                    throw commitErr;
-                }
-                active = false;
-            }
-            return out;
-        } catch (err) {
-            if (active) {
-                try { await run('ROLLBACK'); } catch (rbErr) {
-                    logger.warn(`[impl-objects:${label}] ROLLBACK 失败: ${rbErr.message}`);
-                    if (/no transaction is active/i.test(rbErr && rbErr.message)) {
-                        logger.error(`[impl-objects:${label}] ROLLBACK 报 no transaction is active：事务已被他模块的 ROLLBACK 滚掉（IMPL_TX_LOST）`);
-                        if (!(err instanceof ApiError)) err = new ApiError(503, 'IMPL_TX_LOST', '结果未知：本次写入可能部分落库，请先 GET 核对当前集合再决定是否重放');
-                    }
-                }
-                active = false;
-            }
-            throw err;
-        } finally {
-            release();
-        }
-    }
+    const withWriteLock = writeLock.scoped(IMPL_CODES, { logTag: 'impl-objects' });
 
     function sendError(res, label, err) {
         if (err instanceof ApiError) {
@@ -730,7 +652,7 @@ function createImplObjects(deps) {
                             updated_at = datetime('now','localtime'), updated_by = ?
                       WHERE id = ? AND is_deleted = 0`,
                     [t.value.text, newHash, HASH_ALGO, staleAlgo, staleAlgo, staleAlgo, staleAlgo, staleAlgo, staleAlgo, userLabel(req.user), id]);
-                // 内部不变量（不是业务判断）：预检在同一把 implWriteMutex 里读过最新行，本模块（及同锁的核验写入，它们不改 is_deleted）之外没有人写 model_impl_objects，所以这里不可达；
+                // 内部不变量（不是业务判断）：预检在同一把共用写锁里读过最新行，本模块（及同锁的核验写入，它们不改 is_deleted）之外没有人写 model_impl_objects，所以这里不可达；
                 //   走到即表示有锁外写入，按 500 IMPL_INVARIANT 报错并整体回滚
                 if (r.changes === 0) throw new ApiError(500, 'IMPL_INVARIANT', '内部不变量被破坏：锁内预检读到的实现对象在更新时已不存在（有锁外写入）');
                 // 方案 §4.1.1 A 表原句：reg_hash 由非空值变为另一非空值才递增（首次登记 / 同值重放不递增）
@@ -893,7 +815,8 @@ function createImplObjects(deps) {
                 //   记账按**实际生效的语句**：实际删掉的 + 实际插入的 changes 之和 > 0 ⇒ 关系集合真的变了 ⇒ 照常 bumpConfigRev + writeChangeLog（before = 原集合，after = 事务内重读的实际集合，不取 wanted）；
                 //   一条都没生效（首条写语句之前就翻转）⇒ 不递增、不留痕。只有 role / sort_no 变化不递增（不变）。两种情形都返回 409 MODEL_STATE_CHANGED，已生效部分的带 partial: true 与实际 links。
                 //   不回滚的依据：共享连接上 ROLLBACK 会撤掉别的模块同期写入（见 P52）；中途已写入的几条关系挂在「已删除 / 已转伴生」的模型上，读取路径过滤已删模型的关系（见 liveModelPred / LIVE_MODEL_PRED 处注释），
-                //   删除路径之后会排队调用 removeLinksForDeletedModel、转伴生路径之后会排队调用 purgeLinksOfModel(account)，二者都要拿本模块锁，所以一定在本事务之后执行并清掉这些关系
+                // C1b2/C1c4之后，生产删除/转伴生已在同一共用锁事务内清关系；下面的目标状态条件仍用于拦截锁外写。
+                // 历史P57夹具可在本事务之后调用测试兼容facade验证清理，不代表生产存在异步补偿窗口。
                 //   （转伴生那条还会递增并留痕——它留痕的 before 集与上面这次按实际变化写的 after 集衔接）。登记残余：转伴生后到清理执行前，残留关系在 /relations、列表关系计数里可见
                 //   （LIVE_MODEL_PRED 只过滤删除态，不过滤 companion_of）；清理是不等结果的排队调用，等锁超时（5 秒）时残留会持续到下一次清理。
                 //   不把权限列（tech_owner / created_by_id）放进条件：权限中途变化时若部分语句被挡，会在仍有效的独立模型上留下「改了关系却没递增 / 没留痕」的状态，
@@ -970,21 +893,21 @@ function createImplObjects(deps) {
     });
 
     /**
-     * 模型软删除后删关系（方案 §4.3：模型软删除只删关系、不删对象；模型恢复不自动恢复关系）。
-     * 由 server.js 的 DELETE /api/models/:id 在软删除 UPDATE 成功之后调用，传入被删模型 id（含其级联软删除的伴生表）。
-     * 单条 DELETE，占本模块锁（避免被他人事务卷入的同源风险见 implWriteMutex 注释）；不递增 config_rev（已删模型不参与判定；恢复时恒递增）。
-     * 写语句自带目标状态条件（P57①）：本函数是排队等锁之后才执行的，期间该模型可能已被恢复并重新挂接，无条件 DELETE 会误删合法关系，
-     *   所以第一部分只在该模型此刻确为已删除（is_deleted = 1）时才删；第二部分（其已删伴生表）原本就带 is_deleted = 1 条件。
-     * 与模型软删除 UPDATE 不是同一事务（两者在共享连接上无法原子合并）：本函数失败时只留下指向已删模型的脏关系，
-     * 所有读取路径都过滤「模型已删除」的关系，不可见；调用方应只记日志、不让删除响应失败。
+     * 模型软删除后删关系的路由级包装（方案 §4.3：模型软删除只删关系、不删对象；模型恢复不自动恢复关系）。
+     * #121 C1b2 起生产删除路径（lifecycle.js 的 deleteModelTx）在同一事务里直接调用事务内层 removeLinksForDeletedModelTx，**不再经本包装**——
+     *   C1f1明确：本包装没有生产调用点，只为verify-model-impl-objects的P57历史条件写回归保留（单条DELETE、共用写锁、SQL唯一来源为removeLinksForDeletedModelTx）。退役该历史夹具时再删，不作为新维护入口。
+     * 单条 DELETE，占共用写锁；不递增 config_rev（已删模型不参与判定；恢复时恒递增）。
+     * 写语句自带目标状态条件（P57①，见 removeLinksForDeletedModelTx）：本函数是排队等锁之后才执行的，期间该模型可能已被恢复并重新挂接，无条件 DELETE 会误删合法关系。
      */
     async function removeLinksForDeletedModel(modelId) {
         const id = Number(modelId);
         if (!Number.isInteger(id) || id <= 0) return { changes: 0 };
-        return withWriteLock('model-delete', false, async () => run(
-            `DELETE FROM model_impl_links WHERE (model_id = ? AND EXISTS (SELECT 1 FROM data_models WHERE id = ? AND is_deleted = 1))
-                OR model_id IN (SELECT id FROM data_models WHERE companion_of = ? AND is_deleted = 1)`, [id, id, id]));
+        return withWriteLock('model-delete', false, async () => removeLinksForDeletedModelTx(run, id));
     }
+
+    // C1f1 / 外审75 L-4：account分支无生产调用者，只保留给P57与impl-verify的历史条件写夹具。
+    // 这些夹具验证目标状态变化时的零写/空提交，直接删facade会丢掉同一SQL的纵深回归；不作为管理员维护接口。
+    // 生产保存只在lifecycle同文件事务直接调purgeAccountTx；SQL唯一来源不复制。后续如退役这些历史夹具再一并删此委托。
 
     /**
      * 清掉某模型的全部实现对象关系——恢复路径的单点收口（C2b-1 修复 1 W2）：模型软删除后若「删关系」失败留下脏关系，
@@ -992,67 +915,30 @@ function createImplObjects(deps) {
      * 单条 DELETE，占本模块锁；失败时**抛出**，由调用方决定 fail-closed（POST /restore ⇒ 500 拒绝恢复；companion-restore ⇒ 跳过恢复）。
      * opts.onlyIfDeleted：只在该模型当前确为已删除时才清（恢复路径用：对已处于恢复状态的模型重复调用 restore 不得清掉其有效关系）；
      * opts.companionsOnly：传入的是主表 id，只清它的伴生子表（companion_of = id）的关系，不动主表自己的关系（取消变更追踪软删伴生表的收尾用）。
-     * opts.account（+ opts.user）：带记账——有关系才清，并递增 config_rev、写 impl_object 变更日志（转伴生路径用）。
-     * 其余调用（清洁性收口：同名重注册物理 DELETE、已有模型被转成伴生表）失败只记日志，由调用方处理。
+     * opts.account（+ opts.user）：仅历史测试兼容委托；有关系才清并记账，生产转伴生不经此包装。
+     * 其余调用（清洁性收口：已有模型被转成伴生表）失败只记日志，由调用方处理。
+     * （同名重注册的物理 DELETE 自 #121 C1b1 起在注册事务内，直接调用 purgeLinksOfModelTx，不再经本函数。）
      */
     async function purgeLinksOfModel(modelId, opts) {
         const id = Number(modelId);
         if (!Number.isInteger(id) || id <= 0) throw new Error('purgeLinksOfModel：模型 id 非法');
         const o = opts || {};
-        let sql, params;
-        if (o.onlyIfDeleted) { sql = 'DELETE FROM model_impl_links WHERE model_id = ? AND EXISTS (SELECT 1 FROM data_models WHERE id = ? AND is_deleted = 1)'; params = [id, id]; }
-        else if (o.companionsOnly) { sql = 'DELETE FROM model_impl_links WHERE model_id IN (SELECT id FROM data_models WHERE companion_of = ?)'; params = [id]; }
-        else { sql = 'DELETE FROM model_impl_links WHERE model_id = ?'; params = [id]; }
         if (o.account) {
-            // 带记账的清理（转伴生路径的并发窗口兜底，codex 25 X1）：锁内事务里先查现存关系；非空才 DELETE + bumpConfigRev + 写一条 impl_object 变更日志
-            //   （before 为原集合，after 为空集）；集合为空什么都不做。清关系是「关系集合实际变化」，必须与 impl-links 解挂同样递增并留痕。
-            //   目标状态复核（C2b-2·codex 25-R MED）：转换 UPDATE 的 changes 只说明「那一刻」行被改成了伴生表，清理是之后异步执行的，
-            //   期间该模型可能被改回独立模型 / 被删除。所以在同一把锁、同一个事务里先确认它此刻仍是 expectedParentId 的伴生表且未删除，
-            //   不满足就跳过（不清关系、不递增、不留痕），返回 { skipped: 'NOT_COMPANION_OF_PARENT' } 并记日志。
             const expectedParentId = Number(o.expectedParentId);
             if (!Number.isInteger(expectedParentId) || expectedParentId <= 0) throw new Error('purgeLinksOfModel：account 模式必须传入 expectedParentId（主表 id）');
-            //   写语句自带目标状态条件（P57①·codex 49A-astra HIGH）：本模块的锁只护本模块的表，server.js 里改 data_models 归属 / 删除态的写语句都不持这把锁，
-            //   所以预检读到「仍是 expectedParentId 的未删除伴生表」之后、下面的 DELETE 之前，目标仍可能被改挂 / 被软删除 / 被改回独立模型。
-            //   因此「目标仍是 expectedParentId 的未删除伴生表」这个条件必须写进 DELETE 语句本身（EXISTS 子查询与删除在同一条语句里原子判定），
-            //   不能只靠预检。条件不满足 ⇒ changes === 0 ⇒ { skipped: 'TARGET_CHANGED' }：不递增、不留痕，事务照常 COMMIT（不 ROLLBACK：共享连接上回滚会撤掉别的模块同期写入，见 P52）。
-            //   与预检里的 NOT_COMPANION_OF_PARENT 的区别：NOT_COMPANION_OF_PARENT = 预检那一刻目标就不满足（不开事务）；
-            //   TARGET_CHANGED = 预检通过之后、写语句之前目标变了（已开事务，但事务里什么都没写）。
-            //   残余：条件通过之后到 COMMIT 之间目标再变，只影响一个已被清掉关系的模型的版本号与日志，无害（转伴生 / 删除路径本身会再排队清理，见 server.js 调用点）。
-            return withWriteLock('purge-account', true, async (pre) => {
-                const r = await run(
-                    `DELETE FROM model_impl_links WHERE model_id = ?
-                        AND EXISTS (SELECT 1 FROM data_models WHERE id = ? AND companion_of = ? AND ${liveModelPred('')})`,
-                    [id, id, expectedParentId]);
-                if (r.changes === 0) {
-                    logger.warn(`[impl-objects:purge-account] 跳过清理（TARGET_CHANGED）：预检之后、写入之前模型 ${id} 已不是主表 ${expectedParentId} 的未删除伴生表，未清关系、未递增、未留痕`);
-                    return { changes: 0, accounted: false, skipped: 'TARGET_CHANGED' };
-                }
-                if (r.changes !== pre.rows.length) {
-                    logger.warn(`[impl-objects:purge-account] 清除条数 ${r.changes} 与预检读到的关系数 ${pre.rows.length} 不一致（模型 ${id}，主表 ${expectedParentId}）：链接集合在锁内应稳定，仍按实际清除记账`);
-                }
-                await bumpConfigRev(conn, [id]);
-                await writeChangeLog(id, pre.table_name, '转为伴生表，伴生表不持有实现对象：已清除其实现对象关系',
-                    pre.rows.map((x) => ({ object_id: x.object_id, reg_hash: x.reg_hash || null })), [], o.user || null);
-                return { changes: r.changes, accounted: true };
-            }, async () => {
-                // 锁内预检（BEGIN 之前）：目标状态复核——不满足 / 没有关系可清 ⇒ skipTxn（不开事务，什么都不写）
-                const target = await get('SELECT companion_of, is_deleted, table_name FROM data_models WHERE id = ?', [id]);
-                if (!target || target.companion_of !== expectedParentId || target.is_deleted === 1) {
-                    logger.warn(`[impl-objects:purge-account] 跳过清理：模型 ${id} 此刻不是主表 ${expectedParentId} 的未删除伴生表（companion_of=${target ? target.companion_of : '无此行'}，is_deleted=${target ? target.is_deleted : '无此行'}）`);
-                    return skipTxn({ changes: 0, accounted: false, skipped: 'NOT_COMPANION_OF_PARENT' });
-                }
-                const rows = await all(
-                    `SELECT l.object_id AS object_id, o.reg_hash AS reg_hash FROM model_impl_links l LEFT JOIN model_impl_objects o ON o.id = l.object_id
-                      WHERE l.model_id = ? ORDER BY l.object_id`, [id]);
-                if (!rows.length) return skipTxn({ changes: 0, accounted: false });
-                return { table_name: target.table_name === undefined ? null : target.table_name, rows };
-            });
+            if (typeof deps.purgeAccount !== 'function') throw new Error('purgeLinksOfModel：缺少 lifecycle.purgeAccount');
+            return deps.purgeAccount(id, expectedParentId, o.user || null);
         }
-        return withWriteLock('purge', false, async () => run(sql, params));
+        // 非 account 三种（默认 / onlyIfDeleted / companionsOnly）：SQL 的唯一来源是模块级的 purgeLinksOfModelTx（#121 C1b1，方案 §3.0.3 两层）；
+        //   本包装只负责取锁（单条 DELETE，不开事务）。已持有共用写锁的调用方（如注册的同名替换分支）不要调用本函数（会自锁 5 秒后 503），直接在事务体里调用 purgeLinksOfModelTx。
+        return withWriteLock('purge', false, async () => purgeLinksOfModelTx(run, id, o));
     }
 
     return {
         router, removeLinksForDeletedModel, purgeLinksOfModel,
+        // （C1b2：purge-account 拆层后的 purgeAccountPrecheck / purgeAccountTx 不导出——purgeAccountTx 登记为写点分类守卫的 TX_FUNCTIONS，TX 函数不得被当作值引用；
+        //   C1c4 若仍需 account 清理（转伴生后的「清关系 + 增版 + 留痕」），把 purge-account 迁入 lifecycle.js——移动而非复制 SQL，保留「目标仍是 expectedParentId 的存活伴生表」条件；
+        //   不要用缺省变体 purgeLinksOfModelTx 在别处另拼，它没有这个条件，也不记账。）
         // C2b-3：/relations 与列表 rel 计数复用本模块的「有效关系」过滤
         listModelObjects, countObjectsByModel, listObjectNamesByModel,
         // C2b-2：核验 / 重算 / 每日任务（server.js 调 startBackground / stopDailyVerify；其余供验证脚本进程内直调）
@@ -1064,6 +950,8 @@ function createImplObjects(deps) {
 }
 
 module.exports = createImplObjects;
+module.exports.purgeLinksOfModelTx = purgeLinksOfModelTx;   // #121 C1b1：事务内层，供已持锁的调用方（注册的同名替换分支）直接调用
+module.exports.removeLinksForDeletedModelTx = removeLinksForDeletedModelTx;   // #121 C1b2：删除事务（lifecycle.js 的 deleteModelTx）在同一事务里调用的事务内层
 module.exports.validators = {
     validateObjectFields, validateObjectConnection, validateObjectInput, validateSummary, validateRole, validateSortNo,
     validateLargeText, normalizeDocPath, validateLinksInput, normHash,
