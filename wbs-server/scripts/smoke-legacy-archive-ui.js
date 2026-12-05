@@ -21,9 +21,9 @@
  *   --uploads-root 的值不等于也不在本检出 wbs-server 目录之下（防止把批次导进真实库 / 真实 uploads）。
  *   manifest / payload 取该脚本的默认位置（仓库根 tmp/），所以真实运行要在含该目录的主工作区。
  *
- * 覆盖（45 项理论满值断言，动态扣减环境依赖分支后对拍，含 codex 10/11 两号审查采纳的加固）：
+ * 覆盖（46 项理论满值断言，动态扣减环境依赖分支后对拍，含 codex 10/11 两号审查采纳的加固）：
  *   T0  无 active 批次时（导入前）：横幅显示 notice + 不渲染任何 tab
- *   T1  admin-only 页面级守卫：非 admin 直接 goto 被拒（alert+跳转 My_Workspace.html）+ 全程零
+ *   T1  admin-only 页面级守卫：非 admin 直接 goto 被拒（alert+跳转 Sys_Iteration.html）+ 全程零
  *       /api/legacy-archive/* 请求 + 全局导航 admin 下拉含「历史台账归档」入口 → /Legacy_Archive.html，
  *       非 admin 下拉不含；admin 正常进入不被跳转
  *   T2  8 个数据集 tab 渲染 + bug_list tab 显示 row_count=8232
@@ -50,7 +50,7 @@
  *            M1②+M4（codex 11 新增 datasets/rows 两表逐表复核）：cleanupBatch 抛异常/DELETE 有
  *            错误/legacy_archive_batches|datasets|rows 三表任一未归零/目录未删/原 active 批次未
  *            恢复，均计入 must() 断言（fail>0 → 非零退出），不再只打日志静默吞掉清理失败
- *   末尾  M1（codex 11）动态断言总数锚：EXPECTED_ASSERTIONS = MAX_ASSERTIONS(45) - skippedAssertions
+ *   末尾  M1（codex 11）动态断言总数锚：EXPECTED_ASSERTIONS = MAX_ASSERTIONS(46) - skippedAssertions
  *         （T0/L1/M2字段集合三处环境依赖分支各自的跳过数），与真实 must() 触发总数对拍
  *
  * 清理：finally 里彻底清理本次导入的批次（三表 DELETE + uploads/legacy-archive/<batch_id>/ 目录）+
@@ -76,6 +76,8 @@ let SCREENSHOT_DIR = null;   // 截图目录，ready() 之后赋值
 
 const ADMIN_ID = fx.ADMIN_ID;      // 1，admin
 const NONADMIN_ID = fx.CONTACT_ID; // 3，role=user（非 admin）
+// 非 admin 落地 Sys_Iteration 后必得 403 的 admin-only 预取端点（T9 精确豁免用）
+const NA_EXPECTED_403_PATH = '/api/sys-issues/intake-liaisons';
 
 let db = null;               // 实例库连接，ready() 之后以 OPEN_READWRITE 打开
 const dbGet = (sql, params = []) => new Promise((res, rej) => db.get(sql, params, (e, row) => e ? rej(e) : res(row)));
@@ -406,11 +408,14 @@ async function main() {
         const naPage = await loginPage(browser, nonAdminTok);
         const naRequests = [];
         naPage.on('request', req => naRequests.push(req.url()));
+        // 2026-12-04 落点改为 Sys_Iteration：该页初始化必请求 admin-only 的 intake-liaisons，非 admin 得 403（T9 按路径精确豁免，见该处）
+        const naLiaisonStatuses = [];
+        naPage.on('response', r => { if (new URL(r.url()).pathname === NA_EXPECTED_403_PATH) naLiaisonStatuses.push(r.status()); });
         await naPage.goto(`${BASE_URL}/Legacy_Archive.html`);
         await naPage.waitForLoadState('networkidle');
         await naPage.waitForTimeout(500);
         const naFinalUrl = naPage.url();
-        await shotOnFail(naPage, naFinalUrl.includes('/My_Workspace.html'), 't1a-na-redirected', `T1a 非 admin 访问 Legacy_Archive.html 被拒并跳转 My_Workspace.html（实得落地=${naFinalUrl}）`);
+        await shotOnFail(naPage, naFinalUrl.includes('/Sys_Iteration.html'), 't1a-na-redirected', `T1a 非 admin 访问 Legacy_Archive.html 被拒并跳转 Sys_Iteration.html（实得落地=${naFinalUrl}）`);
         await shotOnFail(naPage, naPage._dialogMessages.some(m => m.includes('需要管理员权限')), 't1a-na-alert', `T1a 弹出「需要管理员权限」提示（实得=${JSON.stringify(naPage._dialogMessages)}）`);
         const naHitApi = naRequests.some(u => u.includes('/api/legacy-archive/'));
         await shotOnFail(naPage, naHitApi === false, 't1a-na-no-request', `T1a 非 admin 全程零 /api/legacy-archive/* 请求（实得命中=${naHitApi}，请求总数=${naRequests.length}）`);
@@ -667,9 +672,19 @@ async function main() {
         await shotOnFail(page, page._consoleErrors.length === 0, 't9-console-clean-admin',
             `T9 admin page（T1-T8 全流程）无 JS 报错（实得=${page._consoleErrors.length}${page._consoleErrors.length ? '：' + page._consoleErrors.map(e => e.text).slice(0, 3).join(' | ') : ''}）`);
 
-        const naLandedOnWorkspace = /My_Workspace\.html/.test(naPage.url());
-        const naAllowlistedErrors = naPage._consoleErrors.filter(e =>
-            naLandedOnWorkspace && /at authFetch \(.*\/assets\/js\/app\.js/.test(e.text) && /TypeError: Failed to fetch/.test(e.text));
+        const naLandedOnIteration = new URL(naPage.url()).pathname === '/Sys_Iteration.html';
+        // 落地页 Sys_Iteration 初始化时无条件预取 admin-only 的 intake-liaisons（Sys_Iteration.html siLoadIntakeLiaisons），
+        //   非 admin 必得 403，Chromium 记一条「Failed to load resource … 403」。豁免条件全部成立才放行：已落到系统迭代、
+        //   console 条目 url 的路径恰为该端点、该端点收到的全部响应都是 403；并断言这条 403 确实出现过（端点鉴权放宽时提醒豁免过期）。
+        const naLiaisonAll403 = naLiaisonStatuses.length > 0 && naLiaisonStatuses.every(s => s === 403);
+        const naExpected403 = naPage._consoleErrors.filter(e => {
+            if (!naLandedOnIteration || !naLiaisonAll403 || !/status of 403/.test(e.text)) return false;
+            try { return new URL(e.url).pathname === NA_EXPECTED_403_PATH; } catch (_) { return false; }
+        });
+        await shotOnFail(naPage, naLandedOnIteration && naLiaisonAll403 && naExpected403.length >= 1, 't9-na-liaison-403-seen',
+            `T9 前置：非 admin 落地系统迭代后 intake-liaisons 预取确为 403 且被记录（落地=${naLandedOnIteration}，响应=${JSON.stringify(naLiaisonStatuses)}，console 条目=${naExpected403.length}）`);
+        const naAllowlistedErrors = naPage._consoleErrors.filter(e => naExpected403.includes(e) ||
+            (naLandedOnIteration && /at authFetch \(.*\/assets\/js\/app\.js/.test(e.text) && /TypeError: Failed to fetch/.test(e.text)));
         const naUnexpectedErrors = naPage._consoleErrors.filter(e => !naAllowlistedErrors.includes(e));
         await shotOnFail(naPage, naUnexpectedErrors.length === 0, 't9-console-clean-nonadmin',
             `T9 非 admin page（守卫拦截+跳转全流程，豁免 ${naAllowlistedErrors.length} 条落地页既有噪音）无意外 JS 报错（实得=${naUnexpectedErrors.length}${naUnexpectedErrors.length ? '：' + naUnexpectedErrors.map(e => e.text).slice(0, 3).join(' | ') : ''}）`);
@@ -749,15 +764,16 @@ async function main() {
     // 同款精神但适配本文件"部分断言依赖运行时环境条件"的现实）：不满足于"分子分母恒等的假 N/N"，
     // 用"理论满值 MAX_ASSERTIONS - 实际跳过数 skippedAssertions"与真实 must() 触发总数对拍——新增/
     // 删除断言忘了同步 MAX_ASSERTIONS，或新增了条件分支忘了在跳过处 skippedAssertions+=N，都会被
-    // 下面判红。MAX_ASSERTIONS=45（假设全部条件分支都命中时的断言总数，逐条见文件内 shotOnFail/must
+    // 下面判红。MAX_ASSERTIONS=46（假设全部条件分支都命中时的断言总数，逐条见文件内 shotOnFail/must
     // 调用点，语义分组如下）：
     //   T0(2) + T1(6) + T2(2) + T3(2) + L1(1) + M2守卫(2) + T4(2) + T5(2) + T6基础(2) +
     //   M2字段集合(2) + T7(3) + M3截图键盘(3) + L3(2) + T6关闭(1) + T8(2) + M3tab键盘(2) +
-    //   T9(2) + finally M1②+M4(6) + finally 原active恢复(1) = 45
+    //   T9(3) + finally M1②+M4(6) + finally 原active恢复(1) = 46
+    //   （2026-12-04 T9 2→3：落点改系统迭代后加「intake-liaisons 403 确实出现」前置断言）
     // 可跳过的 4 条（T0 两条/L1 一条/M2 none 字段一条）已在各自分支用 skippedAssertions+=N 记录，
-    // 例如测试前 dev 库已有真实 active 批次时 T0 会跳 2 条——此时 EXPECTED 相应降到 43，不会像旧版
+    // 例如测试前 dev 库已有真实 active 批次时 T0 会跳 2 条——此时 EXPECTED 相应降到 44，不会像旧版
     // 写死 36 那样在"已有 active 批次"这个完全合理的环境下产生"锚点必然判红"的自相矛盾。
-    const MAX_ASSERTIONS = 45;
+    const MAX_ASSERTIONS = 46;
     const EXPECTED_ASSERTIONS = MAX_ASSERTIONS - skippedAssertions;
     const actualAssertionCount = pass + fail; // 快照——不含本条锚点断言自己
     must(actualAssertionCount === EXPECTED_ASSERTIONS,

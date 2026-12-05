@@ -24,8 +24,6 @@
     {"label":"test-model-catalog-playwright","rel":"scripts/test-model-catalog-playwright.js"},
     {"label":"test-model-page-playwright","rel":"scripts/test-model-page-playwright.js"},
     {"label":"test-c6-auth-landing-playwright","rel":"scripts/test-c6-auth-landing-playwright.js"},
-    {"label":"verify-mc-workspace-http","rel":"scripts/verify-mc-workspace-http.js"},
-    {"label":"test-c6-workspace-playwright","rel":"scripts/test-c6-workspace-playwright.js"},
     {"label":"verify-c7-retired-http","rel":"scripts/verify-c7-retired-http.js"},
     {"label":"test-c7-task-retirement-playwright","rel":"scripts/test-c7-task-retirement-playwright.js"},
     {"label":"test-sys-attachment-trace-playwright","rel":"scripts/test-sys-attachment-trace-playwright.js"},

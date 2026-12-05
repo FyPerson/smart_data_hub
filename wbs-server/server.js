@@ -775,10 +775,6 @@ app.use(require('./routes/model-center/save-version').createSaveRouter({ lifecyc
 app.use(require('./routes/model-center/model-info').createInfoRouter({ lifecycle: lifecycleModule, authenticateToken, requireNonViewer, logger }));
 app.use(require('./routes/model-center/version-read').createVersionReadRouter({ writeLock: mcWriteLock, get: dbGetAsync, all: dbAllAsync, authenticateToken, logger }));
 app.use(require('./routes/model-center/model-page-state').createModelPageStateRouter({ writeLock: mcWriteLock, get: dbGetAsync, authenticateToken, canEditModel, canOperateModel, logger }));
-app.use(require('./routes/model-center/workspace-models').createWorkspaceModelsRouter({
-    writeLock: mcWriteLock, all: dbAllAsync, readAcceptanceRecords: ids => fetchRecordsByModelIds(db, ids),
-    authenticateToken, requireNonViewer, canEditModel, canOperateModel, logger,
-}));
 app.use(require('./routes/model-center/legacy-attachments').createLegacyAttachmentsRouter({ writeLock: mcWriteLock, get: dbGetAsync, all: dbAllAsync, authenticateToken, uploadDir: UPLOAD_DIR, archiveDir: ARCHIVE_DIR, logger }));
 app.use(require('./routes/model-center/publish').createPublishRouter({ writeLock: mcWriteLock, get: dbGetAsync, all: dbAllAsync, run: dbRunAsync, authenticateToken, canOperateModel, logger }));
 

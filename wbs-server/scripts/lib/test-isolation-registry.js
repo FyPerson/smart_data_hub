@@ -173,8 +173,6 @@ const MIGRATED = Object.freeze({
     //   #121 C3c-3 codex 104 修订批（起点 f8ed4b7b）：夹具另造 ADS 模型 242（只填粒度）与 243（只填主键）；仍没有新增临时文件、没有新增 HTTP 造数；--self-test 现为 627 个变异（618 个里退役 3 个：impl-stage1-no-stale / impl-stage2-no-stale（请求层核对 current() 之后与请求后的核对互为双层，单独去掉任一层不再可观察）、sql-dl-without-copy（下载不再依赖复制，由 sql-dl-needs-copy 取代）；新增 12 个）；断言现为 685（676 − 6 + 15）
     'test-model-page-playwright.js': Object.freeze({}),
     'test-c6-auth-landing-playwright.js': Object.freeze({}),
-    'verify-mc-workspace-http.js': Object.freeze({}),
-    'test-c6-workspace-playwright.js': Object.freeze({}),
     'verify-c7-retired-http.js': Object.freeze({}),
     'test-c7-task-retirement-playwright.js': Object.freeze({}),
     'verify-mc-acceptance-http.js': Object.freeze({}),

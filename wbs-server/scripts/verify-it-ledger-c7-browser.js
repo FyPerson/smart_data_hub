@@ -160,6 +160,20 @@ async function main() {
     releaseMenu(); await page.evaluate(()=>window.__oldMenuRefresh);
     await page.unroute('**/api/it-assets/me');
     check('并发菜单刷新只保留一个最新入口',await page.locator('[data-it-ledger-entry]').count()===1);
+    // 2026-12-04 工作台拆除后，到期数只在菜单入口上显示：新上下文自然加载页面（不直接调用刷新函数），
+    //   替身 /me 给定到期数（期望值是字面量，不从被测代码推），断言入口只有一个、文字与链接正确（codex 平台入口 01 号 M-4）
+    for (const [count,label] of [[2,'🖥️ 信息化资产 · 2 项到期提醒'],[0,'🖥️ 信息化资产']]) {
+      const stubContext=await browser.newContext({viewport:{width:1366,height:768}});
+      try {
+        await stubContext.addInitScript(() => localStorage.setItem('token','fixture-1'));
+        await stubContext.route('**/api/it-assets/me',route=>route.fulfill({json:{level:'read',expiring_count:count}}));
+        const stubPage=await stubContext.newPage();
+        await stubPage.goto(fixture.base+'/IT_Ledger.html');
+        const entry=stubPage.locator('[data-it-ledger-entry]');
+        await entry.waitFor({state:'attached'});
+        check('菜单入口到期数 '+count+' 的文字与链接',await entry.count()===1&&(await entry.textContent())===label&&(await entry.getAttribute('href'))==='/IT_Ledger.html');
+      } finally { await stubContext.close(); }
+    }
     await page.locator('#itlDrawerClose').click(); await page.locator('[data-tab="depot"]').click();
     const desktop=(await fixture.api('GET','')).body.items.find(a=>a.name==='C7-desktop');
     const card=page.locator('.itl-card').filter({has:page.getByRole('button',{name:'C7-desktop',exact:true})});
@@ -204,12 +218,7 @@ async function main() {
           await fixture.run("INSERT INTO it_asset_acl(user_id,level,granted_by) VALUES(2,'write',1)");
         }
       } else check('无ACL不渲染资产',!(await p.locator('#itlContent').innerText()).includes('C7-SN'));
-      const workspaceMe=p.waitForResponse(r => r.url().endsWith('/api/it-assets/me'));
-      await p.goto(fixture.base+'/My_Workspace.html');
-      await p.locator('#welcomeText').filter({hasText:'欢迎回来'}).waitFor();
-      await workspaceMe;
-      if(uid===2) await p.locator('#itLedgerExpiryCard').waitFor({state:'visible'});
-      check('role '+uid+' 工作台到期卡权限',await p.locator('#itLedgerExpiryCard').isVisible() === (uid===2));
+      // 2026-12-04「我的工作台」已拆除，原工作台到期卡断言随之删除（到期数由菜单入口承载，见上方 [data-it-ledger-entry] 断言）
       await ctx.close();
     }
     check('浏览器无未捕获异常',errors.length===0 || (console.log(errors),false));

@@ -518,12 +518,10 @@ function updateUserUI() {
 }
 
 // 信息化资产入口以模块 /me 为准，平台角色不能代替 ACL。
-// 工作台有自己的 profile renderer，也显式调用此钩子。旧响应不得插入新账号菜单。
+// 旧响应不得插入新账号菜单。（2026-12-04 工作台拆除，原工作台上的到期卡随之删除；到期数仍显示在本菜单入口上）
 const itLedgerEntryRequests = new WeakMap();
 async function refreshITLedgerEntry(profileArea) {
     const menu = profileArea && profileArea.querySelector('.dropdown-content');
-    const card = document.getElementById('itLedgerExpiryCard');
-    if (card) card.hidden = true;
     if (!menu) return;
     const request = {};
     itLedgerEntryRequests.set(menu, request);
@@ -541,11 +539,6 @@ async function refreshITLedgerEntry(profileArea) {
         link.dataset.itLedgerEntry = 'true';
         link.textContent = '🖥️ 信息化资产' + (count ? ` · ${count} 项到期提醒` : '');
         menu.prepend(link);
-        if (card && ['admin', 'write'].includes(permission.level)) {
-            const number = card.querySelector('[data-it-expiry-count]');
-            if (number) number.textContent = String(count);
-            card.hidden = false;
-        }
     } catch (_) { /* 模块不可用时不影响既有平台导航；下次身份刷新重新查询。 */ }
 }
 
@@ -630,12 +623,8 @@ function isViewer() {
     return currentUser && currentUser.role === 'viewer';
 }
 
-// 工作台页面自行初始化认证及模型区。
-const workspaceHasOwnBootstrap = document.getElementById('workspaceModels') !== null;
-
-// 页面加载时检查认证
+// 页面加载时检查认证（2026-12-04 工作台拆除，原「工作台自行初始化则跳过」的判断随之删除）
 document.addEventListener('DOMContentLoaded', async () => {
-    if (workspaceHasOwnBootstrap) return;
     console.log('App DOMContentLoaded triggered');
 
     const authenticated = await checkAuth();
@@ -656,7 +645,6 @@ document.addEventListener('DOMContentLoaded', async () => {
 
 /**
  * 根据用户角色调整导航栏显示
- * - 查看者(viewer)：隐藏"我的工作台"入口
  */
 function adjustNavbarForRole() {
     if (!currentUser) return;
@@ -683,22 +671,7 @@ function adjustNavbarForRole() {
         if (iterationLink) iterationLink.insertAdjacentElement('afterend', projectLink);
         else projectNav.insertBefore(projectLink, projectNav.firstChild);
     }
-
-    if (currentUser.role === 'viewer') {
-        // 隐藏导航栏中的"我的工作台"链接
-        document.querySelectorAll('a[href*="My_Workspace"]').forEach(el => {
-            // 隐藏导航项
-            if (el.classList.contains('nav-item')) {
-                el.style.display = 'none';
-            }
-            // 隐藏下拉菜单中的链接
-            if (el.closest('.dropdown-content')) {
-                el.style.display = 'none';
-            }
-        });
-
-        logger.log('Navbar adjusted for viewer role');
-    }
+    // 2026-12-04：「我的工作台」已拆除，原 viewer 隐藏工作台入口的分支随之删除。
 }
 
 // ==================== 管理员悬浮待办面板 ====================

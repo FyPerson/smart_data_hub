@@ -1533,9 +1533,6 @@
             const authOk = await checkAuth();
             if (!authOk) return;
 
-            // 根据角色调整导航栏（查看者隐藏工作台）
-            adjustNavbarForViewer();
-
             try {
                 await loadBaseData();
                 await loadMetrics();
@@ -1551,17 +1548,6 @@
                 `;
             }
         });
-
-        // 查看者角色导航栏调整
-        function adjustNavbarForViewer() {
-            if (!currentUser || currentUser.role !== 'viewer') return;
-            // 隐藏"我的工作台"导航链接
-            document.querySelectorAll('a[href*="My_Workspace"]').forEach(el => {
-                if (el.classList.contains('nav-item')) {
-                    el.style.display = 'none';
-                }
-            });
-        }
 
         // 权限检查
         async function checkAuth() {

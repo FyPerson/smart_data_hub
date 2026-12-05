@@ -45,7 +45,7 @@ const WORKBENCH_FILE_RE = /model_workbench\.html/i;
 const NEXT_AFTER_CENTER_HREF = '/Metrics.html';
 const EXPECTED_PAGES = [
   'Asset_Center.html', 'Dashboard.html', 'Data_Collab.html', 'Data_Correction.html', 'Issue_Lite.html', 'Issue_Tracker.html', 'IT_Ledger.html',
-  'Legacy_Archive.html', 'Metrics.html', 'Model_Center.html', 'My_Workspace.html', 'Periodic_Fetch.html', 'Quick_Log.html', 'Statistics.html',
+  'Legacy_Archive.html', 'Metrics.html', 'Model_Center.html', 'Periodic_Fetch.html', 'Quick_Log.html', 'Statistics.html',
   'Sys_Build.html', 'Sys_Iteration.html', 'Model_Workbench.html',
   // #121 C3g（2026-11-26）：Model_Workbench.html 是新模型页（导航块原样抄自旧配置台）；C5b-2 起它的当前页高亮落在「模型中心」项上
 ];

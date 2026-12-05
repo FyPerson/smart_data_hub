@@ -1149,12 +1149,6 @@
                 // 查看者不能注册模型：隐藏页头右上的「注册新模型」入口（配置台对 viewer 也会重定向回来）
                 const registerNewBtn = document.getElementById('registerNewModelBtn');
                 if (registerNewBtn) registerNewBtn.style.display = 'none';
-                // 隐藏导航栏中的"我的工作台"
-                document.querySelectorAll('a[href*="My_Workspace"]').forEach(el => {
-                    if (el.classList.contains('nav-item')) {
-                        el.style.display = 'none';
-                    }
-                });
             }
 
             loadSourceSystems(); // Load source systems

@@ -128,7 +128,6 @@ async function createFixture(options = {}) {
   app.use('/api',ledger.router);
   // Only unrelated platform startup endpoints are fixtures; every it-assets request is real.
   app.get(['/api/models','/api/admin/todos'],(req,res) => res.json([]));
-  app.get('/api/my-workspace/models',authenticateToken,(req,res) => res.json({models:[]}));
   // #106 W4 / S6b：与 server.js 同参数（同一份注入中间件挂在 express.static(public) 之前），夹具里的页面与生产同形。
   const publicDir = path.join(__dirname,'../public');
   app.use(require('../utils/html-asset-fingerprint').createHtmlAssetInjector({publicDir,log:{error(){}},startupStamp:String(Date.now())}));

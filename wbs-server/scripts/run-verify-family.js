@@ -177,7 +177,6 @@ function buildFamilyMembers(root, serviceMembers) {
   // #121 C3a-2：模型页只读接口 page-state 的 HTTP 验证（自起隔离实例）+ 变异自证（隔离守卫要求入口先 ready()，所以也会起一次隔离实例，但变异自证本身只用进程内临时库与只挂本路由的临时应用）。
   add('verify-mc-page-state-http', scripts('verify-mc-page-state-http'));
   add('verify-mc-page-state-http --self-test', scripts('verify-mc-page-state-http'), ['--self-test']);
-  add('verify-mc-workspace-http', scripts('verify-mc-workspace-http'));
   add('verify-c7-retired-http', scripts('verify-c7-retired-http'));
   add('test-c7-task-retirement-playwright', scripts('test-c7-task-retirement-playwright'));
   // #121 C3a-3：新模型页临时文件的静态守卫（纯 node，不起服务）+ 变异自证。

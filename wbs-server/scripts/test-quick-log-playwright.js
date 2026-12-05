@@ -15,7 +15,7 @@
  *   失败截图写 os.tmpdir() 下的 sys-playwright-shots（仅断言失败时才创建，保留供查阅，不在收尾删除）。
  *
  * 覆盖：
- *   T1  admin-only 守卫：非 admin 直接访问 Quick_Log.html 被拒（alert+跳转 My_Workspace.html）+ 全程零
+ *   T1  admin-only 守卫：非 admin 直接访问 Quick_Log.html 被拒（alert+跳转 Sys_Iteration.html）+ 全程零
  *       /api/quick-logs 请求；admin 正常进入（不跳转，列表加载）；全局导航 admin 头像下拉含「零星事项」
  *       → /Quick_Log.html 入口，非 admin 下拉不含
  *   T2  新建：前端校验拦截（描述必填/结果说明必填）+ 成功建单后列表出现（标题=描述首行）
@@ -50,6 +50,8 @@ const PREFIX = '[QLPWTEST]';
 
 const ADMIN_ID = 1;
 const NONADMIN_ID = 3;   // demo_user_a，role=user（S1 verify 同款非 admin fixture）
+// 非 admin 落地 Sys_Iteration 后必得 403 的 admin-only 预取端点（T9 精确豁免用）
+const NA_EXPECTED_403_PATH = '/api/sys-issues/intake-liaisons';
 
 // [#106 S4d-4] 打开实例库：只读写已存在的实例库（OPEN_READWRITE，不带 OPEN_CREATE，路径不存在就报错而不是悄悄建空库），带打开回调转 Promise。
 //   与 _test-fixture.js 的 openInstanceDb 同源，S4c 提交后可改用夹具导出
@@ -240,16 +242,19 @@ async function main() {
         const naPage = await loginPage(browser, nonAdminTok);
         const naRequests = [];
         naPage.on('request', req => naRequests.push(req.url()));
+        // 2026-12-04 落点改为 Sys_Iteration：该页初始化必请求 admin-only 的 intake-liaisons，非 admin 得 403（T9 按路径精确豁免，见该处）
+        const naLiaisonStatuses = [];
+        naPage.on('response', r => { if (new URL(r.url()).pathname === NA_EXPECTED_403_PATH) naLiaisonStatuses.push(r.status()); });
         await naPage.goto(`${BASE_URL}/Quick_Log.html`);
         await naPage.waitForLoadState('networkidle');
         await naPage.waitForTimeout(500);
         const naFinalUrl = naPage.url();
-        await shotOnFail(naPage, naFinalUrl.includes('/My_Workspace.html'), 't1a-na-redirected', `T1a 非 admin 访问 Quick_Log.html 被拒并跳转 My_Workspace.html（实得落地=${naFinalUrl}）`);
+        await shotOnFail(naPage, naFinalUrl.includes('/Sys_Iteration.html'), 't1a-na-redirected', `T1a 非 admin 访问 Quick_Log.html 被拒并跳转 Sys_Iteration.html（实得落地=${naFinalUrl}）`);
         await shotOnFail(naPage, naPage._dialogMessages.some(m => m.includes('需要管理员权限')), 't1a-na-alert', `T1a 弹出「需要管理员权限」提示（实得=${JSON.stringify(naPage._dialogMessages)}）`);
         const naHitQuickLog = naRequests.some(u => u.includes('/api/quick-logs'));
         await shotOnFail(naPage, naHitQuickLog === false, 't1a-na-no-request', `T1a 非 admin 全程零 /api/quick-logs 请求（实得命中=${naHitQuickLog}，请求数=${naRequests.length}）`);
         // T1c：全局导航 admin 下拉含「零星事项」入口（app.js·置于周期取数下方）；非 admin 下拉不含
-        // （naPage 此刻已因跳转落地在 My_Workspace.html，同样渲染共享 navbar+下拉，检查点位置不影响判定）。
+        // （naPage 此刻已因跳转落地在 Sys_Iteration.html，同样渲染共享 navbar+下拉，检查点位置不影响判定）。
         const naMenuCnt = await naPage.locator('.dropdown a[href="/Quick_Log.html"]').count();
         await shotOnFail(naPage, naMenuCnt === 0, 't1c-na-no-menu', `T1c 非 admin 下拉菜单不含「零星事项」入口（实得=${naMenuCnt}）`);
 
@@ -498,16 +503,26 @@ async function main() {
         await shotOnFail(page, adminUnexpectedErrors.length === 0, 't9-console-clean-admin',
             `T9 admin page（T1-T8 全流程，已按内容精确匹配扣除 ${l2InducedErrors.length} 条 L2 500 噪音）无意外 JS 报错（实得=${adminUnexpectedErrors.length}，原始总数=${page._consoleErrors.length}${adminUnexpectedErrors.length ? '：' + adminUnexpectedErrors.map(e => e.text).slice(0, 3).join(' | ') : ''}）`);
 
-        // codex 231 M 采纳：豁免加落地时序限定——仅当非 admin 确已被守卫跳转落地 My_Workspace.html 时，
+        // codex 231 M 采纳：豁免加落地时序限定——仅当非 admin 确已被守卫跳转落地 Sys_Iteration.html 时，
         //   该页 app.js 全局初始化与跳转竞争产生的 authFetch TypeError 才可豁免；守卫未生效/未跳转的
         //   场景下同款报错照常计入失败，防豁免规则吞掉「守卫坏了但报错形状相同」的真实回归。
-        const naLandedOnWorkspace = /My_Workspace\.html/.test(naPage.url());
-        const naAllowlistedErrors = naPage._consoleErrors.filter(e =>
-            naLandedOnWorkspace &&
-            /at authFetch \(.*\/assets\/js\/app\.js/.test(e.text) && /TypeError: Failed to fetch/.test(e.text));
+        const naLandedOnIteration = new URL(naPage.url()).pathname === '/Sys_Iteration.html';
+        // 落地页 Sys_Iteration 初始化时无条件预取 admin-only 的 intake-liaisons（Sys_Iteration.html siLoadIntakeLiaisons），
+        //   非 admin 必得 403，Chromium 记一条「Failed to load resource … 403」。豁免条件全部成立才放行：已落到系统迭代、
+        //   console 条目 url 的路径恰为该端点、该端点收到的全部响应都是 403；并断言这条 403 确实出现过（端点鉴权放宽时提醒豁免过期）。
+        const naLiaisonAll403 = naLiaisonStatuses.length > 0 && naLiaisonStatuses.every(s => s === 403);
+        const naExpected403 = naPage._consoleErrors.filter(e => {
+            if (!naLandedOnIteration || !naLiaisonAll403 || !/status of 403/.test(e.text)) return false;
+            try { return new URL(e.url).pathname === NA_EXPECTED_403_PATH; } catch (_) { return false; }
+        });
+        await shotOnFail(naPage, naLandedOnIteration && naLiaisonAll403 && naExpected403.length >= 1, 't9-na-liaison-403-seen',
+            `T9 前置：非 admin 落地系统迭代后 intake-liaisons 预取确为 403 且被记录（落地=${naLandedOnIteration}，响应=${JSON.stringify(naLiaisonStatuses)}，console 条目=${naExpected403.length}）`);
+        const naAllowlistedErrors = naPage._consoleErrors.filter(e => naExpected403.includes(e) || (
+            naLandedOnIteration &&
+            /at authFetch \(.*\/assets\/js\/app\.js/.test(e.text) && /TypeError: Failed to fetch/.test(e.text)));
         const naUnexpectedErrors = naPage._consoleErrors.filter(e => !naAllowlistedErrors.includes(e));
         await shotOnFail(naPage, naUnexpectedErrors.length === 0, 't9-console-clean-nonadmin',
-            `T9 非 admin page（守卫拦截 + 跳转 My_Workspace.html 全流程，已豁免既有共享请求噪音 ${naAllowlistedErrors.length} 条：${naAllowlistedErrors.map(e => e.text.split('\n')[0]).join(' | ')}）无意外 JS 报错（实得=${naUnexpectedErrors.length}，原始总数=${naPage._consoleErrors.length}${naUnexpectedErrors.length ? '：' + naUnexpectedErrors.map(e => e.text).slice(0, 3).join(' | ') : ''}）`);
+            `T9 非 admin page（守卫拦截 + 跳转 Sys_Iteration.html 全流程，已豁免既有共享请求噪音 ${naAllowlistedErrors.length} 条：${naAllowlistedErrors.map(e => e.text.split('\n')[0]).join(' | ')}）无意外 JS 报错（实得=${naUnexpectedErrors.length}，原始总数=${naPage._consoleErrors.length}${naUnexpectedErrors.length ? '：' + naUnexpectedErrors.map(e => e.text).slice(0, 3).join(' | ') : ''}）`);
 
         await page.close();
         await naPage.close();

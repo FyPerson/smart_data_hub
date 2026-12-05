@@ -12,7 +12,8 @@ const DENIALS = [
     { page: '/Periodic_Fetch.html', source: '/Periodic_Fetch.html', anchor: 'signedInLanding(currentUser.role);', api: /^\/api\/(?:periodic|source-connections)/ },
     { page: '/Quick_Log.html', source: '/Quick_Log.html', anchor: 'signedInLanding(currentUser.role);', api: /^\/api\/quick-logs\b/ },
 ];
-const LANDINGS = ['/My_Workspace.html', '/Statistics.html', '/Task_Pool.html'];
+// 2026-12-04 起非只读账号落点改为系统迭代、工作台已拆除；工作台仍列入集合，落点回退成旧值时 reachedLanding 能停下、由期望值判红
+const LANDINGS = ['/Sys_Iteration.html', '/My_Workspace.html', '/Statistics.html', '/Task_Pool.html'];
 let passed = 0;
 function check(name, ok) {
     if (!ok) throw new Error('FAIL ' + name);
@@ -81,7 +82,7 @@ async function verifyDenial(browser, base, item, role, mutant) {
         const landing = await reachedLanding(page);
         check(item.page + ' ' + role + ' 拒绝提示先于落点', state.dialogs.some(message => message.includes('管理员权限')));
         if (mutant) check(item.page + ' 变异命中一次', state.applied === 1);
-        const expected = role === 'viewer' ? '/Statistics.html' : '/My_Workspace.html';
+        const expected = role === 'viewer' ? '/Statistics.html' : '/Sys_Iteration.html';
         check(item.page + ' ' + role + ' 权限不足回跳到 ' + expected + '（实得 ' + landing + '）', landing === expected);
         check(item.page + ' ' + role + ' 拒绝后不发本页业务请求', !state.api.some(pathname => item.api.test(pathname)));
     });
@@ -89,8 +90,8 @@ async function verifyDenial(browser, base, item, role, mutant) {
 
 async function verifyLogin(browser, base) {
     for (const [role, expected] of [
-        ['admin', '/My_Workspace.html'], ['publisher', '/My_Workspace.html'],
-        ['user', '/My_Workspace.html'], ['viewer', '/Statistics.html'],
+        ['admin', '/Sys_Iteration.html'], ['publisher', '/Sys_Iteration.html'],
+        ['user', '/Sys_Iteration.html'], ['viewer', '/Statistics.html'],
     ]) {
         await usingPage(browser, base, '/login.html', role, {}, async page => {
             await page.goto(base + '/login.html');
@@ -110,16 +111,13 @@ async function verifyLogin(browser, base) {
         await page.waitForFunction(() => !localStorage.getItem('token'));
         check('失效会话停留登录页并删除 token', new URL(page.url()).pathname === '/login.html');
     });
-    await usingPage(browser, base, '/My_Workspace.html', 'viewer', { token: 'c6-session' }, async (page, state) => {
-        await page.goto(base + '/My_Workspace.html', { waitUntil: 'commit' });
-        check('viewer 直达工作台回统计中心', await reachedLanding(page, '/My_Workspace.html') === '/Statistics.html');
-        check('viewer 直达工作台无工作台数据请求', !state.api.some(pathname => pathname.startsWith('/api/my-workspace')));
-    });
-    await usingPage(browser, base, '/My_Workspace.html', 'user', {}, async page => {
-        await page.goto(base + '/My_Workspace.html', { waitUntil: 'commit' });
-        await page.waitForURL(url => url.pathname === '/login.html');
-        check('未登录直达工作台回登录页', new URL(page.url()).pathname === '/login.html');
-    });
+    // 2026-12-04「我的工作台」已拆除（用户定旧地址直接 404，不做跳转）：旧页面与三个旧接口用真实 HTTP 直接请求隔离实例，
+    //   不经浏览器替身、不跟随重定向，带真实有效令牌，原始响应必须是 404（codex 平台入口 01 号 M-3）
+    const realToken = await testEnv.signToken(1);
+    for (const pathname of ['/My_Workspace.html', '/api/my-workspace/models', '/api/my-workspace', '/api/my-workspace/stats-detail']) {
+        const response = await fetch(base + pathname, { redirect: 'manual', headers: { Authorization: 'Bearer ' + realToken } });
+        check('工作台旧地址 ' + pathname + ' 返回 404（实得 ' + response.status + '）', response.status === 404);
+    }
 }
 
 async function verifyAuthLifecycle(browser, base) {
