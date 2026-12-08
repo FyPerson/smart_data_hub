@@ -95,11 +95,21 @@ function deriveEntryState(entry, actions) {
   return { voided };
 }
 
-// 登记的办理事实（读接口与写端点同一份）：办理记录与派生状态。
+// 历史记录归档锁定判定（零 DDL，由 entry_history_archived 事件持久化；锁定后仅平台管理员可更正或作废）。
+async function isHistoricalArchiveEntry(q, entryId) {
+  const row = await q.get(
+    "SELECT id FROM sysbuild_events WHERE object_type = 'entry' AND object_id = ? AND event_type = 'entry_history_archived' LIMIT 1",
+    [entryId]
+  );
+  return !!row;
+}
+
+// 登记的办理事实（读接口与写端点同一份）：办理记录、历史归档锁与派生状态。
 async function loadEntryFacts(q, entry) {
   const actions = await q.all(`SELECT ${ACTION_COLS} FROM sysbuild_entry_actions WHERE entry_id = ? ORDER BY id`, [entry.id]);
   const derived = deriveEntryState(entry, actions);
-  return { actions, derived };
+  const historicalArchive = await isHistoricalArchiveEntry(q, entry.id);
+  return { actions, derived, historicalArchive };
 }
 
 // 写一条登记行。f 的字段名见下；noEvidence 是 0 / 1，snapshotJson 是已序列化的身份快照文本。返回新行编号。
@@ -173,6 +183,7 @@ async function entryTarget(q, project, entry, facts, user, extra) {
     isRegistrant: Number(entry.operator_user_id) === Number(user.id),
     registrantWasPm: (() => { const s = parseSnapshot(entry); return typeof s.is_pm === 'boolean' ? s.is_pm : undefined; })(), // M-a：登记时身份是 PM（PM 代登 / PM 本人登记）；快照缺失或无布尔值 → undefined。C6 后没有任何规则读这个字段（唯一消费方「有未结异议时不能由 PM 作废」随 C6 删除），留待后续清理；不要依赖它
     voided: facts.derived.voided,
+    historicalArchive: facts.historicalArchive === true,
     type: entry.type,
   }, extra || {});
 }
@@ -190,7 +201,7 @@ module.exports = {
   ENTRY_COLS, ACTION_COLS,
   daysBetween, projectEndedOn, decideEntryPeriod, operatorSnapshotOf, parseSnapshot,
   memberNameOf,
-  insertEntryRow, deriveEntryState, loadEntryFacts, entryTarget,
+  insertEntryRow, deriveEntryState, isHistoricalArchiveEntry, loadEntryFacts, entryTarget,
   batchLiveState, closingFactsOf,
   devPartyIdOf, isDevParty,
 };

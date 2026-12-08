@@ -127,7 +127,6 @@
                 if (IMAGE_TYPES.has(att.mime_type) || att.is_image === 1 || att.is_image === true) body.appendChild(A.command('下载原图', () => showAttachment(att, c, true), '', c));
                 body.appendChild(A.hint((att.size == null ? '' : Math.ceil(att.size / 1024) + ' KB · ') + '附件 #' + id));
             }
-            if (att.sha256) body.appendChild(A.disclosure('查看文件校验值', A.el('code', 'sbui-mono', att.sha256)));
             if (typeof A.manageAttachment === 'function') body.appendChild(A.command('查看附件记录', () => A.manageAttachment(id, c, (updated) => {
                 A.assertCurrent(c);
                 const replacement = attachmentList([Object.assign({}, att, updated)], c).firstElementChild;

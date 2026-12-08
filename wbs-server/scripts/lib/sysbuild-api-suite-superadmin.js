@@ -6,6 +6,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 
 const T_PM = '平台管理员：不接管即可做 PM 的动作，普通管理员仍被拒';
+const T_INIT = '平台管理员：本人发起立项——暂存附件、建依据版本、发送立项通知，自动建出待确认的立项版本（普通管理员仍被拒）';
 const T_GATE = '平台管理员：标记不可冒用，只读否决与项目状态限制照旧';
 const T_CONFIRM = '平台管理员：代办确认如实留痕';
 const T_WORK = '平台管理员：代办开发评估与砍需求表态，待办不串';
@@ -87,7 +88,7 @@ function defineSuperAdminCases(T) {
     const basis = `/nodes/${nodes.p_initiation.id}/materials/initiation-basis/versions`;
     const cardOf = async (uid) => (await get(uid, `/projects/${pid}/materials`)).body.cards.find((card) => card.key === 'initiation-basis');
     assert.deepStrictEqual((await cardOf(U.admin)).actions, { upload: false, mark_not_applicable: false });
-    assert.deepStrictEqual((await cardOf(U.superAdmin)).actions, { upload: true, mark_not_applicable: true });
+    assert.deepStrictEqual((await cardOf(U.superAdmin)).actions, { upload: true, mark_not_applicable: false });
     denied(await post(U.admin, basis, { body: '线下立项纪要' }), '普通管理员上传材料');
     const att = await H.stageAtt(pid, U.superAdmin);
     const uploaded = await post(U.superAdmin, basis, { body: '线下立项纪要', attachment_ids: [att] });
@@ -150,6 +151,43 @@ function defineSuperAdminCases(T) {
     await sqlRun('UPDATE sysbuild_projects SET pm_user_id = ? WHERE id = ?', [U.ro, roPid]);
     assert.deepStrictEqual((await get(U.ro, `/projects/${roPid}`)).body.notify, { send_failed: 0 });
     assert.deepStrictEqual((await get(U.ro, `/projects/${roPid}/entries`)).body.registration.source_choices[0], { id: null, label: 'PM 本人登记' });
+  });
+
+  // FB-2z-s4b（365 H1）：平台管理员（编号 1，非成员）本人从头发起立项——8d83cfe3 的浏览器场景守过，本线改成 PM 接口建稿后，接口层补齐这条等价覆盖（前端入口只读服务端标志，标志与端点同源 canActAsPm）。
+  //   期望值手写：普通管理员（U.admin）对照一律不能；发送要带 s4a 起必带的页面凭据（显式写：没有活动版本传 null，自动发起分支的草稿来源此刻也没有 → null）。
+  test(T_INIT, async () => {
+    const pid = await H.newProject();
+    await H.seedParty(pid, '补录立项需求部门', U.own, U.del);
+    const nodes = await nodesOf(pid);
+    const base = `/projects/${pid}/initiation`;
+    const notifications = (uid) => get(uid, `${base}/notifications`);
+    // 暂存附件 → 建立项依据版本（本人上传，留痕记平台管理员）
+    const att = await H.stageAtt(pid, U.superAdmin);
+    const basis = await post(U.superAdmin, `/nodes/${nodes.p_initiation.id}/materials/initiation-basis/versions`, { body: '线下立项纪要', attachment_ids: [att] });
+    assert.strictEqual(basis.status, 201, basis.text);
+    assert.deepStrictEqual((await eventsOf(pid, 'material_version_created')).map((event) => event.operator_id), [U.superAdmin]);
+    // 通知面：平台管理员发送标志为真、领导行可发；普通管理员对照为假
+    const mine = await notifications(U.superAdmin);
+    assert.strictEqual(mine.status, 200, mine.text);
+    assert.deepStrictEqual([mine.body.has_basis, mine.body.actions.send_notify], [true, true]);
+    assert.strictEqual(mine.body.recipients.find((r) => r.user_id === U.own).can_send, true, '领导行平台管理员可发');
+    const plain = await notifications(U.admin);
+    assert.strictEqual(plain.status, 200, plain.text);
+    assert.strictEqual(plain.body.actions.send_notify, false, '普通管理员发送标志为假');
+    assert.strictEqual(plain.body.recipients.find((r) => r.user_id === U.own).can_send, false, '领导行普通管理员不可发');
+    const basisVersionId = mine.body.latest_basis_version_id;
+    assert.ok(Number.isSafeInteger(basisVersionId) && basisVersionId > 0, '页面核对的依据版本编号');
+    const payload = { user_id: U.own, basis_version_id: basisVersionId, expected_package_version_id: null, expected_source_version_id: null };
+    denied(await T.apiUnbound(U.admin, 'POST', `/sysbuild${base}/notify`, payload), '普通管理员发送立项通知');
+    assert.strictEqual((await sqlAll('SELECT id FROM sysbuild_packages WHERE project_id = ?', [pid])).length, 0, '普通管理员被拒：没有建包');
+    // 平台管理员发送：自动建包提交，版本待确认，留痕如实记平台管理员
+    const sent = await T.apiUnbound(U.superAdmin, 'POST', `/sysbuild${base}/notify`, payload);
+    assert.strictEqual(sent.status, 200, sent.text);
+    assert.deepStrictEqual([sent.body.submitted, sent.body.target_user_id, sent.body.package_version.status], [true, U.own, 'pending']);
+    const stored = await sqlGet('SELECT v.status FROM sysbuild_package_versions v JOIN sysbuild_packages p ON p.id = v.package_id WHERE p.project_id = ? AND p.type = ?', [pid, 'initiation']);
+    assert.strictEqual(stored.status, 'pending');
+    assert.deepStrictEqual((await eventsOf(pid, 'package_version_submitted')).map((event) => event.operator_id), [U.superAdmin], '提交留痕的操作人是平台管理员本人');
+    assert.strictEqual((await H.tasksOf(sent.body.package_version.id)).length, 1, '领导名下有一条待确认任务');
   });
 
   test(T_GATE, async () => {
@@ -630,7 +668,8 @@ function defineSuperAdminCases(T) {
     const goalOf = async () => (await sqlGet('SELECT goal FROM sysbuild_projects WHERE id = ?', [waiting.pid])).goal;
     const versionCount = async () => (await sqlGet('SELECT COUNT(*) AS n FROM sysbuild_material_versions v JOIN sysbuild_materials m ON m.id = v.material_id WHERE m.node_id = ?', [nodes.p_initiation.id])).n;
     const edit = { goal: '只读场景：移出名单后才应写入' };
-    const material = { body: '只读场景：移出名单后才应上传' };
+    const matAtt = await H.stageAtt(waiting.pid, U.superAdmin, 'c');
+    const material = { body: '只读场景：移出名单后才应上传', attachment_ids: [matAtt] };
     const assessment = { action: 'assess', text: '只读场景：移出名单后才应评估', estimated_hours: 1 };
     const [goalBefore, versionsBefore] = [await goalOf(), await versionCount()];
     kit.add(U.superAdmin);
@@ -671,6 +710,8 @@ const mutation = (id, expect, file, from, to) => ({ id: '平台管理员 ' + id,
 const SUPER_ADMIN_MUTATIONS = [
   mutation('名单多出一个 admin 账号', [T_PM, T_GATE], 'rules.js', 'const SUPER_ADMIN_USER_IDS = Object.freeze([1]);', 'const SUPER_ADMIN_USER_IDS = Object.freeze([1, 2]);'),
   mutation('所有 admin 角色都算平台管理员', [T_PM, T_GATE], 'rules.js', 'const marked = isAdmin && isSuperAdminUser(user);', 'const marked = isAdmin;'),
+  // FB-2z-s4b（365 H1）：发送立项通知的权限单独收窄为 PM（平台管理员不再能本人发起立项）；只有「平台管理员本人发起立项」用例（T_INIT）守它
+  mutation('发送立项通知收窄为 PM', T_INIT, 'rules.js', '  initiation_notify_send: Object.freeze({\n    can: canActAsPm,', '  initiation_notify_send: Object.freeze({\n    can: (i) => !i.isReadonly && i.isPm === true,'),
   mutation('不按库里此刻的角色与状态再核', T_GATE, 'rules.js', "const isSuper = marked && !!live && live.role === 'admin' && live.status === 'active';", 'const isSuper = marked;'),
   mutation('库里已停用的账号仍算平台管理员', T_GATE, 'rules.js', "const isSuper = marked && !!live && live.role === 'admin' && live.status === 'active';", "const isSuper = marked && !!live && live.role === 'admin';"),
   mutation('库里查不到账号仍算平台管理员', T_GATE, 'rules.js', "const isSuper = marked && !!live && live.role === 'admin' && live.status === 'active';", "const isSuper = marked && (!live || (live.role === 'admin' && live.status === 'active'));"),

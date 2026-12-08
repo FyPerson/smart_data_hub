@@ -10,7 +10,7 @@ const PLAN = 'C8 改期收口交接答复与上线撤销';
 const NOTIFYSCENE = 'C8 通知补发与线下通知边界';
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
 function defineCases(T) {
-    const { people, api, project, addMember, assignParty, pageFor, visit, contains, env, sql, suffix, options, out, token, target, declareViaCard, openStageCard, uploadPairMaterial, preparePairVersion } = T;
+    const { people, api, project, addMember, assignParty, pageFor, visit, contains, env, sql, suffix, options, out, token, target, submitInitiation, openStageCard, uploadPairMaterial, preparePairVersion } = T;
     const pngFile = () => ({ name: 'original.png', mimeType: 'image/png', buffer: Buffer.from(PNG, 'base64') });
     async function upload(pid) {
         const body = new FormData(); body.append('file', new Blob([Buffer.from(PNG, 'base64')], { type: 'image/png' }), 'original.png');
@@ -33,22 +33,8 @@ function defineCases(T) {
         const party = await assignParty(pid, 'demand', '浏览器需求部门', owner || people.owner, delegate || people.delegate);
         return { party: party.id, ownerMember: party.owner.member_id, delegateMember: party.delegate.member_id };
     }
-    async function initiation(pid) {
-        const pk = (await api(people.pm, 'POST', '/projects/' + pid + '/packages', { type: 'initiation' }, 201)).package.id;
-        const vid = (await api(people.pm, 'POST', '/packages/' + pk + '/versions', {}, 201)).version.id;
-        // L3：用于旧确认链的立项声明也经过实际界面输入，不由API夹具补写。
-        const editor = await pageFor(people.pm, options.mutation);
-        try {
-            await declareViaCard(editor.page, pid);
-            await visit(editor.page, '#project=' + pid + '&tab=packages&version=' + vid);
-            await editor.page.locator('[name="text"]').fill('浏览器核对的立项全文_' + suffix);
-            await editor.page.getByRole('button', { name: '保存本版草稿', exact: true }).click();
-            await editor.page.locator('form[data-submitting="true"]').waitFor({ state: 'detached' });
-        } finally { await editor.context.close(); }
-        await api(people.pm, 'POST', '/package-versions/' + vid + '/submit', {});
-        const tasks = await api(people.pm, 'GET', '/package-versions/' + vid + '/confirm-tasks');
-        return { pk, vid, task: tasks.tasks[0] };
-    }
+    // R1–R6：立项必带书面依据附件（无书面依据声明已取消），夹具经接口造「带附件的依据版本 + 选入该版本的草稿」再提交（见套件 submitInitiation）。
+    const initiation = (pid) => submitInitiation(pid);
     async function decide(page, text) {
         await target('decision-gate', async () => assert.strictEqual(await page.getByRole('button', { name: '提交本人的决定', exact: true }).isDisabled(), true, '未选择并勾选声明前不可点提交'));
         await page.getByLabel(/^本人的决定/).selectOption('confirm');
@@ -72,6 +58,8 @@ function defineCases(T) {
         const pid = await project('排期交接_' + suffix);
         const role = await demand(pid);
         const ini = await initiation(pid); await confirmVersion(pid, ini.vid);
+        // R3/R5：需求与计划确认须有开发方负责人（缺则服务端拒绝提交）。
+        const devParty = await assignParty(pid, 'dev', '排期交接开发方', people.admin);
         const plan = await api(people.pm, 'GET', '/projects/' + pid + '/plan');
         for (const n of plan.nodes) await api(people.pm, 'POST', '/nodes/' + n.id + '/schedule', { kind: 'plan', planned_start: '2026-11-02', planned_end: '2026-11-30' }, 201);
         const pk = (await api(people.pm, 'POST', '/projects/' + pid + '/packages', { type: 'overall' }, 201)).package.id;
@@ -79,7 +67,7 @@ function defineCases(T) {
         await preparePairVersion(pid, vid, 'overall');
         await api(people.pm, 'POST', '/package-versions/' + vid + '/submit', {});
         await confirmVersion(pid, vid);
-        return { pid, role, batch: plan.batches[0].id };
+        return { pid, role, devParty, batch: plan.batches[0].id };
     }
     const viewed = async (uid, vid) => (await sql(env.dbPath, "SELECT COUNT(*) AS n FROM sysbuild_views WHERE user_id = ? AND object_type = 'package_version' AND object_version_id = ?", [uid, vid]))[0].n;
     return [
@@ -95,7 +83,7 @@ function defineCases(T) {
                 const plan = await api(people.pm, 'GET', '/projects/' + pid + '/plan');
                 const node = plan.nodes.find((n) => n.template_key === 'p_overall');
                 await page.getByRole('link', { name: '全部记录', exact: true }).click();
-                await page.getByRole('link', { name: '材料', exact: true }).click();
+                await page.getByRole('link', { name: '材料版本', exact: true }).click();
                 await page.getByRole('button', { name: '建立候选材料', exact: true }).click();
                 await dialog.getByLabel(/^所属节点/).selectOption(String(node.id));
                 await dialog.getByLabel(/^材料名称/).fill('界面材料版本');
@@ -115,16 +103,21 @@ function defineCases(T) {
                 const requiredMaterial = await uploadPairMaterial(pid);
                 for (const n of plan.nodes) await api(people.pm, 'POST', '/nodes/' + n.id + '/schedule', { kind: 'plan', planned_start: '2026-11-02', planned_end: '2026-11-30' }, 201);
                 await page.getByRole('button', { name: '关闭抽屉', exact: true }).click();
-                await page.getByRole('link', { name: '全部记录', exact: true }).click();
-                await page.getByRole('link', { name: '对方确认', exact: true }).click();
+                // R1：「对方确认」现在是左栏「项目视图」里的直达入口（全部记录页里的同名入口并存，所以限定在左栏）。
+                await page.getByLabel('项目导航').getByRole('link', { name: '对方确认', exact: true }).click();
                 // C5：内容包页签没有「建立正式变更」入口（[packages-retired]）
                 await page.getByRole('heading', { name: '对方确认', exact: true }).waitFor();
                 assert.strictEqual(await page.getByRole('button', { name: '建立正式变更', exact: true }).count(), 0, '[packages-retired] 内容包页签不再有建立正式变更入口');
-                await visit(page, '#project=' + pid + '&tab=plan&node=' + node.id);
-                await page.getByRole('button', { name: '建立确认草稿', exact: true }).click();
-                await page.getByLabel(/^本版确认正文/).fill('界面保存的完整总体规划_' + suffix);
-                await page.getByRole('group', { name: /^本版明确引用的材料版本/ }).getByRole('checkbox', { name: '界面材料版本 · v1', exact: true }).check();
-                await page.getByRole('group', { name: /^本版明确引用的材料版本/ }).getByRole('checkbox', { name: '需求文档 · v1', exact: true }).check();
+                // R2：阶段页的需求与计划确认改走「项目计划与确认」卡片的一键发起（自动选入材料），不再有「建立确认草稿」按钮；
+                //   本场景保护的是「草稿页勾选的材料版本被逐字保存并带入提交」，所以草稿经接口建好，仍从草稿编辑页逐项勾选。
+                // R3/R5：需求与计划确认由需求方各部门负责人与开发方负责人共同签认，开发方没有负责人时服务端拒绝发起。
+                const devParty = await assignParty(pid, 'dev', '浏览器开发方', people.admin);
+                const overallPk = (await api(people.pm, 'POST', '/projects/' + pid + '/packages', { type: 'overall' }, 201)).package.id;
+                const overallVid = (await api(people.pm, 'POST', '/packages/' + overallPk + '/versions', {}, 201)).version.id;
+                await visit(page, '#project=' + pid + '&tab=packages&version=' + overallVid);
+                await page.getByLabel(/^本期需求范围与边界说明/).fill('界面保存的完整总体规划_' + suffix);
+                await page.getByRole('group', { name: /^本次锁定的需求与参考材料/ }).getByRole('checkbox', { name: '界面材料版本 · v1', exact: true }).check();
+                await page.getByRole('group', { name: /^本次锁定的需求与参考材料/ }).getByRole('checkbox', { name: '需求文档 · v1', exact: true }).check();
                 await page.getByRole('button', { name: '保存本版草稿', exact: true }).click();
                 await page.locator('form[data-submitting="true"]').waitFor({ state: 'detached' });
                 const versionId = Number(new URLSearchParams(new URL(page.url()).hash.slice(1)).get('version'));
@@ -132,26 +125,19 @@ function defineCases(T) {
                 assert.strictEqual(saved.snapshot_json.text, '界面保存的完整总体规划_' + suffix);
                 assert.deepStrictEqual(saved.snapshot_json.material_version_ids, [material.id, requiredMaterial.id], '[material-refs] 保存必须保留明确勾选的两份材料版本');
                 await page.getByRole('button', { name: '发起本版确认', exact: true }).click();
-                await page.getByRole('heading', { name: '总体范围与批次规划 v1 · 待确认', exact: true }).waitFor();
+                await page.getByRole('heading', { name: '需求与计划确认 v1 · 待确认', exact: true }).waitFor();
                 const submitted = await api(people.pm, 'GET', '/package-versions/' + versionId);
                 assert.deepStrictEqual(submitted.snapshot_json, saved.snapshot_json, '发起后保留已保存的正文与材料');
                 const tasks = await api(people.pm, 'GET', '/package-versions/' + versionId + '/confirm-tasks');
-                assert.deepStrictEqual(tasks.tasks.map((task) => task.current_revision.required_member_id), [role.delegateMember, secondParty.delegate.member_id]);
-                await visit(representative.page, '#todo=confirm&project_filter=' + pid);
-                // C6 清单 8.2 与 194-M3：等最后一个标题渲染，精确核对所有保留和新增类别的顺序，防止退役类别、重复或多出的面板。
-                await target('c6-todo-categories-retired', async () => {
-                    await representative.page.getByRole('heading', { name: /^超过三天待确认 · / }).waitFor();
-                    for (const re of [/^待判定/, /^知会( · |$)/, /^改期知会异议/]) assert.strictEqual(await representative.page.getByRole('heading', { name: re }).count(), 0, '待办页不应再有类别标题 ' + re);
-                    assert.strictEqual(await representative.page.getByRole('link', { name: '待判定', exact: true }).count(), 0, '待办页顶部计数区不应再有「待判定」入口');
-                    // 保留原有类别，并核第五步新加的意见和任务。
-                    const rawHeads = await representative.page.locator('section.sbui-panel > header.sbui-panel-head > h2').allTextContents();
-                    assert.strictEqual(rawHeads.length, 8, `待办页八个标题：${JSON.stringify(rawHeads)}`);
-                    const heads = rawHeads.map((t) => (t.match(/^(.+) · \d+$/) || [])[1]);
-                    assert.deepStrictEqual(heads, ['待我确认', '待我办理', '待我处理的意见', '待完成的任务', '应交进度汇报', '逾期进度汇报', '通知发送失败', '超过三天待确认'], '待办页类别标题精确按序');
-                });
-                assert.strictEqual(await viewed(people.delegate.id, versionId), 0, '列表不能预读确认任务');
-                await representative.page.getByRole('link', { name: '打开确认', exact: true }).click();
-                await representative.page.getByRole('heading', { name: '总体范围与批次规划 · v1', exact: true }).waitFor();
+                assert.deepStrictEqual(tasks.tasks.map((task) => task.current_revision.required_member_id), [role.delegateMember, secondParty.delegate.member_id, devParty.delegate.member_id]);
+                // R1「精简导航」：独立的「等我处理」待办页（#todo=…，含八类标题与顶部计数）整页取消（sysbuild-ui.js 路由表已无 todo / help），
+                //   原 [c6-todo-categories-retired] 保护的对象随之取消，该断言删除（没有任何变异指向它）；待我确认的入口改为项目页顶部的「当前推进焦点」横幅。
+                await visit(representative.page, '#project=' + pid);
+                await representative.page.getByText('当前推进焦点：1 项待你确认', { exact: true }).waitFor();
+                assert.strictEqual(await representative.page.getByRole('link', { name: '待判定', exact: true }).count(), 0, '项目页不应再有「待判定」入口');
+                assert.strictEqual(await viewed(people.delegate.id, versionId), 0, '横幅不能预读确认任务');
+                await representative.page.getByRole('link', { name: '立即查阅确认 (1)', exact: true }).click();
+                await representative.page.getByRole('heading', { name: '需求与计划确认 · v1', exact: true }).waitFor();
                 assert.strictEqual(await viewed(people.delegate.id, versionId), 1);
                 await contains(representative.page, literal);
                 let authenticated = false;
@@ -203,6 +189,10 @@ function defineCases(T) {
                 const repTask = tasks.tasks.find((t) => t.current_revision.required_member_id === secondParty.delegate.member_id);
                 await visit(second.page, '#task=' + repTask.task_id + '&revision_id=' + repTask.current_revision.id);
                 await decide(second.page);
+                assert.strictEqual((await api(people.pm, 'GET', '/package-versions/' + versionId)).version.status, 'pending', '需求方两个部门都确认后，仍须开发方负责人签认才生效');
+                const devTask = tasks.tasks.find((t) => t.current_revision.required_member_id === devParty.delegate.member_id);
+                const devOpened = await api(people.admin, 'GET', '/confirm-tasks/' + devTask.task_id);
+                await api(people.admin, 'POST', '/confirm-tasks/' + devTask.task_id + '/decide', { revision_id: devOpened.revision.id, object_version_id: devOpened.task.object_version_id, decision: 'confirm', checkbox_text: devOpened.checkbox_texts.confirm });
                 assert.strictEqual((await api(people.pm, 'GET', '/package-versions/' + versionId)).version.status, 'effective');
                 await representative.page.unroute('**/api/sysbuild/package-versions/' + versionId + '/confirmation-sheet');
             } finally { await owner.context.close(); await representative.context.close(); await second.context.close(); }
@@ -255,7 +245,7 @@ function defineCases(T) {
             await visit(page, '#project=' + pid + '&tab=entries');
             assert.strictEqual(await page.getByRole('button', { name: '追加登记', exact: true }).count(), 0, '[readonly-entry] 只读不得出现登记按钮');
             await page.getByRole('link', { name: '全部记录', exact: true }).click();
-            await page.getByRole('link', { name: '材料', exact: true }).click();
+            await page.getByRole('link', { name: '材料版本', exact: true }).click();
             await page.getByRole('heading', { name: '材料版本与采纳依据', exact: true }).waitFor();
             assert.strictEqual(await page.getByRole('button', { name: '建立候选材料', exact: true }).count(), 0);
             const pending = await initiation(pid);
@@ -264,21 +254,19 @@ function defineCases(T) {
             assert.strictEqual((await api(people.pm, 'GET', '/package-versions/' + pending.vid)).version.status, 'effective', '只读身份不妨碍本人作为必需确认人确认');
         }, 'readonly'],
         [PASTE, async (page) => {
-            // 附件记录弹窗打开时，立项依据抽屉表单仍在背景，验证粘贴不会投给它。
+            // R2：立项依据只在弹窗里新建 / 补充（卡片抽屉里不再有常驻的附件表单），所以本场景在「补充立项依据」弹窗里核粘贴。
+            //   原先「附件记录弹窗打开时，抽屉里常驻表单是背景，粘贴不能投给它」的断言随常驻表单取消而删除（新界面里所有附件字段都在弹窗内，没有背景附件区可核）。
             const pid = await project('粘贴与生命周期_' + suffix);
             const ini = (await sql(env.dbPath, "SELECT id FROM sysbuild_nodes WHERE project_id = ? AND template_key = 'p_initiation'", [pid]))[0];
             const att = await upload(pid);
             await api(people.pm, 'POST', '/nodes/' + ini.id + '/materials/initiation-basis/versions', { name: '立项依据', body: '供本次粘贴核对的立项依据', attachment_ids: [att] }, 201);
             await visit(page, '#project=' + pid + '&tab=plan&stage=initiation');
-            const drawer = await openStageCard(page, '立项依据');
-            const inline = drawer.locator('input[type="file"][name="files"]');
-            const record = drawer.locator('details').filter({ has: page.getByText('立项依据 v1', { exact: true }) });
-            await record.getByText('立项依据 v1', { exact: true }).click();
-            await record.getByRole('button', { name: '查看附件记录', exact: true }).click();
-            await page.locator('#sbuiDialog').getByRole('button', { name: '受控遮蔽', exact: true }).click();
-            await paste(page, '#sbuiDialog textarea', true);
-            assert.strictEqual(await inline.evaluate((n) => n.files.length), 0, '弹窗开启时不能投递给背景附件区');
-            await page.locator('#sbuiDialog').getByRole('button', { name: '关闭', exact: true }).click();
+            const drawer = await openStageCard(page, '立项依据与确认');
+            await drawer.getByRole('button', { name: '补充立项依据', exact: true }).click();
+            const dialog = page.locator('#sbuiDialog');
+            const inline = dialog.locator('input[type="file"][name="files"]');
+            // 补充弹窗默认沿用上一版附件；本场景要核「v2 恰一条新暂存附件绑定」，所以取消沿用，只留粘贴来的这一份。
+            await dialog.locator('[name="ref_attachment_ids[]"]').uncheck();
             const prevented = await paste(page, 'textarea[name="body"]', true);
             assert.strictEqual(prevented, false, '混合剪贴板须保留文本输入的默认行为');
             assert.strictEqual(await inline.evaluate((n) => n.files.length), 1);
@@ -295,9 +283,33 @@ function defineCases(T) {
             const maxBefore = (await sql(env.dbPath, 'SELECT COALESCE(MAX(id), 0) AS id FROM sysbuild_attachments WHERE project_id = ?', [pid]))[0].id;
             const statsBefore = await page.evaluate(() => window.c8PasteStats);
             await page.locator('textarea[name="body"]').fill('供本次粘贴核对的立项依据（第二版）');
-            await page.getByRole('button', { name: '保存立项依据版本', exact: true }).click();
-            await page.locator('form[data-submitting="true"]').waitFor({ state: 'detached' });
-            await drawer.getByText('立项依据 v2', { exact: true }).waitFor();
+            // FB-2f T20：暂存接口回包与保存请求的监听都在点保存之前注册（暂存发生在点保存之后；放在粘贴之前注册会让 30 秒的等待上限从粘贴时开始计）
+            const stageResponse = page.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith('/projects/' + pid + '/attachments/stage'));
+            stageResponse.catch(() => {});
+            const saveRequest = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/nodes/' + ini.id + '/materials/initiation-basis/versions'));
+            saveRequest.catch(() => {});
+            await dialog.getByRole('button', { name: '保存补充立项依据', exact: true }).click();
+            const stagedId = (await (await stageResponse).json()).attachment.id;
+            // 保存请求体要带刚暂存的那个附件编号（粘贴来的截图）。附件编号丢了时，前端可能在发请求之前就在弹窗里报错（没有保存请求），
+            //   所以「保存请求发出」与「弹窗内出现非空错误」二选一先到者定论，不干等请求超时；诊断文本取弹窗里非空的错误行
+            await target('paste-staged-request-body', async () => {
+                const sent = await Promise.race([
+                    saveRequest.then((request) => request.postDataJSON()),
+                    dialog.locator('p.sbui-error:not(:empty)').first().waitFor().then(() => null),
+                ]);
+                assert.ok(sent && Array.isArray(sent.attachment_ids) && sent.attachment_ids.includes(stagedId),
+                    '保存请求体的 attachment_ids 应含刚暂存的附件 ' + stagedId + '，实际 ' + (sent ? JSON.stringify(sent.attachment_ids) : '没有发出保存请求，弹窗里的错误：' + await dialog.locator('p.sbui-error:not(:empty)').first().innerText()));
+            });
+            // 服务端不再接收没有附件的立项依据版本（400），粘贴的暂存附件若没有随请求带上，弹窗会一直留在原地：该等待也是 [paste-staged-evidence] 的判红点之一。
+            //   FB-2 T3 M1：不再只等「弹窗关闭」超时——弹窗关闭与弹窗内出现错误提示二选一先到者定论，出错提示就立刻判红并带上错误文本（避免超时才红、也避免把别的原因的不关闭当成证据丢失）。
+            await target('paste-staged-evidence', async () => {
+                const outcome = await Promise.race([
+                    dialog.waitFor({ state: 'hidden' }).then(() => 'closed'),
+                    dialog.locator('p.sbui-error:not(:empty)').first().waitFor().then(() => 'error'),
+                ]);
+                assert.strictEqual(outcome, 'closed', '保存补充立项依据后弹窗应关闭，实际弹窗内出现错误：' + (outcome === 'error' ? await dialog.locator('p.sbui-error:not(:empty)').first().innerText() : ''));
+            });
+            await page.locator('.sbui-drawer').getByText('立项依据历史版本（共 2 版）', { exact: true }).waitFor();
             const statsAfter = await page.evaluate(() => window.c8PasteStats);
             assert.ok(statsAfter.unregistered > statsBefore.unregistered, '提交成功后旧字段应注销（增量）');
             // [paste-staged-evidence]：步骤 1–3 为前置 / 对照，步骤 4 是 M2153 的判红点
@@ -316,8 +328,8 @@ function defineCases(T) {
             assert.strictEqual(bound.length, 1, '[paste-staged-evidence] v2 恰一条新暂存附件绑定');
             assert.strictEqual(bound[0].attachment_id, uploaded[0].id, '[paste-staged-evidence] v2 绑定的就是本次粘贴上传的附件');
             await drawer.getByRole('button', { name: '关闭抽屉', exact: true }).click();
-            await page.getByRole('link', { name: '帮助', exact: true }).click();
-            await page.getByRole('heading', { name: '项目管理帮助', exact: true }).waitFor();
+            await page.getByRole('link', { name: '返回项目列表', exact: true }).click();
+            await page.getByRole('heading', { name: '我的项目', exact: true }).waitFor();
             const stats = await page.evaluate(() => window.c8PasteStats);
             assert.strictEqual(stats.unregistered, stats.registered, '提交成功后旧字段应注销：离开页面注销全部附件区域');
             assert.strictEqual(stats.reset, stats.registered + stats.unregistered, '挂载与注销均重置序号和点击记忆');
@@ -331,7 +343,7 @@ function defineCases(T) {
             await visit(page, '#project=' + s.pid + '&tab=plan&node=' + node.id);
             await target('plan-reschedule-mode', () => page.getByRole('button', { name: '设置草稿计划', exact: true }).click());
             const dialog = page.locator('#sbuiDialog');
-            await target('plan-reschedule-mode', () => contains(page, '保存此次计划。基线随总体规划确认生效形成。'));
+            await target('plan-reschedule-mode', () => contains(page, '保存此次计划。范围确认通过后将锁定为原定计划。'));
             await dialog.locator('[name="planned_start"]').fill('2026-12-01');
             await dialog.locator('[name="planned_end"]').fill('2026-12-05');
             await dialog.getByRole('button', { name: '保存草稿期计划', exact: true }).click();
@@ -344,7 +356,7 @@ function defineCases(T) {
                 const dpid = await project('草稿期排计划_' + suffix);
                 await demand(dpid);
                 const dini = await initiation(dpid); await confirmVersion(dpid, dini.vid);
-                const dnode = (await api(people.pm, 'GET', '/projects/' + dpid + '/plan')).nodes.find((n) => n.plan_write_mode === 'draft');
+                const dnode = (await api(people.pm, 'GET', '/projects/' + dpid + '/plan')).nodes.find((n) => n.plan_write_mode === 'draft' && n.template_key !== 'p_initiation');
                 assert.ok(dnode, '草稿期项目里应有 plan_write_mode = draft 的节点');
                 const draftBodies = [];
                 await page.route('**/api/sysbuild/nodes/' + dnode.id + '/schedule', async (route) => {
@@ -369,7 +381,8 @@ function defineCases(T) {
                 if (route.request().method() === 'POST') scheduleBodies.push(JSON.parse(route.request().postData() || '{}'));
                 await route.continue();
             });
-            const devParty = await assignParty(s.pid, 'dev', '改期检查开发方', people.member);
+            // R3：每个项目至多一个开发方（夹具 effectivePlan 已指定），改期来源直接选它。
+            const devParty = s.devParty;
             await visit(page, '#project=' + s.pid + '&tab=plan&node=' + node.id);
             await page.getByRole('button', { name: '改期', exact: true }).click();
             await target('plan-reschedule-mode', () => dialog.locator('[name="source_party_id"]').waitFor());
@@ -455,11 +468,11 @@ function defineCases(T) {
             // 夹具（实跑发现，清单 4.4 ⑦ 步骤 3 的前提）：effectivePlan() 里的带账号确认人（owner / delegate / pm）在夹具库里没有钉钉号，邀请 / 确认 / 改期知会的发送意图会全部 failed（「收件人没有钉钉号…」），
             //   使「起点没有 failed / pending 意图」不成立；先给他们写钉钉号（只改收件地址，与 member 一样），让这些意图走替身发送成功。
             //   先读出原值，场景结束（含失败）时在 finally 里还原，不留给后面的场景。
-            const dingPeople = [people.owner, people.delegate, people.pm];
+            const dingPeople = [people.owner, people.delegate, people.pm, people.admin]; // admin = effectivePlan 里的开发方负责人（需求与计划确认的第三位确认人）
             //   people.member 的钉钉号在下面步骤 3 也会被改，同样纳入原值快照并在 finally 还原（codex 102 M1）。
             const dingRestore = [...dingPeople, people.member];
             const dingOrig = await sql(env.dbPath, 'SELECT id, dingtalk_user_id FROM users WHERE id IN (' + dingRestore.map(() => '?').join(', ') + ')', dingRestore.map((p) => p.id));
-            assert.deepStrictEqual(dingOrig.map((r) => r.id).sort(), dingRestore.map((p) => p.id).sort(), '[前提] 钉钉号原值快照须覆盖 owner / delegate / pm / member 四人');
+            assert.deepStrictEqual(dingOrig.map((r) => r.id).sort(), dingRestore.map((p) => p.id).sort(), '[前提] 钉钉号原值快照须覆盖 owner / delegate / pm / admin / member 五人');
             try {
             for (const person of dingPeople) await sql(env.dbPath, 'UPDATE users SET dingtalk_user_id = ? WHERE id = ?', ['browser-stub-recipient-' + person.id + '-' + suffix, person.id]);
             const s = await effectivePlan();
@@ -577,15 +590,32 @@ function defineCases(T) {
                 await owner.page.getByRole('link', { name: '明确打开当前任务', exact: true }).click();
                 await owner.page.getByLabel(/^本人的决定/).waitFor();
                 assert.strictEqual(await viewed(people.owner.id, pending.vid), 1);
+                // FB-2f T7 / T31：打开页面之后又被改发（第三版修订）→ 提交被拒、新修订零确认——包进带标签的 target，配「点击时现读修订」变异（c8-decision-fresh-read）；
+                //   409 提示里要带服务端给的原因（取接口回包的 message 比对，不写死文案），决定表单遇 409 的提示是「固定句 + 换行 + 服务端原因」
                 const third = await api(people.pm, 'POST', '/confirm-tasks/' + pending.task.task_id + '/reissue', { reason: '打开旧表单之后再次改发', revision_id: second.revision.id });
                 await owner.page.getByLabel(/^本人的决定/).selectOption('confirm');
                 await owner.page.locator('[name="acknowledged"]').check();
+                const decideUrl = '/confirm-tasks/' + pending.task.task_id + '/decide';
+                const decideRequest = owner.page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith(decideUrl));
+                const decideResponse = owner.page.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith(decideUrl));
+                decideResponse.catch(() => {});
                 await owner.page.getByRole('button', { name: '提交本人的决定', exact: true }).click();
-                await contains(owner.page, '本次决定未提交。任务版本或资格已变化，请明确重新打开后再决定。');
-                assert.strictEqual(await viewed(people.owner.id, pending.vid), 1);
-                const records = await sql(env.dbPath, 'SELECT status FROM sysbuild_confirm_task_revisions WHERE id = ?', [third.revision.id]);
-                assert.strictEqual(records[0].status, 'pending');
-                assert.strictEqual((await sql(env.dbPath, 'SELECT COUNT(*) AS n FROM sysbuild_confirmations WHERE task_revision_id = ?', [third.revision.id]))[0].n, 0);
+                const decideBody = (await decideRequest).postDataJSON();
+                const decideReply = await decideResponse;
+                await target('c8-notice-stale-submit', async () => {
+                    assert.strictEqual(decideBody.revision_id, second.revision.id, '请求体要带打开页面时所见的修订（第二版），不得点击时现读最新修订，实际 ' + JSON.stringify(decideBody));
+                    assert.strictEqual(decideReply.status(), 409, '打开之后被改发，服务端拒绝，实际 ' + decideReply.status());
+                    const serverReason = (await decideReply.json()).message;
+                    assert.ok(serverReason, '前置：服务端 409 回包带原因');
+                    const notice = owner.page.locator('#sbuiNotice .sbui-notice.error').filter({ hasText: '本次决定未提交。任务已变化，请返回后重新打开这条确认' }); // FB-2e F8b / R2：独立确认页遇 409 的固定提示（表单置为不可再提交）；r1：固定句之后还接服务端原因，按包含匹配
+                    await notice.waitFor({ timeout: 15000 });
+                    assert.ok((await notice.innerText()).includes(serverReason), '提示里要含服务端给的原因：' + serverReason + ' / ' + await notice.innerText());
+                    assert.strictEqual(await owner.page.getByRole('button', { name: '提交本人的决定', exact: true }).isDisabled(), true, 'FB-2e F8b：409 后独立确认页的提交按钮置灰，不能在过期表单上再次提交');
+                    assert.strictEqual(await viewed(people.owner.id, pending.vid), 1);
+                    const records = await sql(env.dbPath, 'SELECT status FROM sysbuild_confirm_task_revisions WHERE id = ?', [third.revision.id]);
+                    assert.strictEqual(records[0].status, 'pending');
+                    assert.strictEqual((await sql(env.dbPath, 'SELECT COUNT(*) AS n FROM sysbuild_confirmations WHERE task_revision_id = ?', [third.revision.id]))[0].n, 0);
+                });
                 const racePid = await project('通知定位竞态_' + suffix); await demand(racePid);
                 const race = await initiation(racePid);
                 let intercepted = false;
@@ -619,7 +649,6 @@ const EXPECTED_FAILURES = Object.freeze({
     'c6-register-purpose-restored': '[c6-purpose-retired]',
     'c8-readonly-entry-button': '[readonly-entry]',
     'c8-readonly-confirm-denied': '[decision-gate]',
-    'c8-paste-background-scope': '弹窗开启时不能投递给背景附件区',
     'c8-paste-unregister': '提交成功后旧字段应注销',
     'c8-paste-reset': '挂载与注销均重置序号和点击记忆',
     'c8-plan-mode-from-baseline': '[plan-reschedule-mode]',
@@ -629,6 +658,8 @@ const EXPECTED_FAILURES = Object.freeze({
     'c8-golive-target': '[golive-event]',
     'c8-notify-resend-target': '[notification-resend]',
     'c8-notice-landing-recipient': '[notice-landing-recipient]',
+    'c8-decision-fresh-read': '[c8-notice-stale-submit]',
+    'c8-decision-drops-server-reason': '[c8-notice-stale-submit]',
 });
 const MUTATIONS = [
     { id: 'c5-packages-change-entry-restored', file: 'sysbuild-packages.js', from: "host.appendChild(A.panel('对方确认', [A.hint(", to: "host.appendChild(A.row(A.button('建立正式变更', () => {}, 'primary'))); host.appendChild(A.panel('对方确认', [A.hint(", expect: FLOW, expectFailure: '[packages-retired]' },
@@ -636,7 +667,11 @@ const MUTATIONS = [
     { id: 'c8-current-sheet-sandbox', file: 'sysbuild-evidence.js', from: "frame.setAttribute('sandbox', 'allow-same-origin allow-modals');", to: "frame.setAttribute('sandbox', 'allow-same-origin allow-modals allow-scripts');", expect: FLOW },
     { id: 'c8-sheet-repeat', file: 'sysbuild-confirm.js', from: 'A.assertCurrent(cc); sheetHost.replaceChildren(sheet);', to: 'A.assertCurrent(cc); sheetHost.appendChild(sheet);', expect: FLOW },
     { id: 'c8-decision-version-binding', file: 'sysbuild-confirm.js', from: "'/decide', { method: 'POST', body: { revision_id: data.revision.id, object_version_id: data.task.object_version_id, decision:", to: "'/decide', { method: 'POST', body: { revision_id: data.revision.id, object_version_id: data.task.object_version_id + 999999, decision:", expect: FLOW },
-    { id: 'c8-decision-checkbox-gate', file: 'sysbuild-confirm.js', from: 'submit.disabled = !allowed.includes(selection.value) || checkbox.checked !== true;', to: 'submit.disabled = false;', expect: FLOW },
+    // FB-2f T7：点击时现读修订——提交前先 GET 一次任务详情（会写浏览记录），再用重读到的修订与对象版本提交；打开页面之后被改发时服务端会照收，只有这条用例拦得住
+    { id: 'c8-decision-fresh-read', file: 'sysbuild-confirm.js', from: "await A.request('/confirm-tasks/' + data.task.id + '/decide', { method: 'POST', body: { revision_id: data.revision.id, object_version_id: data.task.object_version_id, decision: v.decision,", to: "const freshTask = await A.request('/confirm-tasks/' + data.task.id, null, cc); await A.request('/confirm-tasks/' + data.task.id + '/decide', { method: 'POST', body: { revision_id: freshTask.revision.id, object_version_id: freshTask.task.object_version_id, decision: v.decision,", expect: NOTICE },
+    // FB-2f T31：409 提示丢掉服务端给的原因（只剩固定句）
+    { id: 'c8-decision-drops-server-reason', file: 'sysbuild-confirm.js', from: "A.notice('本次决定未提交。任务已变化，请返回后重新打开这条确认' + (err.body && (err.body.message || err.body.error) ? '\\n' + A.errorText(err) : ''), true);", to: "A.notice('本次决定未提交。任务已变化，请返回后重新打开这条确认', true);", expect: NOTICE },
+    { id: 'c8-decision-checkbox-gate', file: 'sysbuild-confirm.js', from: "submit.disabled = checkbox.checked !== true || (d !== 'confirm' && !reason.value.trim());", to: 'submit.disabled = false;', expect: FLOW },
     { id: 'c8-notice-auto-current', file: 'sysbuild-confirm.js', from: 'if (found.is_current !== true) return', to: 'if (false) return', expect: NOTICE },
     { id: 'c8-notice-drop-expected', file: 'sysbuild-confirm.js', from: "(expected ? '?revision_id=' + expected : '')", to: "''", expect: NOTICE },
     { id: 'c8-entry-explicit-source', file: 'sysbuild-entries.js', from: "label: '本次登记的真实来源', required: true", to: "label: '本次登记的真实来源', required: false", expect: ENTRY },
@@ -646,7 +681,6 @@ const MUTATIONS = [
     { id: 'c8-evidence-stale-reason', file: 'sysbuild-evidence.js', from: 'no_evidence_reason: v.no_written_evidence === true ? v.no_evidence_reason || null : null', to: 'no_evidence_reason: v.no_evidence_reason || null', expect: ENTRY },
     { id: 'c8-readonly-entry-button', file: 'sysbuild-entries.js', from: 'data.actions.create_entry === true ? A.command', to: 'true ? A.command', expect: READONLY },
     { id: 'c8-readonly-confirm-denied', file: 'sysbuild-confirm.js', from: 'if (data.actions.decide === true) host.appendChild', to: "if (data.actions.decide === true && A.state.user.role !== 'viewer') host.appendChild", expect: READONLY },
-    { id: 'c8-paste-background-scope', file: 'sysbuild-evidence.js', from: 'if (dialog.open && !dialog.contains(label)) return false;', to: 'if (false) return false;', expect: PASTE },
     { id: 'c8-paste-unregister', file: 'sysbuild-evidence.js', from: 'disposed = true; unregister(); window.UPaste.resetSeq(key);', to: 'disposed = true; window.UPaste.resetSeq(key);', expect: PASTE },
     { id: 'c8-paste-reset', file: 'sysbuild-evidence.js', from: 'disposed = true; unregister(); window.UPaste.resetSeq(key);', to: 'disposed = true; unregister();', expect: PASTE },
     { id: 'c8-plan-mode-from-baseline', file: 'sysbuild-plan.js', from: 'const mode = node.plan_write_mode;', to: "const mode = node.has_baseline ? 'reschedule' : 'draft';", expect: PLAN },

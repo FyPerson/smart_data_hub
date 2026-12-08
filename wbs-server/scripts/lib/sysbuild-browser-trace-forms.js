@@ -10,7 +10,7 @@ const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQU
 const png = (name) => ({ name: name || 'trace-proof.png', mimeType: 'image/png', buffer: Buffer.from(PNG, 'base64') });
 
 function defineCases(T) {
-    const { people, api, project, assignParty, pageFor, visit, contains, options, out, suffix, target, declareViaCard, preparePairVersion, savePackageDraft } = T;
+    const { people, api, project, assignParty, pageFor, visit, contains, options, out, suffix, target, submitInitiation, preparePairVersion } = T;
     const dialog = (page) => page.locator('#sbuiDialog');
     async function screenshot(page, name) {
         await page.evaluate(() => new Promise((resolve) => { window.scrollTo(0, 0); requestAnimationFrame(() => resolve()); }));
@@ -38,16 +38,11 @@ function defineCases(T) {
     async function overall(page) {
         const pid = await project('L3完整前置_' + suffix);
         await ownerFor(pid, 'demand', people.owner);
-        const pk = (await api(people.pm, 'POST', '/projects/' + pid + '/packages', { type: 'initiation' }, 201)).package.id;
-        const vid = (await api(people.pm, 'POST', '/packages/' + pk + '/versions', {}, 201)).version.id;
-        await declareViaCard(page, pid, '线下会议已经讨论明确立项范围，目前尚无书面原件');
-        await visit(page, '#project=' + pid + '&tab=packages&version=' + vid);
-        const text = '通过真实界面登记本次立项确认内容';
-        await page.locator('[name="text"]').fill(text);
-        await savePackageDraft(page, vid, text);
-        await page.getByRole('button', { name: '发起本版确认', exact: true }).click();
-        await page.getByRole('heading', { name: '立项与授权 v1 · 待确认', exact: true }).waitFor();
-        await confirmVersion(pid, vid);
+        // R2：立项必带书面依据附件、无书面依据声明取消；立项包经接口建好并提交（带附件的依据版本已选入草稿）。
+        const ini = await submitInitiation(pid, '通过接口登记本次立项确认内容');
+        await confirmVersion(pid, ini.vid);
+        // R3/R5：需求与计划确认须有开发方负责人。
+        await ownerFor(pid, 'dev', people.member);
         const date = (await api(people.pm, 'GET', '/projects/' + pid)).project.created_at.slice(0, 10);
         const plan = await api(people.pm, 'GET', '/projects/' + pid + '/plan');
         for (const node of plan.nodes) await api(people.pm, 'POST', '/nodes/' + node.id + '/schedule', { kind: 'plan', planned_start: date, planned_end: date }, 201);
@@ -57,8 +52,8 @@ function defineCases(T) {
         await api(people.pm, 'POST', '/package-versions/' + ov + '/submit', {}); await confirmVersion(pid, ov);
         return { pid, date, batch: plan.batches[0].id, nodes: plan.nodes };
     }
-    // devPerson：开发方负责人。待办页（#todo=report_due）不按项目过滤，同一账号在别的项目里有当天应交汇报与勘误时会混进本场景的待办断言（[trace-todo-source-correction] 的「勘误说明」标题会匹配到两个），
-    //   所以「汇报表单与勘误及补交材料」场景用 people.outsider 当开发方负责人，不占用 REPORT 场景断言待办的 people.member。
+    // devPerson：开发方负责人。独立待办页（#todo=report_due）已整页取消（旧地址现在兜底回项目列表，见 FB2 旧地址场景），原待办断言 [trace-todo-source-correction] 已删除；
+    //   「汇报表单与勘误及补交材料」场景仍用 people.outsider 当开发方负责人，与 REPORT 场景用的 people.member 分开，避免同一账号在两个场景里的当天应交汇报互相干扰。
     async function reportScene(withOwner, devPerson) {
         const pid = await project('L3汇报_' + suffix);
         const dev = withOwner ? await ownerFor(pid, 'dev', devPerson || people.member) : null;
@@ -265,13 +260,8 @@ function defineCases(T) {
             });
             const recipient = await pageFor(people.member, options.mutation);
             try {
-                await visit(recipient.page, '#todo=report_due');
-                const duePanel = recipient.page.locator('section.sbui-panel').filter({ has: recipient.page.getByRole('heading', { name: /^应交进度汇报 · / }) });
-                await target('trace-todo-source-correction', async () => {
-                    await duePanel.getByText('请补充当天风险的处理进度与下一步安排', { exact: false }).first().waitFor();
-                    await duePanel.getByRole('heading', { name: '勘误说明', exact: true }).waitFor();
-                    await duePanel.getByText('勘误：本次临时要求中的风险范围按最新核对清单理解', { exact: true }).waitFor();
-                });
+                // R1「精简导航」：独立待办页（#todo=report_due，按类别列出应交汇报并带来源勘误）整页取消，原 [trace-todo-source-correction] 断言及其变异 l3-todo-source-correction 删除；
+                //   来源勘误在节点页进度汇报面板里的显示由上面的 [trace-source-correction]（同一来源渲染函数 sysbuild-plan.js）继续保护。
                 // 55 号 LOW-2：入口按元数据 allowed 显示——开发方只见提交汇报，不见 PM 的节奏与临时要求入口。
                 await visit(recipient.page, '#project=' + s.pid + '&tab=plan&node=' + s.node.id);
                 const devPanel = recipient.page.locator('section.sbui-panel').filter({ has: recipient.page.getByRole('heading', { name: '进度汇报', exact: true }) });
@@ -434,7 +424,6 @@ const MUTATIONS = [
     { id: 'l3-progress-correction-once', file: 'sysbuild-plan.js', from: 'if (ids.length && ids.every((x) => shownCorrectionIds.has(x))) return A.hint(', to: 'if (false) return A.hint(', expect: REPORT, expectFailure: '[trace-correction-once]' },
     { id: 'l3-progress-cycle-counted', file: 'sysbuild-plan.js', from: 'if (report.current_cycle) correctionIds(report.current_cycle).forEach((x) => shownCorrectionIds.add(x));', to: 'void 0;', expect: REPORT, expectFailure: '[trace-correction-once]' },
     { id: 'l3-progress-correction-by-entry', file: 'sysbuild-plan.js', from: 'ids.every((x) => shownCorrectionIds.has(x))', to: 'ids.some((x) => shownCorrectionIds.has(x))', expect: REPORT, expectFailure: '[trace-correction-merge]' },
-    { id: 'l3-todo-source-correction', file: 'sysbuild-page.js', from: 'A.entryCorrectionsView(sourceEntry)', to: 'null', expect: REPORT, expectFailure: '[trace-todo-source-correction]' },
     { id: 'l3-progress-report-next', file: 'sysbuild-entries.js', from: "if (kind === 'progress_report') f.due_on = v.due_on || null;", to: "if (kind === 'progress_report') { f.due_on = v.due_on || null; f.next = '错误覆盖的下一步安排信息'; }", expect: REPORT, expectFailure: '[trace-report]' },
     { id: 'l3-progress-milestone-warning', file: 'sysbuild-entries.js', from: 'result.milestone_warning].filter(Boolean)', to: 'null].filter(Boolean)', expect: REPORT, expectFailure: '[trace-milestone-warning]' },
     { id: 'l3-progress-submitted', file: 'sysbuild-plan.js', from: "item.submitted ? '已交' : item.overdue ? '逾期未交' : '待交'", to: "false ? '已交' : item.overdue ? '逾期未交' : '待交'", expect: REPORT, expectFailure: '[trace-submitted-view]' },
@@ -451,8 +440,8 @@ const MUTATIONS = [
     { id: 'l3-progress-entry-allowed', file: 'sysbuild-plan.js', from: 'if (definition && definition.allowed === true) ops.appendChild', to: 'if (definition) ops.appendChild', expect: REPORT, expectFailure: '[trace-dev-entry-capability]' },
     { id: 'l3-dev-start-reason', file: 'sysbuild-plan.js', from: '范围尚未确认。可补充开工说明及沟通记录。', to: '错误的开始提示', expect: REPORT, expectFailure: '[trace-start-reason]' },
     { id: 'l3-form-attachment-binding', file: 'sysbuild-entries.js', from: 'attachment_ids: await A.stageFiles(detail.project.id, v.files, cc) }', to: 'attachment_ids: [] }', expect: REQUEST, expectFailure: '[trace-form-attachment]' },
-    { id: 'l3-golive-attachment', file: 'sysbuild-plan.js', from: "body: { attachment_ids, complete_node_ids: (v.complete_node_ids || []).map(A.id) }", to: 'body: { attachment_ids: [], complete_node_ids: (v.complete_node_ids || []).map(A.id) }', expect: GOLIVE, expectFailure: '[trace-golive-proof]' },
-    { id: 'l3-revoke-attachment', file: 'sysbuild-plan.js', from: 'body: { reason: v.reason, attachment_ids }', to: 'body: { reason: v.reason, attachment_ids: [] }', expect: GOLIVE, expectFailure: '[trace-revoke-proof]' },
+    { id: 'l3-golive-attachment', file: 'sysbuild-plan.js', from: "body: { attachment_ids, complete_node_ids: completeIds, expected_golive_event_id: seenGoliveId, ...stageEvents }", to: 'body: { attachment_ids: [], complete_node_ids: completeIds, expected_golive_event_id: seenGoliveId, ...stageEvents }', expect: GOLIVE, expectFailure: '[trace-golive-proof]' },
+    { id: 'l3-revoke-attachment', file: 'sysbuild-plan.js', from: 'const body = { reason: v.reason, attachment_ids, expected_golive_event_id: seenEventId };', to: 'const body = { reason: v.reason, attachment_ids: [], expected_golive_event_id: seenEventId };', expect: GOLIVE, expectFailure: '[trace-revoke-proof]' },
     { id: 'golive-event-time-field', file: 'sysbuild-plan.js', from: "['发生时间', event.at]", to: "['发生时间', event.created_at]", expect: GOLIVE, expectFailure: '[golive-event-time]' },
 ];
 module.exports = { defineCases, MUTATIONS };

@@ -272,11 +272,14 @@ function createProjectRoutes(ctx) {
     res.status(201).json(out);
   }));
 
-  // ── GET /sysbuild/projects?scope=mine|all ─────────────────────────────────────────────
-  async function listProjects(q, user, scope = 'mine') {
-    if (scope !== 'mine' && scope !== 'all') throw invalid('scope 必须是 mine 或 all', 'scope');
+  // ── GET /sysbuild/projects?scope=mine|all（缺省按角色自动判定：admin / 可列全部角色默认 all，其余默认 mine）──
+  async function listProjects(q, user, rawScope) {
     const uid = Number(user.id);
     const platform = rules.platformIdentity(user, accessOpts());
+    const scope = (rawScope === undefined || rawScope === null || rawScope === '')
+      ? (rules.canListAll(platform) ? 'all' : 'mine')
+      : rawScope;
+    if (scope !== 'mine' && scope !== 'all') throw invalid('scope 必须是 mine 或 all', 'scope');
     if (scope === 'all' && !rules.canListAll(platform)) throw makeError(403, 'SYSBUILD_FORBIDDEN', '没有权限执行该操作');
     const rows = scope === 'all'
       ? await q.all(`SELECT ${PROJECT_COLS} ${PROJECT_FROM} ORDER BY p.id DESC`, [])
@@ -345,7 +348,7 @@ function createProjectRoutes(ctx) {
       for (;;) {
         const rows = await q.all(
           `SELECT id, project_id, object_type, object_id, event_type, operator_id, operator_name, created_at,
-                  CASE WHEN event_type = 'material_not_applicable' THEN json_extract(payload_json, '$.material_key') END AS declaration_key
+                  CASE WHEN event_type IN ('material_not_applicable', 'material_applicable_restored') THEN json_extract(payload_json, '$.material_key') END AS declaration_key
            FROM sysbuild_events WHERE project_id = ? AND (? IS NULL OR id < ?) ORDER BY id DESC LIMIT ?`,
           [pid, candidateBefore, candidateBefore, 100]
         );
@@ -357,8 +360,14 @@ function createProjectRoutes(ctx) {
         candidateBefore = rows[rows.length - 1].id;
       }
       const hasMore = visibleRows.length > limit;
-      const items = visibleRows.slice(0, limit).map(({ declaration_key, ...event }) => event.event_type === 'material_not_applicable'
-        ? { ...event, label: declaration_key === 'initiation-basis' ? '填写了无书面依据原因' : '将材料标为不适用' } : event);
+      const items = visibleRows.slice(0, limit).map(({ declaration_key, ...event }) => {
+        if (event.event_type === 'material_not_applicable') return { ...event, label: declaration_key === 'initiation-basis' ? '填写了无书面依据原因' : '将材料标为不适用' };
+        if (event.event_type === 'material_applicable_restored') return { ...event, label: declaration_key === 'initiation-basis' ? '撤销无书面依据声明' : '恢复材料为适用' };
+        if (event.event_type === 'material_card_removed') return { ...event, label: '删除自建材料卡片' };
+        if (event.event_type === 'raw_requirements_acked') return { ...event, label: '确认收悉原始需求说明' };
+        if (event.event_type === 'raw_requirements_returned') return { ...event, label: '退回原始需求请补充' };
+        return event;
+      });
       return { project_id: pid, items, next_before: hasMore && items.length ? items[items.length - 1].id : null };
     });
     res.json(out);
@@ -528,12 +537,21 @@ function createProjectRoutes(ctx) {
     const body = bodyOf(req);
     const newPm = readUserId(body.pm_user_id, 'pm_user_id', '新项目负责人', true);
     const reason = readReason(body);
+    // FB-2h H8（318 M6）：更换 PM 绑定页面所见的现任 PM——JSON 正整数；键不存在 = 不核（旧调用）。事务内读到的 oldPm 只代表本次写入的基线，看不出页面是否过期
+    //   （「甲换丙」的旧表单会把别人刚换上的乙换成丙，原因记错对象）。写法同 FB-2g G11：类型不对 400；比对在写事务内、权限判定之后、任何写入之前，不符 409。
+    let expectedPmUserId;
+    if (Object.hasOwn(body, 'expected_pm_user_id')) {
+      const raw = body.expected_pm_user_id;
+      if (typeof raw !== 'number' || !Number.isSafeInteger(raw) || raw <= 0) throw invalid('页面所见的项目负责人编号不合法', 'expected_pm_user_id');
+      expectedPmUserId = raw;
+    }
     const user = req.user;
     const uid = Number(user.id);
     const out = await db.withWriteTxn(async (q) => {
       const identity = await loadVisibleIdentity(q, pid, user);
       rules.assertCan(identity, rules.canChangePm);
       const oldPm = identity.project.pm_user_id;
+      if (expectedPmUserId !== undefined && Number(oldPm) !== expectedPmUserId) throw stateError('项目 PM 已变更，请刷新后再操作');
       if (newPm === oldPm) throw stateError('该用户已是本项目 PM');
       await assertEligiblePm(q, newPm);
       // 候选人在本项目的身份挡不挡担任 PM：与 actions.takeover 同一个判定（rules.pmClash），目标用户是候选人而不是操作人。

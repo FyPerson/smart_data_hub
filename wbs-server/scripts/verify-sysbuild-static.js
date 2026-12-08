@@ -102,6 +102,15 @@
 //     path 类覆盖完整字面量和静态路径段可恢复的直接拼接、模板字面量。路径段本身藏在变量或函数里时，由 xref-exports 调用方反查和浏览器用例覆盖。
 //     已知局限：正则字面量不扫。
 //     纯函数 scanRetired(名单, 文件内容表, schema 豁免) 单独可测；自检里有函数级正反例（不走子进程变异）。
+//   S14 浏览器套件收尾等待（FB-2y，用户 Q15 = (b)；第 15 项）：scripts/lib/sysbuild-browser-suite.js 里 `.screenshot(` / `.unrouteAll(` / `.unroute(` / `.close(` / `.newContext(` / `.newPage(` / `.addInitScript(`（共 7 个名字）的调用只能出现在
+//     boundedStep / stepOrThrow 的回调（第二实参的函数体）里（不论有无 await）；白名单只有 sql() 里 sqlite 的 `db.close(callback)` 一条（须带 `S14-allow:` 标记）。细则与残余见 scanBrowserSuite 上方的注释。
+//     FB-2y-br2 追加：扫描名字加 `.newContext(` / `.newPage(` / `.addInitScript(`；boundedStep 体里须有 setTimeout( 与 Promise.race(；boundedStep / stepOrThrow 名字只许声明一次；
+//     boundedStep / stepOrThrow 的期限实参 ≤ 120000 或登记的期限常量（常量本身须是顶层 const、≤ 120000 的数字字面量，且全文件无赋值）。
+//     FB-2y-br3（MED-A）改成硬门：不再放行 `+` / `*` 组合与数量变量；唯一的组合期限是 `openForClose * CLOSE_DRAIN_MS + RAW_CLOSE_MS + 5000`（token 序列全等、恰好出现 1 次，
+//     openForClose 须单次 const 声明且初值 token 序列全等当前原文）；stepOrThrow 的定义与规范原文 token 序列全等（FB-2y-br4 MED-1：体内不许改写 / 遮蔽 ms，默认参数 ms = 15000 也在其中）。
+//     FB-2y-br5：boundedStep 的定义在真实套件里同样钉成规范原文（J-2）；对 boundedStep / stepOrThrow 的赋值判红（J-1）；全等比较统一按 acorn token 序列（字符串里的空白保留）。
+//     自检（selfTest 里的 S14 段）：真实文件全绿；在副本里加裸 `await page.close()` / `browser.close()` / `.screenshot(` / `.unrouteAll(` / `.unroute(`、先赋值再 await、Promise.race 里直接调、
+//     computed 成员、借调 call / apply、非白名单行带 S14-allow 标记、boundedStep 定义缺失 / 重复，各自必须判红；boundedStep 回调体里的调用、白名单那一条必须是绿例。
 //
 // ── 自检 --self-test ───────────────────────────────────────────────────────────────────
 //   ① 真实 routes/sysbuild/ 基线必须全绿；② 分类器自检：追加非法 JavaScript 的守卫副本必须判「异常」而不是检出；
@@ -141,6 +150,8 @@ const RULES = [
   ['S11', '项目管理页导航 = Legacy_Archive.html 的标准导航 + 「项目管理」一项（紧跟系统迭代、入口起始标签逐字全等、入口整段去空白全等、图标与 SVG_ICONS.clipboard 逐字相同）；sysbuild.css 不覆盖平台导航类名'],
   ['S12', '表单存储列只允许出现在 schema.js、entries-core.js、entry-forms.js'],
   ['S13', '停用标识与路由不再出现在 routes/sysbuild、本模块前端脚本和页面里'],
+  ['S14', '浏览器套件里 .screenshot( / .unrouteAll( / .unroute( / .close( / .newContext( / .newPage( / .addInitScript( 只能出现在 boundedStep 的回调里（且位置只能是 await / return / 箭头表达式体，嵌套函数按位置继承）；boundedStep / stepOrThrow 实参不得展开、个数与回调形态固定；boundedStep 须有计时器竞速、名字只声明一次、期限实参受限（白名单：sql() 的 sqlite db.close 一条，标记只认真实注释；组合期限绑定主上下文关闭调用）'],
+  ['S15', '浏览器套件里用例计通过只在唯一判定点：证据来源清单与登记原文全等、passed += 1 全文件恰一处且 if 条件全等、pageFor / buildPage 只往登记的证据载体 push、bodyFailed 恰一处声明与恰一处写入（await task(page) 所在 try 的 catch 第一句）'],
 ];
 
 // ── 文件清单与解析 ─────────────────────────────────────────────────────────────────────
@@ -1160,11 +1171,556 @@ function collectRetiredFiles(root, publicDir) {
   return files;
 }
 
+// ── S14 浏览器套件：收尾里对 Playwright 的等待一律经 boundedStep（FB-2y，用户 Q15 = (b)）──────────────────────────
+// 扫描面 = scripts/lib/sysbuild-browser-suite.js（固定这一份，不跟随 --root）。规则：除下面登记的白名单外，文件里任何位置都不得调用
+//   `.screenshot(` / `.unrouteAll(` / `.unroute(` / `.close(` / `.newContext(` / `.newPage(` / `.addInitScript(`（共 7 个名字；不论接收者是 page / context / browser / 任何变量，也不论有没有 await），除非该调用整个位于
+//   `boundedStep(phase, fn, ms)`（或它的薄壳 `stepOrThrow(phase, fn, ms)` = boundedStep + 不是 done 就抛，用例本体用；定义须恰好一次且函数体里真的调用 boundedStep）的第二个实参（函数表达式 fn）的函数体里
+//   ——fn 在里面被限时执行，不会无限等。比「不得直接 await」更严：先赋给变量再 await、塞进 Promise.race、放进别的辅助函数，都在判红之列。
+//   同时判红：computed 成员调用其键不是字符串字面量（`page[name](`，无法确认调的是什么）、`['close'](` 这类字面量下标写法按同名处理、`x.close.call(` / `.apply(` 这类借调。
+//   boundedStep 必须恰好定义一次（FunctionDeclaration）。定义体本身也扫（里面只调 fn，不该有这 7 个名字）。
+//   残余（登记）：`const f = page.close.bind(page); f()`、把方法引用存进变量后再调、别名 / 解构后调用、eval，不在扫描面内——由代码审查负责；pageFor 里的 rawPageClose / rawContextClose / rawUnroute 就是这种
+//   「先取引用、只在 boundedStep 回调里调用」的写法，其调用点由 b3 自检与 fb2r 变异（组 8 / 9 / 12）从行为上守住。
+//   白名单（S14_ALLOWED，逐条登记，条数与内容都由本守卫核对，多出或消失都判红）：
+//     1) sql() 里的 `db.close(callback)`——sqlite3 的回调式关闭，不是 Playwright 对象，没有 await；调用所在行必须带注释标记 `S14-allow:`，标记出现在白名单之外的行上同样判红。
+//   用例本体里的 `page.screenshot(` / `page.unroute(` 已改走 stepOrThrow（= boundedStep + 不是 done 就抛），所以白名单里没有用例本体条目。
+//   扫描范围（FB-2y-br2 L3）：只扫 lib/sysbuild-browser-suite.js 这一份；其他用例模块（step3-7、stage8、trace* 等）里的 page.screenshot / page.unroute / context.close 等属于用例本体，不在 S14 范围。
+//   FB-2y-br2 加的硬门：
+//     MED-1  boundedStep 函数体里必须同时有 `setTimeout(` 与 `Promise.race(` 调用（去掉计时器竞速改成 `return await work` 即判红；行为侧由 b3 单元自检 + fb2r「boundedStep 去掉计时器竞速」组守）。
+//     L2①   boundedStep / stepOrThrow 这两个名字在文件内（任何作用域的 function / const / let / var / 参数 / catch 参数 / class）只允许声明一次——不许用同名局部变量 / 参数遮蔽。
+//     L2②   boundedStep / stepOrThrow 调用的期限实参（FB-2y-br3 MED-A 改成硬门，不做「智能放行」：不再递归放行 `+` / `*` 组合，也没有「数量变量」白名单）：
+//            · 数字字面量须 ≤ 120000；
+//            · 标识符只认登记的期限常量（S14_LIMIT_CONSTS），以及 stepOrThrow 函数体里的裸 `ms`——这条放行只因为 stepOrThrow 的整个定义被钉成规范原文（FB-2y-br4 MED-1：token 序列全等，
+//              体内不许有 `ms = …` / `ms *= …` / 块级 `const ms` 遮蔽等任何改写；不等即红）；`ms * ms` 之类的组合一律红；
+//            · 唯一允许的组合期限是主上下文关闭那一处 `openForClose * CLOSE_DRAIN_MS + RAW_CLOSE_MS + 5000`——按 token 序列**全等**放行，真实套件里须恰好出现 1 次；
+//              `openForClose` 全文件只声明一次、必须是 `const`、初值 token 序列全等当前原文（FB-2y-br4 LOW-1：只以 `.length` 结尾挡不住 `Array(1e6).length`）；
+//            · stepOrThrow 的默认参数（`ms = 15000` 的右侧）同样走这条期限判定；boundedStep 必须带第三个实参；
+//            · 登记的期限常量必须是顶层 `const`、各声明一次、值为 ≤ 120000 的数字字面量，且全文件没有对它们（及 openForClose）的赋值 / 自增自减表达式（`let` 声明后再赋值判红）。
+//   S14 扫描名字（FB-2y-br2 待裁 L9）：`.screenshot(` / `.unrouteAll(` / `.unroute(` / `.close(` / `.newContext(` / `.newPage(` / `.addInitScript(`——开页前的准备调用也可能挂住，须在 boundedStep / stepOrThrow 回调里（pageFor 里已改）。
+//   已知残余（登记，守卫不扫、靠代码审查与 b3 / fb2r 从行为上守）：标签模板调用 page.close`` 、`Reflect.apply(page.close, …)`、（FB-2z-br：「回调内定义、回调外调用」已由位置规则 + 嵌套函数继承规则覆盖，不再是残余）、`.bind` 取方法引用后调用、解构后的 `.call`、别名与 eval。
+//     计时器形态残余（FB-2y-br3 L-7，br4 LOW-2、br5 J-2 改写）：真实套件里 boundedStep 与 stepOrThrow 的定义都已整体钉成规范原文（S14_BS / S14_SOT，token 序列全等；改这两个函数必须同步更新常量），
+//     体内对 ms 的任何改写、`setTimeout(…, ms * 1000)`、`Promise.race([work])` 之类形态在真实套件里都会因不等而红。残余只剩**合成片段模式**（不带 expectCombined 的 scanBrowserSuite 调用，即自检里的合成源码）：
+//     那里 boundedStep 只核「体内有 setTimeout( 与 Promise.race( 调用」，不核怎么用；这些写法行为上等于没有限时 / 放大期限，由 b3 单元自检（永不完成项外套 Node 侧期限、期限约 300 毫秒的计时断言）与 fb2r 组 15（去掉竞速 → 退出码 7）从行为侧守。
+//     另登记两类残余（FB-2y-br5 预筛 P-1 / LOW-4，主会话 12-06 04:4x 裁定不加门：属蓄意改写，超出「一人一机诚实编码」的威胁模型）：
+//       ① 定义体外改全局计时与竞速：顶层 `const setTimeout = …` / `function setTimeout(){}`、`Promise.race = …`、`Object.defineProperty(Promise, 'race', …)`、`globalThis.setTimeout = …`、
+//          从 timers/promises 解构 setTimeout——S14 判绿；模块作用域内的遮蔽由 b3 看门狗（b3 自己的全局计时器）以退出码 7 判出，改全局对象的会让 b3 看门狗一起失效，只能靠 fb2r 的进程超时杀掉。
+//          （FB-2z-br：「模块作用域内的遮蔽由 b3 看门狗以退出码 7 判出」这半句**未实测**——没有对应的 b3 用例或 fb2r 组跑过这种遮蔽，属推断；改全局对象那半句同样未实测。）
+//       ② token 序列不含换行：`return⏎expr` 之类受自动分号插入影响的换行改写能过全等门。boundedStep 里这样改会让 boundedStep 返回 undefined，调用方读 r.state 抛错，属响亮失败；
+//          stepOrThrow 里 `return⏎r.value` 同样返回 undefined，只影响用到返回值的准备步骤（例如新建上下文 / 新建页面取返回值），限时本身不受影响（计时器竞速在 boundedStep 里）；`throw⏎r.error` 是语法错误，解析不过，响亮失败。
+//   FB-2z-br（用户 Q18-2 = (s1)，codex 344 H1 / H2 / M1 / M2）：S14 改成「按调用所在的语法位置判」的硬门，不推断 Promise 去向：
+//     ① 调用形状：boundedStep / stepOrThrow 的任何实参是展开（...）→ 红；boundedStep 恰好 3 个实参、stepOrThrow 2 或 3 个；第二实参必须是函数字面量。唯一豁免 = stepOrThrow 定义体里转发 fn 的那一处（按定义位置，定义整体由 S14_SOT 全等门钉住）。
+//     ② 位置规则：限时回调里的受监控调用，父节点只能是 await、箭头函数的表达式体、return；赋值 / 变量初值 / 数组元素 / 别的调用的实参 / 不带 await 的语句 / 条件与逻辑表达式一律红。`x = await page.close()` 合规。
+//     ③ 嵌套函数：限时回调里的嵌套函数，只有「函数是 `.map(` 的第一个实参、该 map 调用是 `Promise.all(` 的唯一实参、终点是 await 或 return」（例如 `await Promise.all(xs.map(async (t) => …))`），或是登记替换口调用的第一个实参，才继承「已限时」；其余按未限时扫描（FB-2z-br3：不再认数组字面量中转，也不认 Promise.all 的第二个及以后的实参）。
+//     ④ 344 M1：白名单标记只认 acorn 收集的真实注释（字符串里的伪标记不算）；白名单那一条还要核实参形态（恰好一个函数字面量的回调式 close）；全文件标记注释总数必须等于白名单条数，多出的逐条红。
+//     ⑤ 344 M2：唯一的组合期限只绑定在登记的主上下文关闭调用上（boundedStep + 阶段名「主上下文关闭」+ 回调 `() => context.close()` 全等）；挪到别的调用判红。
+//        登记例外：该期限按仍开着的页数放大，不受 S14_MAX_MS 的单常量上限约束——无数值上界，登记例外（FB-2z-br2 LOW-5：此前写的「间接守上界」不准确；守的只是公式原文全等 + openForClose 初值原文全等，页数本身没有数值上限）。
+//   FB-2y-br5：J-1 对 boundedStep / stepOrThrow 的赋值（含解构 / 逗号表达式里的赋值、for-in / for-of 头）也判红；J-2 boundedStep 定义钉成规范原文；全等比较统一按 acorn token 序列（s14TokKey，字符串字面量里的空白保留）。
+const BROWSER_SUITE_FILE = path.join(__dirname, 'lib', 'sysbuild-browser-suite.js');
+const S14_NAMES = Object.freeze(['screenshot', 'unrouteAll', 'unroute', 'close', 'newContext', 'newPage', 'addInitScript']);
+const S14_MAX_MS = 120000;
+const S14_LIMIT_CONSTS = Object.freeze(['CLOSE_DRAIN_MS', 'RAW_CLOSE_MS', 'BROWSER_CLOSE_MS', 'SETTLE_MS', 'SHOT_MS', 'DIAG_MS', 'SETUP_MS']);
+// 全等比较统一走 s14TokKey（FB-2y-br5）：按 acorn token 序列比较（每个 token 取源码原文；token 之间的空白与注释不算——注释不是代码；字符串字面量里的空白保留，所以 'do ne' ≠ 'done'）。
+//   改 boundedStep / stepOrThrow / openForClose 的初值 / 组合期限，必须同步更新下面对应的常量。
+function s14TokKey(code) {
+  let toks;
+  try { toks = [...acorn.tokenizer(code, { ecmaVersion: 'latest' })]; } catch (e) { return '<<token-error:' + e.message + '>>'; }
+  return toks.map((t) => code.slice(t.start, t.end)).join('\u0001');
+}
+const S14_COMBINED = 'openForClose * CLOSE_DRAIN_MS + RAW_CLOSE_MS + 5000'; // 唯一允许的组合期限（token 序列全等）；主上下文关闭按仍开着的页数放大期限
+const S14_COMBINED_KEY = s14TokKey(S14_COMBINED);
+const S14_COMBINED_PHASE = '主上下文关闭'; // FB-2z-br（344 M2）：组合期限绑定的调用（阶段名 + 回调原文；包装函数固定是 boundedStep）
+const S14_COMBINED_CB = '() => context.close()';
+const S14_COMBINED_CB_KEY = s14TokKey(S14_COMBINED_CB);
+const S14_COUNT_NAME = 'openForClose';
+// FB-2z-br2（MED-1）：自检专用的两个替换口（options.closeBrowserWrap / options.newContextWrap）把「真实调用」作为实参传进去——它们是限时回调里的嵌套函数，不是 Promise.all / .map 形态，
+//   所以按原文逐条登记（token 序列全等的整个调用表达式）。真实套件里各出现且被识别恰好 1 次；改了写法 / 多一处 / 少一处，嵌套函数就按未限时扫描（里面的 browser.close( / browser.newContext( 判红）。
+const S14_WRAP_SLOTS = Object.freeze([
+  'options.closeBrowserWrap(() => browser.close())',
+  'options.newContextWrap(() => browser.newContext({ viewport: { width: 1440, height: 1000 } }), callIndex)',
+]);
+const S14_WRAP_KEYS = new Set(S14_WRAP_SLOTS.map(s14TokKey));
+const S14_OFC_INIT = 'caseTracked.filter((t) => t.context === context && !t.page.isClosed()).length'; // openForClose 的初值原文（token 序列全等；FB-2y-br4 LOW-1）
+const S14_OFC_KEY = s14TokKey(S14_OFC_INIT);
+const S14_SOT = "async function stepOrThrow(phase, fn, ms = 15000) { const r = await boundedStep(phase, fn, ms); if (r.state !== 'done') throw r.error; return r.value; }"; // stepOrThrow 定义的规范原文（token 序列全等；FB-2y-br4 MED-1）
+const S14_SOT_KEY = s14TokKey(S14_SOT);
+// boundedStep 定义的规范原文（FB-2y-br5 J-2，真实套件模式下 token 序列全等；合成片段模式不比，仍只核「体内有 setTimeout( 与 Promise.race(」）。取自 lib/sysbuild-browser-suite.js 当前的 boundedStep 定义（注释不进比较）。
+const S14_BS = String.raw`async function boundedStep(phase, fn, ms) {
+    const leave = enterPhase(phase);
+    let timer;
+    try {
+        const rejectedResult = (raw) => {
+            let error;
+            try { const base = normalizeError(raw, '[' + phase + ']', '被拒绝的值不是 Error'); error = new Error(phase + '：' + firstLineOf(base), { cause: base }); }
+            catch (_) { error = new Error(phase + '：异常对象无法读取'); }
+            return { state: 'rejected', value: undefined, error, raw };
+        };
+        const timeout = new Promise((resolve) => { timer = setTimeout(() => resolve({ state: 'timeout', value: undefined, error: new Error(phase + '：超时（' + (ms / 1000) + ' 秒）'), raw: undefined }), ms); });
+        const work = new Promise((resolve) => {
+            let started;
+            try { started = Promise.resolve(fn()); } catch (e) { resolve(rejectedResult(e)); return; }
+            started.then((value) => resolve({ state: 'done', value, error: null, raw: undefined }), (e) => resolve(rejectedResult(e)));
+        });
+        return await Promise.race([work, timeout]);
+    } catch (e) {
+        return { state: 'rejected', value: undefined, error: new Error(phase + '：收尾步骤内部异常'), raw: e };
+    } finally { clearTimeout(timer); leave(); }
+}`;
+const S14_BS_KEY = s14TokKey(S14_BS);
+const S14_ALLOWED = Object.freeze([Object.freeze({ fn: 'sql', receiver: 'db', method: 'close', why: 'sqlite3 的回调式 db.close，不是 Playwright，没有 await' })]);
+function s14MemberName(callee) {
+  if (!callee || callee.type !== 'MemberExpression') return null;
+  if (!callee.computed) return callee.property.type === 'Identifier' ? callee.property.name : null;
+  if (callee.property.type === 'Literal' && typeof callee.property.value === 'string') return callee.property.value;
+  if (callee.property.type === 'TemplateLiteral' && callee.property.expressions.length === 0) return callee.property.quasis.map((q) => q.value.cooked).join('');
+  return '<computed>';
+}
+function scanBrowserSuite(text, rel, opts = {}) { // opts.expectCombined：真实套件必须恰好出现 1 次组合期限（合成片段不要求）
+  const src = text.replace(/\r\n/g, '\n');
+  const lines = src.split('\n');
+  const findings = [];
+  const comments = []; // FB-2z-br（344 M1）：acorn 收集的真实注释（字符串里的伪标记不在其中）
+  let ast;
+  try {
+    ast = acorn.parse(src, { ecmaVersion: 'latest', sourceType: 'script', allowHashBang: true, allowReturnOutsideFunction: true, locations: true, onComment: (block, commentText, start, end, startLoc, endLoc) => { comments.push({ text: commentText, start, end, line: startLoc.line, endLine: endLoc.line }); } });
+  } catch (e) {
+    return [{ rule: 'S14', file: rel, line: e.loc ? e.loc.line : 1, msg: `无法解析，收尾等待扫描做不了：${e.message}` }];
+  }
+  const hits = [];
+  const extra = []; // FB-2y-br2：L2 / MED-1 的附加判红（期限实参、名字重复声明、计时器竞速、期限常量值）
+  let boundedDefs = 0;
+  let stepOrThrowDefs = 0;
+  let stepOrThrowUsesBounded = false;
+  let stepOrThrowText = null;
+  let boundedStepKey = null;
+  let boundedStepLine = 1;
+  let stepOrThrowLine = 1;
+  let bsHasTimeout = false;
+  let bsHasRace = false;
+  const declCount = new Map(); // 任何作用域里的声明（function / const·let·var / 参数 / catch 参数 / class）按名字计数，只关心 boundedStep、stepOrThrow 与登记的期限常量
+  const noteDecl = (name) => declCount.set(name, (declCount.get(name) || 0) + 1);
+  const declPat = (p) => {
+    if (!p) return;
+    if (p.type === 'Identifier') noteDecl(p.name);
+    else if (p.type === 'ObjectPattern') p.properties.forEach((pr) => declPat(pr.type === 'RestElement' ? pr.argument : pr.value));
+    else if (p.type === 'ArrayPattern') p.elements.forEach(declPat);
+    else if (p.type === 'RestElement') declPat(p.argument);
+    else if (p.type === 'AssignmentPattern') declPat(p.left);
+  };
+  let combinedCount = 0; // 唯一允许的组合期限出现次数
+  const declKinds = new Map(); // 名字 → [{ kind, init }]（只记 Identifier 声明；kind = const / let / var；init = 去空白后的初值源码）
+  const assignedNames = []; // 被赋值 / 自增自减的登记名字（登记的期限常量与 openForClose 不许有）
+  const patNames = (p, out) => {
+    if (!p) return out;
+    if (p.type === 'Identifier') out.push(p.name);
+    else if (p.type === 'ObjectPattern') p.properties.forEach((pr) => patNames(pr.type === 'RestElement' ? pr.argument : pr.value, out));
+    else if (p.type === 'ArrayPattern') p.elements.forEach((e) => patNames(e, out));
+    else if (p.type === 'RestElement') patNames(p.argument, out);
+    else if (p.type === 'AssignmentPattern') patNames(p.left, out);
+    return out;
+  };
+  // FB-2z-br（344 M2）：唯一的组合期限只绑定在登记的主上下文关闭调用上——包装函数 boundedStep + 阶段名 '主上下文关闭' + 回调 `() => context.close()` 三者都核；
+  //   把同一条公式移到别的调用（截图 / 诊断 / 别的 close）会因绑定不符判红（计数仍为 1 也不放行）。
+  //   登记例外（写明）：这个期限按仍开着的页数放大（openForClose * CLOSE_DRAIN_MS + RAW_CLOSE_MS + 5000），所以不受 S14_MAX_MS 的单常量上限约束；无数值上界，登记例外（FB-2z-br2 LOW-5）——守的只是公式原文全等 + openForClose 初值原文全等，页数本身没有数值上限。
+  const combinedBound = (callNode) => callNode && callNode.callee.type === 'Identifier' && callNode.callee.name === 'boundedStep' && callNode.arguments.length === 3
+    && callNode.arguments[0].type === 'Literal' && callNode.arguments[0].value === S14_COMBINED_PHASE
+    && s14TokKey(src.slice(callNode.arguments[1].start, callNode.arguments[1].end)) === S14_COMBINED_CB_KEY;
+  const limitProblem = (n, fnName, callNode) => {
+    if (n.type === 'Literal') return typeof n.value === 'number' && n.value >= 0 && n.value <= S14_MAX_MS ? null : `期限字面量 ${n.raw} 须是 0 到 ${S14_MAX_MS} 之间的数字`;
+    if (n.type === 'Identifier') return (S14_LIMIT_CONSTS.includes(n.name) || (n.name === 'ms' && fnName === 'stepOrThrow')) ? null : `期限实参 ${n.name} 不是登记的期限常量（${S14_LIMIT_CONSTS.join(' / ')}；裸 ms 只在 stepOrThrow 函数体里原样透传时放行）`;
+    if (s14TokKey(src.slice(n.start, n.end)) === S14_COMBINED_KEY) { // 唯一的组合期限：token 序列全等才放行（不做 + / * 的递归放行），并且必须绑定在登记的主上下文关闭调用上
+      combinedCount += 1; // 绑定不符也计数（出现次数与 openForClose 的核对照常做），同时判红
+      if (!combinedBound(callNode)) return `组合期限 ${S14_COMBINED} 只能用在登记的主上下文关闭调用上：boundedStep('${S14_COMBINED_PHASE}', ${S14_COMBINED_CB}, …)（包装函数、阶段名、回调都须全等）`;
+      return null;
+    }
+    return `期限实参的写法不被识别（只认 ≤ ${S14_MAX_MS} 的数字字面量、登记的期限常量、stepOrThrow 体内裸 ms，以及唯一一处原文全等的 ${S14_COMBINED}）`;
+  };
+  const isFn = (n) => n && (n.type === 'ArrowFunctionExpression' || n.type === 'FunctionExpression');
+  const anc = []; // 祖先栈（visit 进入时 push 自己、离开时 pop；parent = anc[anc.length - 2]）
+  // FB-2z-br（Q18-2 = (s1)）：限时回调里的嵌套函数是否继承「已限时」——只看语法位置，不推断 Promise 去向：
+  //   从该函数起向上，只认下面两种形态，且都必须以 await 或 return 收尾（或「就是 boundedStep 回调」的表达式体）；其余一律不继承（按未限时扫描）。
+  //   FB-2z-br2（MED-1）/ FB-2z-br3（MED-1，预筛 de4ad444）收紧：只认「调用的第一个实参」位置，不认被调者位置与成员访问，也不认数组字面量中转——
+  //     (a) 函数是 `.map(` 的第一个实参，且该 map 调用是 `Promise.all(` 的唯一实参（例：await Promise.all(xs.map(async (t) => …))）；`Promise.all([xs.map(…)])`、`Promise.all([], xs.map(…))` 里内层 Promise 没人等，判红；
+  //     (b) 函数是登记的替换口调用（S14_WRAP_SLOTS，按整个调用表达式的 token 序列全等）的第一个实参。
+  //     forEach / allSettled / race / any / setTimeout / 立即调用的函数表达式（IIFE）/ .then / .catch / 任何成员访问（`….catch(`）一律按未限时扫描。
+  const isPromiseAllCall = (n) => n.type === 'CallExpression' && n.callee.type === 'MemberExpression' && !n.callee.computed && n.callee.object.type === 'Identifier' && n.callee.object.name === 'Promise' && n.callee.property.type === 'Identifier' && n.callee.property.name === 'all';
+  const isMapCall = (n) => n.type === 'CallExpression' && n.callee.type === 'MemberExpression' && !n.callee.computed && n.callee.property.type === 'Identifier' && n.callee.property.name === 'map';
+  const wrapUsed = new Map();
+  const inheritsBounded = (ctx) => {
+    let cur = anc[anc.length - 1];
+    let i = anc.length - 2;
+    const first = anc[i];
+    if (!first || first.type !== 'CallExpression' || first.arguments[0] !== cur) return false; // 函数必须是某个调用的第一个实参（被调者位置、成员访问、IIFE 都不认）
+    const slotKey = s14TokKey(src.slice(first.start, first.end));
+    if (isMapCall(first)) {
+      cur = first; i -= 1;
+      const q = anc[i]; // FB-2z-br3（MED-1）：map 的结果必须是 Promise.all( 的唯一实参——不经数组字面量，也不是第二个及以后的实参（那样内层 Promise 没人等）
+      if (!q || !isPromiseAllCall(q) || q.arguments.length !== 1 || q.arguments[0] !== cur) return false;
+      cur = q; i -= 1;
+    } else if (S14_WRAP_KEYS.has(slotKey)) { wrapUsed.set(slotKey, (wrapUsed.get(slotKey) || 0) + 1); cur = first; i -= 1; } else return false;
+    const t = anc[i];
+    if (!t) return false;
+    if ((t.type === 'AwaitExpression' && t.argument === cur) || (t.type === 'ReturnStatement' && t.argument === cur)) return true;
+    return t.type === 'ArrowFunctionExpression' && t.body === cur && t === ctx.boundedFn; // 就是 boundedStep 回调的表达式体
+  };
+  const visit = (node, ctx) => {
+    if (!node || typeof node.type !== 'string') return;
+    anc.push(node);
+    const parent = anc[anc.length - 2] || null;
+    let next = ctx;
+    if (ctx.bounded && ctx.boundedFn !== node && (node.type === 'FunctionDeclaration' || node.type === 'FunctionExpression' || node.type === 'ArrowFunctionExpression') && !inheritsBounded(ctx)) next = { ...ctx, bounded: false }; // 嵌套函数不满足继承条件 → 按未限时扫描
+    if (node.type === 'FunctionDeclaration' || node.type === 'FunctionExpression' || node.type === 'ArrowFunctionExpression') { if (node.id) noteDecl(node.id.name); node.params.forEach(declPat); }
+    else if (node.type === 'VariableDeclaration') node.declarations.forEach((d) => { if (d.id.type === 'Identifier') { const arr = declKinds.get(d.id.name) || []; arr.push({ kind: node.kind, init: d.init ? src.slice(d.init.start, d.init.end).replace(/\s+/g, '') : '', initKey: d.init ? s14TokKey(src.slice(d.init.start, d.init.end)) : '' }); declKinds.set(d.id.name, arr); } });
+    else if (node.type === 'AssignmentExpression') patNames(node.left, assignedNames);
+    else if (node.type === 'UpdateExpression') patNames(node.argument, assignedNames);
+    else if ((node.type === 'ForInStatement' || node.type === 'ForOfStatement') && node.left && node.left.type !== 'VariableDeclaration') patNames(node.left, assignedNames); // for (SETUP_MS of …) 也是赋值
+    if (node.type === 'VariableDeclarator') declPat(node.id);
+    else if (node.type === 'CatchClause') declPat(node.param);
+    else if ((node.type === 'ClassDeclaration' || node.type === 'ClassExpression') && node.id) noteDecl(node.id.name);
+    if (node.type === 'FunctionDeclaration' && node.id) {
+      if (node.id.name === 'boundedStep') { boundedDefs += 1; boundedStepKey = s14TokKey(src.slice(node.start, node.end)); boundedStepLine = node.loc.start.line; } // J-2（br5）：真实套件模式下定义整体 token 序列全等
+      if (node.id.name === 'stepOrThrow') {
+        stepOrThrowDefs += 1;
+        stepOrThrowText = s14TokKey(src.slice(node.start, node.end)); // MED-1（br4）：定义整体按 token 序列与规范原文全等
+        stepOrThrowLine = node.loc.start.line;
+        for (const prm of node.params) { // MED-A：stepOrThrow 的默认参数（`ms = 15000` 的右侧）也走期限判定；这里不放行裸 ms（默认值里引用自己没有意义）
+          if (prm.type === 'AssignmentPattern') { const problem = limitProblem(prm.right, null); if (problem) extra.push({ line: prm.loc.start.line, msg: `stepOrThrow 默认参数的期限：${problem}` }); }
+        }
+      }
+      next = { ...next, fn: node.id.name };
+    }
+    let boundedCall = false;
+    if (node.type === 'CallExpression') {
+      const callee = node.callee;
+      boundedCall = callee.type === 'Identifier' && (callee.name === 'boundedStep' || callee.name === 'stepOrThrow'); // stepOrThrow = boundedStep + 不是 done 就抛（用例本体用），定义体必须真的调用 boundedStep（下面核对）
+      if (callee.type === 'Identifier' && callee.name === 'boundedStep' && ctx.fn === 'stepOrThrow') stepOrThrowUsesBounded = true;
+      if (ctx.fn === 'boundedStep') { // MED-1：boundedStep 函数体里必须有 setTimeout( 与 Promise.race(——去掉计时器竞速（return await work）就判红
+        if (callee.type === 'Identifier' && callee.name === 'setTimeout') bsHasTimeout = true;
+        if (callee.type === 'MemberExpression' && callee.object.type === 'Identifier' && callee.object.name === 'Promise' && s14MemberName(callee) === 'race') bsHasRace = true;
+      }
+      if (boundedCall) {
+        const args = node.arguments;
+        // FB-2z-br2（MED-2，预筛 P4 / P5 / P9）：boundedStep / stepOrThrow 这个调用本身也按语法位置判——父节点只能是 await、return、箭头函数的表达式体；
+        //   不带 await 的语句（`boundedStep(…);`）、赋值（`closed = boundedStep(…)`）、变量初值、别的调用的实参等一律红（没人等它，或等的是回调之外的 Promise，限时就没有意义）。
+        {
+          const okPos = parent && (parent.type === 'AwaitExpression' || parent.type === 'ReturnStatement' || (parent.type === 'ArrowFunctionExpression' && parent.body === node));
+          if (!okPos) extra.push({ line: node.loc.start.line, msg: `${callee.name}( 调用的位置不合规（父节点 ${parent ? parent.type : '无'}）：boundedStep / stepOrThrow 的调用只能直接 await、return，或作为箭头函数的表达式体；不带 await 的语句 / 赋值 / 变量初值 / 别的调用的实参都不行（限时只在被等待时才有意义）` });
+        }
+        // FB-2z-br（344 H1，Q18-2 = (s1)）：调用形状硬门——任何实参是展开 → 红（`...[fn, 99999999]` 会让语法树上的实参数与运行时不一致）；boundedStep 恰好 3 个实参、stepOrThrow 2 或 3 个；第二实参必须是函数字面量。
+        //   唯一豁免：stepOrThrow 定义体里转发 `fn` 的那一处（按定义位置 ctx.fn === 'stepOrThrow' 豁免，不加名字放行；定义整体由 S14_SOT 全等门钉住）
+        const forwarding = callee.name === 'boundedStep' && ctx.fn === 'stepOrThrow';
+        if (args.some((a) => a.type === 'SpreadElement')) extra.push({ line: node.loc.start.line, msg: `${callee.name}( 的实参里有展开（...）：展开会让语法树上的实参个数、位置与运行时不一致，期限与回调无法核对` });
+        else if (!forwarding) {
+          // boundedStep 少于 3 个实参由下面的「必须带第三个实参（期限）」报，这里只报多出的
+          const badCount = callee.name === 'boundedStep' ? args.length > 3 : !(args.length === 2 || args.length === 3);
+          if (badCount) extra.push({ line: node.loc.start.line, msg: `${callee.name}( 的实参个数必须是 ${callee.name === 'boundedStep' ? '恰好 3 个（阶段名、回调、期限）' : '2 或 3 个（阶段名、回调、可选期限）'}，实际 ${args.length} 个` });
+          if (args.length >= 2 && !isFn(args[1])) extra.push({ line: node.loc.start.line, msg: `${callee.name}( 的第二个实参必须是函数字面量（箭头函数或 function 表达式）：传变量 / 调用结果 / 其他表达式，回调里的内容无法扫描` });
+        }
+        if (args.length >= 3 && !args.some((a) => a.type === 'SpreadElement')) { // L2：期限实参
+          const problem = limitProblem(args[2], ctx.fn, node);
+          if (problem) extra.push({ line: node.loc.start.line, msg: `${callee.name}( 的期限：${problem}` });
+        } else if (callee.name === 'boundedStep' && args.length < 3 && !args.some((a) => a.type === 'SpreadElement')) extra.push({ line: node.loc.start.line, msg: 'boundedStep( 必须带第三个实参（期限）' });
+      }
+      let method = s14MemberName(callee);
+      let eff = callee;
+      // 借调：<x>.close.call( / .apply( —— 方法名与接收者取被借的那一级（x.close 的 x）
+      if ((method === 'call' || method === 'apply') && callee.object && callee.object.type === 'MemberExpression') {
+        const inner = s14MemberName(callee.object);
+        if (inner && (S14_NAMES.includes(inner) || inner === '<computed>')) { method = inner; eff = callee.object; }
+      }
+      if (method !== null && (S14_NAMES.includes(method) || method === '<computed>')) {
+        if (!next.bounded) {
+          hits.push({ line: node.loc.start.line, endLine: node.loc.end.line, method, receiver: src.slice(eff.object.start, eff.object.end).replace(/\s+/g, ' ').slice(0, 40), fn: ctx.fn || null, callbackArg: node.arguments.length === 1 && isFn(node.arguments[0]) });
+        } else {
+          // FB-2z-br（344 H2，Q18-2 = (s1)）：限时回调内部的受监控调用按语法位置判——父节点只能是 await、箭头函数的表达式体、return；
+          //   赋值 / 变量初值 / 数组元素 / 别的调用的实参 / 没有 await 的表达式语句 / 条件与逻辑表达式……一律红（回调返回 undefined 而 Promise 在回调外被等待，竞速立即按完成处理）。`x = await page.close()` 合规（await 在回调内）。
+          const posOk = parent && (parent.type === 'AwaitExpression' || parent.type === 'ReturnStatement' || (parent.type === 'ArrowFunctionExpression' && parent.body === node));
+          if (!posOk) extra.push({ line: node.loc.start.line, msg: `${src.slice(eff.object.start, eff.object.end).replace(/\s+/g, ' ').slice(0, 40)}.${method === '<computed>' ? '[计算成员](' : method + '('} 在 boundedStep 回调里，但位置不合规（父节点 ${parent ? parent.type : '无'}）：限时回调里的受监控调用只能直接 await、return，或作为箭头函数的表达式体；赋值 / 变量初值 / 数组元素 / 别的调用的实参 / 不带 await 的语句 / 条件表达式都不行（回调返回后 Promise 在回调外被等待就不再限时）` });
+        }
+      }
+    }
+    for (const key of Object.keys(node)) {
+      if (key === 'loc') continue;
+      const val = node[key];
+      const kids = Array.isArray(val) ? val : [val];
+      for (const kid of kids) {
+        if (!kid || typeof kid.type !== 'string') continue;
+        // boundedStep(phase, fn, ms)：第二个实参若是函数表达式，它的函数体里的调用算「已限时」；其余实参（含非函数的第二实参）照常扫
+        const inBoundedFn = boundedCall && key === 'arguments' && node.arguments[1] === kid && isFn(kid);
+        visit(kid, inBoundedFn ? { ...next, bounded: true, boundedFn: kid } : next);
+      }
+    }
+    anc.pop();
+  };
+  visit(ast, { bounded: false, fn: null });
+  if (boundedDefs !== 1) findings.push({ rule: 'S14', file: rel, line: 1, msg: `boundedStep 必须恰好定义一次（FunctionDeclaration），实际 ${boundedDefs} 个` });
+  if (boundedDefs === 1 && (!bsHasTimeout || !bsHasRace)) findings.push({ rule: 'S14', file: rel, line: 1, msg: `boundedStep 函数体里必须同时有 setTimeout( 与 Promise.race(（计时器竞速），实际 setTimeout ${bsHasTimeout ? '有' : '无'}、Promise.race ${bsHasRace ? '有' : '无'}` });
+  for (const name of ['boundedStep', 'stepOrThrow']) { // L2①：名字在任何作用域里只允许一次声明（局部变量 / 参数 / 内层函数不得同名遮蔽）
+    if ((declCount.get(name) || 0) > 1) findings.push({ rule: 'S14', file: rel, line: 1, msg: `${name} 这个名字在文件内只允许声明一次（任何作用域的 function / const / let / var / 参数 / catch 参数 / class 都算），实际 ${declCount.get(name)} 次` });
+  }
+  // L2②：登记的期限常量必须各声明一次、在顶层以 `const` + ≤ 120000 的数字字面量声明（防止把常量本身改成超大值 / 非数字 / let 后再赋值）
+  const topConsts = new Map();
+  for (const st of ast.body) if (st.type === 'VariableDeclaration') for (const d of st.declarations) if (d.id.type === 'Identifier' && d.init && d.init.type === 'Literal' && typeof d.init.value === 'number') topConsts.set(d.id.name, { value: d.init.value, kind: st.kind });
+  for (const name of S14_LIMIT_CONSTS) {
+    const c = topConsts.get(name);
+    if (!c || c.kind !== 'const' || (declCount.get(name) || 0) !== 1 || c.value < 0 || c.value > S14_MAX_MS) findings.push({ rule: 'S14', file: rel, line: 1, msg: `期限常量 ${name} 必须在顶层以 const + 0 到 ${S14_MAX_MS} 之间的数字字面量声明恰好一次，实际 ${!c ? '没有顶层数字字面量声明' : '值 ' + c.value + '、' + c.kind}、声明 ${declCount.get(name) || 0} 次` });
+  }
+  for (const name of [...S14_LIMIT_CONSTS, S14_COUNT_NAME, 'boundedStep', 'stepOrThrow']) { // FB-2y-br5 J-1：对 boundedStep / stepOrThrow 重新赋值（含解构 / 逗号表达式里的赋值）也判红
+    if (assignedNames.includes(name)) findings.push({ rule: 'S14', file: rel, line: 1, msg: `${name} 被赋值 / 自增自减（登记的期限常量、${S14_COUNT_NAME}、boundedStep、stepOrThrow 全文件不许有赋值表达式）` });
+  }
+  // 唯一的组合期限：真实套件里恰好出现 1 次（expectCombined）；出现多于 1 次一律红；出现时 openForClose 必须只声明一次、const、初值（真实套件：token 序列全等 S14_OFC_INIT；合成片段：以 .length 结尾）
+  if (combinedCount > 1 || (opts.expectCombined && combinedCount !== 1)) findings.push({ rule: 'S14', file: rel, line: 1, msg: `组合期限 ${S14_COMBINED} 必须${opts.expectCombined ? '恰好' : '至多'}出现 1 次，实际 ${combinedCount} 次` });
+  if (combinedCount > 0 || opts.expectCombined) {
+    const infos = declKinds.get(S14_COUNT_NAME) || [];
+    const ofcExact = opts.expectCombined ? (infos[0] && infos[0].initKey === S14_OFC_KEY) : (infos[0] && infos[0].init.endsWith('.length')); // 真实套件全等 S14_OFC_INIT（token 序列）；合成片段以 .length 结尾（片段里没有 caseTracked）
+    if ((declCount.get(S14_COUNT_NAME) || 0) !== 1 || infos.length !== 1 || infos[0].kind !== 'const' || !ofcExact) findings.push({ rule: 'S14', file: rel, line: 1, msg: `${S14_COUNT_NAME} 必须全文件只声明一次、const、初值${opts.expectCombined ? '全等当前原文（token 序列）：' + S14_OFC_INIT : '以 .length 结尾'}，实际声明 ${declCount.get(S14_COUNT_NAME) || 0} 次：${infos.map((i) => i.kind + ' = ' + i.init.slice(0, 40)).join(' | ') || '（无）'}` });
+  }
+  if (opts.expectCombined) for (const slot of S14_WRAP_SLOTS) { // FB-2z-br2：两个登记的替换口在真实套件里各被识别恰好 1 次（改写法 / 删 / 多一处都红）
+    const used = wrapUsed.get(s14TokKey(slot)) || 0;
+    if (used !== 1) findings.push({ rule: 'S14', file: rel, line: 1, msg: `登记的替换口调用 ${slot} 在限时回调里必须恰好被识别 1 次，实际 ${used} 次（写法与登记原文全等才继承「已限时」）` });
+  }
+  for (const e of extra) findings.push({ rule: 'S14', file: rel, line: e.line, msg: e.msg });
+  if (stepOrThrowDefs === 1 && stepOrThrowText !== S14_SOT_KEY) findings.push({ rule: 'S14', file: rel, line: stepOrThrowLine, msg: `stepOrThrow 的定义必须与规范原文全等（按 token 序列比较；体内不许改写 / 遮蔽 ms，不许多一句少一句，字符串字面量里的空白也算）：规范 ${S14_SOT}` });
+  if (opts.expectCombined && boundedDefs === 1 && boundedStepKey !== S14_BS_KEY) findings.push({ rule: 'S14', file: rel, line: boundedStepLine, msg: 'boundedStep 的定义必须与规范原文全等（按 token 序列比较；定义体内不许改写 ms、不许遮蔽 setTimeout / Promise、不许加条件分支；规范原文见 verify-sysbuild-static.js 的 S14_BS）' });
+  if (opts.expectCombined && stepOrThrowDefs !== 1) findings.push({ rule: 'S14', file: rel, line: 1, msg: `真实套件里 stepOrThrow 必须是恰好一个 FunctionDeclaration（用 const 箭头函数等写法会绕开定义全等门），实际 ${stepOrThrowDefs} 个` });
+  if (stepOrThrowDefs > 1 || (stepOrThrowDefs === 1 && !stepOrThrowUsesBounded)) findings.push({ rule: 'S14', file: rel, line: 1, msg: `stepOrThrow 若存在必须恰好定义一次且函数体里调用 boundedStep（它只是「boundedStep + 不是 done 就抛」的壳），实际定义 ${stepOrThrowDefs} 个、调用 boundedStep：${stepOrThrowUsesBounded}` });
+  // FB-2z-br（344 M1）：白名单标记只认 acorn 收集的真实注释（字符串里的 'S14-allow:' 不算）。一条白名单要同时满足：位置（所在函数 + 接收者 + 方法）全等登记、实参形态 = 恰好一个函数字面量（回调式 close）、
+  //   有一条标记注释落在该调用占的行范围内；另外全文件的标记注释总数必须等于白名单条数——多出的标记（独立一行 / 落在别的合规调用上 / 重复）逐条判红。
+  const markerComments = comments.filter((c) => /S14-allow:/.test(c.text));
+  const usedMarkers = new Set();
+  const markerOnLines = (from, to) => markerComments.filter((c) => c.line <= to && c.endLine >= from);
+  const matched = new Map();
+  for (const h of hits) {
+    const idx = S14_ALLOWED.findIndex((a) => a.method === h.method && a.receiver === h.receiver && a.fn === h.fn);
+    const marks = markerOnLines(h.line, h.endLine);
+    if (idx >= 0 && h.callbackArg && marks.length === 1 && !usedMarkers.has(marks[0])) { usedMarkers.add(marks[0]); matched.set(idx, (matched.get(idx) || 0) + 1); continue; }
+    marks.forEach((c) => usedMarkers.add(c));
+    findings.push({ rule: 'S14', file: rel, line: h.line, msg: `${h.receiver}.${h.method === '<computed>' ? '[计算成员](' : h.method + '('} 在 boundedStep 回调之外：收尾 / 用例里对 Playwright 的等待一律经 boundedStep（或 stepOrThrow），不得裸调用${marks.length ? '（该调用带了 S14-allow 标记，但不是白名单登记的那一条）' : ''}${idx >= 0 && !h.callbackArg ? '（位置虽是白名单登记的，但实参形态不是「恰好一个函数字面量」的回调式 close）' : ''}` });
+  }
+  S14_ALLOWED.forEach((a, i) => { if (matched.get(i) !== 1) findings.push({ rule: 'S14', file: rel, line: 1, msg: `白名单条目「${a.fn}() 里的 ${a.receiver}.${a.method}( ——${a.why}」必须恰好出现 1 次（回调式调用，且调用占的行里有 S14-allow: 标记注释），实际 ${matched.get(i) || 0} 次` }); });
+  for (const c of markerComments) if (!usedMarkers.has(c)) findings.push({ rule: 'S14', file: rel, line: c.line, msg: `多余的 S14-allow 标记注释（第 ${c.line} 行）：标记只许出现在白名单登记的那一条调用上，字符串里的伪标记不算，独立一行 / 落在别处的标记一律判红` });
+  return findings;
+}
+
+// ── S15 浏览器套件：用例通过与否只在唯一判定点、凭证据来源清单决定（FB-2z-br，用户 Q18-1 = (b)，codex 342 H1）────────────────────────
+// 背景：用例「计通过」原先散落在多处检查之后，最终关闭期间才出现的页面错误没有任何判定读到它（342 H1：results.json 里能同时出现「全部通过」与非空 pageErrors）。
+//   现在套件里 run 的用例循环有一张证据来源清单 evidenceSources（一个数组，每项 = 名字 + 「取本例新增证据」的函数），主上下文关闭与最终取样之后逐项调用合成 caseEvidence，
+//   `passed += 1` 全文件只此一处、条件 = 本体与收尾未进 catch 且 caseEvidence 为空。本规则守这个结构不被改回去 / 绕开（威胁模型同 S14：防诚实编码下的遗漏与回退，不防蓄意改写）：
+//   ① 清单数组字面量与登记原文 token 序列全等（删一项、改名、改取数函数都红）；evidenceSources 全文件只声明一次，除 `evidenceSources.flatMap(…)` 之外不许再被引用
+//      （防 push / splice / length = 0 / 起别名；FB-2z-br2 起恰好 3 次，见下面 ⑥）；`const caseEvidence = evidenceSources.flatMap((source) => source.read())` 的初值与登记原文全等；
+//   ② 登记的三个取数游标（takeRoute / takeClose / takePageErrors：把 routeErrors / closeFailures / errors 这三个证据载体变成「本例新增」的唯一出口）的定义与登记原文全等；
+//      （FB-2z-br2 LOW-3：S15 只钉这 3 个游标；takeInflight / takeUnroute / takeDiagUnroute 及 reportedInflight / unrouteReported / diagUnrouteReported 等其余游标不在钉住范围，属残余——
+//       它们只服务于报告去重，最终判定读 read、不依赖它们，所以改坏它们只会让报告多 / 少一条重复文字，不会让带证据的用例计通过。）
+//   ③ `passed` 全文件声明一次、只有一处写入，写入形态必须是 `passed += 1`，且位于 if 的 consequent 里，该 if 的条件与登记原文 token 序列全等
+//      （含 passed++ / ++passed / passed = passed + 1 / 解构赋值 / for-of 头等任何写入都算；多一处、少一处、换写法、条件被放宽都红）；
+//   ④ pageFor / buildPage（页面开出与事件监听、路由 / 关闭包装都在这两个函数里）往里 push（及 unshift）的数组，接收者必须是登记的载体：
+//      errors（页面错误）、routeErrors（路由回调异常）、t.closeFailures / owner.closeFailures（关闭失败）都是证据载体（由 ② 的游标消费）；myTracked 是跟踪表（不是证据）。往未登记的数组 push 判红——
+//      新增一类证据载体必须同时在清单里加一项、在这里登记。
+//   残余（登记）：证据载体里的内容被改写成「看起来没有证据」（例如把 errors 清空）、take 函数本身逻辑被改坏（清单数组全等门已钉住它们的写法，游标定义也钉住）、b3 自检与 fb2r 从行为侧守；
+//     通过计数以外的返回值（passed 以外的字段）不在本规则内。
+//   FB-2z-br2（MED-3，结构性改法）：最终判定不再依赖游标。清单每项 = 名字 + read（读自本例开始以来的全部证据，不推进任何游标）+ take（旧的游标取数，只供报告去重）；caseEvidence 由每项的 read 合成，
+//   通过与否只看它是否为空。相应收紧 / 新增的硬门：
+//   ⑤ 清单每一项都必须有 read，且 read 的函数体里不得出现 take* / *Reported / *Cursor 这类名字、不得有赋值 / 自增自减、不得调用 add / push / splice / pop / shift / unshift / clear / delete / set（读函数不许推进游标或改证据载体；
+//      清单整体已被登记原文钉住，这一条是「改清单时同步改登记原文也不能把游标推进塞进 read」的第二道门）；
+//   ⑥ `evidenceSources` 声明之后恰好被引用 3 次，都必须是 `evidenceSources.flatMap(…)`：2 次的实参是 `(source) => source.read()`（判定一次、未通过时的报告文字一次），1 次是 `(source) => source.take()`（本体已失败时附加「尚未报过」的新增证据）；
+//   ⑦ caseEvidence 声明之后只许被引用一次，形态必须是 `caseEvidence.length === 0`（不许拿它拼报告、不许 .length = 0、不许起别名）。
+//   ⑧（FB-2z-br3，预筛 de4ad444 MED-2）：判定还依赖证据清单之外的一个输入——本体与收尾抛出的异常（含收尾超时那条 throw）经 bodyFailed 判红，所以 bodyFailed 也钉住：
+//      全文件恰好一处 `let bodyFailed = false` 声明；恰好一处写入，且是 `bodyFailed = true`，位于 `await task(page)`（全文件恰好一处）所在 try 的 catch 子句第一句
+//      （判定前清零、删掉写入、条件写入、写到别的 try 都判红）。收尾超时那条 throw 本身的行为侧由 b3 单元自检「收尾超时、随后最终关闭排空成功」一例守。
+//   残余（登记）：证据载体之外的游标（reportedRoute / reportedClose / reportedInflight / drainReported 的维护、pageErrorCursor 以外的游标）属于 take 的报告去重，S15 只钉判定用的 read；
+//     「诊断解除路由」这一项在最终判定时恒为空（诊断只在本体失败时才跑，那时已经 bodyFailed），保留在清单里是为了让「新增一类证据」的约定统一。
+const S15_SOURCES = String.raw`[
+                { name: '主上下文关闭结果', read: () => mainCloseNote, take: () => { const notes = mainCloseNote; mainCloseNote = []; return notes; } },
+                { name: '关闭失败', read: () => caseTracked.flatMap((t) => t.closeFailures), take: () => takeClose() },
+                { name: '路由回调异常', read: () => { const all = caseTracked.flatMap((t) => t.routeErrors).map(routeErrorText); return all.length ? ['[收尾] 路由回调异常（最终关闭期间新增）：' + all.join(' / ')] : []; }, take: () => { const late = takeRoute().map(routeErrorText); return late.length ? ['[收尾] 路由回调异常（最终关闭期间新增）：' + late.join(' / ')] : []; } },
+                { name: '解除路由失败', read: () => (unrouteFailures.length ? ['[收尾] 解除路由失败：' + unrouteFailures.join(' / ')] : []), take: () => { const fresh = takeUnroute(); return fresh.length ? ['[收尾] 解除路由失败：' + fresh.join(' / ')] : []; } },
+                { name: '诊断解除路由', read: () => diagUnroute, take: () => takeDiagUnroute() },
+                { name: '页面错误', read: () => { const all = errors.slice(errorsBefore); return all.length ? ['[收尾] 页面错误：' + all.join(' / ')] : []; }, take: () => { const fresh = takePageErrors(); return fresh.length ? ['[收尾] 页面错误：' + fresh.join(' / ')] : []; } },
+                { name: '仍在途回调', read: () => { const all = caseTracked.flatMap((t) => [...t.inflight].filter(([p]) => !t.drainReported.has(p)).map(([, label]) => label)); return all.length ? ['[收尾] 最终取样时仍有 ' + all.length + ' 个路由回调在期限内没有结束：' + all.join(' / ')] : []; }, take: () => { const fresh = takeInflight(); return fresh.length ? ['[收尾] 最终取样时仍有 ' + fresh.length + ' 个路由回调在期限内没有结束：' + fresh.join(' / ')] : []; } },
+            ]`;
+const S15_REG = Object.freeze({
+  sourcesKey: s14TokKey(S15_SOURCES),
+  sourcesText: S15_SOURCES,
+  readFlatKey: s14TokKey('(source) => source.read()'),
+  takeFlatKey: s14TokKey('(source) => source.take()'),
+  caseEvidenceKey: s14TokKey('evidenceSources.flatMap((source) => source.read())'),
+  condText: '!bodyFailed && caseEvidence.length === 0',
+  condKey: s14TokKey('!bodyFailed && caseEvidence.length === 0'),
+  takers: Object.freeze({
+    takeRoute: s14TokKey('() => caseTracked.flatMap((t) => { const fresh = t.routeErrors.slice(t.reportedRoute); t.reportedRoute = t.routeErrors.length; return fresh; })'),
+    takeClose: s14TokKey('() => caseTracked.flatMap((t) => { const fresh = t.closeFailures.slice(t.reportedClose); t.reportedClose = t.closeFailures.length; return fresh; })'),
+    takePageErrors: s14TokKey('() => { const fresh = errors.slice(pageErrorCursor); pageErrorCursor = errors.length; return fresh; }'),
+  }),
+  pushFns: Object.freeze(['pageFor', 'buildPage']),
+  pushReceivers: Object.freeze(['errors', 'routeErrors', 't.closeFailures', 'owner.closeFailures', 'myTracked']),
+});
+function scanEvidenceGate(text, rel, reg) {
+  const src = text.replace(/\r\n/g, '\n');
+  let ast;
+  try { ast = acorn.parse(src, { ecmaVersion: 'latest', sourceType: 'script', allowHashBang: true, allowReturnOutsideFunction: true, locations: true }); }
+  catch (e) { return [{ rule: 'S15', file: rel, line: e.loc ? e.loc.line : 1, msg: `无法解析，证据判定扫描做不了：${e.message}` }]; }
+  const findings = [];
+  const note = (line, msg) => findings.push({ rule: 'S15', file: rel, line, msg });
+  const decls = new Map(); // 名字 → [{ node: VariableDeclarator, kind }]
+  const fnDecls = new Map(); // FunctionDeclaration 名字 → 个数
+  const counterWrites = []; // 对 passed 的写入：{ node, stack }
+  const bodyWrites = []; // 对 bodyFailed 的写入：{ node, stack }（FB-2z-br3 MED-2 a）
+  const taskAwaits = []; // `await task(page)`：{ node, stack }
+  const pushCalls = []; // { call, enclosing: FunctionDeclaration 名字列表, receiver }
+  const sourceRefs = []; // evidenceSources 的引用：{ node, parent, grand }
+  const caseEvidenceRefs = []; // caseEvidence 的引用（不含声明处）：FB-2z-br2 ⑦
+  const namesOf = (p, out) => {
+    if (!p) return out;
+    if (p.type === 'Identifier') out.push(p.name);
+    else if (p.type === 'ObjectPattern') p.properties.forEach((pr) => namesOf(pr.type === 'RestElement' ? pr.argument : pr.value, out));
+    else if (p.type === 'ArrayPattern') p.elements.forEach((el) => namesOf(el, out));
+    else if (p.type === 'RestElement') namesOf(p.argument, out);
+    else if (p.type === 'AssignmentPattern') namesOf(p.left, out);
+    return out;
+  };
+  const isFn = (n) => n.type === 'FunctionDeclaration' || n.type === 'FunctionExpression' || n.type === 'ArrowFunctionExpression';
+  const visit = (node, stack) => {
+    if (!node || typeof node.type !== 'string') return;
+    if (node.type === 'VariableDeclaration') for (const d of node.declarations) if (d.id.type === 'Identifier') { const arr = decls.get(d.id.name) || []; arr.push({ node: d, kind: node.kind }); decls.set(d.id.name, arr); }
+    if (node.type === 'FunctionDeclaration' && node.id) fnDecls.set(node.id.name, (fnDecls.get(node.id.name) || 0) + 1);
+    let written = null;
+    if (node.type === 'AssignmentExpression') written = namesOf(node.left, []);
+    else if (node.type === 'UpdateExpression') written = namesOf(node.argument, []);
+    else if ((node.type === 'ForInStatement' || node.type === 'ForOfStatement') && node.left && node.left.type !== 'VariableDeclaration') written = namesOf(node.left, []);
+    if (written && written.includes('passed')) counterWrites.push({ node, stack: stack.slice() });
+    if (written && written.includes('bodyFailed')) bodyWrites.push({ node, stack: stack.slice() }); // FB-2z-br3（MED-2 a）
+    if (node.type === 'AwaitExpression' && node.argument && node.argument.type === 'CallExpression' && node.argument.callee.type === 'Identifier' && node.argument.callee.name === 'task'
+      && node.argument.arguments.length === 1 && node.argument.arguments[0].type === 'Identifier' && node.argument.arguments[0].name === 'page') taskAwaits.push({ node, stack: stack.slice() });
+    if (written && written.includes('evidenceSources')) note(node.loc.start.line, 'evidenceSources 被赋值（清单只许在声明处以数组字面量给出）');
+    if (node.type === 'CallExpression') {
+      const method = s14MemberName(node.callee);
+      if (method === 'push' || method === 'unshift') {
+        const enclosing = stack.filter((a) => a.type === 'FunctionDeclaration' && a.id).map((a) => a.id.name);
+        pushCalls.push({ call: node, enclosing, receiver: src.slice(node.callee.object.start, node.callee.object.end).replace(/\s+/g, '') });
+      }
+    }
+    if (node.type === 'Identifier' && node.name === 'evidenceSources') {
+      const parent = stack[stack.length - 1];
+      const isDeclId = parent && parent.type === 'VariableDeclarator' && parent.id === node;
+      const isPropName = parent && parent.type === 'MemberExpression' && parent.property === node && !parent.computed;
+      const isKey = parent && parent.type === 'Property' && parent.key === node && !parent.computed && !parent.shorthand;
+      if (!isDeclId && !isPropName && !isKey) sourceRefs.push({ node, parent, grand: stack[stack.length - 2] });
+    }
+    if (node.type === 'Identifier' && node.name === 'caseEvidence') {
+      const parent = stack[stack.length - 1];
+      const isDeclId = parent && parent.type === 'VariableDeclarator' && parent.id === node;
+      const isPropName = parent && parent.type === 'MemberExpression' && parent.property === node && !parent.computed;
+      const isKey = parent && parent.type === 'Property' && parent.key === node && !parent.computed && !parent.shorthand;
+      if (!isDeclId && !isPropName && !isKey) caseEvidenceRefs.push({ node, parent, grand: stack[stack.length - 2] });
+    }
+    stack.push(node);
+    for (const key of Object.keys(node)) {
+      if (key === 'loc') continue;
+      const val = node[key];
+      for (const kid of Array.isArray(val) ? val : [val]) if (kid && typeof kid.type === 'string') visit(kid, stack);
+    }
+    stack.pop();
+  };
+  visit(ast, []);
+  // ① 清单与 caseEvidence
+  const srcDecls = decls.get('evidenceSources') || [];
+  if (srcDecls.length !== 1 || srcDecls[0].kind !== 'const') note(srcDecls[0] ? srcDecls[0].node.loc.start.line : 1, `evidenceSources 必须恰好声明一次且是 const，实际声明 ${srcDecls.length} 次${srcDecls[0] ? '（' + srcDecls[0].kind + '）' : ''}`);
+  else {
+    const init = srcDecls[0].node.init;
+    if (!init || init.type !== 'ArrayExpression' || s14TokKey(src.slice(init.start, init.end)) !== reg.sourcesKey) note(srcDecls[0].node.loc.start.line, `证据来源清单的内容必须与登记原文全等（按 token 序列比较：删一项、改名、改取数函数都判红；新增证据来源须同时更新本守卫的 S15_SOURCES）`);
+  }
+  // ⑥（FB-2z-br2）evidenceSources 声明之后恰好 3 次引用，都是 evidenceSources.flatMap(<实参>)：实参 (source) => source.read() 两次（判定、未通过时的报告文字），(source) => source.take() 一次（本体已失败时附加新增证据）
+  const flatRefs = sourceRefs.filter((r) => r.parent && r.parent.type === 'MemberExpression' && r.parent.object === r.node && !r.parent.computed && r.parent.property.name === 'flatMap' && r.grand && r.grand.type === 'CallExpression' && r.grand.callee === r.parent);
+  const flatArgKey = (r) => (r.grand.arguments.length === 1 ? s14TokKey(src.slice(r.grand.arguments[0].start, r.grand.arguments[0].end)) : null);
+  const readRefs = flatRefs.filter((r) => flatArgKey(r) === reg.readFlatKey);
+  const takeRefs = flatRefs.filter((r) => flatArgKey(r) === reg.takeFlatKey);
+  if (srcDecls.length === 1 && (sourceRefs.length !== 3 || flatRefs.length !== 3 || readRefs.length !== 2 || takeRefs.length !== 1)) note(sourceRefs[0] ? sourceRefs[0].node.loc.start.line : 1, `evidenceSources 声明之后必须恰好被引用 3 次，且都是 evidenceSources.flatMap(…)：(source) => source.read() 两次、(source) => source.take() 一次（不许 push / splice / length = 0 / 起别名 / 传给别的函数 / 判定改用 take），实际引用 ${sourceRefs.length} 次、其中 flatMap 调用 ${flatRefs.length} 次（read ${readRefs.length}、take ${takeRefs.length}）`);
+  const ceDecls = decls.get('caseEvidence') || [];
+  if (ceDecls.length !== 1 || ceDecls[0].kind !== 'const' || !ceDecls[0].node.init || s14TokKey(src.slice(ceDecls[0].node.init.start, ceDecls[0].node.init.end)) !== reg.caseEvidenceKey) note(ceDecls[0] ? ceDecls[0].node.loc.start.line : 1, 'caseEvidence 必须恰好声明一次、const、初值与登记原文全等（evidenceSources.flatMap((source) => source.read())；判定读 read，不读 take）');
+  // ⑦ caseEvidence 声明之后只许被引用一次：caseEvidence.length === 0
+  if (ceDecls.length === 1) {
+    const ceRefs = caseEvidenceRefs;
+    const okShape = (r) => r.parent && r.parent.type === 'MemberExpression' && r.parent.object === r.node && !r.parent.computed && r.parent.property.name === 'length'
+      && r.grand && r.grand.type === 'BinaryExpression' && r.grand.operator === '===' && r.grand.left === r.parent && r.grand.right.type === 'Literal' && r.grand.right.value === 0;
+    if (ceRefs.length !== 1 || !okShape(ceRefs[0])) note(ceRefs[0] ? ceRefs[0].node.loc.start.line : 1, `caseEvidence 声明之后只许被引用一次，且必须是 caseEvidence.length === 0（不许拿它拼报告、.length = 0、起别名、传给别的函数），实际引用 ${ceRefs.length} 次`);
+  }
+  // ⑤ 清单每项都有 read，且 read 函数体不得推进游标 / 改证据载体
+  if (srcDecls.length === 1 && srcDecls[0].node.init && srcDecls[0].node.init.type === 'ArrayExpression') {
+    const READ_BAD_NAME = /^take|^reported|Cursor$|^(?!drainReported$)\w+Reported$/; // drainReported 只在 read 里 .has 读，不算（它只由排空写入）
+    const READ_BAD_CALL = new Set(['add', 'push', 'splice', 'pop', 'shift', 'unshift', 'clear', 'delete', 'set', 'fill', 'sort', 'reverse', 'copyWithin']);
+    const readProblems = (n, out) => {
+      if (!n || typeof n.type !== 'string') return;
+      if (n.type === 'Identifier' && READ_BAD_NAME.test(n.name)) out.push(`引用了 ${n.name}`);
+      if (n.type === 'MemberExpression' && !n.computed && n.property.type === 'Identifier' && READ_BAD_NAME.test(n.property.name)) out.push(`引用了 .${n.property.name}`);
+      if (n.type === 'AssignmentExpression' || n.type === 'UpdateExpression') out.push('有赋值 / 自增自减');
+      if (n.type === 'CallExpression') { const m = s14MemberName(n.callee); if (m && READ_BAD_CALL.has(m)) out.push(`调用了 .${m}(`); }
+      for (const key of Object.keys(n)) { if (key === 'loc') continue; const val = n[key]; for (const kid of Array.isArray(val) ? val : [val]) if (kid && typeof kid.type === 'string') readProblems(kid, out); }
+    };
+    for (const el of srcDecls[0].node.init.elements) {
+      const props = el && el.type === 'ObjectExpression' ? el.properties : [];
+      const rd = props.find((pr) => pr.type === 'Property' && !pr.computed && ((pr.key.type === 'Identifier' && pr.key.name === 'read') || (pr.key.type === 'Literal' && pr.key.value === 'read')));
+      if (!rd || !isFn(rd.value)) { note(el ? el.loc.start.line : 1, '证据来源清单的每一项都必须有 read 函数（判定读 read，不读 take）'); continue; }
+      const probs = []; readProblems(rd.value.body, probs);
+      if (probs.length) note(rd.loc.start.line, `清单里 read 函数体不得推进游标 / 改证据载体（read 是最终判定读的「全部证据」，不许有副作用）：${[...new Set(probs)].join('；')}`);
+    }
+  }
+  // ② 取数游标
+  for (const name of Object.keys(reg.takers)) {
+    const ds = decls.get(name) || [];
+    const key = ds.length === 1 && ds[0].node.init ? s14TokKey(src.slice(ds[0].node.init.start, ds[0].node.init.end)) : null;
+    if (ds.length !== 1 || ds[0].kind !== 'const' || key !== reg.takers[name]) note(ds[0] ? ds[0].node.loc.start.line : 1, `${name} 的定义必须与登记原文全等（恰好声明一次、const；它是证据载体变成「本例新增」的唯一出口，改写会让载体里的证据读不到）`);
+  }
+  // ③ passed 的写入
+  const passedDecls = decls.get('passed') || [];
+  if (passedDecls.length !== 1) note(passedDecls[1] ? passedDecls[1].node.loc.start.line : 1, `passed 必须恰好声明一次（不许在内层重声明遮蔽），实际 ${passedDecls.length} 次`);
+  if (counterWrites.length !== 1) note(counterWrites[0] ? counterWrites[0].node.loc.start.line : 1, `passed 的写入必须恰好 1 处（用例计通过只在唯一判定点；passed += 1 / passed++ / passed = passed + 1 / 解构赋值都算写入），实际 ${counterWrites.length} 处`);
+  else {
+    const { node, stack } = counterWrites[0];
+    const canonical = node.type === 'AssignmentExpression' && node.operator === '+=' && node.left.type === 'Identifier' && node.left.name === 'passed' && node.right.type === 'Literal' && node.right.value === 1;
+    if (!canonical) note(node.loc.start.line, 'passed 的写入形态必须是 `passed += 1`（passed++ / passed = passed + 1 / += 别的数 / 解构赋值都不认）');
+    let host = null;
+    for (let i = stack.length - 1; i >= 0; i -= 1) { if (isFn(stack[i])) break; if (stack[i].type === 'IfStatement') { host = stack[i]; break; } }
+    if (!host || !(node.start >= host.consequent.start && node.end <= host.consequent.end)) note(node.loc.start.line, 'passed += 1 必须位于某个 if 语句的 consequent 里（同一函数内最近的 if），不许裸写在别处或写在 alternate / 条件里');
+    else if (s14TokKey(src.slice(host.test.start, host.test.end)) !== reg.condKey) note(host.loc.start.line, `passed += 1 所在 if 的条件必须与登记原文全等（token 序列）：${reg.condText}`);
+  }
+  // ⑧（FB-2z-br3，MED-2 a）bodyFailed：本体 / 收尾抛出的异常（含收尾超时那条 throw）不在证据清单里，只经 bodyFailed 判红，所以 bodyFailed 的声明与写入也要钉住
+  {
+    const bd = decls.get('bodyFailed') || [];
+    if (bd.length !== 1 || bd[0].kind !== 'let' || !bd[0].node.init || bd[0].node.init.type !== 'Literal' || bd[0].node.init.value !== false) note(bd[0] ? bd[0].node.loc.start.line : 1, `bodyFailed 必须全文件恰好声明一次、let、初值 false（本体与收尾抛出的异常只经它判红），实际声明 ${bd.length} 次`);
+    if (taskAwaits.length !== 1) note(taskAwaits[0] ? taskAwaits[0].node.loc.start.line : 1, `\`await task(page)\` 必须全文件恰好 1 处（用例本体的唯一入口，bodyFailed 的写入锚在它所在 try 的 catch 上），实际 ${taskAwaits.length} 处`);
+    if (bodyWrites.length !== 1) note(bodyWrites[0] ? bodyWrites[0].node.loc.start.line : 1, `bodyFailed 的写入必须全文件恰好 1 处（不许判定前清零、不许多处写入、不许删掉），实际 ${bodyWrites.length} 处`);
+    else {
+      const { node, stack } = bodyWrites[0];
+      const n = stack.length;
+      const st = stack[n - 1]; const blk = stack[n - 2]; const cc = stack[n - 3]; const ts = stack[n - 4];
+      const canonical = node.type === 'AssignmentExpression' && node.operator === '=' && node.left.type === 'Identifier' && node.left.name === 'bodyFailed' && node.right.type === 'Literal' && node.right.value === true;
+      if (!canonical) note(node.loc.start.line, 'bodyFailed 的写入形态必须是 `bodyFailed = true`（false / 条件值 / 自增 / 解构都不认）');
+      const first = st && st.type === 'ExpressionStatement' && st.expression === node && blk && blk.type === 'BlockStatement' && blk.body[0] === st && cc && cc.type === 'CatchClause' && cc.body === blk && ts && ts.type === 'TryStatement' && ts.handler === cc;
+      if (!first) note(node.loc.start.line, 'bodyFailed = true 必须是某个 try 的 catch 子句的第一条语句（不许条件写入、不许写在别处）');
+      else if (taskAwaits.length === 1) {
+        const tk = taskAwaits[0];
+        let host = null;
+        for (let i = tk.stack.length - 1; i >= 0; i -= 1) { const a = tk.stack[i]; if (isFn(a)) break; if (a.type === 'TryStatement' && tk.node.start >= a.block.start && tk.node.end <= a.block.end) { host = a; break; } }
+        if (host !== ts) note(node.loc.start.line, 'bodyFailed = true 所在的 catch 必须属于 `await task(page)` 所在的 try（本体抛错才置位）');
+      }
+    }
+  }
+  // ④ pageFor / buildPage 里的 push
+  for (const fn of reg.pushFns) if (fnDecls.get(fn) !== 1) note(1, `${fn} 必须恰好是一个 FunctionDeclaration（扫描锚点），实际 ${fnDecls.get(fn) || 0} 个`);
+  for (const p of pushCalls) {
+    if (!p.enclosing.some((n) => reg.pushFns.includes(n))) continue;
+    if (!reg.pushReceivers.includes(p.receiver)) note(p.call.loc.start.line, `${reg.pushFns.join(' / ')} 里往未登记的数组 ${p.receiver} 追加（push / unshift）：证据载体只能是登记的 ${reg.pushReceivers.join(' / ')}；新增载体要同时在清单里加来源、在本守卫登记`);
+  }
+  return findings;
+}
+
 function report(root) {
   const { findings, rels } = scan(root);
   const front = frontendStatic.scan(path.join(__dirname, '..', 'public'));
   findings.push(...front.findings);
   findings.push(...frontendStatic.scanNav(path.join(__dirname, '..', 'public')));
+  try { findings.push(...scanBrowserSuite(fs.readFileSync(BROWSER_SUITE_FILE, 'utf8'), 'lib/sysbuild-browser-suite.js', { expectCombined: true })); }
+  catch (e) { findings.push({ rule: 'S14', file: 'lib/sysbuild-browser-suite.js', line: 0, msg: `读不到浏览器套件，S14 扫描做不了：${e.message}` }); }
+  try { findings.push(...scanEvidenceGate(fs.readFileSync(BROWSER_SUITE_FILE, 'utf8'), 'lib/sysbuild-browser-suite.js', S15_REG)); }
+  catch (e) { findings.push({ rule: 'S15', file: 'lib/sysbuild-browser-suite.js', line: 0, msg: `读不到浏览器套件，S15 扫描做不了：${e.message}` }); }
   const retiredFiles = collectRetiredFiles(root, path.join(__dirname, '..', 'public'));
   if (RETIRED_IDENTIFIERS.length > 0) findings.push(...scanRetired(RETIRED_IDENTIFIERS, retiredFiles, RETIRED_SCHEMA_EXEMPT));
   console.log(`扫描 ${root}（${rels.length} 个文件: ${rels.join(', ')}）`);
@@ -1736,6 +2292,332 @@ function selfTest() {
   const schemaOn = scanRetired([{ token: 'SCHEMA_OBJECTS', kind: 'action', from: 'C2' }], realFiles, true);
   check(schemaOff.some((h) => h.file === 'schema.js') && !schemaOn.some((h) => h.file === 'schema.js'), 'S13 真实扫描面：schema.js 在 RETIRED_SCHEMA_EXEMPT=false 时扫到、=true 时不扫');
 
+  // S14（FB-2y，浏览器套件收尾等待）：函数级正反例（合成源码，期望值手写）+ 真实文件基线 + 在真实文件副本（内存里）上加一行裸调用必须判红
+  {
+    const s14 = (code) => scanBrowserSuite(code, 'zz-suite.js');
+    // 合成基线（FB-2y-br2：boundedStep 体里带 setTimeout + Promise.race；登记的期限常量各声明一次）
+    const CONSTS = 'const CLOSE_DRAIN_MS = 10000; const RAW_CLOSE_MS = 10000; const BROWSER_CLOSE_MS = 10000; const SETTLE_MS = 10000; const SHOT_MS = 10000; const DIAG_MS = 5000; const SETUP_MS = 15000;\n';
+    const BS = 'async function boundedStep(phase, fn, ms) { let t; const timeout = new Promise((r) => { t = setTimeout(r, ms); }); const work = Promise.resolve(fn()); try { return await Promise.race([work, timeout]); } finally { clearTimeout(t); } }\n';
+    const SOT = "async function stepOrThrow(phase, fn, ms = 15000) { const r = await boundedStep(phase, fn, ms); if (r.state !== 'done') throw r.error; return r.value; }\n"; // FB-2y-br4：合成基线里的 stepOrThrow 也必须是规范原文（定义全等门）
+    const DEF = CONSTS + BS + SOT;
+    const WL = 'function sql() { return new Promise((resolve) => { db.all(1, [], (err) => db.close((e) => resolve())); /* S14-allow: ok */ }); }\n'; // 白名单那一条（单行，带标记）
+    const has = (code, re) => { const r = s14(DEF + WL + code); return r.length === 1 && r[0].rule === 'S14' && re.test(r[0].msg); };
+    const real = fs.readFileSync(BROWSER_SUITE_FILE, 'utf8');
+    check(scanBrowserSuite(real, 'lib/sysbuild-browser-suite.js', { expectCombined: true }).length === 0, 'S14 真实文件基线：lib/sysbuild-browser-suite.js 全绿（boundedStep 恰好定义一次；白名单恰好 sql() 里 db.close 一条）');
+    const injected = real.replace(/\r\n/g, '\n').replace('async function run(options) {\n', 'async function run(options) {\n    await page.close();\n');
+    const injectedFindings = scanBrowserSuite(injected, 'lib/sysbuild-browser-suite.js');
+    check(injected !== real && injectedFindings.length === 1 && /page\.close\(/.test(injectedFindings[0].msg), `S14 对照：在真实文件副本（内存里）的 run() 开头加一行裸 await page.close() → 判红且恰 1 条（实际 ${injectedFindings.length} 条：${injectedFindings.map((f) => f.msg).join(' | ') || '无'}）`);
+    const noMarker = real.replace(/\r\n/g, '\n').replace(' /* S14-allow: sqlite3 的回调式 db.close，不是 Playwright，没有 await */', '');
+    const noMarkerFindings = scanBrowserSuite(noMarker, 'x.js');
+    check(noMarker !== real && noMarkerFindings.length >= 1, `S14 对照：删掉白名单那行的 S14-allow 标记 → 判红（实际 ${noMarkerFindings.length} 条）`);
+    check(has('async function f() { await page.close(); }', /page\.close\(/), 'S14：裸 await page.close() → 红');
+    check(has('async function f() { await context.close(); }', /context\.close\(/), 'S14：裸 await context.close() → 红');
+    check(has('async function f() { await browser.close(); }', /browser\.close\(/), 'S14：裸 await browser.close() → 红（run 最后的关闭改回裸等待）');
+    check(has("async function f() { await page.screenshot({ path: 'a.png' }); }", /page\.screenshot\(/), 'S14：裸 await page.screenshot( → 红');
+    check(has("async function f() { await page.unrouteAll({ behavior: 'wait' }); }", /page\.unrouteAll\(/), 'S14：裸 await page.unrouteAll( → 红');
+    check(has("async function f() { await page.unroute('**/x'); }", /page\.unroute\(/), 'S14：裸 await page.unroute( → 红');
+    check(has('async function f() { const p = page.close(); await p; }', /page\.close\(/), 'S14：先赋给变量再 await → 红（不只看「直接 await」）');
+    check(has('async function f() { await Promise.race([page.close(), sleep(1)]); }', /page\.close\(/), 'S14：塞进 Promise.race 里调 → 红');
+    check(has("async function f() { await page['close'](); }", /page\.close\(/), "S14：page['close']() 下标写法按同名处理 → 红");
+    check(has('async function f(n) { await page[n](); }', /计算成员/), 'S14：computed 成员调用且键不是字面量（无法确认调的是什么）→ 红');
+    check(has('async function f() { await page.close.call(page); }', /page\.close\(/), 'S14：借调 x.close.call( → 红');
+    check(has('async function f() { await page?.close(); }', /page\.close\(/), 'S14：可选链 page?.close() → 红');
+    check(s14(DEF + WL + 'async function f() { await boundedStep(\'x\', page.close(), 1000); }').some((f) => /page\.close\(/.test(f.msg)) && s14(DEF + WL + 'async function f() { await boundedStep(\'x\', page.close(), 1000); }').some((f) => /第二个实参必须是函数字面量/.test(f.msg)), 'S14：boundedStep 的第二实参不是函数而是立即调用的结果（等于没限时）→ 红（裸调用 + 第二实参不是函数字面量两条）');
+    check(has('async function f() { await boundedStep(page.close(), () => 1, 1000); }', /page\.close\(/), 'S14：boundedStep 的第一实参（阶段名位置）里调用 → 红（只有第二实参函数体算已限时）');
+    check(has('async function helper() { await page.close(); }\nasync function f() { await boundedStep(\'x\', () => helper(), 1000); }', /page\.close\(/), 'S14：绕进别的辅助函数里裸调 → 红（辅助函数体本身在 boundedStep 回调之外）');
+    check(has('async function f() { await page.close(); } /* S14-allow: 想蒙混 */', /S14-allow 标记，但不是白名单登记的那一条/), 'S14：非白名单的行带 S14-allow 标记 → 仍红');
+    check(s14(DEF + WL + "async function f() { await boundedStep('x', () => page.close(), 1000); }").length === 0, 'S14 绿例：boundedStep 的函数实参里调 page.close() → 绿');
+    check(s14(DEF + WL + "async function f() { const r = await boundedStep('x', async () => { await page.unrouteAll({ behavior: 'wait' }); while (a) await b; }, 1000); return r; }").length === 0, 'S14 绿例：boundedStep 的 async 函数体里（含 unrouteAll）→ 绿');
+    check(s14(DEF + WL + "async function f() { await stepOrThrow('x', () => page.screenshot({}), 1); }").length === 0, 'S14 绿例：stepOrThrow（= boundedStep + 不是 done 就抛，用例本体用）的函数实参里 page.screenshot( → 绿');
+    check(has("async function f() { await retry('x', () => page.screenshot({}), 1); }", /page\.screenshot\(/), 'S14：别的名字的壳（retry）里的调用 → 红（只认 boundedStep / stepOrThrow）');
+    check(s14(DEF + WL).length === 0, 'S14 绿例：白名单那一条（sql() 里的 db.close，带 S14-allow 标记）+ 两个壳的定义 → 绿');
+    check(s14(DEF + WL.replace(' /* S14-allow: ok */', '')).length >= 1, 'S14：白名单那一条去掉标记 → 红（该行没有标记，白名单条目也找不到）');
+    check(s14(DEF + WL + WL).length >= 1, 'S14：白名单那一条出现 2 次（多出）→ 红');
+    check(s14(CONSTS + SOT + WL).some((f) => /恰好定义一次/.test(f.msg)), 'S14：boundedStep 没有定义 → 红');
+    check(s14(DEF + BS + WL).some((f) => /恰好定义一次/.test(f.msg)), 'S14：boundedStep 定义两次 → 红');
+    // ── FB-2y-br2 新硬门：MED-1 计时器竞速、L2① 名字只声明一次、L2② 期限实参与期限常量、S14 新增扫描名字 ──
+    check(s14(CONSTS + BS.replace('Promise.race([work, timeout])', 'work') + SOT + WL).some((f) => /setTimeout\( 与 Promise\.race\(/.test(f.msg) && /Promise\.race 无/.test(f.msg)), 'S14 MED-1：boundedStep 体里去掉 Promise.race（return await work）→ 红');
+    check(s14(CONSTS + BS.replace('t = setTimeout(r, ms)', 't = null') + SOT + WL).some((f) => /setTimeout 无/.test(f.msg)), 'S14 MED-1：boundedStep 体里去掉 setTimeout → 红');
+    check(s14(DEF + WL + "function g() { const boundedStep = () => 1; return boundedStep; }").some((f) => /boundedStep 这个名字在文件内只允许声明一次/.test(f.msg)), 'S14 L2①：内层 const boundedStep 遮蔽 → 红');
+    check(s14(DEF + WL + "function g(boundedStep) { return boundedStep; }").some((f) => /boundedStep 这个名字在文件内只允许声明一次/.test(f.msg)), 'S14 L2①：参数名 boundedStep 遮蔽 → 红');
+    check(s14(DEF + WL + "function g() { try { return 1; } catch (stepOrThrow) { return stepOrThrow; } }").some((f) => /stepOrThrow 这个名字在文件内只允许声明一次/.test(f.msg)), 'S14 L2①：catch 参数 stepOrThrow 遮蔽 → 红');
+    check(s14(DEF + WL + "function g() { const { boundedStep } = x; return boundedStep; }").some((f) => /boundedStep 这个名字在文件内只允许声明一次/.test(f.msg)), 'S14 L2①：解构出 boundedStep 遮蔽 → 红');
+    check(has("async function f() { await boundedStep('x', () => 1, 120001); }", /期限字面量 120001/), 'S14 L2②：期限字面量 120001（> 120000）→ 红');
+    check(has("async function f() { await boundedStep('x', () => 1, 99999999); }", /期限字面量 99999999/), 'S14 L2②：期限字面量 99999999 → 红');
+    check(has("async function f() { await boundedStep('x', () => 1, Infinity); }", /期限实参 Infinity 不是登记的期限常量/), 'S14 L2②：期限实参 Infinity → 红');
+    check(has("async function f(limit) { await stepOrThrow('x', () => 1, limit); }", /期限实参 limit 不是登记的期限常量/), 'S14 L2②：期限实参是未登记的变量 → 红');
+    check(has("async function f() { await boundedStep('x', () => 1); }", /必须带第三个实参/), 'S14 L2②：boundedStep 缺期限实参 → 红');
+    check(has("async function f() { await boundedStep('x', () => 1, '5'); }", /期限字面量 '5'/), "S14 L2②：期限是字符串字面量 → 红");
+    check(has("async function f() { await boundedStep('x', () => 1, -1 + 5); }", /期限实参的写法不被识别/), 'S14 L2②：期限里出现一元负号等不被识别的写法 → 红');
+    const OFC = 'const openForClose = tracked.filter((t) => !t.closed).length;\n'; // 组合期限的合法声明形态（const、初值以 .length 结尾）
+    check(s14(DEF + WL + OFC + "async function f() { await boundedStep('x', () => 1, 120000); await boundedStep('x', () => 1, SETUP_MS); await boundedStep('主上下文关闭', () => context.close(), openForClose * CLOSE_DRAIN_MS + RAW_CLOSE_MS + 5000); await stepOrThrow('x', () => 1); await stepOrThrow('x', () => 1, SETUP_MS); }").length === 0, 'S14 L2② 绿例（FB-2y-br3 MED-A 后；FB-2z-br：组合期限绑定主上下文关闭调用）：120000 / 登记常量 / 唯一原文全等且绑定登记调用的组合期限 / stepOrThrow 缺省期限 → 绿');
+    // ── FB-2y-br3 MED-A：期限门是硬门，组合表达式只认唯一一处原文全等 ──
+    const NOTREC = /期限实参的写法不被识别/;
+    check(has("async function f() { await boundedStep('x', () => 1, CLOSE_DRAIN_MS * CLOSE_DRAIN_MS); }", NOTREC), 'S14 MED-A：CLOSE_DRAIN_MS * CLOSE_DRAIN_MS → 红（不再递归放行 *）');
+    check(has("async function f() { await boundedStep('x', () => 1, SETUP_MS * 1000); }", NOTREC), 'S14 MED-A：SETUP_MS * 1000 → 红');
+    check(has("async function f() { await boundedStep('x', () => 1, 40000 * 40000); }", NOTREC), 'S14 MED-A：40000 * 40000 → 红（字面量相乘越过 120000）');
+    check(has("async function f() { await boundedStep('x', () => 1, SETUP_MS + SETUP_MS); }", NOTREC), 'S14 MED-A：SETUP_MS + SETUP_MS → 红（不再递归放行 +）');
+    check(has("async function f(openForClose) { await boundedStep('x', () => 1, openForClose); }", /期限实参 openForClose 不是登记的期限常量/), 'S14 MED-A：裸 openForClose 作期限 → 红（没有数量变量白名单了）');
+    check(has("async function f() { await boundedStep('x', () => 1, openForClose * CLOSE_DRAIN_MS + RAW_CLOSE_MS + 5001); }", NOTREC), 'S14 MED-A：组合期限改动一个数字（5001）→ 红（必须原文全等）');
+    check(has("async function f() { await boundedStep('x', () => 1, openForClose * CLOSE_DRAIN_MS * 2 + RAW_CLOSE_MS + 5000); }", NOTREC), 'S14 MED-A：组合期限多乘一个 2 → 红');
+    check(s14(DEF.replace('fn, ms = 15000)', 'fn, ms = 99999999)') + WL).some((f) => /stepOrThrow 默认参数的期限：期限字面量 99999999/.test(f.msg)), 'S14 MED-A：stepOrThrow 默认参数 ms = 99999999 → 红');
+    check(s14(DEF + WL).length === 0, 'S14 MED-A 绿例：规范原文的 stepOrThrow（默认参数 ms = 15000）→ 绿');
+    // ── FB-2y-br4 MED-1：stepOrThrow 定义整体钉成规范原文，体内对 ms 的任何改写 / 遮蔽都红 ──
+    const SOTRED = /stepOrThrow 的定义必须与规范原文全等/;
+    check(s14(DEF.replace('const r = await', 'ms *= 1000; const r = await') + WL).some((f) => SOTRED.test(f.msg)), 'S14 MED-1（N1）：stepOrThrow 体内 ms *= 1000 → 红');
+    check(s14(DEF.replace('const r = await', 'ms = ms === undefined ? 99999999 : ms; const r = await') + WL).some((f) => SOTRED.test(f.msg)), 'S14 MED-1（N2）：stepOrThrow 体内 ms = ms === undefined ? 99999999 : ms → 红');
+    check(s14(DEF.replace('const r = await boundedStep(phase, fn, ms);', 'const r = await (() => { const ms = 1e9; return boundedStep(phase, fn, ms); })();') + WL).some((f) => SOTRED.test(f.msg)), 'S14 MED-1（N3）：stepOrThrow 体内块级 const ms = 1e9 遮蔽 → 红');
+    check(s14(DEF.replace("if (r.state !== 'done') throw r.error; ", '') + WL).some((f) => SOTRED.test(f.msg)), 'S14 MED-1：stepOrThrow 少了「不是 done 就抛」那一句 → 红');
+    check(s14(DEF.replace('fn, ms = 15000)', 'fn, ms = 20000)') + WL).some((f) => SOTRED.test(f.msg)), 'S14 MED-1：默认参数从 15000 改成 20000（仍 ≤ 120000）→ 红（定义必须原文全等，不只是期限受限）');
+    check(s14(DEF.replace(' return r.value;', ' /* 注释 */ return r.value;') + WL).length === 0, 'S14 br5 绿例：定义里夹注释不影响全等（比较按 token 序列，注释不是代码）');
+    check(s14(DEF.replace("'done'", "'do ne'") + WL).some((f) => SOTRED.test(f.msg)), "S14 br5：字符串字面量里的空白也算——'done' 改成 'do ne' → 红（去空白比较会漏）");
+    check(s14(DEF + WL + 'function g() { stepOrThrow = async (p, f) => f(); }').some((f) => /stepOrThrow 被赋值/.test(f.msg)), 'S14 J-1：stepOrThrow = async (p, f) => f()（重新赋值）→ 红');
+    check(s14(DEF + WL + 'function g(f) { [boundedStep] = [f]; }').some((f) => /boundedStep 被赋值/.test(f.msg)), 'S14 J-1：[boundedStep] = [f]（解构赋值）→ 红');
+    check(s14(DEF + WL + 'function g(f) { return (0, stepOrThrow = f); }').some((f) => /stepOrThrow 被赋值/.test(f.msg)), 'S14 J-1：(0, stepOrThrow = f)（逗号表达式里的赋值）→ 红');
+    check(s14(DEF + WL + 'function g(o) { for (SETUP_MS in o) { void SETUP_MS; } }').some((f) => /SETUP_MS 被赋值/.test(f.msg)), 'S14 br5 §7：for (SETUP_MS in o) → 红');
+    check(scanBrowserSuite(DEF.replace('async function stepOrThrow', 'const stepOrThrow = async function') + WL, 'zz.js', { expectCombined: true }).some((f) => /stepOrThrow 必须是恰好一个 FunctionDeclaration/.test(f.msg)), 'S14 MED-1：真实套件模式下 stepOrThrow 改成 const 函数表达式（绕开定义全等门）→ 红');
+    check(s14(DEF.replace('await boundedStep(phase, fn, ms)', 'await boundedStep(phase, fn, ms * ms)') + WL).some((f) => /boundedStep\( 的期限：期限实参的写法不被识别/.test(f.msg)), 'S14 MED-A：stepOrThrow 体内透传 ms * ms → 红（只许裸 ms）');
+    check(s14(DEF.replace('const SETUP_MS = 15000;', 'let SETUP_MS = 15000;') + WL).some((f) => /期限常量 SETUP_MS .*const/.test(f.msg)), 'S14 MED-A：期限常量用 let 声明 → 红');
+    check(s14(DEF + WL + 'function g() { SETUP_MS = 1e9; }').some((f) => /SETUP_MS 被赋值/.test(f.msg)), 'S14 MED-A：对期限常量赋值 → 红');
+    check(s14(DEF + WL + 'function g() { SETUP_MS += 1; }').some((f) => /SETUP_MS 被赋值/.test(f.msg)), 'S14 MED-A：对期限常量复合赋值 → 红');
+    check(s14(DEF.replace('const SETUP_MS = 15000;', 'let SETUP_MS = 15000;') + WL + 'function g() { SETUP_MS = 1e9; }').filter((f) => /SETUP_MS/.test(f.msg)).length >= 2, 'S14 MED-A：let 声明后再赋值 1e9 → 两处都红（非 const + 被赋值）');
+    check(s14(DEF + WL + OFC.replace('const', 'let') + "async function f() { await boundedStep('x', () => 1, openForClose * CLOSE_DRAIN_MS + RAW_CLOSE_MS + 5000); }").some((f) => /openForClose 必须全文件只声明一次、const/.test(f.msg)), 'S14 MED-A：openForClose 用 let 声明 → 红');
+    check(s14(DEF + WL + OFC + 'function g() { const openForClose = 1e9; return openForClose; }\n' + "async function f() { await boundedStep('x', () => 1, openForClose * CLOSE_DRAIN_MS + RAW_CLOSE_MS + 5000); }").some((f) => /openForClose 必须全文件只声明一次/.test(f.msg)), 'S14 MED-A：openForClose 在内层作用域重声明为 1e9（遮蔽）→ 红');
+    check(s14(DEF + WL + 'const openForClose = 1e9;\n' + "async function f() { await boundedStep('x', () => 1, openForClose * CLOSE_DRAIN_MS + RAW_CLOSE_MS + 5000); }").some((f) => /openForClose 必须全文件只声明一次、const、初值以 \.length 结尾/.test(f.msg)), 'S14 MED-A：openForClose = 1e9（初值不以 .length 结尾）→ 红');
+    // ── FB-2y-br4 LOW-3：自增 / 数组解构赋值 / 对 openForClose 赋值 / for-of 头也算赋值 ──
+    check(s14(DEF + WL + 'function g() { SETUP_MS++; }').some((f) => /SETUP_MS 被赋值/.test(f.msg)), 'S14 LOW-3：SETUP_MS++ → 红');
+    check(s14(DEF + WL + 'function g() { [SETUP_MS] = [1]; }').some((f) => /SETUP_MS 被赋值/.test(f.msg)), 'S14 LOW-3：[SETUP_MS] = [1]（数组解构赋值）→ 红');
+    check(s14(DEF + WL + '({ SETUP_MS } = { SETUP_MS: 1 });').some((f) => /SETUP_MS 被赋值/.test(f.msg)), 'S14 LOW-3：({ SETUP_MS } = …)（对象解构赋值）→ 红');
+    check(s14(DEF + WL + 'function g() { for (SETUP_MS of [1]) { void SETUP_MS; } }').some((f) => /SETUP_MS 被赋值/.test(f.msg)), 'S14 LOW-3：for (SETUP_MS of …) → 红');
+    check(s14(DEF + WL + OFC + 'function g() { openForClose = 1e9; }\n' + "async function f() { await boundedStep('x', () => 1, openForClose * CLOSE_DRAIN_MS + RAW_CLOSE_MS + 5000); }").some((f) => /openForClose 被赋值/.test(f.msg)), 'S14 LOW-3：openForClose = 1e9（对 openForClose 赋值）→ 红');
+    check(s14(DEF + WL + OFC + "async function f() { await boundedStep('x', () => 1, openForClose * CLOSE_DRAIN_MS + RAW_CLOSE_MS + 5000); await boundedStep('y', () => 1, openForClose * CLOSE_DRAIN_MS + RAW_CLOSE_MS + 5000); }").some((f) => /组合期限 .*至多出现 1 次，实际 2 次/.test(f.msg)), 'S14 MED-A：组合期限在文件里出现 2 次 → 红');
+    check(scanBrowserSuite(DEF + WL + OFC + "async function f() { await boundedStep('x', () => 1, SETUP_MS); }", 'zz.js', { expectCombined: true }).some((f) => /组合期限 .*恰好出现 1 次，实际 0 次/.test(f.msg)), 'S14 MED-A：真实套件模式下组合期限消失（0 次）→ 红');
+    check(s14(DEF.replace('SETUP_MS = 15000', 'SETUP_MS = 900000') + WL).some((f) => /期限常量 SETUP_MS/.test(f.msg)), 'S14 L2②：登记的期限常量被改成 900000（> 120000）→ 红');
+    check(s14(DEF.replace(' const SHOT_MS = 10000;', '') + WL).some((f) => /期限常量 SHOT_MS/.test(f.msg)), 'S14 L2②：登记的期限常量 SHOT_MS 不再声明 → 红');
+    check(s14(DEF + WL + 'function g() { const SETTLE_MS = 1; return SETTLE_MS; }').some((f) => /期限常量 SETTLE_MS/.test(f.msg)), 'S14 L2②：期限常量在内层被同名重新声明（声明 2 次）→ 红');
+    check(has('async function f() { await browser.newContext({}); }', /browser\.newContext\(/), 'S14（L9）：裸 await browser.newContext( → 红');
+    check(has('async function f() { await context.newPage(); }', /context\.newPage\(/), 'S14（L9）：裸 await context.newPage( → 红');
+    check(has('async function f() { await context.addInitScript(() => 1); }', /context\.addInitScript\(/), 'S14（L9）：裸 await context.addInitScript( → 红');
+    check(s14(DEF + WL + "async function f() { await stepOrThrow('x', () => browser.newContext({}), SETUP_MS); await stepOrThrow('y', () => context.newPage(), SETUP_MS); await boundedStep('z', () => context.addInitScript(() => 1), SETUP_MS); }").length === 0, 'S14（L9）绿例：newContext / newPage / addInitScript 在 stepOrThrow / boundedStep 回调里 → 绿');
+    // ── FB-2z-br（Q18-2 = (s1)，codex 344 H1 / H2 / M1 / M2）：按语法位置的硬门 ──
+    const any = (code, re) => s14(DEF + WL + code).some((f) => re.test(f.msg));
+    const clean = (code) => s14(DEF + WL + code).length === 0;
+    // 344 H1：展开实参、实参个数、第二实参形态
+    check(any('async function f(phase, fn) { await stepOrThrow(phase, ...[fn, 99999999]); }', /stepOrThrow\( 的实参里有展开/), 'S14 344 H1 反例：stepOrThrow(phase, ...[fn, 99999999]) → 红（展开实参，语法树上只有两项却在运行时传入超长期限）');
+    check(any("async function f() { await boundedStep('x', ...[() => 1, 1000]); }", /boundedStep\( 的实参里有展开/), 'S14：boundedStep 的实参里有展开 → 红');
+    check(any("async function f(args) { await boundedStep(...args); }", /boundedStep\( 的实参里有展开/), 'S14：boundedStep(...args) → 红');
+    check(any("async function f() { await boundedStep('x', () => 1, SETUP_MS, 5); }", /boundedStep\( 的实参个数必须是 恰好 3 个/), 'S14：boundedStep 带 4 个实参 → 红');
+    check(any("async function f() { await stepOrThrow('x'); }", /stepOrThrow\( 的实参个数必须是 2 或 3 个/), 'S14：stepOrThrow 只有 1 个实参 → 红');
+    check(any("async function f() { await stepOrThrow('x', () => 1, SETUP_MS, 5); }", /stepOrThrow\( 的实参个数必须是 2 或 3 个/), 'S14：stepOrThrow 带 4 个实参 → 红');
+    check(any("async function f(fn) { await stepOrThrow('x', fn, SETUP_MS); }", /第二个实参必须是函数字面量/), 'S14：stepOrThrow 的第二实参是变量 → 红（回调内容无法扫描）');
+    check(any("async function f() { await boundedStep('x', makeFn(), SETUP_MS); }", /第二个实参必须是函数字面量/), 'S14：boundedStep 的第二实参是调用结果 → 红');
+    check(clean("async function f() { await boundedStep('x', function () { return 1; }, SETUP_MS); await stepOrThrow('y', async function () { return 2; }); }"), 'S14 绿例：第二实参是 function 表达式 → 绿；stepOrThrow 缺省期限 → 绿');
+    // 344 H2：位置规则
+    check(any("async function f() { let pending; await boundedStep('关闭', () => { pending = page.close(); }, RAW_CLOSE_MS); await pending; }", /page\.close\( 在 boundedStep 回调里，但位置不合规（父节点 AssignmentExpression）/), 'S14 344 H2 反例：回调里 pending = page.close()，回调外 await pending → 红（赋值）');
+    check(any("async function f() { await boundedStep('x', () => Promise.all([page.close(), ctx.close()]), SETUP_MS); }", /位置不合规（父节点 ArrayExpression）/), 'S14 位置规则：数组元素 → 红');
+    check(any("async function f() { await boundedStep('x', () => wrap(page.close()), SETUP_MS); }", /位置不合规（父节点 CallExpression）/), 'S14 位置规则：作为别的调用的实参 → 红');
+    check(any("async function f() { await boundedStep('x', async () => { const p = page.close(); return p; }, SETUP_MS); }", /位置不合规（父节点 VariableDeclarator）/), 'S14 位置规则：变量初值 → 红');
+    check(any("async function f() { await boundedStep('x', async () => { page.close(); }, SETUP_MS); }", /位置不合规（父节点 ExpressionStatement）/), 'S14 位置规则：不带 await 的表达式语句 → 红');
+    check(any("async function f() { await boundedStep('x', () => (ok ? page.close() : ctx.close()), SETUP_MS); }", /位置不合规（父节点 ConditionalExpression）/), 'S14 位置规则：条件表达式的两个分支 → 红');
+    check(any("async function f() { await boundedStep('x', () => ok && page.close(), SETUP_MS); }", /位置不合规（父节点 LogicalExpression）/), 'S14 位置规则：逻辑表达式 → 红');
+    check(any("async function f() { await boundedStep('x', () => page.close().catch(() => 1), SETUP_MS); }", /位置不合规（父节点 MemberExpression）/), 'S14 位置规则：后接 .catch( 的成员访问 → 红（先改成 await 再处理）');
+    check(clean("async function f() { await boundedStep('x', () => page.close(), SETUP_MS); }"), 'S14 位置规则绿例：箭头函数表达式体');
+    check(clean("async function f() { await boundedStep('x', async () => { return await page.close(); }, SETUP_MS); }"), 'S14 位置规则绿例：return await');
+    check(clean("async function f() { await boundedStep('x', async () => { return page.close(); }, SETUP_MS); }"), 'S14 位置规则绿例：return 直接返回');
+    check(clean("async function f() { await boundedStep('x', async () => { let r; r = await page.close(); return r; }, SETUP_MS); }"), 'S14 位置规则绿例：x = await page.close()（await 在回调内）');
+    check(clean("async function f() { await boundedStep('x', async () => { const r = await page.close(); void r; }, SETUP_MS); }"), 'S14 位置规则绿例：const r = await page.close()');
+    // 344 H2：嵌套函数继承规则
+    check(any("async function f() { let h; await boundedStep('x', async () => { h = async () => { await page.close(); }; }, SETUP_MS); await h(); }", /page\.close\( 在 boundedStep 回调之外/), 'S14 嵌套函数：回调里把定义赋给外层变量、回调外调用 → 红（赋值不继承「已限时」，里面的调用按回调外裸调用扫）');
+    check(any("async function f(xs) { await boundedStep('x', async () => { xs.map(async (t) => { await t.page.close(); }); }, SETUP_MS); }", /page\.close\( 在 boundedStep 回调之外/), 'S14 嵌套函数：xs.map(…) 结果被丢弃（既不 await 也不 return）→ 红');
+    check(any("async function f(xs) { await boundedStep('x', async () => { const ps = xs.map(async (t) => { await t.page.close(); }); void ps; }, SETUP_MS); }", /page\.close\( 在 boundedStep 回调之外/), 'S14 嵌套函数：xs.map(…) 结果存进变量 → 红');
+    check(any("async function f() { await boundedStep('x', async () => { async function inner() { await page.close(); } void inner; }, SETUP_MS); }", /page\.close\( 在 boundedStep 回调之外/), 'S14 嵌套函数：回调里的 function 声明（可被回调外引用）→ 红');
+    check(clean("async function f(xs) { await boundedStep('x', async () => { await Promise.all(xs.map(async (t) => { await t.page.close(); })); }, SETUP_MS); }"), 'S14 嵌套函数绿例：await Promise.all(xs.map(async (t) => …))');
+    check(clean("async function f(xs) { await boundedStep('x', async () => { return await Promise.all(xs.map((t) => t.page.close())); }, SETUP_MS); }"), 'S14 嵌套函数绿例：return await Promise.all(xs.map((t) => t.page.close()))（箭头表达式体）');
+    check(clean("async function f(xs) { await boundedStep('x', () => Promise.all(xs.map((t) => t.page.close())), SETUP_MS); }"), 'S14 嵌套函数绿例：boundedStep 回调本身是表达式体，里面 Promise.all(xs.map(…))');
+    // FB-2z-br2（MED-1，预筛 P1 / P2 / P3 / P6 / P7 / P8）：继承只认「调用实参」位置、被调者限 Promise.all( 与 .map(；预期文字取自上面几条的同一句
+    const OUT = /page\.close\( 在 boundedStep 回调之外/;
+    check(any("async function f(xs) { await boundedStep('x', async () => { await xs.forEach(async (t) => { await t.page.close(); }); }, SETUP_MS); }", /t\.page\.close\( 在 boundedStep 回调之外|page\.close\( 在 boundedStep 回调之外/), 'S14 MED-1 P1：await xs.forEach(async (t) => …)（forEach 不返回 Promise，回调没人等）→ 红');
+    check(any("async function f(xs) { await boundedStep('x', () => xs.forEach((t) => t.page.close()), SETUP_MS); }", OUT), 'S14 MED-1 P2：表达式体 xs.forEach((t) => t.page.close()) → 红');
+    check(any("async function f() { await boundedStep('x', async () => { await setTimeout(() => page.close(), 0); }, SETUP_MS); }", OUT), 'S14 MED-1 P3：await setTimeout(() => page.close(), 0)（被调者位置之外的实参不认）→ 红');
+    check(any("async function f() { await boundedStep('x', async () => { await (async () => { await page.close(); })().catch(() => {}); }, SETUP_MS); }", OUT), 'S14 MED-1 P6：IIFE 后接 .catch(() => {})（被调者位置 + 成员访问不认）→ 红');
+    check(any("async function f() { await boundedStep('x', async () => { await Promise.allSettled([(async () => page.close())()]); }, SETUP_MS); }", OUT), 'S14 MED-1 P7：Promise.allSettled([IIFE])（被调者不是 Promise.all / .map）→ 红');
+    check(any("async function f() { await boundedStep('x', async () => { await Promise.race([(async () => { await page.close(); })(), Promise.resolve()]); }, SETUP_MS); }", OUT), 'S14 MED-1 P8：Promise.race([IIFE, …])（race 丢掉输家，回调没人等）→ 红');
+    check(any("async function f(xs) { await boundedStep('x', async () => { await xs.map(async (t) => { await t.page.close(); }); }, SETUP_MS); }", /page\.close\( 在 boundedStep 回调之外/), 'S14 MED-1：await xs.map(…) 不套 Promise.all（等的是数组不是 Promise）→ 红');
+    check(any("async function f(xs) { await boundedStep('x', async () => { return [async () => { await page.close(); }]; }, SETUP_MS); }", OUT), 'S14 MED-1：return 一个装着函数的数组（没人调用）→ 红');
+    check(any("async function f(xs) { await boundedStep('x', async () => { await Promise.all([async () => { await page.close(); }]); }, SETUP_MS); }", OUT), 'S14 MED-1：Promise.all([函数]) 数组里直接放函数（不是 .map 结果、没人调用）→ 红');
+    check(any("async function f(xs) { await boundedStep('x', async () => { await Promise.all(xs.map(async (t) => { await t.page.close(); })).catch(() => {}); }, SETUP_MS); }", OUT), 'S14 MED-1：Promise.all(…).catch(…) 成员访问吞掉拒绝 → 红（不再认成员访问）');
+    // FB-2z-br3（MED-1，预筛 de4ad444）：Promise.all 只认「map 结果是唯一实参」；数组中转 / 非唯一实参里的内层 Promise 没人等
+    const OUT2 = /unrouteAll\( 在 boundedStep 回调之外/;
+    check(any("async function f(t) { await boundedStep('x', async () => { await Promise.all([[t].map(async (x) => { await x.page.unrouteAll({ behavior: 'wait' }); })]); }, SETUP_MS); }", OUT2), 'S14 br3 MED-1 ①：await Promise.all([[t].map(…)])（数组包一层）→ 红');
+    check(any("async function f(t) { await boundedStep('x', async () => { await Promise.all([Promise.resolve(), [t].map(async (x) => { await x.page.unrouteAll({ behavior: 'wait' }); })]); }, SETUP_MS); }", OUT2), 'S14 br3 MED-1 ②：await Promise.all([Promise.resolve(), [t].map(…)])（数组里并列）→ 红');
+    check(any("async function f(t) { await boundedStep('x', async () => { await Promise.all([], [t].map(async (x) => { await x.page.unrouteAll({ behavior: 'wait' }); })); }, SETUP_MS); }", OUT2), 'S14 br3 MED-1 ③：await Promise.all([], [t].map(…))（map 结果是第二实参）→ 红');
+    check(clean("async function f(t) { await boundedStep('x', async () => { await Promise.all([t].map(async (x) => { await x.page.unrouteAll({ behavior: 'wait' }); })); }, SETUP_MS); }"), 'S14 br3 MED-1 绿例：await Promise.all([t].map(…))（唯一实参）');
+    // FB-2z-br2（MED-2，预筛 P4 / P5 / P9）：boundedStep / stepOrThrow 调用自身的位置规则
+    const POS = /调用的位置不合规/;
+    check(any("async function f() { boundedStep('x', () => page.close(), SETUP_MS); }", POS), 'S14 MED-2 P4：boundedStep 不带 await 的语句 → 红（没人等它）');
+    check(any("async function f() { let closed; closed = boundedStep('主上下文关闭', () => context.close(), SETUP_MS); }", POS), 'S14 MED-2 P5：closed = boundedStep(…)（赋值、没有 await）→ 红');
+    check(any("async function f() { stepOrThrow('x', () => page.unroute('a')); }", POS), 'S14 MED-2 P9：stepOrThrow 不带 await 的语句 → 红');
+    check(any("async function f() { const p = boundedStep('x', () => page.close(), SETUP_MS); await p; }", POS), 'S14 MED-2：const p = boundedStep(…); await p（变量初值）→ 红');
+    check(any("async function f() { await Promise.all([boundedStep('x', () => page.close(), SETUP_MS)]); }", POS), 'S14 MED-2：boundedStep 放进数组 → 红');
+    check(clean("async function f() { return boundedStep('x', () => page.close(), SETUP_MS); }"), 'S14 MED-2 绿例：return boundedStep(…)');
+    check(clean("async function f() { const g = () => boundedStep('x', () => page.close(), SETUP_MS); return g; }"), 'S14 MED-2 绿例：箭头函数表达式体 boundedStep(…)');
+    check(clean("async function f() { const r = await boundedStep('x', () => page.close(), SETUP_MS); void r; }"), 'S14 MED-2 绿例：const r = await boundedStep(…)');
+    // 344 M1：白名单标记只认真实注释；核实参形态；多余标记判红
+    const WLS = 'function sql() { return new Promise((resolve) => { db.all(1, [], (err) => db.close((e) => resolve())); }); }\n';
+    check(s14(DEF + WLS.replace('}); }', "}); const s = 'S14-allow: 伪标记'; }")).some((f) => /白名单条目.*实际 0 次/.test(f.msg)), "S14 344 M1：字符串里的 'S14-allow:' 伪标记不算（白名单那一条没有真实注释标记 → 红）");
+    check(any('/* S14-allow: 独立一行的多余标记 */\n', /多余的 S14-allow 标记注释/), 'S14 344 M1：独立的多余标记注释 → 红');
+    check(any("async function f() { await boundedStep('x', () => page.close() /* S14-allow: 想蒙混 */, SETUP_MS); }", /多余的 S14-allow 标记注释/), 'S14 344 M1：合规调用上带多余标记 → 红');
+    check(s14(DEF + WL.replace('db.close((e) => resolve())', 'db.close()')).some((f) => /实参形态不是「恰好一个函数字面量」/.test(f.msg)), 'S14 344 M1：白名单那一条缺回调（db.close() 无实参，带着标记）→ 红');
+    check(s14(DEF + WL.replace('/* S14-allow: ok */', '/* S14-allow: a */ /* S14-allow: b */')).some((f) => /白名单条目|多余的 S14-allow/.test(f.msg)), 'S14 344 M1：同一调用上两个标记（多出一个）→ 红');
+    // 344 M2：组合期限绑定登记的主上下文关闭调用
+    const OFCX = 'const openForClose = tracked.filter((t) => !t.closed).length;\n';
+    const COMB = 'openForClose * CLOSE_DRAIN_MS + RAW_CLOSE_MS + 5000';
+    const BIND = /组合期限 .* 只能用在登记的主上下文关闭调用上/;
+    check(s14(DEF + WL + OFCX + `async function f() { await boundedStep('主上下文关闭', () => context.close(), ${COMB}); }`).length === 0, 'S14 344 M2 绿例：boundedStep(\'主上下文关闭\', () => context.close(), 组合期限)');
+    check(s14(DEF + WL + OFCX + `async function f() { await boundedStep('主上下文关闭', () => context.close(), RAW_CLOSE_MS); await boundedStep('截图', () => page.screenshot({}), ${COMB}); }`).some((f) => BIND.test(f.msg)), 'S14 344 M2：主上下文关闭改成固定期限、公式挪到截图调用（计数仍为 1）→ 红');
+    check(s14(DEF + WL + OFCX + `async function f() { await boundedStep('主上下文关闭', () => page.close(), ${COMB}); }`).some((f) => BIND.test(f.msg)), 'S14 344 M2：阶段名对、回调不是 () => context.close() → 红');
+    check(s14(DEF + WL + OFCX + `async function f() { await boundedStep('别的阶段', () => context.close(), ${COMB}); }`).some((f) => BIND.test(f.msg)), 'S14 344 M2：回调对、阶段名不是「主上下文关闭」→ 红');
+    check(s14(DEF + WL + OFCX + `async function f() { await stepOrThrow('主上下文关闭', () => context.close(), ${COMB}); }`).some((f) => BIND.test(f.msg)), 'S14 344 M2：包装函数换成 stepOrThrow → 红');
+    check(s14(DEF + WL + OFCX + `async function f() { await boundedStep('主上下文关闭', () => { void 0; return context.close(); }, ${COMB}); }`).some((f) => BIND.test(f.msg)), 'S14 344 M2：回调体多了一句 → 红（回调须与登记原文全等）');
+    {
+      const realLf = real.replace(/\r\n/g, '\n');
+      const noRace = realLf.replace('return await Promise.race([work, timeout]);', 'return await work;');
+      check(noRace !== realLf && scanBrowserSuite(noRace, 'lib/sysbuild-browser-suite.js').some((f) => /Promise\.race 无/.test(f.msg)), 'S14 MED-1 真实文件对照：真实套件里的 boundedStep 去掉 Promise.race 竞速 → 判红');
+      const hugeConst = realLf.replace('const SETTLE_MS = 10000;', 'const SETTLE_MS = 99999999;');
+      check(hugeConst !== realLf && scanBrowserSuite(hugeConst, 'lib/sysbuild-browser-suite.js').some((f) => /期限常量 SETTLE_MS/.test(f.msg)), 'S14 L2② 真实文件对照：把 SETTLE_MS 改成 99999999 → 判红');
+      const shadow = realLf.replace('async function stepOrThrow(phase, fn, ms = 15000) {', 'async function stepOrThrow(phase, fn, ms = 15000, boundedStep = 0) {');
+      check(shadow !== realLf && scanBrowserSuite(shadow, 'lib/sysbuild-browser-suite.js').some((f) => /boundedStep 这个名字在文件内只允许声明一次/.test(f.msg)), 'S14 L2① 真实文件对照：给 stepOrThrow 加一个同名参数 boundedStep → 判红');
+      const bareNewCtx = realLf.replace('const bundled = fs.existsSync(chromium.executablePath());', 'const bundled = fs.existsSync(chromium.executablePath());\n    void browser.newContext;\n    await browser.newContext({});');
+      check(bareNewCtx !== realLf && scanBrowserSuite(bareNewCtx, 'lib/sysbuild-browser-suite.js').some((f) => /browser\.newContext\(/.test(f.msg)), 'S14（L9）真实文件对照：在真实套件里加一行裸 await browser.newContext( → 判红');
+    }
+    {
+      // FB-2y-br3 MED-A 真实文件对照（预筛在真实套件上实测过的绿漏洞，现在都必须红）
+      const realLf = real.replace(/\r\n/g, '\n');
+      const mut = (from, to, re, label) => { const m = realLf.replace(from, to); check(m !== realLf && scanBrowserSuite(m, 'lib/sysbuild-browser-suite.js', { expectCombined: true }).some((f) => re.test(f.msg)), `S14 MED-A 真实文件对照：${label} → 判红`); };
+      mut('openForClose * CLOSE_DRAIN_MS + RAW_CLOSE_MS + 5000);', 'openForClose * CLOSE_DRAIN_MS * CLOSE_DRAIN_MS + 5000);', /期限实参的写法不被识别/, '主上下文关闭期限改成 openForClose * CLOSE_DRAIN_MS * CLOSE_DRAIN_MS + 5000');
+      mut('const SETUP_MS = 15000;', 'const SETUP_MS = 15000;\nconst zzLimit = SETUP_MS * 1000;\nvoid boundedStep("zz", () => 1, SETUP_MS * 1000);', /期限实参的写法不被识别/, '追加 boundedStep(…, SETUP_MS * 1000)');
+      mut('const SETUP_MS = 15000;', 'const SETUP_MS = 15000;\nvoid boundedStep("zz", () => 1, CLOSE_DRAIN_MS * CLOSE_DRAIN_MS);', /期限实参的写法不被识别/, '追加 boundedStep(…, CLOSE_DRAIN_MS * CLOSE_DRAIN_MS)');
+      mut('async function stepOrThrow(phase, fn, ms = 15000) {', 'async function stepOrThrow(phase, fn, ms = 99999999) {', /stepOrThrow 默认参数的期限/, 'stepOrThrow 默认参数改成 99999999');
+      mut('const SETUP_MS = 15000;', 'let SETUP_MS = 15000;', /期限常量 SETUP_MS .*const/, '期限常量 SETUP_MS 改用 let 声明');
+      mut('const SETUP_MS = 15000;', 'const SETUP_MS = 15000;\nfunction zzAssign() { SETUP_MS = 1e9; }', /SETUP_MS 被赋值/, '追加对 SETUP_MS 的赋值');
+      mut('const openForClose = caseTracked.filter((t) => t.context === context && !t.page.isClosed()).length;', 'const openForClose = 1e9;', /openForClose 必须全文件只声明一次、const、初值全等当前原文/, 'openForClose 改成 1e9');
+      mut('const openForClose = caseTracked.filter((t) => t.context === context && !t.page.isClosed()).length;', 'const openForClose = Array(1e6).length;', /openForClose 必须全文件只声明一次、const、初值全等当前原文/, 'openForClose 改成 Array(1e6).length（以 .length 结尾也不行）');
+      // FB-2y-br5 J-2：boundedStep 定义钉成规范原文（真实文件副本）
+      const BSRED = /boundedStep 的定义必须与规范原文全等/;
+      mut('    const leave = enterPhase(phase);\n    let timer;', '    const leave = enterPhase(phase);\n    if (ms > 20000) ms = 1e9;\n    let timer;', BSRED, 'A5 boundedStep 体内加 if (ms > 20000) ms = 1e9');
+      mut('    const leave = enterPhase(phase);\n    let timer;', '    const leave = enterPhase(phase);\n    const setTimeout = () => 0;\n    let timer;', BSRED, 'A6 boundedStep 体内 const setTimeout = () => 0（遮蔽计时器）');
+      mut("raw: undefined }), ms); });\n        const work", "raw: undefined }), ms * 1000); });\n        const work", BSRED, 'A7 boundedStep 里 setTimeout(…, ms * 1000)');
+      mut('    const leave = enterPhase(phase);\n    let timer;', '    const leave = enterPhase(phase);\n    ms = ms * 1000;\n    let timer;', BSRED, 'N5 boundedStep 体内 ms = ms * 1000');
+      mut('async function stepOrThrow(phase, fn, ms = 15000) {', 'const stepOrThrow = async function (phase, fn, ms = 15000) {', /stepOrThrow 必须是恰好一个 FunctionDeclaration/, '§7 stepOrThrow 改成 const stepOrThrow = async function(（绕开定义全等门）');
+      mut("if (r.state !== 'done') throw r.error;", "if (r.state !== 'do ne') throw r.error;", /stepOrThrow 的定义必须与规范原文全等/, "stepOrThrow 里 'done' 改成 'do ne'（字符串里的空白）");
+      mut('async function stepOrThrow(phase, fn, ms = 15000) {', 'stepOrThrow = async (p, f) => f();\nasync function stepOrThrow(phase, fn, ms = 15000) {', /stepOrThrow 被赋值/, 'J-1 真实文件里追加 stepOrThrow = async (p, f) => f()');
+      mut('const r = await boundedStep(phase, fn, ms);\n', 'ms = ms === undefined ? 99999999 : ms;\n    const r = await boundedStep(phase, fn, ms);\n', /stepOrThrow 的定义必须与规范原文全等/, 'stepOrThrow 体内加 ms = ms === undefined ? 99999999 : ms');
+      mut('const r = await boundedStep(phase, fn, ms);\n', 'ms *= 1000;\n    const r = await boundedStep(phase, fn, ms);\n', /stepOrThrow 的定义必须与规范原文全等/, 'stepOrThrow 体内加 ms *= 1000');
+      // FB-2z-br（Q18-2 = (s1)）真实文件对照：344 的两个反例与位置规则 / 展开 / 嵌套函数 / 标记 / 组合期限绑定，各一条（期望文字手写）
+      mut("page = await stepOrThrow('准备：新建页面', () => context.newPage(), SETUP_MS);", "page = await stepOrThrow('准备：新建页面', ...[() => context.newPage(), 99999999]);", /stepOrThrow\( 的实参里有展开/, '344 H1 反例：stepOrThrow(phase, ...[fn, 99999999])（展开实参传入超长期限）');
+      mut("await stepOrThrow('用例内解除路由 projects', () => page.unroute('**/api/sysbuild/projects'));", "let zzPending; await boundedStep('用例内解除路由 projects', () => { zzPending = page.unroute('**/api/sysbuild/projects'); }, RAW_CLOSE_MS); await zzPending;", /位置不合规（父节点 AssignmentExpression）/, '344 H2 反例：回调里 pending = page.unroute(…)、回调外 await pending');
+      mut('return await browser.close(); }, BROWSER_CLOSE_MS);', 'return Promise.all([browser.close()]); }, BROWSER_CLOSE_MS);', /位置不合规（父节点 ArrayExpression）/, '位置规则：关闭浏览器的调用放进数组');
+      mut('return await browser.close(); }, BROWSER_CLOSE_MS);', 'const zzHelper = async () => { await browser.close(); }; void zzHelper; return 1; }, BROWSER_CLOSE_MS);', /browser\.close\( 在 boundedStep 回调之外/, '嵌套函数：回调里把调用 close 的函数赋给变量（不继承已限时）');
+      mut("boundedStep('主上下文关闭', () => context.close(),", "boundedStep('主上下文关闭X', () => context.close(),", /组合期限 .* 只能用在登记的主上下文关闭调用上/, '344 M2：主上下文关闭的阶段名改动（组合期限绑定不符）');
+      mut("boundedStep('主上下文关闭', () => context.close(),", "boundedStep('主上下文关闭', () => { void 0; return context.close(); },", /组合期限 .* 只能用在登记的主上下文关闭调用上/, '344 M2：主上下文关闭的回调体多一句（绑定不符）');
+      mut('const SETUP_MS = 15000;', 'const SETUP_MS = 15000; /* S14-allow: 多余的独立标记 */', /多余的 S14-allow 标记注释/, '344 M1：套件里多一个独立的 S14-allow 标记注释');
+      mut(' /* S14-allow: sqlite3 的回调式 db.close，不是 Playwright，没有 await */', ' /* 标记被换成别的注释 */', /白名单条目.*实际 0 次/, '344 M1：白名单那一条的标记注释被换掉（只在字符串里留伪标记也不算，见下一条）');
+      // FB-2z-br2：MED-2 删主上下文关闭那一行的 await；MED-1 两个登记的替换口各改一处写法
+      mut("try { closed = await boundedStep('主上下文关闭',", "try { closed = boundedStep('主上下文关闭',", /boundedStep\( 调用的位置不合规（父节点 AssignmentExpression）/, 'MED-2：主上下文关闭那一行删掉 await（boundedStep 没人等）');
+      mut('options.closeBrowserWrap(() => browser.close())', 'options.closeBrowserWrap(() => { return browser.close(); })', /browser\.close\( 在 boundedStep 回调之外/, 'MED-1：替换口 closeBrowserWrap 的写法与登记原文不一致（不再继承已限时）');
+      mut('options.newContextWrap(() => browser.newContext(', 'options.newContextWrap2(() => browser.newContext(', /browser\.newContext\( 在 boundedStep 回调之外/, 'MED-1：替换口 newContextWrap 改名（登记原文不符）');
+    }
+    check(s14(DEF.replace('await boundedStep(phase, fn, ms)', 'await fn()') + WL).some((f) => /stepOrThrow 若存在/.test(f.msg)), 'S14：stepOrThrow 的函数体里不再调用 boundedStep（成了不限时的壳）→ 红');
+    check(s14(DEF + WL + 'const x = ;').length === 1 && /无法解析/.test(s14(DEF + WL + 'const x = ;')[0].msg), 'S14：文件无法解析 → 红（无法确认没有裸等待）');
+    check(s14(DEF + WL + "const rawClose = page.close.bind(page);\npage.close = async () => 1;\nconst ref = () => page.close;\n").length === 0, 'S14：只取方法引用（.bind / 赋值 / 成员读取）不算调用 → 绿（登记的残余：先取引用再调用不在扫描面内）');
+  }
+
+  // S15（FB-2z-br，用户 Q18-1 = (b)）：证据来源清单 / passed 唯一写入 / pageFor 载体登记。合成源码用合成登记表（期望值手写）+ 真实文件基线 + 真实文件副本上的变异
+  {
+    const ARR = "[ { name: 'a', read: () => [], take: () => takeClose() }, { name: 'b', read: () => errors.slice(errorsBefore), take: () => takePageErrors() } ]";
+    const SYNREG = {
+      sourcesKey: s14TokKey(ARR), readFlatKey: s14TokKey('(source) => source.read()'), takeFlatKey: s14TokKey('(source) => source.take()'), caseEvidenceKey: s14TokKey('evidenceSources.flatMap((source) => source.read())'), condText: '!bodyFailed && caseEvidence.length === 0', condKey: s14TokKey('!bodyFailed && caseEvidence.length === 0'),
+      takers: { takeClose: s14TokKey('() => 1'), takePageErrors: s14TokKey('() => 2') }, pushFns: ['pageFor'], pushReceivers: ['errors', 't.closeFailures', 'myTracked'],
+    };
+    const PAGEFOR = "function pageFor() { errors.push(1); t.closeFailures.push(2); myTracked.push(3); page.on('x', () => { errors.push(4); }); }\n";
+    const RUN = (arr, body, passedBlock) => `${PAGEFOR}async function run() { let passed = 0; let bodyFailed = false; try { await task(page); } catch (e) { bodyFailed = true; } const takeClose = () => 1; const takePageErrors = () => 2; const evidenceSources = ${arr}; const caseEvidence = evidenceSources.flatMap((source) => source.read()); ${body || ''} ${passedBlock === undefined ? 'if (!bodyFailed && caseEvidence.length === 0) { passed += 1; }' : passedBlock} const rep = evidenceSources.flatMap((source) => source.read()); const fresh = evidenceSources.flatMap((source) => source.take()); failures.push(rep, fresh); }\n`;
+    const s15 = (code) => scanEvidenceGate(code, 'zz-suite.js', SYNREG);
+    const hasS15 = (code, re) => { const r = s15(code); return r.length >= 1 && r.every((f) => f.rule === 'S15') && r.some((f) => re.test(f.msg)); };
+    check(s15(RUN(ARR)).length === 0, 'S15 绿例：清单与登记原文全等、passed += 1 恰一处且条件全等、pageFor 只往登记的载体 push（含嵌套箭头里的 errors.push）、run 里别的 push（failures.push）不受限');
+    check(hasS15(RUN("[ { name: 'a', read: () => [], take: () => takeClose() } ]"), /证据来源清单的内容必须与登记原文全等/), 'S15 ①：清单少一项 → 红');
+    check(hasS15(RUN("[ { name: 'a', read: () => [], take: () => takeClose() }, { name: 'c', read: () => errors.slice(errorsBefore), take: () => takePageErrors() } ]"), /证据来源清单的内容必须与登记原文全等/), 'S15 ①：清单里一项改名 → 红');
+    check(hasS15(RUN("[ { name: 'a', read: () => [], take: () => takeClose() }, { name: 'b', read: () => errors.slice(errorsBefore), take: () => [] } ]"), /证据来源清单的内容必须与登记原文全等/), 'S15 ①：清单里一项的取数函数改成永远返回空 → 红');
+    check(hasS15(RUN(ARR).replace('const evidenceSources', 'const evidenceSourcesX').replace('evidenceSources.flatMap', 'evidenceSourcesX.flatMap'), /evidenceSources 必须恰好声明一次/), 'S15 ①：清单变量被改名（原名不再声明）→ 红');
+    check(hasS15(RUN(ARR, 'evidenceSources.push({ name: "z", take: () => [] });'), /evidenceSources 声明之后必须恰好被引用 3 次/), 'S15 ①⑥：声明之后 evidenceSources.push(…) → 红');
+    check(hasS15(RUN(ARR, 'const alias = evidenceSources; alias.length = 0;'), /evidenceSources 声明之后必须恰好被引用 3 次/), 'S15 ①⑥：给清单起别名再清空 → 红');
+    check(hasS15(RUN(ARR).replace('const caseEvidence = evidenceSources.flatMap((source) => source.read());', 'const caseEvidence = [];'), /caseEvidence 必须恰好声明一次/), 'S15 ①：caseEvidence 不再由清单合成（改成空数组）→ 红');
+    // FB-2z-br2（MED-3）：判定读 read、不读 take；read 不得推进游标；caseEvidence 只许 .length === 0 一处引用
+    check(hasS15(RUN(ARR).replace('const caseEvidence = evidenceSources.flatMap((source) => source.read());', 'const caseEvidence = evidenceSources.flatMap((source) => source.take());'), /caseEvidence 必须恰好声明一次.*判定读 read/), 'S15 ⑥：判定改读 take（游标语义，被早取的证据读不到）→ 红');
+    check(hasS15(RUN(ARR, 'caseEvidence.length = 0;'), /caseEvidence 声明之后只许被引用一次/), 'S15 ⑦：caseEvidence.length = 0 → 红');
+    check(hasS15(RUN(ARR, 'const msg = caseEvidence.join(1);'), /caseEvidence 声明之后只许被引用一次/), 'S15 ⑦：拿 caseEvidence 拼报告文字（多一处引用）→ 红');
+    check(hasS15(RUN(ARR, 'const ce2 = caseEvidence;'), /caseEvidence 声明之后只许被引用一次/), 'S15 ⑦：给 caseEvidence 起别名 → 红');
+    check(hasS15(RUN(ARR, '', 'if (!bodyFailed && caseEvidence.length === 1) { passed += 1; }'), /caseEvidence 声明之后只许被引用一次/), 'S15 ⑦：唯一引用的形态被改成 === 1 → 红');
+    check(hasS15(RUN("[ { name: 'a', take: () => takeClose() }, { name: 'b', read: () => errors.slice(errorsBefore), take: () => takePageErrors() } ]"), /每一项都必须有 read 函数/), 'S15 ⑤：清单里某一项没有 read → 红');
+    check(hasS15(RUN("[ { name: 'a', read: () => takeClose(), take: () => takeClose() }, { name: 'b', read: () => errors.slice(errorsBefore), take: () => takePageErrors() } ]"), /read 函数体不得推进游标.*引用了 takeClose/), 'S15 ⑤：read 里调用 take* → 红（判定读到的是「只剩新增」）');
+    check(hasS15(RUN("[ { name: 'a', read: () => { pageErrorCursor = errors.length; return []; }, take: () => takeClose() }, { name: 'b', read: () => errors.slice(errorsBefore), take: () => takePageErrors() } ]"), /read 函数体不得推进游标.*有赋值 \/ 自增自减/), 'S15 ⑤：read 里推进游标（赋值）→ 红');
+    check(hasS15(RUN("[ { name: 'a', read: () => { t.reportedClose += 1; return []; }, take: () => takeClose() }, { name: 'b', read: () => errors.slice(errorsBefore), take: () => takePageErrors() } ]"), /read 函数体不得推进游标.*引用了 \.reportedClose/), 'S15 ⑤：read 里改 reported* 游标 → 红');
+    check(hasS15(RUN("[ { name: 'a', read: () => { t.reportedInflight.add(p); return []; }, take: () => takeClose() }, { name: 'b', read: () => errors.slice(errorsBefore), take: () => takePageErrors() } ]"), /read 函数体不得推进游标.*(调用了 \.add\(|引用了 \.reportedInflight)/), 'S15 ⑤：read 里 reportedInflight.add( → 红');
+    check(hasS15(RUN("[ { name: 'a', read: () => { errors.length = 0; return []; }, take: () => takeClose() }, { name: 'b', read: () => errors.slice(errorsBefore), take: () => takePageErrors() } ]"), /read 函数体不得推进游标.*有赋值/), 'S15 ⑤：read 里清空证据载体（errors.length = 0）→ 红');
+    check(hasS15(RUN("[ { name: 'a', read: () => unrouteFailures.splice(0), take: () => takeClose() }, { name: 'b', read: () => errors.slice(errorsBefore), take: () => takePageErrors() } ]"), /read 函数体不得推进游标.*调用了 \.splice\(/), 'S15 ⑤：read 里 splice 证据载体 → 红');
+    check(hasS15(RUN(ARR).replace('const takeClose = () => 1;', 'const takeClose = () => 0;'), /takeClose 的定义必须与登记原文全等/), 'S15 ②：取数游标 takeClose 的定义被改 → 红');
+    check(hasS15(RUN(ARR, '', 'if (!bodyFailed && caseEvidence.length === 0) { passed += 1; passed += 1; }'), /passed 的写入必须恰好 1 处/), 'S15 ③：passed += 1 出现两处 → 红');
+    check(hasS15(RUN(ARR, '', 'if (!bodyFailed && caseEvidence.length === 0) { passed += 1; }\n if (x) { passed += 1; }'), /passed 的写入必须恰好 1 处/), 'S15 ③：另一个 if 里再有一处 passed += 1 → 红');
+    check(hasS15(RUN(ARR, '', ''), /passed 的写入必须恰好 1 处.*实际 0 处/), 'S15 ③：没有任何 passed 写入（用例永不计通过）→ 红');
+    check(hasS15(RUN(ARR, '', 'if (!bodyFailed && caseEvidence.length === 0) { passed++; }'), /写入形态必须是 `passed \+= 1`/), 'S15 ③：passed++ → 红');
+    check(hasS15(RUN(ARR, '', 'if (!bodyFailed && caseEvidence.length === 0) { passed = passed + 1; }'), /写入形态必须是 `passed \+= 1`/), 'S15 ③：passed = passed + 1 → 红');
+    check(hasS15(RUN(ARR, '', 'if (!bodyFailed && caseEvidence.length === 0) { passed += 2; }'), /写入形态必须是 `passed \+= 1`/), 'S15 ③：passed += 2 → 红');
+    check(hasS15(RUN(ARR, '', 'if (!bodyFailed && caseEvidence.length === 0) { [passed] = [passed + 1]; }'), /写入形态必须是 `passed \+= 1`/), 'S15 ③：[passed] = […] 解构赋值 → 红');
+    check(hasS15(RUN(ARR, '', 'if (!bodyFailed) { passed += 1; }'), /所在 if 的条件必须与登记原文全等/), 'S15 ③：if 条件去掉 caseEvidence.length === 0 → 红');
+    check(hasS15(RUN(ARR, '', 'if (!bodyFailed && caseEvidence.length < 2) { passed += 1; }'), /所在 if 的条件必须与登记原文全等/), 'S15 ③：if 条件放宽成 caseEvidence.length < 2 → 红');
+    check(hasS15(RUN(ARR, '', 'passed += 1;'), /必须位于某个 if 语句的 consequent 里/), 'S15 ③：passed += 1 不在任何 if 里 → 红');
+    check(hasS15(RUN(ARR, '', 'if (!bodyFailed && caseEvidence.length === 0) { } else { passed += 1; }'), /必须位于某个 if 语句的 consequent 里/), 'S15 ③：passed += 1 写在 else 分支里 → 红');
+    check(hasS15(RUN(ARR, 'function g() { let passed = 5; return passed; }'), /passed 必须恰好声明一次/), 'S15 ③：内层重新声明 passed（遮蔽）→ 红');
+    check(hasS15(RUN(ARR).replace("function pageFor() { errors.push(1);", 'function pageFor() { errors.push(1); staleList.push(9);'), /往未登记的数组 staleList 追加/), 'S15 ④：pageFor 里往未登记的数组 push → 红');
+    check(hasS15(RUN(ARR).replace("page.on('x', () => { errors.push(4); });", "page.on('x', () => { staleList.unshift(4); });"), /往未登记的数组 staleList 追加/), 'S15 ④：pageFor 的嵌套箭头里往未登记的数组 unshift → 红');
+    check(hasS15(RUN(ARR).replace('function pageFor()', 'function pageFor2()'), /pageFor 必须恰好是一个 FunctionDeclaration/), 'S15 ④：pageFor 不再是扫描锚点（改名）→ 红');
+    check(hasS15('this is not js(', /无法解析/), 'S15：文件无法解析 → 红');
+    // FB-2z-br3（MED-2 a）：bodyFailed 的声明与写入（本体与收尾抛出的异常只经它判红）
+    const BF_WRITES = /bodyFailed 的写入必须全文件恰好 1 处/;
+    const BF_FIRST = /必须是某个 try 的 catch 子句的第一条语句/;
+    const BFC = 'try { await task(page); } catch (e) { bodyFailed = true; }';
+    check(hasS15(RUN(ARR, 'bodyFailed = false;'), BF_WRITES), 'S15 ⑧：判定前加 bodyFailed = false（第二处写入）→ 红');
+    check(hasS15(RUN(ARR).replace(BFC, 'try { await task(page); } catch (e) { }'), BF_WRITES), 'S15 ⑧：删掉 catch 里的 bodyFailed = true（0 处写入）→ 红');
+    check(hasS15(RUN(ARR).replace(BFC, 'try { await task(page); } catch (e) { if (e.x) { bodyFailed = true; } }'), BF_FIRST), 'S15 ⑧：catch 里条件写入 → 红');
+    check(hasS15(RUN(ARR).replace(BFC, 'try { await task(page); } catch (e) { log(e); bodyFailed = true; }'), BF_FIRST), 'S15 ⑧：写入不是 catch 的第一句 → 红');
+    check(hasS15(RUN(ARR).replace(BFC, 'try { await task(page); } catch (e) { bodyFailed = false; }'), /bodyFailed 的写入形态必须是 `bodyFailed = true`/), 'S15 ⑧：catch 里写成 bodyFailed = false → 红');
+    check(hasS15(RUN(ARR).replace(BFC, 'try { await task(page); } catch (e) { } try { x(); } catch (e) { bodyFailed = true; }'), /必须属于 `await task\(page\)` 所在的 try/), 'S15 ⑧：写入在别的 try 的 catch 里 → 红');
+    check(hasS15(RUN(ARR).replace('let bodyFailed = false;', 'let bodyFailed = true;'), /bodyFailed 必须全文件恰好声明一次、let、初值 false/), 'S15 ⑧：初值不是 false → 红');
+    check(hasS15(RUN(ARR).replace('let bodyFailed = false;', 'var bodyFailed = false;'), /bodyFailed 必须全文件恰好声明一次、let、初值 false/), 'S15 ⑧：声明不是 let → 红');
+    check(hasS15(RUN(ARR).replace(BFC, 'await task(page);'), /await task\(page\)` 必须全文件恰好 1 处|bodyFailed 的写入必须全文件恰好 1 处/), 'S15 ⑧：本体不在 try 里（写入随之消失）→ 红');
+    check(hasS15(RUN(ARR).replace(BFC, 'try { await task(page); await task(page); } catch (e) { bodyFailed = true; }'), /await task\(page\)` 必须全文件恰好 1 处/), 'S15 ⑧：await task(page) 出现两处 → 红');
+    {
+      const realText = fs.readFileSync(BROWSER_SUITE_FILE, 'utf8').replace(/\r\n/g, '\n');
+      check(scanEvidenceGate(realText, 'lib/sysbuild-browser-suite.js', S15_REG).length === 0, 'S15 真实文件基线：lib/sysbuild-browser-suite.js 全绿（清单 / caseEvidence / 三个游标 / passed 唯一写入 / pageFor+buildPage 的 push 接收者都与登记全等）');
+      const mutS15 = (from, to, re, label) => { const m = realText.replace(from, to); const r = scanEvidenceGate(m, 'lib/sysbuild-browser-suite.js', S15_REG); check(m !== realText && r.some((f) => re.test(f.msg)), `S15 真实文件对照：${label} → 判红（实际 ${r.length} 条）`); };
+      mutS15("{ name: '关闭失败', read: () => caseTracked.flatMap((t) => t.closeFailures), take: () => takeClose() },", '', /证据来源清单的内容必须与登记原文全等/, '清单里删掉「关闭失败」一项');
+      mutS15("{ name: '页面错误',", "{ name: '页面报错',", /证据来源清单的内容必须与登记原文全等/, '清单里「页面错误」改名');
+      mutS15("take: () => { const fresh = takeInflight();", "take: () => { const fresh = [];", /证据来源清单的内容必须与登记原文全等/, '「仍在途回调」的取数函数改成永远空');
+      mutS15("const all = errors.slice(errorsBefore);", "const all = errors.slice(errors.length);", /证据来源清单的内容必须与登记原文全等/, '「页面错误」的读函数改成永远空（slice(errors.length)）');
+      mutS15("{ name: '主上下文关闭结果', read: () => mainCloseNote,", "{ name: '主上下文关闭结果', read: () => takeClose(),", /read 函数体不得推进游标/, 'MED-3：读函数改成调用 take*（清单全等门与 read 纯度门同时判红）');
+      mutS15('const caseEvidence = evidenceSources.flatMap((source) => source.read());', 'const caseEvidence = evidenceSources.flatMap((source) => source.take());', /caseEvidence 必须恰好声明一次/, 'MED-3：判定改读 take（游标语义）');
+      mutS15('const caseEvidence = evidenceSources.flatMap((source) => source.read());', 'const caseEvidence = evidenceSources.flatMap((source) => source.read()).slice(0, 0);', /caseEvidence 必须恰好声明一次/, 'caseEvidence 合成后被 slice(0, 0) 清空');
+      mutS15("const primary = bodyFailed ? failure : new Error(evidenceSources.flatMap((source) => source.read()).join('；'));", "const primary = bodyFailed ? failure : new Error(caseEvidence.join('；'));", /caseEvidence 声明之后只许被引用一次/, 'MED-3：报告文字改用 caseEvidence（多一处引用）');
+      mutS15("if (!bodyFailed && caseEvidence.length === 0) { passed += 1; passedNames.add(name); console.log('  ✓ ' + name); continue; }", "if (!bodyFailed && caseEvidence.length === 0) { passed += 1; passedNames.add(name); console.log('  ✓ ' + name); continue; }\n            if (!bodyFailed) { passed += 1; continue; }", /passed 的写入必须恰好 1 处/, '在唯一判定点之后再加一处 if (!bodyFailed) { passed += 1 }');
+      mutS15("if (!bodyFailed && caseEvidence.length === 0) { passed += 1;", 'if (!bodyFailed && caseEvidence.length === 0) { passed++;', /写入形态必须是 `passed \+= 1`/, '唯一判定点改写成 passed++');
+      mutS15('if (!bodyFailed && caseEvidence.length === 0) {', 'if (!bodyFailed) {', /所在 if 的条件必须与登记原文全等/, '唯一判定点的条件去掉 caseEvidence.length === 0（旧的只看本体）');
+      mutS15('myTracked.push(trackedItem);', 'staleList.push(trackedItem); myTracked.push(trackedItem);', /往未登记的数组 staleList 追加/, 'buildPage 里往未登记的数组 staleList push（新增证据载体却没登记）');
+      mutS15('bodyFailed = true;\n                failure = asError(', 'failure = asError(', /bodyFailed 的写入必须全文件恰好 1 处.*实际 0 处/, 'FB-2z-br3 MED-2：删掉 catch 里的 bodyFailed = true');
+      mutS15('catch (e) {\n                bodyFailed = true;', 'catch (e) {\n                if (e) bodyFailed = true;', BF_FIRST, 'FB-2z-br3 MED-2：catch 里条件写入 bodyFailed');
+      mutS15('if (sessionBroken && !aborted) aborted = sessionBroken;', 'bodyFailed = false; if (sessionBroken && !aborted) aborted = sessionBroken;', BF_WRITES, 'FB-2z-br3 MED-2：判定前加 bodyFailed = false');
+      mutS15('t.reportedClose = t.closeFailures.length; return fresh; });\n            const takePageErrors', 'return fresh; });\n            const takePageErrors', /takeClose 的定义必须与登记原文全等/, 'takeClose 游标不再推进已报告条数');
+    }
+  }
+
   const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'sysbuild-static-'));
   try {
     // 分类器自检：追加非法 JavaScript 的守卫副本必须判异常，不能被算作检出。
@@ -1848,7 +2730,7 @@ function selfTest() {
 }
 
 // 只读导出（#212 C1b，供 scripts/sysbuild-step1/mutation-check.js 读取）：变异登记、规则清单、S13 纯函数；入口只在直接运行本脚本时执行。
-module.exports = { MUTATIONS, RULES, scanRetired, collectRetiredFiles };
+module.exports = { MUTATIONS, RULES, scanRetired, collectRetiredFiles, scanBrowserSuite, scanEvidenceGate };
 if (require.main === module) {
   if (SELF_TEST) {
     process.exitCode = selfTest();

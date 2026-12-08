@@ -5,11 +5,12 @@ const path = require('node:path');
 const REVIEW_TASK = '第五步四角色意见评估与阶段任务走查';
 const CUT_AND_CLOSE = '第五步砍需求本人表态、调整与结项待办走查';
 
-function defineCases({ people, api, project, assignParty, pageFor, visit, contains, options, out, suffix, target, declareViaCard, preparePairVersion }) {
+function defineCases({ people, api, project, assignParty, pageFor, visit, contains, options, out, suffix, target, addBasis, preparePairVersion }) {
     return [[REVIEW_TASK, async (pm) => {
         const pid = await project('第五步意见任务_' + suffix);
         await assignParty(pid, 'demand', '走查需求方', people.owner, people.delegate);
-        await assignParty(pid, 'dev', '走查开发方', people.member, people.outsider);
+        // R3/R5：开发方只有「开发方负责人」一个角色，原「领导 + 代表」两人写法并成一人，本场景的开发方操作者 people.outsider 就是该负责人。
+        await assignParty(pid, 'dev', '走查开发方', people.outsider);
         const dialog = (page) => page.locator('#sbuiDialog');
         const field = (page, key) => dialog(page).locator('[name="' + key + '"]');
         const button = (page, name) => page.getByRole('button', { name, exact: true });
@@ -49,9 +50,9 @@ function defineCases({ people, api, project, assignParty, pageFor, visit, contai
         const developer = await pageFor(people.outsider, options.mutation);
         try {
             await visit(developer.page, '#project=' + pid);
-            await target('step5-opinion-todo-link', () => developer.page.getByRole('link', { name: '查看本项目意见待办', exact: true }).click());
-            const matching = developer.page.getByRole('row').filter({ hasText: title });
-            await matching.getByRole('link', { name: '查看意见', exact: true }).click();
+            // R1「精简导航」：独立待办页取消，项目页顶部的推进焦点横幅「处理意见 (N)」直接带到这条意见（原「查看本项目意见待办」+ 列表行「查看意见」两跳合并）。
+            await target('step5-opinion-todo-link', () => developer.page.getByRole('link', { name: /^处理意见 \(\d+\)$/ }).click());
+            await developer.page.getByRole('heading', { name: title, exact: true }).waitFor();
             await button(developer.page, '填写开发意见与工时').click();
             await field(developer.page, 'text').fill('可以复用现有查询，补一个项目内入口。');
             await field(developer.page, 'estimated_hours').fill('1.5');
@@ -69,12 +70,19 @@ function defineCases({ people, api, project, assignParty, pageFor, visit, contai
             await target('step5-task-link', async () => {
                 assert.ok(taskHref?.includes('&work_task='));
                 await visit(developer.page, taskHref);
-                await button(developer.page, '标为完成').click();
+                await button(developer.page, '提交完成待复核').click();
             });
+            // 任务完成改为「开发提交完成待复核 → 有权复核的人确认到位」两步（原开发负责人一步「标为完成」取消；「直接标为完成」另归 PM / 管理员，不在本场景断言）。
             await field(developer.page, 'text').fill('对账入口联调完成。');
-            await dialogButton(developer.page, '标为完成').click();
+            await dialogButton(developer.page, '提交待复核').click();
             const task = Number(new URLSearchParams(new URL(developer.page.url()).hash.slice(1)).get('work_task'));
-            await shot(developer.page, developer.page.getByText('对账入口联调完成。', { exact: true }), '开发负责人-任务完成');
+            await shot(developer.page, developer.page.getByText('对账入口联调完成。', { exact: true }).first(), '开发负责人-任务待复核');
+            const submitted = (await api(people.pm, 'GET', '/tasks/' + task)).task;
+            assert.deepStrictEqual([submitted.status === 'done', submitted.review.status], [false, 'submitted'], '提交待复核后任务尚未完成');
+            await visit(pm, taskHref);
+            await button(pm, '✓ 确认已到位（完成）').click();
+            await dialogButton(pm, '确认到位并完成').click();
+            await shot(pm, pm.getByText('复核确认已到位（任务完成）', { exact: false }).first(), 'PM-任务复核完成');
             const saved = await api(people.pm, 'GET', '/tasks/' + task);
             assert.deepStrictEqual([saved.task.source_opinion_id, saved.task.assignee_user_id, saved.task.status], [id, people.outsider.id, 'done']);
         } finally {
@@ -83,7 +91,7 @@ function defineCases({ people, api, project, assignParty, pageFor, visit, contai
     }], [CUT_AND_CLOSE, async (pm) => {
         const pid = await project('砍需求与结项走查_' + suffix);
         await assignParty(pid, 'demand', '范围原确认需求部门', people.owner, people.delegate);
-        await assignParty(pid, 'dev', '提出调整的开发方', people.member, people.outsider);
+        await assignParty(pid, 'dev', '提出调整的开发方', people.outsider);
         const projectPath = '/projects/' + pid;
         const call = (method, route, body, expected) => api(people.pm, method, route, body, expected);
         const plan = await call('GET', projectPath + '/plan');
@@ -108,28 +116,39 @@ function defineCases({ people, api, project, assignParty, pageFor, visit, contai
             if (type === 'overall' || type === 'batch_accept') await preparePairVersion(pid, id, type);
             else {
                 const saved = await call('GET', versionPath(id));
-                await call('PATCH', versionPath(id), { snapshot_json: { ...saved.snapshot_json, text: '第五步走查确认正文' } });
+                // R2：立项必须选入带附件的书面依据版本（无书面依据声明取消）。
+                const selected = type === 'initiation' ? { material_version_ids: [(await addBasis(pid)).id] } : {};
+                await call('PATCH', versionPath(id), { snapshot_json: { ...saved.snapshot_json, text: '第五步走查确认正文', ...selected } });
             }
             return id;
         }
-        async function makeEffective(vid, person) {
+        // 需求与计划确认须有开发方负责人共同确认：按任务的必需确认人逐个找到账号确认，不再假定只有一个任务。
+        async function makeEffective(vid, kind) {
             await call('POST', versionPath(vid) + '/submit', {});
             const tasks = (await call('GET', versionPath(vid) + '/confirm-tasks')).tasks;
-            assert.strictEqual(tasks.length, 1);
-            const id = tasks[0].task_id;
-            const seen = await api(person, 'GET', '/confirm-tasks/' + id);
-            await api(person, 'POST', '/confirm-tasks/' + id + '/decide', {
-                revision_id: seen.revision.id, object_version_id: seen.task.object_version_id,
-                decision: 'confirm', checkbox_text: seen.checkbox_texts.confirm,
-            });
+            const projectView = await call('GET', projectPath);
+            // LOW-2：任务数按包类型核精确数量——立项 = 1；需求与计划 = 需求方部门数 + 1（开发方负责人）；其余类型至少 1
+            if (kind === 'initiation') assert.strictEqual(tasks.length, 1, '立项确认任务数应为 1');
+            else if (kind === 'overall') assert.strictEqual(tasks.length, projectView.parties.filter((p) => p.side === 'demand').length + 1, '需求与计划确认任务数应为需求方部门数 + 1');
+            else assert.ok(tasks.length >= 1);
+            const members = projectView.members;
+            for (const task of tasks) {
+                const member = members.find((m) => m.id === task.current_revision.required_member_id);
+                const person = Object.values(people).find((p) => p.id === member.user_id);
+                assert.ok(person, '确认人账号可识别');
+                const seen = await api(person, 'GET', '/confirm-tasks/' + task.task_id);
+                await api(person, 'POST', '/confirm-tasks/' + task.task_id + '/decide', {
+                    revision_id: seen.revision.id, object_version_id: seen.task.object_version_id,
+                    decision: 'confirm', checkbox_text: seen.checkbox_texts.confirm,
+                });
+            }
         }
-        await declareViaCard(pm, pid);
-        await makeEffective(await draft('initiation'), people.owner);
+        await makeEffective(await draft('initiation'), 'initiation');
         for (const node of [closingNode, milestone]) await call('POST', '/nodes/' + node.id + '/schedule',
             { kind: 'plan', planned_start: '2026-11-02', planned_end: '2026-11-30' }, 201);
         const scope = await draft('overall');
-        await makeEffective(scope, people.delegate);
-        await makeEffective(await draft('batch_accept', batch), people.delegate);
+        await makeEffective(scope, 'overall');
+        await makeEffective(await draft('batch_accept', batch));
         await call('POST', '/batches/' + batch + '/golive', {});
         await call('POST', '/nodes/' + milestone.id + '/materials/operations-handover/not-applicable', { reason: '走查样本由原值班人员覆盖运维交接' }, 201);
         await call('POST', '/nodes/' + closingNode.id + '/start', {});
@@ -178,8 +197,8 @@ function defineCases({ people, api, project, assignParty, pageFor, visit, contai
             assert.equal(await button(lead.page, '本人表态').count(), 0);
             await shot(lead.page, table, '领导-砍需求只读');
             await visit(resp.page, '#project=' + pid);
-            await resp.page.getByRole('link', { name: '查看本项目意见待办', exact: true }).click();
-            await resp.page.getByRole('row').filter({ hasText: title }).getByRole('link', { name: '查看意见', exact: true }).click();
+            await resp.page.getByRole('link', { name: /^处理意见 \(\d+\)$/ }).click();
+            await resp.page.getByRole('heading', { name: title, exact: true }).waitFor();
             await target('step5-cut-personal', () => button(resp.page, '本人表态').click());
             await field(resp.page, 'decision').selectOption('agree');
             await shot(resp.page, field(resp.page, 'decision'), '负责人-本人表态');
@@ -210,12 +229,12 @@ function defineCases({ people, api, project, assignParty, pageFor, visit, contai
 
 const MUTATIONS = [
     { id: 'step5-hide-dispose', file: 'sysbuild-work.js', from: 'if (o.actions.dispose === true) actions.appendChild', to: 'if (false) actions.appendChild', expect: REVIEW_TASK, expectFailure: '[step5-disposal]' },
-    { id: 'step5-hide-task-result', file: 'sysbuild-work.js', from: "buttons.appendChild(A.command('标为完成'", to: "buttons.appendChild(A.command('错误入口'", expect: REVIEW_TASK, expectFailure: '[step5-task-link]' },
+    { id: 'step5-hide-task-result', file: 'sysbuild-work.js', from: "buttons.appendChild(A.command(label, (cc) => submitTaskReview(detail, task, cc)", to: "buttons.appendChild(A.command('错误入口', (cc) => submitTaskReview(detail, task, cc)", expect: REVIEW_TASK, expectFailure: '[step5-task-link]' },
     { id: 'step5-task-url-overwrites-confirmation', file: 'sysbuild-work.js', from: 'work_task: workTask', to: 'task: workTask', expect: REVIEW_TASK, expectFailure: '[step5-task-link]' },
-    { id: 'step5-hide-personal-cut', file: 'sysbuild-work.js', from: "row.can_decide === true ? A.command('本人表态'", to: "false ? A.command('本人表态'", expect: CUT_AND_CLOSE, expectFailure: '[step5-cut-personal]' },
+    { id: 'step5-hide-personal-cut', file: 'sysbuild-work.js', from: "row.can_decide === true ? A.command(row.decide_mode === 'admin' ? '管理员代办表态' : '本人表态'", to: "false ? A.command(row.decide_mode === 'admin' ? '管理员代办表态' : '本人表态'", expect: CUT_AND_CLOSE, expectFailure: '[step5-cut-personal]' },
     { id: 'step5-missing-closing-version-link', file: 'sysbuild-packages.js', from: 'A.row(...data.submit_block.pending_work.map((item) => A.work.itemLink(detail.project.id, item)))', to: 'null', expect: CUT_AND_CLOSE, expectFailure: '[step5-closing-version-link]' },
     { id: 'step5-missing-closing-stage-link', file: 'sysbuild-plan.js', from: 'if (r.pending_work?.length) item.appendChild', to: 'if (false) item.appendChild', expect: CUT_AND_CLOSE, expectFailure: '[step5-closing-stage-link]' },
-    { id: 'step5-missing-opinion-todo-link', file: 'sysbuild-page.js', from: "if (opinions.length) pending.appendChild(A.link('查看本项目意见待办'", to: "if (false) pending.appendChild(A.link('查看本项目意见待办'", expect: REVIEW_TASK, expectFailure: '[step5-opinion-todo-link]' },
+    { id: 'step5-missing-opinion-todo-link', file: 'sysbuild-page.js', from: "actions.appendChild(A.link('处理意见 (' + opinions.length + ')'", to: "void (A.link('处理意见 (' + opinions.length + ')'", expect: REVIEW_TASK, expectFailure: '[step5-opinion-todo-link]' },
 ];
 
 module.exports = { defineCases, MUTATIONS };

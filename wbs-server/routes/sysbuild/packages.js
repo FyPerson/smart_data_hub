@@ -11,6 +11,7 @@
 'use strict';
 const materialsCore = require('./materials-core');
 const express = require('express');
+const crypto = require('crypto');
 const schema = require('./schema');
 const rules = require('./rules');
 const { makeError } = require('./db');
@@ -20,7 +21,7 @@ const entriesCore = require('./entries-core'); // C6a：结项包提交前置 cl
 const { pendingClosingWork, pendingWorkMessage, scopeAdjustments } = require('./work-core');
 const cards = require('./stage-cards');
 const { currentScopePlans } = require('./scope-plans');
-const { readSubmissionScope } = require('./submission-scope');
+const { readSubmissionScope, readSubmissionMaterials } = require('./submission-scope');
 
 const SNAPSHOT_MAX_BYTES = 64 * 1024;
 const SNAPSHOT_MAX_DEPTH = 64;
@@ -124,6 +125,116 @@ async function versionFactsOf(q, pkg, ver, project) {
 // 内容包版本动作（编辑 / 提交 / 撤回）的 target 构造：读接口 actions 与写端点（本文件与 confirm.js）共用这一份。
 //   facts = versionFactsOf 的结果（只有提交需要；编辑 / 撤回不传）。
 const versionTarget = (ver, pkg, batchStatus, facts) => Object.assign({ versionStatus: ver.status, packageType: pkg.type, batchStatus }, facts);
+// 建新草稿版本（package_version_create）的 target 构造：读接口 actions.new_version、写端点与 FB-1 B13 的立项通知自动建草稿共用这一份。
+const newVersionTarget = (versions, pkg, batchStatus) => ({
+  packageType: pkg.type,
+  hasDraft: versions.some((v) => v.status === 'draft'),
+  hasPending: versions.some((v) => v.status === 'pending'),
+  hasEffective: versions.some((v) => v.status === 'effective'),
+  batchStatus,
+});
+
+// 草稿修订标识（B31，302 H1）：草稿 snapshot_json 文本的 sha256 前 16 位；草稿保存 / 发起带 expected_revision 与此对拍（updated_at 只到秒，不能当修订标识）。
+const draftRevision = (snapshotText) => crypto.createHash('sha256').update(String(snapshotText === null || snapshotText === undefined ? '' : snapshotText)).digest('hex').slice(0, 16);
+
+// 提交被挡的结构化原因（B32，302 M1）：内容包版本详情 GET、立项通知 GET 共用。v = rules.checkOp('package_version_submit', …) 的拒绝；null = 可提交或无权限（403 不给原因）。
+//   block_code = 稳定拒绝原因码（rules.js package_version_submit 各分支；提交端点的 409 回包带同一个字段，与本对象逐字段一致）；项目只读给 PROJECT_READONLY。
+//   「可发起」标志不放在本对象里（对象存在即被挡）：内容包详情 GET 的 can_submit / actions.submit、立项通知 GET 与立项卡的 can_submit 是同一判定。
+function submitBlockOfTarget(access, target) {
+  const v = rules.checkOp('package_version_submit', access, access.project, target);
+  return v && v.status !== 403 ? {
+    code: v.code, block_code: v.block_code || (v.code === 'SYSBUILD_PROJECT_READONLY' ? 'PROJECT_READONLY' : 'UNKNOWN'),
+    message: v.message, ...(v.field ? { field: v.field } : {}),
+    ...(v.pending_work ? { pending_work: v.pending_work } : {}),
+  } : null;
+}
+
+// 项目当前最新的合格书面立项依据（立项通知读写两端、立项卡、发起预估共用，FB-1e 从 initiation-notify.js 提到这里）：
+//   立项节点（未取消）下 initiation-basis 材料的版本按版本号倒序，第一个仍合格（有附件且未删除 / 未遮蔽 / 未缺失）的版本；allVersionIds = 该材料的全部版本编号（含已不合格的旧版）。
+async function latestQualifiedInitiationBasis(q, projectId) {
+  const node = await q.get(
+    "SELECT id, status FROM sysbuild_nodes WHERE project_id = ? AND batch_id IS NULL AND template_key = 'p_initiation' LIMIT 1",
+    [projectId]
+  );
+  if (!node || node.status === 'cancelled') return { node: node || null, material: null, version: null, allVersionIds: [] };
+  const mat = await q.get("SELECT id, name FROM sysbuild_materials WHERE node_id = ? AND material_key = 'initiation-basis' LIMIT 1", [node.id]);
+  if (!mat) return { node, material: null, version: null, allVersionIds: [] };
+  const versions = await q.all('SELECT id, version_no, body, created_at FROM sysbuild_material_versions WHERE material_id = ? ORDER BY version_no DESC', [mat.id]);
+  const allVersionIds = versions.map((v) => v.id);
+  for (const v of versions) {
+    const [selected] = await materialsCore.selectedMaterials(q, projectId, { material_version_ids: [v.id] }, { usable: false });
+    if (materialsCore.isQualifiedVersion(selected)) return { node, material: mat, version: v, allVersionIds };
+  }
+  return { node, material: mat, version: null, allVersionIds };
+}
+
+const DEFAULT_INITIATION_TEXT = '已上传书面立项依据，现发起立项确认并同步通知项目相关人员。';
+
+// 立项通知「自动发起」的来源版本（FB-2g G1，313 H1）：有草稿取草稿，没有草稿取最新一版（versions[0]，写端点据此建新草稿），一个版本都没有 = null。
+//   来源判定只有这一处：initiationAutoSnapshot（构造将要提交的快照）、立项通知读接口的 auto_source、写端点的 expected_source_* 比对都调它；versions 按 version_no、id 倒序。
+function initiationAutoSource(versions) {
+  return versions.find((v) => v.status === 'draft') || versions[0] || null;
+}
+
+// 立项通知「自动发起」时将要提交的快照（FB-1e M-1，预筛 M-1）：立项通知写端点（initiation-notify.js 建 / 改草稿）与发起预估（下面 initiationScopeRejection）共用这一个构造，
+//   不再各自拼一份。versions = 立项包全部版本（version_no、id 倒序；至少含 status / snapshot_json），basis = latestQualifiedInitiationBasis 的结果。
+//   规则：有草稿取草稿的快照；没有草稿取最新一版（versions[0]，写端点据此建新草稿）的快照；去掉「无书面依据理由」；去掉旧的立项依据材料版本，加入最新合格依据；正文按 givenText → 原正文 → 依据正文 → 项目目标 → 缺省文案。
+//   opts = { givenText, goal }（只写端点需要正文，预估只看材料引用，不传）。
+function initiationAutoSnapshot(versions, basis, opts) {
+  const o = opts || {};
+  const source = initiationAutoSource(versions);
+  const snap = source ? materialsCore.snapshotObject(source.snapshot_json) : {};
+  delete snap.no_written_basis_reason;
+  const oldBasisIds = new Set((basis.allVersionIds || []).map(Number));
+  const kept = (Array.isArray(snap.material_version_ids) ? snap.material_version_ids : [])
+    .map(Number)
+    .filter((id) => Number.isSafeInteger(id) && id > 0 && !oldBasisIds.has(id));
+  if (basis.version) kept.push(basis.version.id);
+  snap.material_version_ids = Array.from(new Set(kept));
+  const existingText = typeof snap.text === 'string' ? snap.text.trim() : '';
+  const basisText = basis.version && typeof basis.version.body === 'string' ? basis.version.body.trim() : '';
+  const goalText = typeof o.goal === 'string' ? o.goal.trim() : '';
+  snap.text = o.givenText || existingText || basisText || goalText || DEFAULT_INITIATION_TEXT;
+  return snap;
+}
+
+// 立项确认「会被什么挡住」的预估（B32）：立项卡与立项通知 GET 共用。立项通知入口发起时会重写草稿（选入最新合格依据、正文取缺省值）再提交，所以预估按将要自动提交的那份快照判（见下），
+//   即按「会自动提交的那份草稿」判：依据以 hasBasis 为准、正文视为齐全，核确认人齐全、权限与项目状态（同一个 rules.package_version_submit）。返回 null = 不被挡（或无权限，403 不给原因）。
+//   FB-1d M2（305）：发起会保留草稿里的材料引用，其中若有已删除材料卡片的版本，实际送审会被 B20 拒绝，预估同一个判定，给出同一个 scopeRejection（block_code SCOPE_REJECTED）。
+//   FB-1e M-1：预估的材料来源 = initiationAutoSnapshot（与写端点同一个构造；没有草稿时取最新一版的快照，撤回后的 v1 里的引用同样要核），
+//   取数 = submission-scope.readSubmissionMaterials（usable: true，已遮蔽 / 已删除附件的拒绝、已删除自建卡拒绝都与实际送审同一份代码）。
+//   FB-1f L2（307）：依据对象 basis 由调用方读出后传入（立项通知 GET 用同一个对象推导 hasBasis 与这里的自动提交快照；立项卡入口读一次后传入），预估里不再查第二次，
+//   同一响应里的依据状态与材料检查不会基于两次读取。
+//   FB-1f L1（307）：预估只核材料引用（readSubmissionMaterials），不读内容包版本自身的附件——立项包草稿直属附件生产环境没有写入口（305 M5），
+//   送审那一步在这条路径上读不到内容包自身附件，只可能抛 500 内部错误（上面 catch 归一为内部错误）、不产生业务拒绝，所以预估不需要复核它。
+async function initiationScopeRejection(q, projectId, basis) {
+  try {
+    const versions = await q.all(
+      `SELECT v.id AS id, v.version_no AS version_no, v.status AS status, v.snapshot_json AS snapshot_json
+         FROM sysbuild_package_versions v JOIN sysbuild_packages p ON p.id = v.package_id
+        WHERE p.project_id = ? AND p.batch_id IS NULL AND p.type = 'initiation' ORDER BY v.version_no DESC, v.id DESC`,
+      [projectId]
+    );
+    const snap = initiationAutoSnapshot(versions, basis);
+    await readSubmissionMaterials(q, projectId, snap);
+    return undefined;
+  } catch (error) {
+    // 与 versionFactsOf 同一个归一：业务拒绝（400 / 409）原样给出，其余记内部错误（读接口不因预估失败而 500）
+    const exposed = error && (error.code === 'SYSBUILD_INTERNAL' || ([400, 409].includes(error.status) && typeof error.code === 'string' && error.code.startsWith('SYSBUILD_')));
+    return exposed ? { status: error.status, code: error.code, message: error.message, field: error.field } : { status: 500, code: 'SYSBUILD_INTERNAL', message: '内部错误' };
+  }
+}
+// FB-2e B3：只收依据对象，「有无依据」在这里由 basis.version 派生；basis 缺失直接抛错，不静默当成「没有依据」。
+async function initiationSubmitBlock(q, access, projectId, basis) {
+  if (!basis || typeof basis !== 'object') throw new Error('initiationSubmitBlock 需要依据对象（latestQualifiedInitiationBasis 的返回值）');
+  const hasBasis = !!basis.version;
+  return submitBlockOfTarget(access, {
+    versionStatus: 'draft', packageType: 'initiation', batchStatus: undefined, parentSuperseded: false,
+    confirmersMissing: await confirmCore.confirmersMissing(q, projectId, 'initiation'),
+    initiationBasis: hasBasis ? 'ok' : 'missing', hasConfirmationText: true,
+    scopeRejection: await initiationScopeRejection(q, projectId, basis),
+  });
+}
 
 // form 与 parent_overall_version_id 按项目现状计算（建草稿版本与提交确认时的重算共用这一个函数，修订批二 LOW-4）：
 //   form：只在总体规划包的版本上填写——使用现行合并形态 overall_batch_req；
@@ -225,14 +336,7 @@ function createPackageRoutes(ctx) {
   }
   const listVersions = (q, pkid) => q.all('SELECT id, version_no, status FROM sysbuild_package_versions WHERE package_id = ? ORDER BY version_no, id', [pkid]);
 
-  // target 构造（读写两端同一份）。versionTarget 在模块级定义并导出（C4a 预筛 L4：confirm.js 的提交 / 撤回与本文件的版本详情 actions 共用同一份）。
-  const newVersionTarget = (versions, pkg, batchStatus) => ({
-    packageType: pkg.type,
-    hasDraft: versions.some((v) => v.status === 'draft'),
-    hasPending: versions.some((v) => v.status === 'pending'),
-    hasEffective: versions.some((v) => v.status === 'effective'),
-    batchStatus,
-  });
+  // target 构造（读写两端同一份）。versionTarget / newVersionTarget 在模块级定义并导出（C4a 预筛 L4：confirm.js 的提交 / 撤回与本文件的版本详情 actions 共用同一份）。
   function versionActions(access, ver, pkg, versions, batchStatus, facts) {
     const t = versionTarget(ver, pkg, batchStatus, facts);
     return {
@@ -251,11 +355,7 @@ function createPackageRoutes(ctx) {
   //   只对草稿给；无权限（403）不给原因，交由按钮不显示即可；其余拒绝原样给出 code 与文案，前端只展示、不据此另判。
   function submitBlockOf(access, ver, pkg, batchStatus, facts) {
     if (ver.status !== 'draft') return null;
-    const v = rules.checkOp('package_version_submit', access, access.project, versionTarget(ver, pkg, batchStatus, facts));
-    return v && v.status !== 403 ? {
-      code: v.code, message: v.message, ...(v.field ? { field: v.field } : {}),
-      ...(v.pending_work ? { pending_work: v.pending_work } : {}),
-    } : null;
+    return submitBlockOfTarget(access, versionTarget(ver, pkg, batchStatus, facts));
   }
   function parseSnapshot(text) {
     try { return JSON.parse(text); } catch (_) { return {}; }
@@ -355,7 +455,8 @@ function createPackageRoutes(ctx) {
       await emit(q, user, pkg.project_id, 'package_version', ins.lastID, 'package_version_created', {
         package_id: pkid, version_no: versionNo, form, parent_overall_version_id: parentId,
       });
-      return { version: { id: ins.lastID, package_id: pkid, version_no: versionNo, status: 'draft', form, parent_overall_version_id: parentId } };
+      // FB-2g G7（314 H1）：回包带这次插入的快照文本的修订标识（与随后读接口对同一行算出的 draftRevision 相同），前端以它为「建后首次读取」的基准
+      return { version: { id: ins.lastID, package_id: pkid, version_no: versionNo, status: 'draft', form, parent_overall_version_id: parentId, revision: draftRevision(prevSnapshot) } };
     });
     res.status(201).json(out);
   }));
@@ -364,7 +465,13 @@ function createPackageRoutes(ctx) {
   router.patch('/sysbuild/package-versions/:vid', parseJsonBody, handle(async (req, res) => {
     const vid = readIdParam(req.params.vid, 'vid', '版本编号');
     const body = bodyOf(req);
-    onlyKeys(body, ['snapshot_json']);
+    onlyKeys(body, ['snapshot_json', 'expected_revision']);
+    // B31（302 H1）：可带 expected_revision（页面上看到的草稿修订标识 = 草稿内容摘要 draftRevision，取自读接口 version.revision / 上一次保存的响应），事务内核对，期间被他人保存过 → 409。
+    //   不用 updated_at：它只到秒，同一秒内两次保存分不出来；摘要随内容变化。
+    //   FB-2z-s4a（347 H1，用户 12-07 裁定「内容交给别人确认的写入必须绑定页面所见版本」）：expected_revision 必带，缺 → 400（带字段名）；不符 → 409（下面事务内）。
+    if (!Object.hasOwn(body, 'expected_revision')) throw invalid('缺少 expected_revision（页面所见的草稿修订标识）', 'expected_revision');
+    if (typeof body.expected_revision !== 'string' || !body.expected_revision) throw invalid('expected_revision 须是草稿的修订标识文本', 'expected_revision');
+    const expectedRevision = body.expected_revision;
     const snap = body.snapshot_json;
     if (snap === null || typeof snap !== 'object' || Array.isArray(snap)) throw invalid('snapshot_json 必须是 JSON 对象', 'snapshot_json');
     checkSnapshotValue(snap, 1);
@@ -375,19 +482,240 @@ function createPackageRoutes(ctx) {
     const out = await db.withWriteTxn(async (q) => {
       const { ver, pkg, access, batchStatus } = await loadVersionCtx(q, vid, user);
       rules.assertOp('package_version_edit', access, access.project, versionTarget(ver, pkg, batchStatus));
-      // L2 initiation: validate a supplied declaration before saving the draft snapshot.
-      if (pkg.type === 'initiation' && Object.hasOwn(snap, 'no_written_basis_reason')) throw invalid('请在立项依据卡片填写无书面依据原因', 'snapshot_json.no_written_basis_reason');
+      if (expectedRevision !== draftRevision(ver.snapshot_json)) {
+        throw makeError(409, 'SYSBUILD_VERSION_CHANGED', '草稿已被他人修改，请刷新后核对最新内容再保存');
+      }
+      // L2 initiation: disallow no_written_basis_reason; initiation requires a written basis attachment.
+      if (pkg.type === 'initiation' && Object.hasOwn(snap, 'no_written_basis_reason')) throw invalid('立项必须提供书面立项依据，不支持无书面依据声明', 'snapshot_json.no_written_basis_reason');
       await materialsCore.selectedMaterials(q, pkg.project_id, snap, { usable: true });
       // 条件更新（schema.CONDITIONAL_UPDATES）：WHERE 带 status = 'draft'，影响行数 0 → 409。
       const r = await q.run("UPDATE sysbuild_package_versions SET snapshot_json = ?, updated_at = datetime('now','localtime') WHERE id = ? AND status = 'draft'", [text, vid]);
       if (r.changes === 0) throw stateError('版本状态已变化，请刷新后重试');
       await emit(q, user, pkg.project_id, 'package_version', vid, 'package_version_edited', { package_id: pkg.id, version_no: ver.version_no, bytes });
-      return { version: { id: vid, status: 'draft', snapshot_json: snap } };
+      const saved = await q.get('SELECT snapshot_json FROM sysbuild_package_versions WHERE id = ?', [vid]);
+      return { version: { id: vid, status: 'draft', snapshot_json: snap, revision: draftRevision(saved ? saved.snapshot_json : text) } };
     });
     res.json(out);
   }));
 
   // ── GET /sysbuild/projects/:id/packages ────────────────────────────────────────────────────────
+  async function versionConfirmers(q, projectId, versionId) {
+    const rows = await q.all(
+      `SELECT m.user_id AS required_user_id,
+              COALESCE(ru.display_name, ru.username) AS required_name,
+              c.method AS method,
+              c.actor_user_id AS actor_user_id,
+              COALESCE(au.display_name, au.username) AS actor_name
+         FROM sysbuild_confirm_tasks t
+         JOIN sysbuild_confirm_task_revisions r ON r.task_id = t.id AND r.status = 'confirmed'
+          AND r.rev_no = (SELECT MAX(r2.rev_no) FROM sysbuild_confirm_task_revisions r2 WHERE r2.task_id = t.id)
+         LEFT JOIN sysbuild_members m ON m.id = r.required_member_id
+         LEFT JOIN users ru ON ru.id = m.user_id
+         LEFT JOIN sysbuild_confirmations c ON c.task_revision_id = r.id AND c.decision = 'confirm'
+         LEFT JOIN users au ON au.id = c.actor_user_id
+        WHERE t.project_id = ? AND t.object_type = 'package_version' AND t.object_version_id = ? AND t.purpose = 'package_confirm'
+        ORDER BY t.id, c.id`,
+      [projectId, versionId]
+    );
+    return rows.map((row) => {
+      const byProxy = row.method === 'platform' && row.actor_user_id !== null && row.required_user_id !== null
+        && Number(row.actor_user_id) !== Number(row.required_user_id);
+      return {
+        name: row.required_name || row.actor_name || null,
+        actor_name: row.actor_name || null,
+        by_admin_proxy: byProxy,
+      };
+    }).filter((item) => item.name);
+  }
+  async function versionTasksSummary(q, projectId, versionId, user, access, objectStatus) {
+    const rows = await q.all(
+      `SELECT t.id AS task_id,
+              t.party_id AS party_id,
+              p.name AS party_name,
+              p.side AS party_side,
+              r.id AS revision_id,
+              r.rev_no AS rev_no,
+              r.status AS status,
+              r.created_at AS rev_created_at,
+              r.required_member_id AS required_member_id,
+              r.basis_appointment_id AS basis_appointment_id,
+              r.basis_delegation_id AS basis_delegation_id,
+              m.user_id AS required_user_id,
+              COALESCE(ru.display_name, ru.username) AS required_name,
+              c.decision AS decision,
+              c.method AS method,
+              c.actor_user_id AS actor_user_id,
+              COALESCE(au.display_name, au.username) AS actor_name,
+              c.reason AS reason,
+              c.created_at AS decided_at
+         FROM sysbuild_confirm_tasks t
+         JOIN sysbuild_confirm_task_revisions r ON r.task_id = t.id
+          AND r.rev_no = (SELECT MAX(r2.rev_no) FROM sysbuild_confirm_task_revisions r2 WHERE r2.task_id = t.id)
+         LEFT JOIN sysbuild_parties p ON p.id = t.party_id
+         LEFT JOIN sysbuild_members m ON m.id = r.required_member_id
+         LEFT JOIN users ru ON ru.id = m.user_id
+         LEFT JOIN sysbuild_confirmations c ON c.id = (
+           SELECT MAX(c2.id) FROM sysbuild_confirmations c2 WHERE c2.task_revision_id = r.id
+         )
+         LEFT JOIN users au ON au.id = c.actor_user_id
+        WHERE t.project_id = ? AND t.object_type = 'package_version' AND t.object_version_id = ? AND t.purpose = 'package_confirm'
+        ORDER BY t.id`,
+      [projectId, versionId]
+    );
+    const uid = Number(user && user.id);
+    const out = [];
+    for (const row of rows) {
+      const isRequired = row.required_user_id !== null && Number(row.required_user_id) === uid;
+      const byProxy = row.method === 'platform' && row.actor_user_id !== null && row.required_user_id !== null
+        && Number(row.actor_user_id) !== Number(row.required_user_id);
+      // B19（S3a-2 预筛 MED-3）：can_decide = rules.opAllowed('confirm_decide')，target 与 confirm.js decideTarget 同源（isRequired / 当前修订 / 对象版本待确认 / 失去资格原因）；
+      //   只读的必需确认人本人为 true（方案 §5.1），平台管理员代办分支由规则自带只读否决。资格检查只对待确认修订做（与 decideTarget 同一条件）。
+      const loss = row.status === 'pending' ? await confirmCore.qualificationLoss(q, row) : null;
+      const canDecide = rules.opAllowed('confirm_decide', access, access.project, {
+        isRequired, currentRevisionId: row.revision_id, revisionStatus: row.status, objectVersionId: versionId, objectPending: objectStatus === 'pending', qualificationLoss: loss,
+      });
+      out.push({
+        task_id: row.task_id,
+        revision_id: row.revision_id,
+        rev_no: row.rev_no,
+        created_at: row.rev_created_at || null,
+        party_id: row.party_id,
+        party_name: row.party_name || null,
+        party_side: row.party_side || null,
+        required_name: row.required_name || null,
+        status: row.status,
+        decision: row.decision || null,
+        reason: row.reason || null,
+        decided_at: row.decided_at || null,
+        actor_name: row.actor_name || null,
+        by_admin_proxy: byProxy,
+        can_decide: canDecide,
+        decide_mode: canDecide ? (isRequired ? 'self' : 'admin') : null,
+      });
+    }
+    return out;
+  }
+  async function versionPendingConfirmers(q, projectId, versionId) {
+    const rows = await q.all(
+      `SELECT COALESCE(ru.display_name, ru.username) AS required_name
+         FROM sysbuild_confirm_tasks t
+         JOIN sysbuild_confirm_task_revisions r ON r.task_id = t.id AND r.status = 'pending'
+          AND r.rev_no = (SELECT MAX(r2.rev_no) FROM sysbuild_confirm_task_revisions r2 WHERE r2.task_id = t.id)
+         LEFT JOIN sysbuild_members m ON m.id = r.required_member_id
+         LEFT JOIN users ru ON ru.id = m.user_id
+        WHERE t.project_id = ? AND t.object_type = 'package_version' AND t.object_version_id = ? AND t.purpose = 'package_confirm'
+        ORDER BY t.id`,
+      [projectId, versionId]
+    );
+    return rows.map((row) => row.required_name).filter(Boolean);
+  }
+  async function versionDocuments(q, project, pkg, ver) {
+    const snap = parseSnapshot(ver.snapshot_json);
+    const documents = [];
+    let selected = [];
+    if (Array.isArray(snap.material_version_ids) && snap.material_version_ids.length > 0) {
+      try {
+        selected = await materialsCore.selectedMaterials(q, project.id, snap, { usable: false });
+      } catch (_) {
+        selected = [];
+      }
+    }
+    for (const m of selected) {
+      if (Array.isArray(m.attachments) && m.attachments.length > 0) {
+        for (const att of m.attachments) {
+          documents.push({
+            kind: 'attachment',
+            attachment_id: att.attachment_id,
+            material_name: m.name,
+            name: att.masked ? null : att.name,
+            size: att.size ?? null,
+            mime_type: att.mime_type || null,
+            is_image: !!att.is_image,
+            masked: !!att.masked,
+            deleted: !!att.deleted,
+            missing: att.missing === true, // B30（300 M5）：沿用附件公开视图的缺失标志（文件记录找不到），前端据此显示「附件缺失」而不是普通附件
+          });
+        }
+      } else {
+        documents.push({
+          kind: 'material',
+          material_name: m.name,
+          name: m.name,
+          masked: false,
+          deleted: false,
+          missing: false,
+        });
+      }
+    }
+    let noWrittenBasis = false;
+    let noWrittenBasisReason = null;
+    if (pkg.type === 'initiation' && documents.length === 0) {
+      if (typeof snap.no_written_basis_reason === 'string' && snap.no_written_basis_reason.trim()) {
+        noWrittenBasis = true;
+        noWrittenBasisReason = snap.no_written_basis_reason.trim();
+      } else if (ver.status === 'draft') {
+        const basis = await cards.submissionBasis(q, pkg, project.build_type, []);
+        if (basis && basis.declaration) {
+          noWrittenBasis = true;
+          noWrittenBasisReason = basis.declaration.reason || null;
+        }
+      }
+    }
+    let textSummary = null;
+    let textPreview = null;
+    if (typeof snap.text === 'string') {
+      const compact = snap.text.replace(/\s+/g, ' ').trim();
+      if (compact) {
+        const chars = Array.from(compact);
+        textSummary = chars.length > 36 ? `${chars.slice(0, 36).join('')}…` : compact;
+        textPreview = chars.length > 240 ? `${chars.slice(0, 240).join('')}…` : compact;
+      }
+    }
+    return {
+      documents,
+      no_written_basis: noWrittenBasis,
+      no_written_basis_reason: noWrittenBasisReason,
+      text_summary: textSummary,
+      text_preview: textPreview,
+    };
+  }
+  async function versionLifecycleMeta(q, projectId, versionId, status) {
+    if (status === 'draft') {
+      return { submitted_at: null, submitted_by: null, withdrawn_at: null, withdrawn_by: null, withdrawn_reason: null };
+    }
+    const rows = await q.all(
+      `SELECT event_type, operator_name, payload_json, created_at
+         FROM sysbuild_events
+        WHERE project_id = ? AND object_type = 'package_version' AND object_id = ?
+          AND event_type IN ('package_version_submitted', 'package_version_withdrawn')
+        ORDER BY id ASC`,
+      [projectId, versionId]
+    );
+    let submittedAt = null;
+    let submittedBy = null;
+    let withdrawnAt = null;
+    let withdrawnBy = null;
+    let withdrawnReason = null;
+    for (const row of rows) {
+      if (row.event_type === 'package_version_submitted' && !submittedAt) {
+        submittedAt = row.created_at || null;
+        submittedBy = row.operator_name || null;
+      } else if (row.event_type === 'package_version_withdrawn') {
+        withdrawnAt = row.created_at || null;
+        withdrawnBy = row.operator_name || null;
+        let payload = {};
+        try { payload = JSON.parse(row.payload_json || '{}') || {}; } catch (_) { payload = {}; }
+        withdrawnReason = payload.reason || null;
+      }
+    }
+    return {
+      submitted_at: submittedAt,
+      submitted_by: submittedBy,
+      withdrawn_at: withdrawnAt,
+      withdrawn_by: withdrawnBy,
+      withdrawn_reason: withdrawnReason,
+    };
+  }
   router.get('/sysbuild/projects/:id/packages', handle(async (req, res) => {
     const pid = readIdParam(req.params.id, 'id', '项目编号');
     const out = await db.withRead(async (q) => {
@@ -396,9 +724,34 @@ function createPackageRoutes(ctx) {
       const pkgs = await q.all('SELECT id, project_id, batch_id, type FROM sysbuild_packages WHERE project_id = ? ORDER BY id', [pid]);
       const packages = [];
       for (const pkg of pkgs) {
-        const vrows = await q.all('SELECT id, version_no, status, form, parent_overall_version_id, effective_at, created_at FROM sysbuild_package_versions WHERE package_id = ? ORDER BY version_no, id', [pkg.id]);
+        const vrows = await q.all('SELECT id, version_no, status, form, parent_overall_version_id, effective_at, created_at, updated_at, snapshot_json FROM sysbuild_package_versions WHERE package_id = ? ORDER BY version_no, id', [pkg.id]);
         const versions = [];
-        for (const v of vrows) versions.push(v);
+        for (const v of vrows) {
+          const docInfo = await versionDocuments(q, access.project, pkg, v);
+          const life = await versionLifecycleMeta(q, pid, v.id, v.status);
+          const item = {
+            id: v.id,
+            version_no: v.version_no,
+            status: v.status,
+            form: v.form,
+            parent_overall_version_id: v.parent_overall_version_id,
+            effective_at: v.effective_at,
+            created_at: v.created_at,
+            revision: v.status === 'draft' ? draftRevision(v.snapshot_json) : null, // B31：草稿修订标识（保存 / 发起带回 expected_revision）
+            ...life,
+            ...docInfo,
+          };
+          if (v.status === 'effective' || v.effective_at !== null) {
+            item.confirmers = await versionConfirmers(q, pid, v.id);
+            item.tasks = await versionTasksSummary(q, pid, v.id, req.user, access, v.status);
+          } else if (v.status === 'pending') {
+            const confirmed = await versionConfirmers(q, pid, v.id);
+            if (confirmed.length) item.confirmers = confirmed;
+            item.pending_confirmers = await versionPendingConfirmers(q, pid, v.id);
+            item.tasks = await versionTasksSummary(q, pid, v.id, req.user, access, v.status);
+          }
+          versions.push(item);
+        }
         packages.push({
           id: pkg.id, batch_id: pkg.batch_id, type: pkg.type, versions,
           actions: { new_version: rules.opAllowed('package_version_create', access, access.project, newVersionTarget(vrows, pkg, await batchStatusOf(q, pkg))) },
@@ -439,6 +792,7 @@ function createPackageRoutes(ctx) {
         version: {
           id: ver.id, package_id: ver.package_id, version_no: ver.version_no, parent_overall_version_id: ver.parent_overall_version_id, form: ver.form,
           status: ver.status, effective_at: ver.effective_at, created_by: ver.created_by, created_at: ver.created_at, updated_at: ver.updated_at,
+          revision: ver.status === 'draft' ? draftRevision(ver.snapshot_json) : null, // B31：草稿修订标识
         },
         snapshot_json: parseSnapshot(ver.snapshot_json),
         ...(pkg.type === 'overall' && (ver.status === 'effective' || ver.effective_at !== null)
@@ -447,6 +801,7 @@ function createPackageRoutes(ctx) {
         materials: await materialsCore.selectedMaterials(q, pkg.project_id, ver.snapshot_json, { usable: false }),
         actions: versionActions(access, ver, pkg, versions, batchStatus, facts),
         submit_block: submitBlockOf(access, ver, pkg, batchStatus, facts),
+        can_submit: ver.status === 'draft' && rules.opAllowed('package_version_submit', access, access.project, versionTarget(ver, pkg, batchStatus, facts)), // B32 可发起标志（= actions.submit，草稿才有意义）
       };
     });
     res.json(out);
@@ -457,5 +812,5 @@ function createPackageRoutes(ctx) {
 
 module.exports = {
   createPackageRoutes, effectiveOverallVersionId, effectiveInitiationVersionId,
-  versionTarget, versionFactsOf, computeFormAndParent, rewriteFormAndParent,
+  versionTarget, newVersionTarget, submitBlockOfTarget, initiationSubmitBlock, latestQualifiedInitiationBasis, initiationAutoSnapshot, initiationAutoSource, draftRevision, versionFactsOf, computeFormAndParent, rewriteFormAndParent,
 };

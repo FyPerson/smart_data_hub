@@ -25,6 +25,7 @@ const rules = require('./rules');
 const { makeError } = require('./db');
 const { writeEvent } = require('./events');
 const core = require('./confirm-core');
+const materialsCore = require('./materials-core');
 const notifyCore = require('./notify-core');
 const notifySchedule = require('./notify-schedule');
 const reports = require('./report-core');
@@ -45,6 +46,7 @@ const KIND_TITLES = Object.freeze({
   [PURPOSES.DECISION_OBJECTED]: '确认被提出异议或不认可',
   [PURPOSES.SCHEDULE_NOTICE]: '改期知会',
   [PURPOSES.LEADER_CONFIRMATION_NOTICE]: '确认发起知悉',
+  [PURPOSES.INITIATION_NOTICE]: '立项通知',
   ...workNotify.TITLES,
 });
 const OWNER_TITLE = '【系统建设记录】有事项需要您处理';
@@ -233,8 +235,46 @@ function createNotifier(opts) {
     return { skip: '', summary: `项目有一项${subject}确认已发起，由需求部门负责人确认，供知悉`, route };
   }
 
+  async function describeInitiationNotice(q, intent) {
+    const pid = intent.project_id;
+    const node = await q.get("SELECT id FROM sysbuild_nodes WHERE project_id = ? AND batch_id IS NULL AND template_key = 'p_initiation' LIMIT 1", [pid]);
+    const route = ROUTES.initiation(pid, node ? node.id : null);
+    const skip = (reason) => ({ skip: reason, summary: '', route });
+    if (intent.ref_type !== REF_TYPES.PACKAGE_VERSION) return skip('立项通知的引用对象不符');
+    const ver = await q.get(
+      `SELECT v.id, v.status, v.snapshot_json, pr.status AS project_status
+         FROM sysbuild_package_versions v
+         JOIN sysbuild_packages p ON p.id = v.package_id AND p.project_id = ? AND p.type = 'initiation'
+         JOIN sysbuild_projects pr ON pr.id = p.project_id
+        WHERE v.id = ?`,
+      [pid, intent.ref_id]
+    );
+    if (!ver) return skip('立项确认版本已不存在');
+    if (ver.status !== 'pending' && ver.status !== 'effective') return skip('该立项通知对应的版本已失效');
+    if (ver.project_status === 'terminated') return skip('项目已终止，不再需要立项通知');
+    // FB-1 B10（297 H1）：通知宣称「已登记书面立项依据」，所指就是这一版立项包冻结的依据——它引用的立项依据版本里至少要有一个仍合格（附件未删除 / 未遮蔽 / 未缺失），
+    //   否则不发（覆盖意图入库之后附件才被遮蔽 / 删除、以及后台补发的情况）。
+    //   FB-1c M3（304）：核验出错分两类——① 业务判定（核验函数自己抛的 invalid / internal：快照引用的材料不存在、附件与冻结清单不一致等，带 status）= 依据确认不可用，记跳过；
+    //   ② 其余异常（数据库读取等临时故障，没有 status）不吞：原样抛出，deliverIntent 外层记「处理异常」（outcome error），意图仍是 pending / failed，不标 sent / 跳过，补发 / 扫描能再试；两类都不外发。
+    let basisOk = false;
+    try {
+      basisOk = (await materialsCore.initiationBasisOfSnapshot(q, pid, ver.snapshot_json)).qualifiedIds.length > 0;
+    } catch (e) {
+      if (!e || !Number.isInteger(e.status)) throw e;
+      return skip('该立项通知对应版本的立项依据无法核验');
+    }
+    if (!basisOk) return skip('该立项通知对应版本引用的立项依据已失效');
+    const member = await q.get(
+      `SELECT m.id FROM sysbuild_members m WHERE m.project_id = ? AND m.user_id = ? AND ${rules.MEMBER_ACTIVE_SQL} LIMIT 1`,
+      [pid, intent.recipient_user_id]
+    );
+    if (!member) return skip('收件人已不是本项目成员');
+    return { skip: '', summary: '项目已完成立项依据登记，现同步知会您（无需上平台确认，点击可查阅立项依据）。', route };
+  }
+
   async function describeRef(q, intent, user) {
     if (intent.purpose === PURPOSES.LEADER_CONFIRMATION_NOTICE) return describeLeaderConfirmation(q, intent);
+    if (intent.purpose === PURPOSES.INITIATION_NOTICE) return describeInitiationNotice(q, intent);
     if (workNotify.isWorkPurpose(intent.purpose)) return workNotify.describe(q, intent, user, opts.readonlyIds);
     const pid = intent.project_id;
     if (intent.ref_type === REF_TYPES.REVISION) {
@@ -281,7 +321,7 @@ function createNotifier(opts) {
     return { skip: '该通知对象已停用', summary: '', route: ROUTES.project(pid) };
   }
   async function loadIntentData(q, id) {
-    const intent = await q.get('SELECT id, project_id, purpose, ref_type, ref_id, recipient_user_id, channel, status, attempts FROM sysbuild_send_intents WHERE id = ?', [id]);
+    const intent = await q.get('SELECT id, project_id, purpose, ref_type, ref_id, recipient_user_id, channel, status, attempts, created_at FROM sysbuild_send_intents WHERE id = ?', [id]);
     if (!intent) return null;
     const user = await q.get('SELECT id, role, status, phone, dingtalk_user_id FROM users WHERE id = ?', [intent.recipient_user_id]);
     const project = await q.get('SELECT id, system_name FROM sysbuild_projects WHERE id = ?', [intent.project_id]);
@@ -305,13 +345,21 @@ function createNotifier(opts) {
   // 消息：markdown 标题 + 一句摘要 + 「打开确认」链接（platform_base_url + 页面路由）；收件人是需求部门负责人时只给固定文案 + 链接（§9.2）。
   function buildMessage(data, baseUrl) {
     const link = `${baseUrl}${data.route}`;
+    if (data.intent.purpose === PURPOSES.INITIATION_NOTICE) {
+      const title = `【系统建设记录】${KIND_TITLES[data.intent.purpose]}`;
+      return { title, text: `### ${title}\n\n**项目**：${escapeMd(data.systemName)}\n\n${escapeMd(data.summary)}\n\n[查看立项依据](${link})`, link };
+    }
     if (data.intent.purpose === PURPOSES.LEADER_CONFIRMATION_NOTICE) {
       const title = `【系统建设记录】${KIND_TITLES[data.intent.purpose]}`;
       return { title, text: `### ${title}\n\n${escapeMd(data.summary)}\n\n[查看项目](${link})`, link };
     }
     if (workNotify.isWorkPurpose(data.intent.purpose)) {
       const title = `【系统建设记录】${KIND_TITLES[data.intent.purpose]}`;
-      return { title, text: `### ${title}\n\n${escapeMd(data.summary)}\n\n[查看意见](${link})`, link };
+      const isTask = data.intent.purpose === PURPOSES.WORK_TASK_NOTIFY || data.intent.purpose === PURPOSES.WORK_TASK_REVIEW_NOTIFY;
+      const includeProject = isTask || data.intent.purpose === PURPOSES.OPINION_TRIAGE;
+      const projectLine = includeProject ? `**项目**：${escapeMd(data.systemName)}\n\n` : '';
+      const actionLabel = isTask ? '查看任务' : '查看意见';
+      return { title, text: `### ${title}\n\n${projectLine}${escapeMd(data.summary)}\n\n[${actionLabel}](${link})`, link };
     }
     if (data.ownerRecipient && data.intent.purpose === PURPOSES.SCHEDULE_NOTICE) {
       // L7：改期知会的收件人是需求部门现任负责人，只给固定文案 + 链接；用知会口吻，与「有事项需要您处理」的确认类固定文案区分
@@ -475,6 +523,8 @@ function createNotifier(opts) {
       let toStatus;
       let attemptsAfter = intent.attempts;
       let lastError;
+      // FB-1c L1（304）：attempts 的口径 = 意图处理次数——每次走到「发送成功 / 发送失败」结果加 1，包括收件人账号停用记 failed 的那次（它没有真正调用钉钉，但仍是一次被处理的尝试，按此口径接受）；
+      //   「无需发送」的跳过不改 attempts，也不清零此前已发生的次数。读侧汇总（work.js summarizeIntents）按同一口径统计，last_attempt_at 只在确有尝试时给出。
       if (r.outcome === 'sent') {
         toStatus = 'sent'; attemptsAfter = intent.attempts + 1; lastError = null;
         up = await q.run("UPDATE sysbuild_send_intents SET status = ?, attempts = attempts + 1, last_error = ?, updated_at = datetime('now','localtime') WHERE id = ? AND status = ?", [toStatus, lastError, intent.id, intent.status]);
@@ -625,7 +675,210 @@ function createNotifier(opts) {
     return true;
   }
 
-  return { wrapDb, dispatch, deliverIntent, resendProject, scan, onReady, whenIdle, _internals: { buildMessage, normalizeBaseUrl, scrub, inFlightCount: () => Object.keys(inFlight).length } };
+  function formatLocalTimestamp(ms) {
+    const dt = new Date(ms);
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())} ${pad(dt.getHours())}:${pad(dt.getMinutes())}:${pad(dt.getSeconds())}`;
+  }
+  function parseLocalSentMs(value) {
+    if (typeof value !== 'string' || !value.trim()) return NaN;
+    const text = value.trim();
+    if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(text)) return Date.parse(text.replace(' ', 'T') + '+08:00');
+    if (/T.*(?:Z|[+-]\d{2}:\d{2})$/.test(text)) return Date.parse(text);
+    return NaN;
+  }
+  function beyondReadWindow(sentAt, nowMs) {
+    if (typeof dingtalkNotify.isBeyondReadWindow === 'function') return dingtalkNotify.isBeyondReadWindow(sentAt, nowMs);
+    const sentMs = parseLocalSentMs(sentAt);
+    return Number.isFinite(sentMs) && nowMs - sentMs >= 7 * 86400000;
+  }
+  function classifyRead(readResult, recipientDingUid, sentAt, nowMs) {
+    if (typeof dingtalkNotify.classifyReadStatus === 'function') {
+      return dingtalkNotify.classifyReadStatus(readResult, recipientDingUid, sentAt, nowMs);
+    }
+    const uid = String(recipientDingUid == null ? '' : recipientDingUid).trim();
+    const details = Array.isArray(readResult && readResult.readDetails) ? readResult.readDetails : [];
+    const matches = details.filter((item) => uid && item && String(item.userId).trim() === uid);
+    const read = matches.find((item) => item.readStatus === 'READ');
+    if (read) return { state: 'read', readTimestamp: read.readTimestamp ?? null };
+    if (matches.some((item) => item.readStatus === 'UNREAD')) return { state: 'unread' };
+    const onlyIds = details.length === 0 && !Array.isArray(readResult && readResult.raw && readResult.raw.messageReadInfoList);
+    if (uid && onlyIds && Array.isArray(readResult && readResult.readUserIds) && readResult.readUserIds.some((id) => String(id).trim() === uid)) {
+      return { state: 'read', readTimestamp: null };
+    }
+    return { state: 'unqueryable', reason: beyondReadWindow(sentAt, nowMs) ? 'expired' : 'not_listed' };
+  }
+
+  // 查询一组发送意图的钉钉已读状态（已固化直接返回；7天超窗直接答 expired；查到 READ 写 send_intent_read_confirmed 事件持久化，零 DDL）。
+  async function queryIntentsReadStatus(intentIds, operator) {
+    const out = Object.create(null);
+    if (!Array.isArray(intentIds) || intentIds.length === 0) return out;
+    const nowMs = Date.now();
+    const op = operator || SYSTEM_OPERATOR;
+    const loaded = [];
+    await db.withRead(async (q) => {
+      for (const rawId of intentIds) {
+        const id = Number(rawId);
+        if (!Number.isSafeInteger(id) || id <= 0) continue;
+        const intent = await q.get('SELECT id, project_id, recipient_user_id, status, last_error, updated_at FROM sysbuild_send_intents WHERE id = ?', [id]);
+        if (!intent) continue;
+        const readEv = await q.get(
+          "SELECT payload_json, created_at FROM sysbuild_events WHERE project_id = ? AND object_type = 'send_intent' AND object_id = ? AND event_type = 'send_intent_read_confirmed' ORDER BY id DESC LIMIT 1",
+          [intent.project_id, id]
+        );
+        if (readEv) {
+          // B16（297 M5）：read_at 只放渠道给的阅读时间，渠道没给就是 null；系统查证时刻另放 verified_at（旧事件没有该字段时取事件落库时刻）。
+          let readAt = null;
+          let verifiedAt = readEv.created_at || null;
+          try {
+            const p = JSON.parse(readEv.payload_json || '{}');
+            if (p && p.read_at) readAt = p.read_at;
+            if (p && p.verified_at) verifiedAt = p.verified_at;
+          } catch (_) {}
+          out[id] = { intent_id: id, read: true, read_status: 'read', read_at: readAt, verified_at: verifiedAt, cached: true, unqueryable_reason: null };
+          continue;
+        }
+        const skipped = intent.status === 'sent' && typeof intent.last_error === 'string' && intent.last_error.startsWith('无需发送：');
+        if (intent.status !== 'sent' || skipped) {
+          out[id] = { intent_id: id, read: false, read_status: intent.status === 'failed' ? 'failed' : 'not_sent', read_at: null, cached: false, unqueryable_reason: null };
+          continue;
+        }
+        const attempts = await q.all(
+          "SELECT payload_json, created_at FROM sysbuild_events WHERE project_id = ? AND object_type = 'send_intent' AND object_id = ? AND event_type = 'send_intent_attempted' ORDER BY id DESC",
+          [intent.project_id, id]
+        );
+        let queryKey = null;
+        let sentAt = intent.updated_at || null;
+        for (const ev of attempts) {
+          try {
+            const p = JSON.parse(ev.payload_json || '{}');
+            if (p && p.outcome === 'sent' && p.response && p.response.process_query_key) {
+              queryKey = String(p.response.process_query_key);
+              sentAt = ev.created_at || sentAt;
+              break;
+            }
+          } catch (_) {}
+        }
+        if (!queryKey) {
+          out[id] = { intent_id: id, read: false, read_status: 'unqueryable', read_at: null, cached: false, unqueryable_reason: 'no_message_key' };
+          continue;
+        }
+        if (beyondReadWindow(sentAt, nowMs)) {
+          out[id] = { intent_id: id, read: false, read_status: 'unqueryable', read_at: null, cached: false, unqueryable_reason: 'expired' };
+          continue;
+        }
+        const user = await q.get('SELECT id, phone, dingtalk_user_id FROM users WHERE id = ?', [intent.recipient_user_id]);
+        loaded.push({ intent, user: user || null, queryKey, sentAt });
+      }
+    });
+    if (loaded.length === 0) return out;
+    if (typeof dingtalkNotify.getReadStatus !== 'function') {
+      for (const item of loaded) out[item.intent.id] = { intent_id: item.intent.id, read: false, read_status: 'unqueryable', read_at: null, cached: false, unqueryable_reason: 'unsupported' };
+      return out;
+    }
+    const cfg = await readConfig();
+    if (!cfg.appKey || !cfg.appSecret || !cfg.robotCode) {
+      for (const item of loaded) out[item.intent.id] = { intent_id: item.intent.id, read: false, read_status: 'unqueryable', read_at: null, cached: false, unqueryable_reason: 'no_config' };
+      return out;
+    }
+    const secrets = [cfg.appKey, cfg.appSecret, cfg.robotCode];
+    let token;
+    try {
+      token = await dingtalkNotify.getAccessToken(cfg.appKey, cfg.appSecret);
+      secrets.push(token);
+    } catch (e) {
+      logger.warn(`[sysbuild] 查询已读获取钉钉令牌失败: ${scrub(e && e.message, secrets)}`);
+      for (const item of loaded) out[item.intent.id] = { intent_id: item.intent.id, read: false, read_status: 'unqueryable', read_at: null, cached: false, unqueryable_reason: 'token_error' };
+      return out;
+    }
+    const classifyErr = (x) => { try { return dingtalkNotify.classifyError(x) || {}; } catch (_) { return {}; } };
+    const callWithRefresh = async (fn) => {
+      try {
+        const res = await fn(token);
+        const rawErr = res && res.raw && res.raw.errcode ? res.raw : (res && res.errcode ? res : null);
+        if (rawErr && rawErr.errcode !== 0 && classifyErr(rawErr).reason === 'token_expired') {
+          if (typeof dingtalkNotify.clearCachedToken === 'function') dingtalkNotify.clearCachedToken();
+          token = await dingtalkNotify.getAccessToken(cfg.appKey, cfg.appSecret);
+          secrets.push(token);
+          return fn(token);
+        }
+        return res;
+      } catch (e) {
+        if (classifyErr(e).reason === 'token_expired') {
+          if (typeof dingtalkNotify.clearCachedToken === 'function') dingtalkNotify.clearCachedToken();
+          token = await dingtalkNotify.getAccessToken(cfg.appKey, cfg.appSecret);
+          secrets.push(token);
+          return fn(token);
+        }
+        throw e;
+      }
+    };
+    const newlyRead = [];
+    for (const item of loaded) {
+      const id = item.intent.id;
+      let dingUid = trimText(item.user && item.user.dingtalk_user_id);
+      if (!dingUid) {
+        const phone = trimText(item.user && item.user.phone);
+        if (phone) {
+          try {
+            dingUid = trimText(await callWithRefresh((tok) => dingtalkNotify.getUserIdByMobile(tok, phone)));
+          } catch (e) {
+            logger.warn(`[sysbuild] 查询已读反查钉钉号失败 #${id}: ${scrub(e && e.message, secrets.concat([phone]))}`);
+          }
+        }
+      }
+      if (!dingUid) {
+        out[id] = { intent_id: id, read: false, read_status: 'recipient_unresolved', read_at: null, cached: false, unqueryable_reason: 'no_dingtalk_id' };
+        continue;
+      }
+      let readResult;
+      try {
+        readResult = await callWithRefresh((tok) => dingtalkNotify.getReadStatus(tok, cfg.robotCode, item.queryKey));
+      } catch (e) {
+        logger.warn(`[sysbuild] 查询已读接口失败 #${id}: ${scrub(e && e.message, secrets)}`);
+        out[id] = { intent_id: id, read: false, read_status: 'unqueryable', read_at: null, cached: false, unqueryable_reason: 'query_error' };
+        continue;
+      }
+      if (readResult && readResult.raw && readResult.raw.errcode && readResult.raw.errcode !== 0) {
+        out[id] = { intent_id: id, read: false, read_status: 'unqueryable', read_at: null, cached: false, unqueryable_reason: 'dingtalk_error' };
+        continue;
+      }
+      const cls = classifyRead(readResult, dingUid, item.sentAt, nowMs);
+      if (cls.state === 'read') {
+        // B16：渠道没给阅读时间（readTimestamp 缺失 / 不是正数）时 read_at 留空，不拿查询时刻冒充；查证时刻单独记 verified_at。
+        const ts = Number(cls.readTimestamp) || 0;
+        const readAt = ts > 1e9 ? formatLocalTimestamp(ts > 1e12 ? ts : ts * 1000) : null;
+        const verifiedAt = formatLocalTimestamp(nowMs);
+        newlyRead.push({ intent: item.intent, readAt, verifiedAt, queryKey: scrub(item.queryKey, secrets) });
+        out[id] = { intent_id: id, read: true, read_status: 'read', read_at: readAt, verified_at: verifiedAt, cached: false, unqueryable_reason: null };
+      } else {
+        out[id] = { intent_id: id, read: false, read_status: cls.state, read_at: null, cached: false, unqueryable_reason: cls.reason || null };
+      }
+    }
+    if (newlyRead.length > 0) {
+      await db.withWriteTxn(async (q) => {
+        for (const rec of newlyRead) {
+          const exists = await q.get(
+            "SELECT id FROM sysbuild_events WHERE project_id = ? AND object_type = 'send_intent' AND object_id = ? AND event_type = 'send_intent_read_confirmed' LIMIT 1",
+            [rec.intent.project_id, rec.intent.id]
+          );
+          if (exists) continue;
+          await writeEvent(q, {
+            projectId: rec.intent.project_id,
+            objectType: 'send_intent',
+            objectId: rec.intent.id,
+            eventType: 'send_intent_read_confirmed',
+            payload: { intent_id: rec.intent.id, recipient_user_id: rec.intent.recipient_user_id, read_at: rec.readAt, verified_at: rec.verifiedAt, process_query_key: rec.queryKey },
+            operatorId: Number(op.id),
+            operatorName: operatorNameOf(op),
+          });
+        }
+      });
+    }
+    return out;
+  }
+
+  return { wrapDb, dispatch, deliverIntent, resendProject, scan, onReady, whenIdle, queryIntentsReadStatus, _internals: { buildMessage, normalizeBaseUrl, scrub, inFlightCount: () => Object.keys(inFlight).length } };
 }
 
 // ── 端点：PM 补发 / 发送意图列表 / 我的待办 ─────────────────────────────────────────────────────────────────────
@@ -683,9 +936,14 @@ function createNotifyRoutes(ctx) {
     const out = await db.withRead(async (q) => {
       await loadPmAccess(q, pid, req.user);
       const rows = await q.all(
-        `SELECT i.id AS id, i.purpose AS purpose, i.ref_type AS ref_type, i.ref_id AS ref_id, i.recipient_user_id AS recipient_user_id, COALESCE(u.display_name, u.username) AS recipient_name,
+        `SELECT i.id AS id, i.purpose AS purpose, ${notifyCore.DISPLAY_REF_TYPE_SQL} AS ref_type, ${notifyCore.DISPLAY_REF_ID_SQL} AS ref_id,
+                CASE WHEN i.ref_type IN ('work_task', 'task_review_submission') THEN wt.node_id ELSE NULL END AS ref_node_id,
+                i.recipient_user_id AS recipient_user_id, COALESCE(u.display_name, u.username) AS recipient_name,
                 i.channel AS channel, i.status AS status, i.attempts AS attempts, i.last_error AS last_error, i.created_at AS created_at, i.updated_at AS updated_at
-           FROM sysbuild_send_intents i LEFT JOIN users u ON u.id = i.recipient_user_id
+           FROM sysbuild_send_intents i
+           LEFT JOIN users u ON u.id = i.recipient_user_id
+           ${notifyCore.DISPLAY_REF_JOIN}
+           LEFT JOIN sysbuild_tasks wt ON i.ref_type IN ('work_task', 'task_review_submission') AND wt.id = ${notifyCore.DISPLAY_REF_ID_SQL} AND wt.project_id = i.project_id
           WHERE i.project_id = ? AND (? IS NULL OR i.status = ?) ORDER BY i.id DESC`,
         [pid, status, status]
       );
@@ -717,13 +975,26 @@ function createNotifyRoutes(ctx) {
   //   declinedStillOpen 在本文件顶部（模块级），发送侧复核 decision_objected 也调它。
   async function todoFor(q, user, uncapped = false) {
     const uid = Number(user.id);
-    const cap = (arr) => uncapped ? arr : arr.slice(0, TODO_ITEM_CAP);
+    // FB-1 B35（302 H2）：每类被截掉的条数按项目汇总（omitted_by_project[类别][项目编号] = 被截掉的条数），前端据此判断「本项目是否还有没显示的待办」，不必猜 counts 与 items 的差；
+    //   truncated[类别] = 该类是否有被截掉的条目；cap 回显每类上限。uncapped（角标 / 全量用）时三者恒为空。
+    const truncated = {};
+    const omittedByProject = {};
+    const cap = (arr, k) => {
+      if (uncapped || arr.length <= TODO_ITEM_CAP) return arr;
+      truncated[k] = true;
+      omittedByProject[k] = {};
+      for (const it of arr.slice(TODO_ITEM_CAP)) {
+        const pid = it && it.project_id !== undefined && it.project_id !== null ? String(it.project_id) : 'none';
+        omittedByProject[k][pid] = (omittedByProject[k][pid] || 0) + 1;
+      }
+      return arr.slice(0, TODO_ITEM_CAP);
+    };
     const items = { confirm: [], handle: [], send_failed: [], overdue: [] };
     const counts = { confirm: 0, handle: 0, send_failed: 0, overdue: 0 };
 
     const confirms = await ctx.myConfirmationItems(q, user);
     counts.confirm = confirms.length;
-    items.confirm = cap(confirms);
+    items.confirm = cap(confirms, 'confirm');
 
     // 我所担任 PM 的项目（含各状态）；非只读限制只作用于写，这里是读
     //   项目按编号从新到旧（每类超过 50 条时，截断保留较新项目的条目；counts 仍是全量）
@@ -757,9 +1028,9 @@ function createNotifyRoutes(ctx) {
       );
       for (const l of late) overdue.push({ project_id: p.id, system_name: p.system_name, task_id: l.task_id, revision_id: l.revision_id, purpose: l.purpose, object_type: l.object_type, object_id: l.object_id, created_at: l.created_at });
     }
-    counts.handle = handle.length; items.handle = cap(handle);
-    counts.send_failed = sendFailed.length; items.send_failed = cap(sendFailed);
-    counts.overdue = overdue.length; items.overdue = cap(overdue);
+    counts.handle = handle.length; items.handle = cap(handle, 'handle');
+    counts.send_failed = sendFailed.length; items.send_failed = cap(sendFailed, 'send_failed');
+    counts.overdue = overdue.length; items.overdue = cap(overdue, 'overdue');
 
     // 可见项目（项目可见 = PM 或已加入未移出的成员）：下面进度汇报应交 / 逾期的循环用
     const visible = await q.all(
@@ -788,15 +1059,17 @@ function createNotifyRoutes(ctx) {
         }
       }
     }
-    counts.report_due = reportDue.length; items.report_due = cap(reportDue);
-    counts.report_overdue = reportOverdue.length; items.report_overdue = cap(reportOverdue);
+    counts.report_due = reportDue.length; items.report_due = cap(reportDue, 'report_due');
+    counts.report_overdue = reportOverdue.length; items.report_overdue = cap(reportOverdue, 'report_overdue');
     const workItems = await workNotify.myWork(q, user, accessOpts());
     for (const [kind, rows] of Object.entries(workItems)) {
       counts[kind] = rows.length;
-      items[kind] = cap(rows);
+      items[kind] = cap(rows, kind);
     }
     counts.badge = counts.confirm;
-    return { counts, items };
+    // FB-1c L3（304）：item_cap 表示「本次实际应用的每类上限」——全量模式（uncapped）没有截断，回 null，与上面「全量时三项截断元数据为空」一致；
+    //   调用方若需要接口默认上限，取导出的 TODO_ITEM_CAP（不让全量调用方把一个没应用的数字当成返回上限）。
+    return { counts, items, item_cap: uncapped ? null : TODO_ITEM_CAP, truncated, omitted_by_project: omittedByProject };
   }
   router.get('/sysbuild/my/todo', handle(async (req, res) => {
     res.json(await db.withRead((q) => todoFor(q, req.user)));

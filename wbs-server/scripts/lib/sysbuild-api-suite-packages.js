@@ -84,6 +84,7 @@ function definePackageCases(T) {
   test('C3b 读接口：附件视图的删除信息（夹具软删除）——显示已删除、删除时间、删除人；原名仍可见，只有遮蔽才隐藏原名（预筛 LOW-5；载体：确认任务详情的冻结附件视图）', async () => {
     const pid = await newProject();
     await T.confirm.seedParty(pid, '甲部', U.own, U.del);
+    await T.confirm.seedDevParty(pid);
     await T.confirm.seedEffectiveInitiation(pid);
     const pv = await mkVersion(await mkPackage(pid, 'overall'));
     const attId = await stageAttachment(pid, U.pm);
@@ -217,7 +218,11 @@ function definePackageCases(T) {
     const pkO = await mkPackage(pid, 'overall');
     const r = await post(U.pm, `/sysbuild/packages/${pkO}/versions`);
     assert.strictEqual(r.status, 201, r.text);
-    assert.deepStrictEqual(r.body.version, { id: r.body.version.id, package_id: pkO, version_no: 1, status: 'draft', form: 'overall_batch_req', parent_overall_version_id: null });
+    // FB-2g G7：建草稿回包另带 revision（= 这次插入的快照文本 '{}' 的 sha256 前 16 位，与读接口算法一致）
+    assert.deepStrictEqual(r.body.version, { id: r.body.version.id, package_id: pkO, version_no: 1, status: 'draft', form: 'overall_batch_req', parent_overall_version_id: null, revision: require('node:crypto').createHash('sha256').update('{}').digest('hex').slice(0, 16) });
+    const readBack = await get(U.pm, `/sysbuild/package-versions/${r.body.version.id}`);
+    assert.strictEqual(readBack.status, 200, readBack.text);
+    assert.strictEqual(r.body.version.revision, readBack.body.version.revision, 'FB-2g G7：建草稿回包的 revision 与随后读接口的 revision 一致');
     assert.ok(!Object.prototype.hasOwnProperty.call(r.body, 'copied_items'), '响应没有 copied_items（#212 C7：条目集合没有了）');
     const row = await sqlGet('SELECT version_no, status, form, snapshot_json, created_by, effective_at FROM sysbuild_package_versions WHERE id = ?', [r.body.version.id]);
     assert.deepStrictEqual(row, { version_no: 1, status: 'draft', form: 'overall_batch_req', snapshot_json: '{}', created_by: U.pm, effective_at: null });
@@ -229,10 +234,19 @@ function definePackageCases(T) {
     await setVerStatus(r.body.version.id, 'pending');
     expectErr(await post(U.pm, `/sysbuild/packages/${pkO}/versions`), 409, 'SYSBUILD_STATE', '夹具：已有待确认版本');
     // 版本被替代（夹具）之后可以再建草稿，form 仍随批次数；总体规划已生效时不能建（D1，见专门用例）
+    // FB-2h T7（319 M6）：上一版带非空快照（夹具直接写库），新草稿继承它——回包 revision 必须是「实际入库的那份非空快照文本」的摘要，不是空快照 '{}' 的摘要
+    const inheritedText = '{"text":"继承正文 A"}';
+    await sqlRun('UPDATE sysbuild_package_versions SET snapshot_json = ? WHERE id = ?', [inheritedText, r.body.version.id]);
     await setVerStatus(r.body.version.id, 'superseded');
     const r2 = await post(U.pm, `/sysbuild/packages/${pkO}/versions`);
     assert.strictEqual(r2.status, 201, r2.text);
     assert.deepStrictEqual([r2.body.version.version_no, r2.body.version.form], [2, 'overall_batch_req']);
+    const sha16 = (text) => require('node:crypto').createHash('sha256').update(text).digest('hex').slice(0, 16);
+    const stored2 = (await sqlGet('SELECT snapshot_json FROM sysbuild_package_versions WHERE id = ?', [r2.body.version.id])).snapshot_json;
+    assert.strictEqual(stored2, inheritedText, '前置：新草稿继承了上一版的非空快照');
+    assert.strictEqual(r2.body.version.revision, sha16(stored2), 'FB-2h T7：继承已有内容的新草稿，回包 revision = 实际入库的非空快照文本的摘要（独立算）');
+    assert.notStrictEqual(r2.body.version.revision, sha16('{}'), 'FB-2h T7：不是空快照的摘要');
+    assert.strictEqual(r2.body.version.revision, (await get(U.pm, `/sysbuild/package-versions/${r2.body.version.id}`)).body.version.revision, 'FB-2h T7：与随后读接口的 revision 一致');
     // 多批夹具也使用合并形态。
     const pid2 = await newProject();
     const pk2 = await mkPackage(pid2, 'overall');
@@ -263,8 +277,9 @@ function definePackageCases(T) {
     const stillNone = await post(U.pm, `/sysbuild/packages/${pkA}/versions`);
     assert.strictEqual(stillNone.body.version.parent_overall_version_id, null, '总体规划版本还是草稿：不算生效');
     await setVerStatus(stillNone.body.version.id, 'superseded');
-    // C4a 交接 ②：总体规划版本经生产路径生效（补需求部门参与方 + 提交 + 全部确认）
+    // C4a 交接 ②：总体规划版本经生产路径生效（补需求部门参与方 + 开发方 + 提交 + 全部确认）
     await T.confirm.seedParty(pid, '甲部', U.own, U.del);
+    await T.confirm.seedDevParty(pid);
     const { pk: pkI } = await T.confirm.produceEffectiveInitiation(pid); // P37：总体规划包提交前须立项包已生效（同样走生产路径）
     await T.confirm.planAllNodes(pid); // 修订批三 H-1：总体规划包提交前节点计划须齐全
     await T.confirm.prepareBasisVersion(pvO);
@@ -444,13 +459,17 @@ function definePackageCases(T) {
       ['{"snapshot_json":{"列表":[1,[2,1e999]]}}', '数组里的溢出数字'],
       ['{"snapshot_json":{"a":{"b":{"c":1E+500}}}}', '嵌套对象里的溢出数字'],
     ];
-    for (const [text, label] of bads) {
+    // FB-2z-s4a：草稿保存必带 expected_revision（原始文本请求不经套件的补齐助手，这里自己取页面所见的修订标识拼进文本开头）
+    const rev = (await get(U.pm, url)).body.version.revision;
+    const withRev = (text) => `{"expected_revision":${JSON.stringify(rev)},${text.slice(1)}`;
+    for (const [rawText, label] of bads) {
+      const text = withRev(rawText);
       const rr = await apiRaw(U.pm, 'PATCH', url, text);
       expectErr(rr, 400, 'SYSBUILD_INVALID_INPUT', label);
       assert.strictEqual(rr.body.field, 'snapshot_json', `${label} 的 field`);
     }
     assert.deepStrictEqual(await stored(), { 原内容: 1 }, '被拒绝的编辑不改库（也没有被悄悄改成 null 保存）');
-    const fine = await apiRaw(U.pm, 'PATCH', url, '{"snapshot_json":{"大":1e308,"小":-1e-320,"零":0,"小数":1.5}}');
+    const fine = await apiRaw(U.pm, 'PATCH', url, withRev('{"snapshot_json":{"大":1e308,"小":-1e-320,"零":0,"小数":1.5}}'));
     assert.strictEqual(fine.status, 200, fine.text);
     assert.deepStrictEqual(await stored(), { 大: 1e308, 小: -1e-320, 零: 0, 小数: 1.5 });
   });
@@ -506,7 +525,8 @@ function definePackageCases(T) {
     const url = `/sysbuild/package-versions/${pv}`;
     let r = await patch(U.pm, url, { snapshot_json: { 材料: ['授权说明'], 文案: '立项说明' } });
     assert.strictEqual(r.status, 200, r.text);
-    assert.deepStrictEqual(r.body.version, { id: pv, status: 'draft', snapshot_json: { 材料: ['授权说明'], 文案: '立项说明' } });
+    assert.match(r.body.version.revision, /^[0-9a-f]{16}$/, 'B31：保存响应带草稿修订标识');
+    assert.deepStrictEqual(r.body.version, { id: pv, status: 'draft', snapshot_json: { 材料: ['授权说明'], 文案: '立项说明' }, revision: r.body.version.revision });
     assert.deepStrictEqual(JSON.parse((await sqlGet('SELECT snapshot_json FROM sysbuild_package_versions WHERE id = ?', [pv])).snapshot_json), { 材料: ['授权说明'], 文案: '立项说明' });
     assert.deepStrictEqual((await get(U.pm, url)).body.snapshot_json, { 材料: ['授权说明'], 文案: '立项说明' });
     r = await patch(U.pm, url, { snapshot_json: { a: 1 } });
@@ -606,8 +626,9 @@ function definePackageCases(T) {
     assert.deepStrictEqual(list.body.packages.map((p) => [p.id, p.type, p.batch_id, p.versions.length, p.actions.new_version]), [[pk, 'overall', null, 1, false], [pkC, 'closing', null, 0, true]]);
     assert.deepStrictEqual(list.body.packages[0].versions.map((v) => [v.id, v.version_no, v.status, v.form]), [[pv, 1, 'draft', 'overall_batch_req']]);
     assert.ok(!Object.prototype.hasOwnProperty.call(list.body.packages[0].versions[0], 'item_count'), '版本行没有 item_count（#212 C7）');
-    // C4a 交接 ②：经生产路径生效（需求部门参与方 + 提交 + 全部确认）
+    // C4a 交接 ②：经生产路径生效（需求部门参与方 + 开发方 + 提交 + 全部确认）
     await T.confirm.seedParty(pid, '甲部', U.own, U.del);
+    await T.confirm.seedDevParty(pid);
     await T.confirm.produceEffectiveInitiation(pid); // P37：总体规划包提交前须立项包已生效
     await T.confirm.planAllNodes(pid); // 修订批三 H-1：总体规划包提交前节点计划须齐全
     const paired = await T.confirm.prepareBasisVersion(pv);
@@ -678,6 +699,7 @@ function definePackageCases(T) {
   test('C7 H-1：材料绑定附件的散列与冻结清单不一致——总体规划包草稿选入带附件的材料版本，附件现值的散列被改动（夹具）后提交 500 SYSBUILD_INTERNAL「内部错误：材料附件与其冻结清单不一致」，版本仍是草稿、没有任务 / 冻结行 / 提交事件；散列一致时同一请求 200（对照）', async () => {
     const pid = await newProject();
     await T.confirm.seedParty(pid, '甲部', U.own, U.del);
+    await T.confirm.seedDevParty(pid);
     await T.confirm.seedEffectiveInitiation(pid);
     const node = await sqlGet("SELECT id FROM sysbuild_nodes WHERE project_id = ? AND template_key = 'p_initiation'", [pid]);
     const att = await T.confirm.stageAtt(pid, U.pm, 'd');
@@ -725,6 +747,8 @@ const PACKAGE_MUTATIONS = [
   { id: 'C3b 已有待确认版本仍可建新草稿', expect: ['C3b 包版本：首个草稿'], edits: [{ file: 'rules.js', from: "return t.hasPending ? '该内容包已有待确认的版本，请等待处理后再建新版本' : null;", to: 'return null;' }] },
   { id: 'C3b 草稿判定漏看（hasDraft 恒假）', expect: ['C3b 包版本：首个草稿'], edits: [{ file: 'packages.js', from: "hasDraft: versions.some((v) => v.status === 'draft')", to: 'hasDraft: false' }] },
   { id: 'C3b 待确认判定漏看（hasPending 恒假）', expect: ['C3b 包版本：首个草稿'], edits: [{ file: 'packages.js', from: "hasPending: versions.some((v) => v.status === 'pending')", to: 'hasPending: false' }] },
+  { id: 'FB2h T7 建草稿回包 revision 固定为空快照摘要', expect: ['C3b 包版本：首个草稿'], edits: [{ file: 'packages.js', from: 'parent_overall_version_id: parentId, revision: draftRevision(prevSnapshot) }', to: "parent_overall_version_id: parentId, revision: draftRevision('{}') }" }] },
+  { id: 'FB2g G7 建草稿回包 revision 取错快照文本', expect: ['C3b 包版本：首个草稿'], edits: [{ file: 'packages.js', from: 'parent_overall_version_id: parentId, revision: draftRevision(prevSnapshot) }', to: "parent_overall_version_id: parentId, revision: draftRevision('') }" }] },
   { id: 'C3b form 判定反转', expect: ['C3b 包版本：首个草稿'], edits: [{ file: 'packages.js', from: "const form = pkg.type === 'overall' ? 'overall_batch_req' : null;", to: "const form = pkg.type === 'overall' ? 'overall' : null;" }] },
   { id: 'C3b form 对其他包也填写', expect: ['C3b 包版本：首个草稿'], edits: [{ file: 'packages.js', from: "const form = pkg.type === 'overall' ? 'overall_batch_req' : null;", to: "const form = 'overall_batch_req';" }] },
   { id: 'C3b parent 对总体规划包也填写', expect: ['C3b 包版本：批次验收包'], edits: [{ file: 'packages.js', from: "if (pkg.batch_id !== null || pkg.type === 'closing') parentId =", to: 'if (true) parentId =' }] }, // C6a：锚点随结项包也取 parent 改写
@@ -744,7 +768,7 @@ const PACKAGE_MUTATIONS = [
     { file: 'packages.js', from: "if (snap === null || typeof snap !== 'object' || Array.isArray(snap)) throw", to: "if (snap === null || typeof snap !== 'object') throw" },
     { file: 'materials-core.js', from: "if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw", to: "if (!raw || typeof raw !== 'object') throw" },
   ] },
-  { id: 'C3b snapshot 端点放过多余键', expect: ['C3b snapshot 编辑'], edits: [{ file: 'packages.js', from: "onlyKeys(body, ['snapshot_json']);", to: '' }] },
+  { id: 'C3b snapshot 端点放过多余键', expect: ['C3b snapshot 编辑'], edits: [{ file: 'packages.js', from: "onlyKeys(body, ['snapshot_json', 'expected_revision']);", to: '' }] }, // FB-1 B31：白名单多了 expected_revision，锚点随之改写
   { id: 'C3b snapshot 不写事件', expect: ['C3b snapshot 编辑'], edits: [{ file: 'packages.js', from: "await emit(q, user, pkg.project_id, 'package_version', vid, 'package_version_edited', { package_id: pkg.id, version_no: ver.version_no, bytes });", to: '' }] },
   { id: 'C3b snapshot 编辑权限放宽为 PM 或 admin', expect: ['C3b snapshot 编辑'], edits: [{ file: 'rules.js', from: "package_version_edit: Object.freeze({ can: canActAsPm, state: draftVersionState }),", to: 'package_version_edit: Object.freeze({ can: (identity) => !identity.isReadonly && (identity.isPm || identity.isAdmin), state: draftVersionState }),' }] },
   // 解析函数

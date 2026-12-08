@@ -20,6 +20,8 @@ const CHECKBOXES = {
 };
 const CHECKBOX = CHECKBOXES.confirm;
 const EV = { no_written_evidence: true, no_evidence_reason: '口头电话确认了本次需求内容' };
+// FB-2z-s4a（347 H1）：用例名放模块级，变异登记（CONFIRM_MUTATIONS）与用例共用同一个常量
+const T_S4A_BIND = 'FB2z-s4a 347 H1 草稿保存与手动发起必带页面所见凭据：缺 expected_revision → 400（PATCH 与发起各一）；需求与计划包缺 expected_plan_digest → 400；带旧修订 → 409；拒绝时草稿不变、无提交事件、无确认任务';
 
 function makeConfirmHelpers(T) {
   const { U, api, sqlRun, sqlGet, sqlAll, addMember, addParty, addAppointment, addDelegation, createEmptyProjectFixture } = T;
@@ -43,6 +45,35 @@ function makeConfirmHelpers(T) {
     let dlg = null;
     if (delegateUid) {
       mDel = await addMember(pid, delegateUid, { party });
+      dlg = await addDelegation(party, mDel, apt, 'active');
+    }
+    return { party, mOwn, apt, mDel, dlg };
+  }
+  async function seedDevParty(pid, name, ownerUid, delegateUid) {
+    const existing = await sqlGet("SELECT id FROM sysbuild_parties WHERE project_id = ? AND side = 'dev' LIMIT 1", [pid]);
+    if (existing) {
+      const dlg = await sqlGet("SELECT id, member_id FROM sysbuild_delegations WHERE party_id = ? AND status = 'active' LIMIT 1", [existing.id]);
+      if (dlg) return { party: existing.id, mDel: dlg.member_id, dlg: dlg.id };
+    }
+    const usedRows = await sqlAll('SELECT user_id FROM sysbuild_members WHERE project_id = ? AND removed_at IS NULL', [pid]);
+    const used = new Set(usedRows.map((r) => Number(r.user_id)));
+    const proj = await sqlGet('SELECT pm_user_id FROM sysbuild_projects WHERE id = ?', [pid]);
+    if (proj) used.add(Number(proj.pm_user_id));
+    const pool = [U.fixtureDevLeader, U.fixtureDevRepresentative, U.x2, U.x1, U.cand2, U.cand, U.m2, U.m1].filter((u) => u && !used.has(Number(u)));
+    const ownU = ownerUid !== undefined ? ownerUid : pool[0];
+    const delU = delegateUid !== undefined ? delegateUid : (pool.find((u) => u !== ownU) || pool[1]);
+    const party = existing ? existing.id : await addParty(pid, name || '开发部门', 'dev');
+    let aptRow = await sqlGet("SELECT id, member_id FROM sysbuild_appointments WHERE party_id = ? AND status = 'active' LIMIT 1", [party]);
+    let mOwn = aptRow ? aptRow.member_id : null;
+    let apt = aptRow ? aptRow.id : null;
+    if (!apt && ownU) {
+      mOwn = await addMember(pid, ownU, { party });
+      apt = await addAppointment(party, mOwn, 'active');
+    }
+    let mDel = null;
+    let dlg = null;
+    if (delU) {
+      mDel = await addMember(pid, delU, { party });
       dlg = await addDelegation(party, mDel, apt, 'active');
     }
     return { party, mOwn, apt, mDel, dlg };
@@ -125,14 +156,31 @@ function makeConfirmHelpers(T) {
       assert.strictEqual(response.status, 201, response.text);
     }
   }
-  // 声明经真实材料卡写入；正例草稿的正文单独准备。
+  // 立项正例必须带书面依据附件；正例草稿的正文单独准备。
   async function declareInitiationBasis(vid) {
     await prepareConfirmationText(vid);
     const row = await sqlGet(
-      `SELECT n.id FROM sysbuild_package_versions v JOIN sysbuild_packages p ON p.id = v.package_id
-        JOIN sysbuild_nodes n ON n.project_id = p.project_id AND n.template_key = 'p_initiation' AND n.batch_id IS NULL WHERE v.id = ?`, [vid]);
-    const r = await post(U.pm, `/sysbuild/nodes/${row.id}/materials/initiation-basis/not-applicable`, { reason: '原确认流程用例采用口头立项依据说明' });
-    assert.strictEqual(r.status, 201, `立项正例补依据声明: ${r.text}`);
+      `SELECT p.project_id, v.snapshot_json, n.id AS node_id
+         FROM sysbuild_package_versions v JOIN sysbuild_packages p ON p.id = v.package_id
+         JOIN sysbuild_nodes n ON n.project_id = p.project_id AND n.template_key = 'p_initiation' AND n.batch_id IS NULL
+        WHERE v.id = ?`, [vid]);
+    assert.ok(row, '立项夹具缺立项节点');
+    const snapshot = JSON.parse(row.snapshot_json);
+    const selected = snapshot.material_version_ids || [];
+    const stored = await sqlAll(
+      "SELECT v.id FROM sysbuild_material_versions v JOIN sysbuild_materials m ON m.id = v.material_id WHERE m.node_id = ? AND m.material_key = 'initiation-basis'",
+      [row.node_id]
+    );
+    const has = new Set(stored.map((item) => item.id));
+    if (selected.some((id) => has.has(id))) return;
+    const attachment = await stageAtt(row.project_id, U.pm, 'b');
+    await sqlRun("UPDATE sysbuild_attachments SET original_name = '立项书面依据.png' WHERE id = ?", [attachment]);
+    const made = await post(U.pm, `/sysbuild/nodes/${row.node_id}/materials/initiation-basis/versions`, { attachment_ids: [attachment] });
+    assert.strictEqual(made.status, 201, `立项正例补书面依据: ${made.text}`);
+    const saved = await api(U.pm, 'PATCH', `/sysbuild/package-versions/${vid}`, {
+      snapshot_json: { ...snapshot, material_version_ids: [...selected, made.body.version.id] },
+    });
+    assert.strictEqual(saved.status, 200, `立项正例选入书面依据: ${saved.text}`);
   }
   // 每个任务（package_version 类）的当前修订 + 必需确认人的用户编号
   const tasksOf = (vid) => sqlAll(
@@ -233,6 +281,7 @@ function makeConfirmHelpers(T) {
       const has = await sqlGet("SELECT id FROM sysbuild_parties WHERE project_id = ? AND side = 'demand' LIMIT 1", [pid]);
       if (!has) party = (await seedParty(pid, '甲部', U.own, U.del)).party;
     }
+    await seedDevParty(pid);
     const iniEff = await sqlGet("SELECT v.id AS id FROM sysbuild_package_versions v JOIN sysbuild_packages p ON p.id = v.package_id WHERE p.project_id = ? AND p.type = 'initiation' AND v.status = 'effective'", [pid]);
     if (!iniEff) await produceEffectiveInitiation(pid);
     const pk = o.pk || await mkPackage(pid, 'overall');
@@ -299,7 +348,7 @@ function makeConfirmHelpers(T) {
     );
   }
   return {
-    newProject, defaultBatchId, seedParty, seedHistoricalLeaderTask, stageAtt, mkPackage, mkVersion, mkPreparedVersion, prepareBasisVersion, prepareAdditionalClosingCards, tasksOf, openTask, decideBodyOf, decideRaw, openAndDecide, confirmAll,
+    newProject, defaultBatchId, seedParty, seedDevParty, seedHistoricalLeaderTask, stageAtt, mkPackage, mkVersion, mkPreparedVersion, prepareBasisVersion, prepareAdditionalClosingCards, tasksOf, openTask, decideBodyOf, decideRaw, openAndDecide, confirmAll,
     planAllNodes, PLAN_START, PLAN_END, declareInitiationBasis, prepareDevStart, produceEffectiveInitiation, seedEffectiveInitiation, produceEffectiveOverall,
     acceptEffective, closeBatchNodes, readyForGolive, productionGolive, productionRevoke,
   };
@@ -363,6 +412,7 @@ function defineConfirmCases(T) {
     const pid = await newProject();
     const A = await seedParty(pid, '甲部', U.own, U.del);
     const B = o.single ? null : await seedParty(pid, '乙部', U.x1, U.x2);
+    const D = o.noDev ? null : await H.seedDevParty(pid);
     if (!o.noInitiation) await seedEffectiveInitiation(pid);
     const att = o.noAtt ? null : await stageAtt(pid, U.pm, 'a');
     const pk = await mkPackage(pid, 'overall');
@@ -383,19 +433,20 @@ function defineConfirmCases(T) {
     const tasks = await tasksOf(pv);
     const by = {};
     for (const t of tasks) by[t.user_id] = t;
-    return { pid, A, B, att, basisAttachment, pk, pv, batch, sub, tasks, T: { aOwner: by[U.own], aDel: by[U.del], bOwner: by[U.x1], bDel: by[U.x2] } };
+    return { pid, A, B, D, att, basisAttachment, pk, pv, batch, sub, tasks, T: { aOwner: by[U.own], aDel: by[U.del], bOwner: by[U.x1], bDel: by[U.x2], devDel: by[U.fixtureDevRepresentative] } };
   }
-  // 未提交的合格草稿（可对其做各种破坏后再提交）：甲部（own / del）+ 立项包已生效（夹具，opt.noInitiation 不补）+ 总体规划包的草稿版本（没有附件）。
+  // 未提交的合格草稿（可对其做各种破坏后再提交）：甲部（own / del）+ 开发方 + 立项包已生效（夹具，opt.noInitiation 不补）+ 总体规划包的草稿版本（没有附件）。
   async function mkDraft(opt) {
     const o = opt || {};
     const pid = await newProject();
     const A = o.noParty ? null : await seedParty(pid, '甲部', U.own, o.noDelegate ? null : U.del);
+    const D = o.noDev ? null : await H.seedDevParty(pid);
     const ini = o.noInitiation ? null : await seedEffectiveInitiation(pid);
     const pk = await mkPackage(pid, 'overall');
     const pv = await mkVersion(pk);
     const batch = await defaultBatchId(pid);
     if (!o.noPlans) await planAllNodes(pid); // H-1：计划齐全（opt.noPlans = 不补）
-    return { pid, A, pk, pv, batch, ini };
+    return { pid, A, D, pk, pv, batch, ini };
   }
 
   // ── rules：手写期望（四个新动作的项目状态类别与目标判定）───────────────────────────────────────────
@@ -529,6 +580,7 @@ function defineConfirmCases(T) {
     const pid = await newProject();
     const A = await seedParty(pid, '甲部', U.own, U.del);
     const B = await seedParty(pid, '乙部', U.x1, U.x2);
+    const D = await H.seedDevParty(pid);
     await seedEffectiveInitiation(pid); // P37 前置（夹具）
     const pk = await mkPackage(pid, 'overall');
     const pv = await mkVersion(pk);
@@ -547,15 +599,15 @@ function defineConfirmCases(T) {
     assert.deepStrictEqual(r.body.version, { id: pv, package_id: pk, version_no: 1, status: 'pending' });
     const row = await rowOf('sysbuild_package_versions', pv);
     assert.deepStrictEqual([row.status, row.effective_at, row.snapshot_json], ['pending', null, before]);
-    // 范围确认每个需求部门仅有一条任务，均以负责人的授权为依据。
+    // 范围确认每个需求部门及开发方各有一条任务，均以负责人的授权为依据。
     const tasks = await tasksOf(pv);
-    assert.strictEqual(tasks.length, 2);
+    assert.strictEqual(tasks.length, 3);
     assert.deepStrictEqual(tasks.map((t) => [t.party_id, t.user_id, t.basis_appointment_id, t.basis_delegation_id]), [
-      [A.party, U.del, null, A.dlg], [B.party, U.x2, null, B.dlg],
+      [A.party, U.del, null, A.dlg], [B.party, U.x2, null, B.dlg], [D.party, U.fixtureDevRepresentative, null, D.dlg],
     ]);
-    assert.deepStrictEqual(tasks.map((t) => [t.rev_no, t.status, t.purpose, t.object_id, t.object_version_id]), [1, 2].map(() => [1, 'pending', 'package_confirm', pk, pv]));
+    assert.deepStrictEqual(tasks.map((t) => [t.rev_no, t.status, t.purpose, t.object_id, t.object_version_id]), [1, 2, 3].map(() => [1, 'pending', 'package_confirm', pk, pv]));
     assert.deepStrictEqual(r.body.tasks.map((t) => [t.task_id, t.party_id, t.kind, t.required_member_id]), [
-      [tasks[0].task_id, A.party, 'delegate', A.mDel], [tasks[1].task_id, B.party, 'delegate', B.mDel],
+      [tasks[0].task_id, A.party, 'delegate', A.mDel], [tasks[1].task_id, B.party, 'delegate', B.mDel], [tasks[2].task_id, D.party, 'delegate', D.mDel],
     ]);
     // 冻结清单：包版本绑定的 a1、a3
     const basis = JSON.parse(before).material_version_ids[0];
@@ -569,7 +621,7 @@ function defineConfirmCases(T) {
       node_plans: await inhouseNodePlans(pid), // P34 + H-2：提交时各未取消节点的当前计划与名称 / 层 / 批次 / 模板快照（手写期望）；form / parent 没变化，所以没有 form_from 等键
     }]);
     const created = await payloads(pid, 'confirm_task_created');
-    assert.strictEqual(created.length, 2);
+    assert.strictEqual(created.length, 3);
     assert.deepStrictEqual(created[0], {
       revision_id: tasks[0].rev_id, rev_no: 1, object_type: 'package_version', object_id: pk, object_version_id: pv, purpose: 'package_confirm', party_id: A.party,
       required_member_id: A.mDel, basis_appointment_id: null, basis_delegation_id: A.dlg,
@@ -585,15 +637,16 @@ function defineConfirmCases(T) {
     const list = await get(U.pm, `/sysbuild/package-versions/${pv}/confirm-tasks`);
     assert.strictEqual(list.status, 200, list.text);
     assert.deepStrictEqual(list.body.tasks.map((t) => [t.task_id, t.party_id, t.purpose, t.current_revision.rev_no, t.current_revision.status, t.current_revision.required_member_id]), [
-      [tasks[0].task_id, A.party, 'package_confirm', 1, 'pending', A.mDel], [tasks[1].task_id, B.party, 'package_confirm', 1, 'pending', B.mDel],
+      [tasks[0].task_id, A.party, 'package_confirm', 1, 'pending', A.mDel], [tasks[1].task_id, B.party, 'package_confirm', 1, 'pending', B.mDel], [tasks[2].task_id, D.party, 'package_confirm', 1, 'pending', D.mDel],
     ]);
     expectErr(await get(U.out, `/sysbuild/package-versions/${pv}/confirm-tasks`), 404, 'SYSBUILD_NOT_FOUND', '非成员看任务清单');
     assert.strictEqual((await openTask(U.own, tasks[0].task_id)).body.actions.decide, false, '领导本人没有本次决策权');
-    assert.strictEqual((await openAndDecide(U.del, tasks[0].task_id, 'confirm')).body.effective, false, '仅一个部门确认不生效');
-    assert.strictEqual((await openAndDecide(U.x2, tasks[1].task_id, 'confirm')).body.effective, true, '全部部门确认后生效');
+    assert.strictEqual((await openAndDecide(U.del, tasks[0].task_id, 'confirm')).body.effective, false, '仅一个需求部门确认不生效');
+    assert.strictEqual((await openAndDecide(U.x2, tasks[1].task_id, 'confirm')).body.effective, false, '仅需求方全部确认但开发方未确认时不生效');
+    assert.strictEqual((await openAndDecide(U.fixtureDevRepresentative, tasks[2].task_id, 'confirm')).body.effective, true, '需求方与开发方全部确认后生效');
   });
 
-  test('C4a 提交：立项包成功——只要各需求部门负责人（不要代表人），冻结清单为空', async () => {
+  test('C4a 提交：立项包成功——只要各需求部门负责人（不要代表人），冻结立项书面依据附件', async () => {
     const pid = await newProject();
     const A = await seedParty(pid, '甲部', U.own, U.del);
     const B = await seedParty(pid, '乙部', U.x1, null);
@@ -604,12 +657,12 @@ function defineConfirmCases(T) {
     assert.strictEqual(r.status, 200, r.text);
     const tasks = await tasksOf(pv);
     assert.deepStrictEqual(tasks.map((t) => [t.party_id, t.user_id, t.basis_appointment_id, t.basis_delegation_id]), [[A.party, U.own, A.apt, null], [B.party, U.x1, B.apt, null]], '甲部的代表人 del 不是立项包的必需确认人');
-    assert.deepStrictEqual(r.body.frozen_attachments, []);
-    assert.deepStrictEqual(await frozenOf('package_version', pv), []);
+    const frozen = await frozenOf('package_version', pv);
+    assert.strictEqual(r.body.frozen_attachments.length, 1, '立项必须冻结所选书面立项依据附件');
+    assert.strictEqual(frozen.length, 1);
     assert.strictEqual(await verStatus(pv), 'pending');
     const ev = await payloads(pid, 'package_version_submitted');
-    const stated = (await eventsOf(pid, 'material_not_applicable'))[0];
-    assert.deepStrictEqual(ev, [{ package_id: pk, type: 'initiation', version_no: 1, form: null, task_ids: tasks.map((t) => t.task_id), frozen_attachment_ids: [], initiation_basis_event_id: stated.id }]);
+    assert.deepStrictEqual(ev, [{ package_id: pk, type: 'initiation', version_no: 1, form: null, task_ids: tasks.map((t) => t.task_id), frozen_attachment_ids: frozen.map((x) => x.attachment_id) }]);
   });
 
   test('C4a 提交：失败分支（每条换一个不会先被别的规则拦下的输入）——非草稿 / 类型不开放 / 缺负责人 / 缺代表人 / 无需求部门（#212 C7：条目集合与承诺批次的重核随需求条目流程删除）', async () => {
@@ -619,7 +672,7 @@ function defineConfirmCases(T) {
     const again = await submit(U.pm, d1.pv);
     expectErr(again, 409, 'SYSBUILD_STATE', '非草稿');
     assert.ok(again.body.message.includes('只有草稿版本'), `非草稿提示实际 ${again.body.message}`);
-    assert.strictEqual((await tasksOf(d1.pv)).length, 1, '被拒绝的重复提交不再生成任务');
+    assert.strictEqual((await tasksOf(d1.pv)).length, 2, '被拒绝的重复提交不再生成任务');
     // C6a：结项包 / 批次验收包已开放提交，各有自己的提交前置（批次验收包：批次须进行中；结项包：每个有效批次须已正式上线）；原「类型不开放」的 409 改为这两条前置
     //   （「该类型的内容包 C5 / C6 起可用」只剩批次需求包能触发，第一期不建批次需求包，由 rules 用例的类型矩阵覆盖）。成功路径与互斥见 sysbuild-api-suite-golive.js。
     const pidT = await newProject();
@@ -656,8 +709,19 @@ function defineConfirmCases(T) {
     const r5 = await submit(U.pm, d5.pv);
     expectErr(r5, 409, 'SYSBUILD_STATE', '无需求部门');
     assert.ok(r5.body.message.includes('需求部门参与方'), `无需求部门提示实际 ${r5.body.message}`);
+    // 缺开发方参与方 / 开发方缺生效负责人（总体规划包需需求方+开发方双确认）
+    const d6 = await mkDraft({ noDev: true });
+    const r6 = await submit(U.pm, d6.pv);
+    expectErr(r6, 409, 'SYSBUILD_STATE', '无开发方');
+    assert.ok(r6.body.message.includes('开发方（请先在成员页配置开发方及负责人）'), `无开发方提示实际 ${r6.body.message}`);
+    const devOnly = await addParty(d6.pid, '开发部门', 'dev');
+    const devLead = await addMember(d6.pid, U.fixtureDevLeader, { party: devOnly });
+    await addAppointment(devOnly, devLead, 'active');
+    const r7 = await submit(U.pm, d6.pv);
+    expectErr(r7, 409, 'SYSBUILD_STATE', '开发方缺生效负责人');
+    assert.ok(r7.body.message.includes('开发部门（缺生效负责人）'), `开发方缺负责人提示实际 ${r7.body.message}`);
     // 以上失败的版本全部仍是草稿
-    for (const d of [d3, d4, d5]) assert.strictEqual(await verStatus(d.pv), 'draft');
+    for (const d of [d3, d4, d5, d6]) assert.strictEqual(await verStatus(d.pv), 'draft');
 
   });
 
@@ -782,7 +846,7 @@ function defineConfirmCases(T) {
     assert.strictEqual(await verStatus(s.pv), 'pending', '被拒绝的撤回不改状态');
     const r = await withdraw(U.pm, s.pv, '条目范围需要调整');
     assert.strictEqual(r.status, 200, r.text);
-    const pendingRevs = [s.T.aDel, s.T.bOwner, s.T.bDel].map((t) => t.rev_id).sort((a, b) => a - b);
+    const pendingRevs = [s.T.aDel, s.T.bOwner, s.T.bDel, s.T.devDel].map((t) => t.rev_id).sort((a, b) => a - b);
     assert.deepStrictEqual(r.body, { version: { id: s.pv, package_id: s.pk, version_no: 1, status: 'superseded' }, invalidated_revision_ids: pendingRevs });
     const row = await rowOf('sysbuild_package_versions', s.pv);
     assert.deepStrictEqual([row.status, row.effective_at], ['superseded', null]);
@@ -793,7 +857,7 @@ function defineConfirmCases(T) {
       assert.deepStrictEqual([rv.status, rv.status_reason], ['invalid', '条目范围需要调整'], `修订 ${rid} 应失效并带原因`);
     }
     assert.deepStrictEqual(await payloads(s.pid, 'package_version_withdrawn'), [{ package_id: s.pk, version_no: 1, reason: '条目范围需要调整', invalidated_revision_ids: pendingRevs }]);
-    assert.strictEqual(await countOf("SELECT COUNT(*) AS n FROM sysbuild_confirm_tasks WHERE object_type = 'package_version' AND object_version_id = ?", [s.pv]), 4, '任务行保留');
+    assert.strictEqual(await countOf("SELECT COUNT(*) AS n FROM sysbuild_confirm_tasks WHERE object_type = 'package_version' AND object_version_id = ?", [s.pv]), 5, '任务行保留');
     assert.strictEqual(await countOf('SELECT COUNT(*) AS n FROM sysbuild_confirmations WHERE task_revision_id = ?', [s.T.aOwner.rev_id]), 1, '已有确认记录保留');
     // 撤回后：不能再撤回 / 再提交；失效修订的任务打开不写浏览记录、也不能决策；PM 可再建草稿（继承 snapshot）
     expectErr(await withdraw(U.pm, s.pv, '再撤一次'), 409, 'SYSBUILD_STATE', '已被替代的版本再撤回');
@@ -902,7 +966,7 @@ function defineConfirmCases(T) {
     assert.strictEqual(r1.status, 200, r1.text);
     assert.deepStrictEqual(r1.body, {
       decision: 'confirm', revision: { id: t.aOwner.rev_id, status: 'confirmed' }, confirmation_id: r1.body.confirmation_id,
-      effective: false, superseded_version_ids: [], baseline_node_ids: [], advanced_batch_ids: [], version: { id: s.pv, status: 'pending' },
+      effective: false, superseded_version_ids: [], baseline_node_ids: [], advanced_batch_ids: [], auto_closed_node_ids: [], version: { id: s.pv, status: 'pending' },
     });
     const c1 = await rowOf('sysbuild_confirmations', r1.body.confirmation_id);
     assert.deepStrictEqual(c1, {
@@ -1334,10 +1398,13 @@ function defineConfirmCases(T) {
     assert.deepStrictEqual((await payloads(s.pid, 'package_version_submitted'))[0].node_plans, await inhouseNodePlans(s.pid, planOverrides, ['b_dev']));
     const baselines = async () => (await baselinesIn(s.pid)).map((b) => ({ node_id: b.node_id, planned_start: b.planned_start, planned_end: b.planned_end, package_version_id: b.package_version_id, created_by: b.created_by, reason: b.reason }));
     const versionState = async () => (await get(U.pm, `/sysbuild/package-versions/${s.pv}`)).body.version;
-    // 1 甲部负责人确认后，乙部仍待确认。
+    // 1 甲部负责人与开发方负责人确认后，乙部仍待确认。
     const first = await openAndDecide(U.del, s.T.aDel.task_id, 'confirm');
     assert.strictEqual(first.status, 200, first.text);
     assert.strictEqual(first.body.effective, false);
+    const devConf = await openAndDecide(U.fixtureDevRepresentative, s.T.devDel.task_id, 'confirm');
+    assert.strictEqual(devConf.status, 200, devConf.text);
+    assert.strictEqual(devConf.body.effective, false);
     assert.strictEqual((await versionState()).status, 'pending');
     assert.deepStrictEqual(await baselines(), [], '部分确认不形成基线');
     // 2 乙部负责人不认可：不生效
@@ -1428,7 +1495,13 @@ function defineConfirmCases(T) {
     assert.strictEqual(rs.status, 201, rs.text);
     await H.prepareBasisVersion(v2);
     assert.strictEqual((await submit(U.pm, v2)).status, 200);
-    const [task] = await tasksOf(v2);
+    const v2Tasks = await tasksOf(v2);
+    for (const prev of v2Tasks.slice(0, -1)) {
+      const pre = await openAndDecide(prev.user_id, prev.task_id, 'confirm');
+      assert.strictEqual(pre.status, 200, pre.text);
+      assert.strictEqual(pre.body.effective, false);
+    }
+    const task = v2Tasks[v2Tasks.length - 1];
     const last = await openAndDecide(task.user_id, task.task_id, 'confirm');
     expectErr(last, 500, 'SYSBUILD_INTERNAL', '已有基线属于上一范围确认');
     assert.strictEqual(last.body.message, '范围确认计划快照无法核对');
@@ -1548,14 +1621,288 @@ function defineConfirmCases(T) {
     assert.strictEqual((await submit(U.pm, iniV)).status, 200, '立项包不要求节点计划齐全');
   });
 
+  // ── FB-2z-s4a（347 H1，用户 12-07 裁定「内容交给别人确认的写入必须绑定页面所见版本」）──────────────────────────────
+  test(T_S4A_BIND, async () => {
+    const raw = T.apiUnbound; // 不经套件的「按页面补齐凭据」，原样发出
+    const d = await mkDraft();
+    const verUrl = `/sysbuild/package-versions/${d.pv}`;
+    const readView = async () => { const v = await get(U.pm, verUrl); assert.strictEqual(v.status, 200, v.text); return v.body; };
+    const digestOf = async (pid) => (await get(U.pm, `/sysbuild/projects/${pid}/materials`)).body.cards.find((c) => c.key === 'project-plan').plan_digest;
+    const snapOf = async (vid) => (await sqlGet('SELECT snapshot_json FROM sysbuild_package_versions WHERE id = ?', [vid])).snapshot_json;
+    const view0 = await readView();
+    const rev0 = view0.version.revision;
+    const dig0 = await digestOf(d.pid);
+    assert.ok(typeof rev0 === 'string' && rev0 && typeof dig0 === 'string' && dig0, '页面所见的修订与摘要都取得到');
+    const snap0 = await snapOf(d.pv);
+    const edited = (pid) => eventsOf(pid, 'package_version_edited');
+    // 拒绝后：草稿不变（状态与快照）、无提交事件、无确认任务、无新增编辑事件
+    const nothingWritten = async (label, editedBefore) => {
+      assert.strictEqual(await verStatus(d.pv), 'draft', `${label}：仍是草稿`);
+      assert.strictEqual(await snapOf(d.pv), snap0, `${label}：草稿快照不变`);
+      assert.strictEqual((await payloads(d.pid, 'package_version_submitted')).length, 0, `${label}：无提交事件`);
+      assert.strictEqual((await tasksOf(d.pv)).length, 0, `${label}：无确认任务`);
+      assert.strictEqual((await edited(d.pid)).length, editedBefore, `${label}：无新增编辑事件`);
+    };
+    const editedBefore = (await edited(d.pid)).length;
+    const body = { ...view0.snapshot_json, text: '页面上改过的正文' };
+    // PATCH：缺 expected_revision → 400 带字段名；空串 / 非文本同样 400（同一字段）
+    for (const [label, payload] of [['缺字段', { snapshot_json: body }], ['空串', { snapshot_json: body, expected_revision: '' }], ['非文本', { snapshot_json: body, expected_revision: 7 }]]) {
+      const r = await raw(U.pm, 'PATCH', verUrl, payload);
+      assert.deepStrictEqual([r.status, r.body.code, r.body.field], [400, 'SYSBUILD_INVALID_INPUT', 'expected_revision'], `PATCH ${label}：${r.text}`);
+      await nothingWritten(`PATCH ${label}`, editedBefore);
+    }
+    // 发起：缺 expected_revision（空体 / 只带摘要）→ 400；overall 缺摘要（只带修订）→ 400 字段 expected_plan_digest；都不写任何东西
+    const subUrl = `${verUrl}/submit`;
+    for (const [label, payload, field] of [
+      ['空体', {}, 'expected_revision'],
+      ['只带摘要', { expected_plan_digest: dig0 }, 'expected_revision'],
+      ['只带修订', { expected_revision: rev0 }, 'expected_plan_digest'],
+    ]) {
+      const r = await raw(U.pm, 'POST', subUrl, payload);
+      assert.deepStrictEqual([r.status, r.body.code, r.body.field], [400, 'SYSBUILD_INVALID_INPUT', field], `发起 ${label}：${r.text}`);
+      await nothingWritten(`发起 ${label}`, editedBefore);
+    }
+    // 别人在页面打开之后保存了草稿：旧修订的保存与发起都 409（保存者的内容不被覆盖、旧页面的发起不替它送审）
+    const other = await raw(U.pm, 'PATCH', verUrl, { snapshot_json: { ...view0.snapshot_json, text: '别人保存的正文' }, expected_revision: rev0 });
+    assert.strictEqual(other.status, 200, other.text);
+    const rev1 = other.body.version.revision;
+    assert.notStrictEqual(rev1, rev0);
+    const snap1 = await snapOf(d.pv);
+    const staleSave = await raw(U.pm, 'PATCH', verUrl, { snapshot_json: body, expected_revision: rev0 });
+    expectErr(staleSave, 409, 'SYSBUILD_VERSION_CHANGED', '旧修订保存');
+    const staleSub = await raw(U.pm, 'POST', subUrl, { expected_revision: rev0, expected_plan_digest: dig0 });
+    expectErr(staleSub, 409, 'SYSBUILD_VERSION_CHANGED', '旧修订发起');
+    assert.strictEqual(await snapOf(d.pv), snap1, '409 后草稿仍是别人保存的那版');
+    assert.strictEqual(await verStatus(d.pv), 'draft');
+    assert.strictEqual((await payloads(d.pid, 'package_version_submitted')).length, 0, '旧修订发起：无提交事件');
+    assert.strictEqual((await tasksOf(d.pv)).length, 0, '旧修订发起：无确认任务');
+    assert.strictEqual((await edited(d.pid)).length, editedBefore + 1, '只有别人那次保存写了编辑事件');
+    // 对照：凭据带齐的发起成功
+    const okSub = await raw(U.pm, 'POST', subUrl, { expected_revision: rev1, expected_plan_digest: await digestOf(d.pid) });
+    assert.strictEqual(okSub.status, 200, okSub.text);
+    // 非 overall（立项包）：缺修订同样 400；摘要不要求（带了才 400，见 G9）
+    const pidI = await newProject();
+    await seedParty(pidI, '甲部', U.own, null);
+    const iniV = await mkVersion(await mkPackage(pidI, 'initiation'));
+    await declareInitiationBasis(iniV);
+    const iniUrl = `/sysbuild/package-versions/${iniV}/submit`;
+    const iniNoRev = await raw(U.pm, 'POST', iniUrl, {});
+    assert.deepStrictEqual([iniNoRev.status, iniNoRev.body.code, iniNoRev.body.field], [400, 'SYSBUILD_INVALID_INPUT', 'expected_revision'], iniNoRev.text);
+    assert.strictEqual(await verStatus(iniV), 'draft');
+    const iniRev = (await get(U.pm, `/sysbuild/package-versions/${iniV}`)).body.version.revision;
+    assert.strictEqual((await raw(U.pm, 'POST', iniUrl, { expected_revision: iniRev })).status, 200, '立项包只需修订，不要求摘要');
+  });
+
+  // ── FB-2g G9（314 H3）：提交绑定预览所见的关键排期摘要 ────────────────────────────────────────────────────
+  test('FB2g G9 提交绑定关键排期摘要：卡片 plan_digest 与提交冻结的清单同一摘要函数；摘要一致成功；预览后改了节点日期 → 409 且草稿不变、无确认任务；其他类型带该字段 400；页面照常发起（凭据由 api() 补齐；缺字段 400 见 FB2z-s4a 用例）', async () => {
+    const digestOfCard = async (pid) => {
+      const mats = await get(U.pm, `/sysbuild/projects/${pid}/materials`);
+      assert.strictEqual(mats.status, 200, mats.text);
+      return mats.body.cards.find((c) => c.key === 'project-plan').plan_digest;
+    };
+    const sha16 = (rows) => require('node:crypto').createHash('sha256').update(JSON.stringify(rows)).digest('hex').slice(0, 16);
+    const subWith = (pv, extra) => post(U.pm, `/sysbuild/package-versions/${pv}/submit`, extra);
+    // 手写期望：按节点编号升序的 [node_id, 起, 止] 的 sha256 前 16 位（不取自被测函数）
+    const expectedDigest = async (pid) => {
+      const rows = (await inhouseNodePlans(pid)).map((x) => [x.node_id, x.planned_start, x.planned_end]).sort((a, b) => a[0] - b[0]);
+      return sha16(rows);
+    };
+    // 摘要一致：成功；提交事件的排期与卡片展示同一份
+    const ok = await mkDraft();
+    const dOk = await digestOfCard(ok.pid);
+    assert.strictEqual(typeof dOk, 'string');
+    assert.strictEqual(dOk, await expectedDigest(ok.pid), '卡片摘要 = 手写期望');
+    const okSub = await subWith(ok.pv, { expected_plan_digest: dOk });
+    assert.strictEqual(okSub.status, 200, okSub.text);
+    const frozen = (await payloads(ok.pid, 'package_version_submitted'))[0].node_plans;
+    assert.strictEqual(sha16(frozen.map((x) => [x.node_id, x.planned_start, x.planned_end]).sort((a, b) => a[0] - b[0])), dOk, '提交事件冻结的清单摘要 = 预览所见的摘要');
+    // 预览之后改了一个关键节点的日期 → 409，草稿仍是草稿、没有确认任务、没有提交事件
+    const stale = await mkDraft();
+    const dOld = await digestOfCard(stale.pid);
+    const goliveNode = await nodeIdOf(stale.pid, 'b_golive');
+    const re = await post(U.pm, `/sysbuild/nodes/${goliveNode}/schedule`, { kind: 'plan', planned_start: PLAN_START, planned_end: '2026-11-20' }); // 只改结束日
+    assert.strictEqual(re.status, 201, re.text);
+    const dEnd = await digestOfCard(stale.pid);
+    assert.notStrictEqual(dEnd, dOld, '只改结束日摘要也变化');
+    const re2 = await post(U.pm, `/sysbuild/nodes/${goliveNode}/schedule`, { kind: 'plan', planned_start: '2026-11-03', planned_end: '2026-11-20' }); // 只改开始日
+    assert.strictEqual(re2.status, 201, re2.text);
+    assert.notStrictEqual(await digestOfCard(stale.pid), dEnd, '只改开始日摘要也变化');
+    const conflict = await subWith(stale.pv, { expected_plan_digest: dOld });
+    expectErr(conflict, 409, 'SYSBUILD_VERSION_CHANGED', '旧摘要');
+    assert.strictEqual(conflict.body.message, '关键排期已变化，请刷新后核对再发起');
+    assert.strictEqual(await verStatus(stale.pv), 'draft');
+    assert.strictEqual((await tasksOf(stale.pv)).length, 0, '没有确认任务');
+    assert.strictEqual((await payloads(stale.pid, 'package_version_submitted')).length, 0, '没有提交事件');
+    const fresh = await subWith(stale.pv, { expected_plan_digest: await digestOfCard(stale.pid) });
+    assert.strictEqual(fresh.status, 200, fresh.text);
+    // 类型错误 400（FB-2z-s4a 起「省略」不再是不核对，缺字段的 400 由 FB2z-s4a 用例用 apiUnbound 断言）
+    const typ = await mkDraft();
+    for (const bad of [123, '', null, ['x']]) {
+      const r = await subWith(typ.pv, { expected_plan_digest: bad });
+      assert.deepStrictEqual([r.status, r.body.code, r.body.field], [400, 'SYSBUILD_INVALID_INPUT', 'expected_plan_digest'], JSON.stringify(bad));
+    }
+    assert.strictEqual(await verStatus(typ.pv), 'draft');
+    // FB-2z-s4a：接口侧两个凭据都必带（缺 → 400，见 T_S4A_BIND）；subWith 经 api() 按页面的读法补齐凭据，所以这里是「页面照常发起」成功（早先的「省略 = 不核对」语义已不存在）
+    assert.strictEqual((await subWith(typ.pv, {})).status, 200, '页面照常发起（凭据由 api() 补齐）');
+    // 其他类型（立项包）带该字段 400，草稿不变
+    const pidI = await newProject();
+    await seedParty(pidI, '甲部', U.own, null);
+    const iniV = await mkVersion(await mkPackage(pidI, 'initiation'));
+    await declareInitiationBasis(iniV);
+    const other = await subWith(iniV, { expected_plan_digest: '0123456789abcdef' });
+    assert.deepStrictEqual([other.status, other.body.code, other.body.field], [400, 'SYSBUILD_INVALID_INPUT', 'expected_plan_digest']);
+    assert.strictEqual(await verStatus(iniV), 'draft');
+    // 顺序：摘要比对写在草稿改状态的 UPDATE 之前（写事务回滚让「移到 UPDATE 之后」在行为上等价，只能锚源码顺序）
+    const src = require('node:fs').readFileSync(require('node:path').join(T.getModuleDir(), 'confirm.js'), 'utf8').replace(/\r\n/g, '\n');
+    // FB-2h T11（319 建议）→ FB-2i A6（324 M4）：改按语法树定位。原先用文本切片（函数体 = 到下一个同缩进 async function 之前）+ 字面量位置比较，
+    //   既可能把别的函数切进来，也可能被注释里的同样字面量、提前声明的内部函数骗过。现在：①解析 confirm.js，找到 submitVersion 函数声明；②在它的函数体里遍历（不进入嵌套函数，注释天然不在语法树里），
+    //   收集「关键排期摘要比对」二元表达式与「草稿转待确认的 UPDATE」字符串字面量各自的祖先链；③两者各恰一处，且最近公共祖先是同一个语句块（BlockStatement）、
+    //   在该块里分属两条不同的直接子语句，摘要比对所在的那条语句排在 UPDATE 所在语句之前——即比对与更新处于同一语句层级、比对在前。
+    //   守护范围：「同一语句块里的直接语句顺序」。把 UPDATE 放进内部函数 / 嵌套在比对之前的分支里、或把比对挪到 UPDATE 之后，这里都判红。
+    // FB-2k M6：结构检查包成函数 checkSubmitStructure(源码文本)，对真实源码跑一次，再对内存里改过的三种写法各喂一次，要求逐个判红（不改产品文件）。
+    const checkSubmitStructure = (src) => {
+    const acornMod = require('acorn');
+    const ast = acornMod.parse(src, { ecmaVersion: 'latest' });
+    const isFunctionNode = (n) => n.type === 'FunctionDeclaration' || n.type === 'FunctionExpression' || n.type === 'ArrowFunctionExpression';
+    let submitFn = null;
+    const findFn = (n) => {
+      if (!n || typeof n.type !== 'string' || submitFn) return;
+      if (n.type === 'FunctionDeclaration' && n.id && n.id.name === 'submitVersion') { submitFn = n; return; }
+      for (const k of Object.keys(n)) { const v = n[k]; if (Array.isArray(v)) v.forEach(findFn); else if (v && typeof v.type === 'string') findFn(v); }
+    };
+    findFn(ast);
+    assert.ok(submitFn, '能在语法树里定位到提交处理函数 submitVersion');
+    const compareChains = [];
+    const updateChains = [];
+    const walkBody = (n, chain) => {
+      if (!n || typeof n.type !== 'string') return;
+      if (n !== submitFn.body && isFunctionNode(n)) return; // 嵌套函数里的不算（内部函数不在提交的直接语句顺序里）
+      const here = chain.concat(n);
+      if (n.type === 'BinaryExpression' && src.slice(n.start, n.end).startsWith('opts.expectedPlanDigest !== planDigest(')) compareChains.push(here);
+      if (n.type === 'Literal' && typeof n.value === 'string' && n.value.startsWith("UPDATE sysbuild_package_versions SET status = 'pending', snapshot_json = ?")) updateChains.push(here);
+      for (const k of Object.keys(n)) { const v = n[k]; if (Array.isArray(v)) v.forEach((x) => walkBody(x, here)); else if (v && typeof v.type === 'string') walkBody(v, here); }
+    };
+    walkBody(submitFn.body, []);
+    assert.deepStrictEqual([compareChains.length, updateChains.length], [1, 1], '提交处理函数体里（不含注释与嵌套函数）恰有一处摘要比对与一处草稿转待确认的 UPDATE');
+    const [cChain] = compareChains;
+    const [uChain] = updateChains;
+    let common = 0;
+    while (common < cChain.length && common < uChain.length && cChain[common] === uChain[common]) common += 1;
+    assert.ok(common > 0 && common < cChain.length && common < uChain.length, '摘要比对与 UPDATE 不在同一条语句里');
+    assert.strictEqual(cChain[common - 1].type, 'BlockStatement', '摘要比对与 UPDATE 的最近公共祖先是同一个语句块（同一语句层级），实际 ' + cChain[common - 1].type);
+    assert.ok(cChain[common].start < uChain[common].start, '摘要比对所在语句在草稿转待确认的 UPDATE 所在语句之前（同一语句块内的直接语句顺序）');
+    // FB-2j 328 M2：结构再收紧一层，且把断言与注释的口径收窄为「只守这条 UPDATE 与摘要守卫的直接语句顺序」（不声称守住提交路径上所有写入都在摘要比对之后）。
+    //   ① 块里排在 UPDATE 之前的那条直接语句（cChain[common]）是 if，测试条件恰是「字段有没有带」（opts && opts.expectedPlanDigest !== undefined）——这是整个守卫唯一允许的跳过条件（旧调用不带字段沿用现状），没有别的分支能跳过它；
+    //   ② 摘要不一致的比对本身是这个 if 内层一条直接 if 语句的测试（cChain 里紧挨着的 if），它的 consequent 里有 throw 语句；
+    //   ③ UPDATE 字符串字面量是块里一条直接语句（const up = await q.run(...)，q.run 风格的执行调用）的调用参数，不在嵌套分支或内部函数里。
+    const gate = cChain[common];
+    assert.strictEqual(gate.type, 'IfStatement', '块里排在 UPDATE 之前的摘要守卫语句是 if，实际 ' + gate.type);
+    assert.strictEqual(src.slice(gate.test.start, gate.test.end), 'opts && opts.expectedPlanDigest !== undefined', '摘要守卫唯一的跳过条件是「字段有没有带」');
+    const compareNode = cChain[cChain.length - 1];
+    const innerIfs = cChain.filter((n, i) => i > common && n.type === 'IfStatement' && n.test === compareNode);
+    assert.strictEqual(innerIfs.length, 1, '摘要不一致的比对是内层某条 if 语句的测试条件（恰一条）');
+    const innerIf = innerIfs[0];
+    const innerBody = innerIf.consequent.type === 'BlockStatement' ? innerIf.consequent.body : [innerIf.consequent];
+    assert.ok(innerBody.some((s) => s.type === 'ThrowStatement'), '摘要不一致的 if 的 consequent 里有 throw 语句');
+    assert.ok(gate.consequent.body.includes(innerIf), '摘要不一致的 if 是守卫 if 块里的直接语句（不再嵌套在别的分支里）');
+    const upLiteral = uChain[uChain.length - 1];
+    const upStatement = uChain[common];
+    assert.ok(cChain[common - 1].body.includes(upStatement), 'UPDATE 所在语句是同一个语句块的直接语句');
+    // FB-2k M6（331 M6）：UPDATE 调用的形态必须是 `await q.run(<目标 SQL>, …)`：调用外层是 AwaitExpression；callee 是非计算成员表达式；对象是 submitVersion 的第一个形参（事务连接，从函数参数里读出名字，不写死）；属性名 run。
+    //   换成别的对象的 run（other.run）、计算属性（q['run']）、去掉 await 的裸调用都不满足。
+    const txnParam = submitFn.params[0] && submitFn.params[0].type === 'Identifier' ? submitFn.params[0].name : null;
+    assert.ok(txnParam, 'submitVersion 的第一个形参是事务连接标识符（实际读出：' + txnParam + '）');
+    let awaitNode = null;
+    const callOf = (s) => {
+      const decl = s.type === 'VariableDeclaration' ? s.declarations[0].init : (s.type === 'ExpressionStatement' ? s.expression : null);
+      assert.ok(decl && decl.type === 'AwaitExpression', 'UPDATE 所在直接语句的调用外层是 await（实际 ' + (decl && decl.type) + '）');
+      awaitNode = decl;
+      return decl.argument.type === 'CallExpression' ? decl.argument : null;
+    };
+    const upCall = callOf(upStatement);
+    assert.ok(upCall && upCall.callee.type === 'MemberExpression' && upCall.callee.computed === false && upCall.callee.object.type === 'Identifier' && upCall.callee.object.name === txnParam
+      && upCall.callee.property.type === 'Identifier' && upCall.callee.property.name === 'run' && upCall.arguments[0] === upLiteral, 'UPDATE 是 await ' + txnParam + '.run(...)（非计算成员、接收者是事务形参、属性 run）调用的第一个参数');
+    return { awaitNode, callNode: upCall }; // FB-2n L1：把已定位的语法节点交给调用方，内存变异按它们的源码偏移生成
+    };
+    const located = checkSubmitStructure(src);
+    {
+      // FB-2n L1（332 L1）：三条变异按已定位语法节点（UPDATE 调用的 CallExpression / AwaitExpression）的源码偏移生成，不再写死 `const up`、`q.run` 与 SQL 的引号样式——
+      //   事务形参改名 / 排版改动 / 引号换样式都不会让变异前置先打红。T11 说明限定到实际验证的调用形态：`await <第一个形参>.run(<目标 SQL>, …)` 的 AST 形状（接收者、非计算成员、属性名、await 外层），
+      //   事务回调的实际绑定（形参确实是事务连接）靠同文件的行为用例守，这里不声称验证它。
+      const splice = (start, end, replacement) => src.slice(0, start) + replacement + src.slice(end);
+      const callee = located.callNode.callee;
+      const receiverText = src.slice(callee.object.start, callee.object.end);
+      // FB-2p L1（334 L1）：接收者替换名按实际标识符选——实际名恰好是 otherReceiver 时换成另一个名字，保证变异一定改了文本；标签用实际名与替换名生成
+      const otherName = callee.object.name === 'otherReceiver' ? 'otherReceiverAlt' : 'otherReceiver';
+      // FB-2m L-3（预筛）：除 instanceof AssertionError 之外，还要求失败消息含目标断言的特征文字——别的原因（解析错误以外的无关断言先红）不能顶替「目标断言判红」。
+      //   特征文字取自上面 callOf / 调用形态断言的实际消息：接收者换成别的对象、计算属性两种都落在调用形态断言（消息含「.run(...)（非计算成员、接收者是事务形参、属性 run）」），去掉 await 落在 callOf 的断言（消息含「调用外层是 await」）。
+      const variants = [
+        ['接收者 ' + callee.object.name + ' 换成别的对象 ' + otherName + '.run', splice(callee.object.start, callee.object.end, otherName),'.run(...)（非计算成员、接收者是事务形参、属性 run）'],
+        ["计算属性 q['run']", splice(callee.start, callee.end, receiverText + "['run']"), '.run(...)（非计算成员、接收者是事务形参、属性 run）'],
+        ['去掉 await 的裸调用', splice(located.awaitNode.start, located.awaitNode.end, src.slice(located.callNode.start, located.callNode.end)), '调用外层是 await'],
+      ];
+      for (const [label, text, feature] of variants) {
+        assert.notStrictEqual(text, src, '内存变异确实改了源码文本：' + label);
+        let caught = null;
+        try { checkSubmitStructure(text); } catch (e) { caught = e; }
+        assert.ok(caught instanceof assert.AssertionError, 'T11 结构检查应对「' + label + '」判红（实际没有判红）');
+        assert.ok(String(caught.message).includes(feature), 'T11 对「' + label + '」判红的是目标断言（消息应含「' + feature + '」）：' + String(caught.message).split('\n')[0]);
+        console.log('  [T11 对照] ' + label + ' → 判红：' + String(caught.message).split('\n')[0]);
+      }
+    }
+    // FB-2j 预筛 LOW⑦：已知局限——本结构断言只证明「摘要守卫的 if 与 UPDATE 在同一语句块里、先后顺序对、摘要不一致分支里有 throw 语句」，不证明那个 throw 一定可达：
+    //   例如把守卫内层改成 `if (比对) { return; throw ... }`（先 return 再 throw）结构上仍满足上面各条，守卫却没有拒绝，只让函数提前结束。可达性靠同文件的行为用例（摘要不一致 → 409 且库不变）守，
+    //   本断言不重复造一个控制流分析；判断时两者合起来看，不要只看结构断言。
+  });
+
+  // ── FB-2h H13（318 风险①）：排期摘要读写两侧同源——排期不齐的形态下「正常发起成功、摘要一致」 ───────────────────────────
+  //   读侧 stage-cards.js view.plan_digest = planDigest(plan.required_nodes)，写侧 confirm.js expectedPlanDigest 对 planDigest(facts.plan.entries)，二者都来自 scope-plans.currentScopePlans；
+  //   「多批次」形态在现行规则下不能发起成功（scope-plans.js 要求恰有一个有效批次，已由 C4a P32 用例的 409 覆盖），所以多批次只能验证「被挡住」，不存在「发起成功、摘要一致」的多批次场景。
+  // FB-2h H13（318 风险①）两侧同源核对结果：读侧 = stage-cards.js 的 planDigest(plan.required_nodes)，写侧 = confirm.js 的 planDigest(facts.plan.entries)，二者都来自 scope-plans.js currentScopePlans，
+  //   required_nodes 与 entries 同取每个范围确认节点（单批：验收和正式上线里程碑 + 结项）最近一条基线 / 计划变更记录。「排期不齐」只可能出现在范围之外的节点（范围内节点缺计划 / 已取消都会 blocked 而拒绝提交，两侧都不到摘要比对）；
+  //   多批次时 currentScopePlans 要求恰有一个有效批次（scope-plans.js:46-47），没有「多批次发起成功」的业务路径，不写该用例（报告说明）。
+  test('FB2h H13 范围之外的阶段一个已排期（开发阶段）、一个没排期（p_overall）时需求与计划确认发起成功：卡片摘要 = 手写期望（只含范围内两个阶段，各取自己写入的不同日期）= 提交冻结清单的节点集合与摘要；摘要一致不误报 409', async () => {
+    const sha16 = (rows) => require('node:crypto').createHash('sha256').update(JSON.stringify(rows)).digest('hex').slice(0, 16);
+    const d = await mkDraft({ noPlans: true });
+    // FB-2i A1（324 H1）：范围外的节点一个有排期、一个没有——「所有已排期节点」不再恰好等于两个范围内节点，读侧 / 写侧 / 冻结清单误用全部已排期节点会判红。
+    //   期望值直接用这两次范围内写入的节点编号与「互不相同」的日期构造（不取自 inhouseNodePlans，那里范围内两个节点共用 PLAN_START / PLAN_END，分不出谁的日期被串用）。
+    const goliveWrite = ['2026-11-03', '2026-11-27'];
+    const closingWrite = ['2026-12-01', '2026-12-15'];
+    const outsideWrite = ['2026-10-05', '2026-10-20']; // 范围外已排期的开发阶段 b_dev
+    const goliveNode = await nodeIdOf(d.pid, 'b_golive');
+    const closingNode = await nodeIdOf(d.pid, 'p_closing');
+    const devNode = await nodeIdOf(d.pid, 'b_dev');
+    const keptUnscheduled = await nodeIdOf(d.pid, 'p_overall'); // 范围外、保持未排期的节点
+    for (const [id, [start, end]] of [[goliveNode, goliveWrite], [closingNode, closingWrite], [devNode, outsideWrite]]) {
+      const r = await post(U.pm, `/sysbuild/nodes/${id}/schedule`, { kind: 'plan', planned_start: start, planned_end: end });
+      assert.strictEqual(r.status, 201, `节点 ${id}: ${r.text}`);
+    }
+    const planNodes = (await get(U.pm, `/sysbuild/projects/${d.pid}/plan`)).body.nodes;
+    assert.strictEqual(planNodes.find((n) => n.id === keptUnscheduled).current_plan, null, '前置：范围外的 p_overall 没有计划（排期不齐）');
+    assert.deepStrictEqual(planNodes.find((n) => n.id === devNode).current_plan, { start: outsideWrite[0], end: outsideWrite[1] }, '前置：范围外的开发阶段有自己的计划日期');
+    const mats = await get(U.pm, `/sysbuild/projects/${d.pid}/materials`);
+    assert.strictEqual(mats.status, 200, mats.text);
+    const cardDigest = mats.body.cards.find((c) => c.key === 'project-plan').plan_digest;
+    // 手写期望：只含范围内两个阶段（验收和正式上线里程碑、结项），节点编号与日期都取自上面的写入
+    const rows = [[goliveNode, ...goliveWrite], [closingNode, ...closingWrite]].sort((a, b) => a[0] - b[0]);
+    assert.strictEqual(cardDigest, sha16(rows), '卡片摘要 = 手写期望（不含范围外已排期的开发阶段，也不含未排期的 p_overall）');
+    const ok = await post(U.pm, `/sysbuild/package-versions/${d.pv}/submit`, { expected_plan_digest: cardDigest });
+    assert.strictEqual(ok.status, 200, ok.text);
+    const frozen = (await payloads(d.pid, 'package_version_submitted'))[0].node_plans;
+    assert.deepStrictEqual(frozen.map((x) => [x.node_id, x.planned_start, x.planned_end]).sort((a, b) => a[0] - b[0]), rows, '冻结清单的完整节点集合与日期 = 两个范围内节点各自写入的值（不含范围外已排期的开发阶段）');
+    assert.ok(!frozen.some((x) => x.node_id === devNode || x.node_id === keptUnscheduled), '冻结清单不含范围外的节点');
+    assert.strictEqual(sha16(frozen.map((x) => [x.node_id, x.planned_start, x.planned_end]).sort((a, b) => a[0] - b[0])), cardDigest, '提交冻结清单的摘要 = 预览所见的摘要');
+  });
+
   // ── M-1 合并包生效推进批次 ──────────────────────────────────────────────────────────────────────────────
   test('C4a M-1：合并形态（单批）总体规划包生效的同一事务里，「规划中」的批次推进到「进行中」并写批次状态事件——不需要先开始任何节点；已是进行中的批次不重复写；立项包生效不推进', async () => {
     const pid = await newProject();
     const batch = await defaultBatchId(pid);
     assert.strictEqual((await rowOf('sysbuild_batches', batch)).status, 'planning');
     const { pk, pv } = await H.produceEffectiveOverall(pid);
-    // 不开始任何节点：全部仍是未开始
-    assert.strictEqual(await countOf("SELECT COUNT(*) AS n FROM sysbuild_nodes WHERE project_id = ? AND status <> 'not_started'", [pid]), 0, '没有开始过任何节点');
+    // 不手动开始任何节点：批次层节点全部仍是未开始（门禁阶段 p_initiation / p_overall 随确认生效自动完结，不写 node_started）
+    assert.strictEqual(await countOf("SELECT COUNT(*) AS n FROM sysbuild_events WHERE project_id = ? AND event_type = 'node_started'", [pid]), 0, '没有开始过任何节点');
+    assert.strictEqual(await countOf("SELECT COUNT(*) AS n FROM sysbuild_nodes WHERE project_id = ? AND batch_id IS NOT NULL AND status <> 'not_started'", [pid]), 0, '批次层节点全部仍是未开始');
     assert.strictEqual((await rowOf('sysbuild_batches', batch)).status, 'active', '合并包生效：规划中 → 进行中');
     const evs = await payloads(pid, 'batch_status_changed');
     assert.deepStrictEqual(evs, [{ from: 'planning', to: 'active', via: 'package_effective', package_version_id: pv }]);
@@ -1930,29 +2277,30 @@ function defineConfirmCases(T) {
     const mk = (uid, side, name) => post(uid, `/sysbuild/projects/${s.pid}/parties`, {
       side, name, leader_user_id: side === 'dev' ? U.cand : U.fixtureLeader, representative_user_id: side === 'dev' ? null : U.fixtureRepresentative,
     });
-    const sides = async () => (await get(U.pm, `/sysbuild/projects/${s.pid}`)).body.actions.party_sides;
-    assert.deepStrictEqual(await sides(), ['dev'], '待确认期间只剩开发方可建');
+    const sides = async (pid = s.pid) => (await get(U.pm, `/sysbuild/projects/${pid}`)).body.actions.party_sides;
+    assert.deepStrictEqual(await sides(), [], '总体规划待确认期间开发方已配置且需求方被挡');
     const blocked = await mk(U.pm, 'demand', '暂不能新增的需求部门');
     expectErr(blocked, 409, 'SYSBUILD_STATE', 'PM 建需求部门');
     assert.ok(blocked.body.message.includes(MSG), `提示实际 ${blocked.body.message}`);
     expectErr(await mk(U.admin, 'demand', '管理员未接管'), 403, 'SYSBUILD_FORBIDDEN');
     assert.strictEqual(await countOf("SELECT COUNT(*) AS n FROM sysbuild_parties WHERE project_id = ? AND side = 'demand'", [s.pid]), 1, '被拒绝的不新增参与方');
-    const dev = await mk(U.pm, 'dev', '开发方');
-    assert.strictEqual(dev.status, 201, '开发方不受影响');
-    assert.deepStrictEqual(await sides(), [], '开发方已有、需求方被挡');
     // 撤回后恢复
     assert.strictEqual((await withdraw(U.pm, s.pv, '要加需求部门')).status, 200);
     assert.deepStrictEqual(await sides(), ['demand']);
     assert.strictEqual((await mk(U.pm, 'demand', '新需求部')).status, 201);
-    // 立项包待确认同样挡；生效后不挡
+    // 立项包待确认同样挡需求部门，但不挡新增开发方；生效后需求部门恢复可建
     const pid = await newProject();
     await seedParty(pid, '甲部', U.own, null);
     const pkI = await mkPackage(pid, 'initiation');
     const iv = await mkVersion(pkI);
     await declareInitiationBasis(iv);
     assert.strictEqual((await submit(U.pm, iv)).status, 200);
+    assert.deepStrictEqual(await sides(pid), ['dev'], '立项包待确认期间只剩开发方可建');
     const newDemand = { side: 'demand', name: '乙部', leader_user_id: U.fixtureLeader, representative_user_id: U.fixtureRepresentative };
     expectErr(await post(U.pm, `/sysbuild/projects/${pid}/parties`, newDemand), 409, 'SYSBUILD_STATE', '立项包待确认');
+    const dev = await post(U.pm, `/sysbuild/projects/${pid}/parties`, { side: 'dev', name: '开发方', leader_user_id: U.cand, representative_user_id: null });
+    assert.strictEqual(dev.status, 201, '开发方不受待确认内容包影响');
+    assert.deepStrictEqual(await sides(pid), [], '开发方已有、需求方被挡');
     await confirmAll(iv);
     assert.strictEqual(await verStatus(iv), 'effective');
     assert.strictEqual((await post(U.pm, `/sysbuild/projects/${pid}/parties`, newDemand)).status, 201, '立项包已生效：不再挡');
@@ -2000,11 +2348,14 @@ function defineConfirmCases(T) {
     const s3 = await mkSubmitted({ historicalLeaderTasks: true, single: true });
     await sqlRun('UPDATE sysbuild_delegations SET member_id = ? WHERE id = ?', [s3.A.mOwn, s3.A.dlg]);
     await sqlRun('UPDATE sysbuild_confirm_task_revisions SET required_member_id = ? WHERE id = ?', [s3.A.mOwn, s3.T.aDel.rev_id]);
+    // FB-1e：开发方（夹具里的 D）也有一条必需确认任务——先把它确认掉，让「不生效」只能来自同一用户确认了本方两条任务这一条兜底（否则开发方任务没确认本身就让版本不生效，删掉兜底也判不出来）
+    const fd = await openAndDecide(U.fixtureDevRepresentative, s3.T.devDel.task_id, 'confirm');
+    assert.deepStrictEqual([fd.status, fd.body.effective], [200, false], '开发方确认后，甲部两条任务还没确认，版本仍待确认');
     const f1 = await openAndDecide(U.own, s3.T.aOwner.task_id, 'confirm');
     assert.deepStrictEqual([f1.status, f1.body.effective], [200, false]);
     const f2 = await openAndDecide(U.own, s3.T.aDel.task_id, 'confirm');
     assert.strictEqual(f2.status, 200, f2.text);
-    assert.deepStrictEqual([f2.body.effective, f2.body.version.status], [false, 'pending'], '同一用户确认了本方两条任务：不生效');
+    assert.deepStrictEqual([f2.body.effective, f2.body.version.status], [false, 'pending'], '同一用户确认了本方两条任务：不生效（其余任务都已确认，只剩这一条兜底挡住）');
     assert.strictEqual(await verStatus(s3.pv), 'pending');
     assert.strictEqual(await baselineCount(s3.pid), 0);
   });
@@ -2019,12 +2370,13 @@ function defineConfirmCases(T) {
     assert.deepStrictEqual([(await revOf(other.T.aOwner.rev_id)).status, (await revOf(other.T.aDel.rev_id)).status], ['pending', 'pending'], '别的项目的待确认修订不受影响');
     const own = await revOf(s.T.aOwner.rev_id);
     assert.deepStrictEqual([own.status, own.status_reason], ['confirmed', null], '已确认的修订不动');
-    for (const rid of [s.T.aDel.rev_id]) {
+    for (const rid of [s.T.aDel.rev_id, s.T.devDel.rev_id]) {
       const rv = await revOf(rid);
       assert.deepStrictEqual([rv.status, rv.status_reason], ['invalid', '项目已终止'], `修订 ${rid}`);
     }
     assert.deepStrictEqual(await payloads(s.pid, 'confirm_revision_invalidated'), [
       { revision_id: s.T.aDel.rev_id, object_type: 'package_version', object_version_id: s.pv, reason: '项目已终止' },
+      { revision_id: s.T.devDel.rev_id, object_type: 'package_version', object_version_id: s.pv, reason: '项目已终止' },
     ]);
     assert.strictEqual(await verStatus(s.pv), 'pending', '版本本身不动（等重开后继续）');
     // C6 补格（接替整删的 devkey.js:259 用例的 :273，附录 C devkey:259:273）：项目已终止且修订已失效时，必需确认人用该修订号提交决策 → 项目状态先于对象状态（rules.js checkOp：can → 项目状态 → state）409 SYSBUILD_PROJECT_READONLY，且不新增确认记录
@@ -2047,7 +2399,12 @@ function defineConfirmCases(T) {
     assert.strictEqual(rr.body.revision.required_member_id, (await revOf(s.T.aDel.rev_id)).required_member_id, '重开后改发：新修订的必需确认人仍是原代表人（接替 devkey.js:259 的 :279，附录 C devkey:259:279）');
     assert.strictEqual((await revOf(s.T.aDel.rev_id)).status, 'invalid', '旧的已失效修订保持原状');
     assert.deepStrictEqual(await mineOf(U.del), [s.T.aDel.task_id]);
-    const fin = await openAndDecide(U.del, s.T.aDel.task_id, 'confirm');
+    const rrDev = await reissue(U.pm, s.T.devDel.task_id, '项目重开，重新请开发方确认');
+    assert.strictEqual(rrDev.status, 200, rrDev.text);
+    const preFin = await openAndDecide(U.del, s.T.aDel.task_id, 'confirm');
+    assert.strictEqual(preFin.status, 200, preFin.text);
+    assert.strictEqual(preFin.body.effective, false);
+    const fin = await openAndDecide(U.fixtureDevRepresentative, s.T.devDel.task_id, 'confirm');
     assert.strictEqual(fin.status, 200, fin.text);
     assert.strictEqual(fin.body.effective, true, '重开后改发并确认，内容包生效');
     // 暂停不失效：暂停 → 恢复后待确认修订照旧
@@ -2056,20 +2413,23 @@ function defineConfirmCases(T) {
     assert.strictEqual((await revOf(s2.T.aOwner.rev_id)).status, 'pending', '暂停不失效待确认修订');
   });
 
-  // H1：结记普通阶段不改变原有关口是否已经确认。
-  test('C4a 普通阶段先完成，之后仍能独立发起原有关口', async () => {
+  // H1：无必做卡的普通阶段可先完成，门禁阶段须先完成必做事项后通过关口生效自动完结。
+  test('C4a 普通阶段先完成，门禁阶段在必做事项未完成前阻止收口并随关口生效自动完结', async () => {
     const pid = await newProject('outsource');
     const view = (await get(U.pm, `/sysbuild/projects/${pid}/plan`)).body;
+    const design = view.nodes.find((item) => item.template_key === 'b_design');
+    assert.strictEqual((await post(U.pm, `/sysbuild/nodes/${design.id}/start`)).status, 200);
+    assert.strictEqual((await post(U.pm, `/sysbuild/nodes/${design.id}/close`)).status, 200);
     for (const key of ['p_initiation', 'p_overall', 'b_uat']) {
       const node = view.nodes.find((item) => item.template_key === key);
       assert.strictEqual((await post(U.pm, `/sysbuild/nodes/${node.id}/start`)).status, 200);
-      assert.strictEqual((await post(U.pm, `/sysbuild/nodes/${node.id}/close`)).status, 200);
+      expectErr(await post(U.pm, `/sysbuild/nodes/${node.id}/close`), 409, 'SYSBUILD_CLOSE_BLOCKED', `${key} 未完成必做卡阻止关闭`);
     }
-    assert.strictEqual((await sqlGet('SELECT count(*) AS n FROM sysbuild_packages WHERE project_id = ?', [pid])).n, 0, '完成普通阶段没有伪造生效内容包');
+    assert.strictEqual((await sqlGet('SELECT count(*) AS n FROM sysbuild_packages WHERE project_id = ?', [pid])).n, 0, '被拒关闭不产生内容包');
     await H.produceEffectiveOverall(pid);
     await H.acceptEffective(pid, await defaultBatchId(pid));
     const final = (await get(U.pm, `/sysbuild/projects/${pid}/plan`)).body;
-    for (const key of ['p_initiation', 'p_overall', 'b_uat']) assert.strictEqual(final.nodes.find((node) => node.template_key === key).status, 'closed');
+    for (const key of ['p_initiation', 'p_overall', 'b_uat', 'b_design']) assert.strictEqual(final.nodes.find((node) => node.template_key === key).status, 'closed');
   });
 
   // ── H-1 读接口信号（M2 → 修订批三改为 draft / reschedule 两态 + has_baseline）──
@@ -2213,9 +2573,9 @@ function defineConfirmCases(T) {
 //   串行执行，前一层先拦），所以单独去掉任一层都能被另一层兜住；对应变异把两层同时去掉。
 const CONFIRM_MUTATIONS = [
   // ── 提交 ──
-  { id: 'C4a 提交：非草稿判定（规则层）去掉', expect: ['C4a 提交：失败分支'], edits: [{ file: 'rules.js', from: "if (t.versionStatus !== 'draft') return '只有草稿版本可以提交确认';", to: '' }] },
+  { id: 'C4a 提交：非草稿判定（规则层）去掉', expect: ['C4a 提交：失败分支'], edits: [{ file: 'rules.js', from: "if (t.versionStatus !== 'draft') return b('NOT_DRAFT', '只有草稿版本可以提交确认');", to: '' }] }, // FB-1 B32：锚点随 block_code 包装改写（原 return '只有草稿版本可以提交确认'）
   { id: 'C4a 提交：非草稿判定与条件更新的旧状态条件同时去掉', expect: ['C4a 提交：失败分支', 'C4a rules：新动作'], edits: [
-    { file: 'rules.js', from: "if (t.versionStatus !== 'draft') return '只有草稿版本可以提交确认';", to: '' },
+    { file: 'rules.js', from: "if (t.versionStatus !== 'draft') return b('NOT_DRAFT', '只有草稿版本可以提交确认');", to: '' },
     { file: 'confirm.js', from: "WHERE id = ? AND status = 'draft'\", [snapshotText, vid]);", to: 'WHERE id = ?", [snapshotText, vid]);' },
   ] },
   { id: 'C4a 提交：类型不开放判定放开 batch_req', expect: ['C4a rules：新动作'], edits: [{ file: 'rules.js', from: "const SUBMITTABLE_PACKAGE_TYPES = Object.freeze(['overall', 'initiation', 'batch_accept', 'closing']);", to: "const SUBMITTABLE_PACKAGE_TYPES = Object.freeze(['overall', 'initiation', 'batch_accept', 'closing', 'batch_req']);" }] }, // S-S1c：清单加了 change；C6a：closing / batch_accept 已开放，锚点与目标改为放开 batch_req（第一期不建批次需求包，只有 rules 用例的类型矩阵能验）
@@ -2224,7 +2584,7 @@ const CONFIRM_MUTATIONS = [
   // P32：form / parent 提交时重算并回写。「回写的旧状态条件」与规则层的草稿判定互为双重保险（同一写事务内串行），单独去掉条件观察不到，所以对应变异把规则层判定、回写条件、状态更新条件三处同时去掉
   { id: 'C4a 提交 P32：重算后不回写（沿用草稿存的值）', expect: ['C4a 提交 P32'], edits: [{ file: 'packages.js', from: 'SET form = ?, parent_overall_version_id = ?, updated_at', to: 'SET form = COALESCE(form, ?), parent_overall_version_id = COALESCE(parent_overall_version_id, ?), updated_at' }] },
   { id: 'C4a 提交 P32：回写的旧状态条件、规则层草稿判定与状态更新条件同时去掉', expect: ['C4a 提交 P32'], edits: [
-    { file: 'rules.js', from: "if (t.versionStatus !== 'draft') return '只有草稿版本可以提交确认';", to: '' },
+    { file: 'rules.js', from: "if (t.versionStatus !== 'draft') return b('NOT_DRAFT', '只有草稿版本可以提交确认');", to: '' },
     { file: 'packages.js', from: "if (ver.status !== 'draft' || !rules.SUBMITTABLE_PACKAGE_TYPES.includes(pkg.type)) return facts;", to: 'if (!rules.SUBMITTABLE_PACKAGE_TYPES.includes(pkg.type)) return facts;' },
     { file: 'packages.js', from: "parent_overall_version_id = ?, updated_at = datetime('now','localtime') WHERE id = ? AND status = 'draft'\",", to: "parent_overall_version_id = ?, updated_at = datetime('now','localtime') WHERE id = ?\"," },
     { file: 'confirm.js', from: "WHERE id = ? AND status = 'draft'\", [snapshotText, vid]);", to: 'WHERE id = ?", [snapshotText, vid]);' },
@@ -2234,8 +2594,14 @@ const CONFIRM_MUTATIONS = [
   // #212 C2 新增（N2，清单 4.4 ③）：原件 history 套件 1920 只覆盖 history.js 里的调用点，普通提交的调用点 confirm.js 从没有变异；判红点 :671（form 仍是草稿存的 overall_batch_req）
   {"id":"C4a 提交 P32：提交不调用回写（只重算不写）","expect":["C4a 提交 P32"],"edits":[{"file":"confirm.js","from":"const { calc, changed } = await rewriteFormAndParent(q, pkg, ver);","to":"const calc = { form: ver.form }; const changed = {};"}]},
   {"id":"C4a 提交 P32：事件的 form 取回写前的旧值","expect":["C4a 提交 P32"],"edits":[{"file":"confirm.js","from":"version_no: ver.version_no, form: calc.form,","to":"version_no: ver.version_no, form: ver.form,"}]},
+  // FB-2z-s4a（347 H1）：草稿保存与手动发起必带页面所见凭据。缺字段的 400 前后各有两行（缺字段 / 类型不对同一字段名），所以「必带」变异要把两行一起改成「缺省视为没带」，才能让缺字段的请求越过 400。
+  { id: 'FB2z-s4a 347 H1 草稿保存放过缺 expected_revision', expect: [T_S4A_BIND], edits: [{ file: 'packages.js', from: "if (!Object.hasOwn(body, 'expected_revision')) throw invalid('缺少 expected_revision（页面所见的草稿修订标识）', 'expected_revision');\n    if (typeof body.expected_revision !== 'string' || !body.expected_revision) throw invalid('expected_revision 须是草稿的修订标识文本', 'expected_revision');", to: "if (Object.hasOwn(body, 'expected_revision') && (typeof body.expected_revision !== 'string' || !body.expected_revision)) throw invalid('expected_revision 须是草稿的修订标识文本', 'expected_revision');" }] },
+  { id: 'FB2z-s4a 347 H1 草稿保存不核旧修订', expect: [T_S4A_BIND], edits: [{ file: 'packages.js', from: 'if (expectedRevision !== draftRevision(ver.snapshot_json)) {', to: 'if (false) {' }] },
+  { id: 'FB2z-s4a 347 H1 发起放过缺 expected_revision', expect: [T_S4A_BIND], edits: [{ file: 'confirm.js', from: "if (!Object.hasOwn(body, 'expected_revision')) throw invalid('缺少 expected_revision（页面所见的草稿修订标识）', 'expected_revision');\n    if (typeof body.expected_revision !== 'string' || !body.expected_revision) throw invalid('expected_revision 须是草稿的修订标识文本', 'expected_revision');", to: "if (Object.hasOwn(body, 'expected_revision') && (typeof body.expected_revision !== 'string' || !body.expected_revision)) throw invalid('expected_revision 须是草稿的修订标识文本', 'expected_revision');" }] },
+  { id: 'FB2z-s4a 347 H1 需求与计划包发起放过缺 expected_plan_digest', expect: [T_S4A_BIND], edits: [{ file: 'confirm.js', from: "if (opts && opts.requireBinding === true && pkg.type === 'overall' && opts.expectedPlanDigest === undefined) {", to: 'if (false) {' }] },
+  { id: 'FB2z-s4a 347 H1 路由不置必带标记（缺摘要放行）', expect: [T_S4A_BIND], edits: [{ file: 'confirm.js', from: 'const submitOpts = { expectedRevision, expectedPlanDigest, requireBinding: true };', to: 'const submitOpts = { expectedRevision, expectedPlanDigest, requireBinding: false };' }] },
   // P37：总体规划包提交前须立项包已生效（修订批二 MED-1 起判定在 rules.js package_version_submit，事实取自 packages.js versionFactsOf / effectiveInitiationVersionId）
-  { id: 'C4a 提交 P37：不核对立项包是否生效', expect: ['C4a 提交 P37'], edits: [{ file: 'rules.js', from: "if (t.packageType === 'overall' && t.initiationEffective !== true) return INITIATION_NOT_EFFECTIVE_MESSAGE;", to: '' }] },
+  { id: 'C4a 提交 P37：不核对立项包是否生效', expect: ['C4a 提交 P37'], edits: [{ file: 'rules.js', from: "if (t.packageType === 'overall' && t.initiationEffective !== true) return b('INITIATION_NOT_EFFECTIVE', INITIATION_NOT_EFFECTIVE_MESSAGE);", to: '' }] },
   { id: 'C4a 提交 P37：立项包待确认也算', expect: ['C4a 提交 P37'], edits: [{ file: 'packages.js', from: "p.type = 'initiation' AND v.status = 'effective' ORDER BY v.id DESC LIMIT 1", to: "p.type = 'initiation' AND v.status IN ('effective', 'pending') ORDER BY v.id DESC LIMIT 1" }] },
   { id: 'C4a 提交 P37：立项包生效不限本项目', expect: ['C4a 提交 P37'], edits: [{ file: 'packages.js', from: "WHERE p.project_id = ? AND p.type = 'initiation' AND v.status = 'effective' ORDER BY v.id DESC LIMIT 1", to: "WHERE (p.project_id = ? OR 1 = 1) AND p.type = 'initiation' AND v.status = 'effective' ORDER BY v.id DESC LIMIT 1" }] },
   { id: 'C4a 提交 P37：立项包自己的提交也要求立项包已生效', expect: ['C4a 提交 P37', 'C4a 提交：立项包成功'], edits: [{ file: 'rules.js', from: "if (t.packageType === 'overall' && t.initiationEffective !== true)", to: 'if (t.initiationEffective !== true)' }] },
@@ -2249,7 +2615,7 @@ const CONFIRM_MUTATIONS = [
   // R3（#212 C3）：P36 同一人判定恒为真
   { id: 'P36：同一人判定恒为真（只要另一类任务已确认就算冲突）', expect: ['C4a P36'], edits: [{ file: 'confirm-core.js', from: 'return rows.some((r) => r.user_id === me.user_id);', to: 'return rows.length > 0;' }] },
   // M635（改挂）：最后一人确认后版本仍待确认；to 去掉 C3 后不存在的 method 变量
-  { id: 'C4b fix1 L5：代录确认不走 takeEffectIfComplete（最后一条代录后版本仍待确认）', expect: ['C4a 生效：部分确认仍待确认'], edits: [{ file: 'confirm.js', from: 'const eff = await core.takeEffectIfComplete(q, user, c.task.project_id, c.obj.pkg, c.obj.ver);', to: 'const eff = { effective: false, superseded: [], baselineNodes: [], advancedBatches: [] };' }] },
+  { id: 'C4b fix1 L5：代录确认不走 takeEffectIfComplete（最后一条代录后版本仍待确认）', expect: ['C4a 生效：部分确认仍待确认'], edits: [{ file: 'confirm.js', from: 'const eff = await core.takeEffectIfComplete(q, user, c.task.project_id, c.obj.pkg, c.obj.ver, today());', to: 'const eff = { effective: false, superseded: [], baselineNodes: [], advancedBatches: [] };' }] },
   { id: 'C4a 确认人解析 M1：解析去掉账号状态条件', expect: ['C4a 确认人解析与资格同源', 'C4a 失资格'], edits: [{ file: 'confirm-core.js', from: "const CONFIRMER_ELIGIBLE_SQL = `${rules.MEMBER_ACTIVE_SQL} AND u.status = 'active'`;", to: 'const CONFIRMER_ELIGIBLE_SQL = `${rules.MEMBER_ACTIVE_SQL}`;' }] },
   { id: 'C4a 确认人解析 M1：代表人解析不查账号状态', expect: ['C4a 确认人解析与资格同源'], edits: [{ file: 'confirm-core.js', from: "WHERE d.party_id = ? AND d.status = 'active' AND ${eligibleSqlOf(o)} ORDER BY d.id DESC LIMIT 1", to: "WHERE d.party_id = ? AND d.status = 'active' AND ${rules.MEMBER_ACTIVE_SQL} ORDER BY d.id DESC LIMIT 1" }] },
   { id: 'C4a 提交：包版本自己的材料附件不冻结', expect: ['C4a 提交：总体规划包成功'], edits: [{ file: 'confirm.js', from: "for (const source of scope.attachmentSources) await freezeSource(source);", to: "for (const source of scope.attachmentSources) if (source.ownerType !== 'package_version') await freezeSource(source);" }] },
@@ -2291,8 +2657,8 @@ const CONFIRM_MUTATIONS = [
   { id: 'C4a 决策：D42 唯一索引去掉', expect: ['C4a 决策（D42）'], edits: [{ file: 'schema.js', from: "['uq_sysbuild_confirmations_revision', 'sysbuild_confirmations(task_revision_id)', true],", to: "['uq_sysbuild_confirmations_revision', 'sysbuild_confirmations(task_revision_id)', false]," }] },
   { id: 'C4a 决策：项目状态类别改成 resolve（已终止也能决策）', expect: ['C4a 决策：409 各分支', 'C4a rules：新动作'], edits: [{ file: 'rules.js', from: "confirm_decide: 'accept',", to: "confirm_decide: 'resolve'," }] },
   // ── 改发 ──
-  { id: 'C4a 改发：已确认的修订也能改发', expect: ['C4a 改发：不能改发', 'C4a rules：新动作'], edits: [{ file: 'rules.js', from: "if (!['pending', 'objected', 'rejected', 'invalid'].includes(t.revisionStatus)) return '只有待确认、有异议、不认可或已失效的修订可以改发';", to: '' }] },
-  { id: 'C4a 改发 P38：已失效的修订不能改发', expect: ['C4a rules：新动作', 'C4a P38'], edits: [{ file: 'rules.js', from: "['pending', 'objected', 'rejected', 'invalid'].includes(t.revisionStatus)", to: "['pending', 'objected', 'rejected'].includes(t.revisionStatus)" }] },
+  { id: 'C4a 改发：已确认的修订也能改发', expect: ['C4a 改发：不能改发', 'C4a rules：新动作'], edits: [{ file: 'rules.js', from: "if (!REISSUABLE_REVISION_STATUSES.includes(t.revisionStatus)) return '只有待确认、有异议、不认可或已失效的修订可以改发';", to: '' }] },
+  { id: 'C4a 改发 P38：已失效的修订不能改发', expect: ['C4a rules：新动作', 'C4a P38'], edits: [{ file: 'rules.js', from: "Object.freeze(['pending', 'objected', 'rejected', 'invalid']);", to: "Object.freeze(['pending', 'objected', 'rejected']);" }] },
   { id: 'C4a 改发 L3①：改发解析被挡时标志仍为真（reissueBlocked 不进判定）', expect: ['C4a rules：新动作', 'C4a actions 与执行一致', 'C4a P36'], edits: [{ file: 'rules.js', from: 'return t.reissueBlocked || null;', to: 'return null;' }] },
   { id: 'C4a 改发 L3①：读接口 actions.reissue 不带解析结果', expect: ['C4a actions 与执行一致', 'C4a P36', 'C4a 确认人解析与资格同源'], edits: [{ file: 'confirm.js', from: "reissue: rules.opAllowed('confirm_reissue', c.access, c.access.project, reissueTarget(c, await resolveReissue(q, c))),", to: "reissue: rules.opAllowed('confirm_reissue', c.access, c.access.project, reissueTarget(c, { blocked: null })),", }] },
   // P36
@@ -2315,7 +2681,7 @@ const CONFIRM_MUTATIONS = [
   {"id":"C4a 生效：立项包也形成基线","expect":["C4a 生效：立项包"],"edits":[{"file":"confirm-core.js","from":"const baselineNodes = pkg.type === 'overall' ? await formBaselines(q, user, projectId, ver.id) : [];","to":"const baselineNodes = await formBaselines(q, user, projectId, ver.id);"}]},
   {"id":"C4a 生效：已取消的节点也形成基线","expect":["C4a 生效 LOW-1 / LOW-2"],"edits":[{"file":"scope-plans.js","from":" || match.status === 'cancelled'","to":""}]},
   {"id":"C4a 生效：覆盖已有基线","expect":["C4a 生效：总体规划第二个版本"],"edits":[{"file":"confirm-core.js","from":"if (existing.package_version_id !== versionId || existing.planned_start !== start || existing.planned_end !== end) throw snapshotError();","to":"if (false) throw snapshotError();"}]},
-  {"id":"C4a 生效：没有计划的节点也要写基线","expect":["B3.2 三职责计划与范围材料"],"edits":[{"file":"scope-plans.js","from":"if (!dates || !validDates(dates)) missing.push","to":"if (dates && !validDates(dates)) missing.push"}]},
+  {"id":"C4a 生效：没有计划的节点也要写基线","expect":["B3.2 三职责计划与范围材料"],"edits":[{"file":"scope-plans.js","from":"if (!hasDates) {","to":"if (false) {"},{"file":"scope-plans.js","from":"planned_start: dates.planned_start, planned_end: dates.planned_end, roles,","to":"planned_start: dates ? dates.planned_start : null, planned_end: dates ? dates.planned_end : null, roles,"}]}, // 缺计划判定 hasDates 由 4a1b8a63 抽出；FB-1b：原锚点（hasDates 取反）让无计划节点走到 dates.planned_start 而 500，改成「缺计划不再算缺」且空安全，失败落在基线断言上
   {"id":"C4a 生效：基线取第一条计划而不是最后一条","expect":["C4a 生效：部分确认"],"edits":[{"file":"scope-plans.js","from":"AND kind IN ('baseline', 'plan_change') ORDER BY id DESC LIMIT 1","to":"AND kind IN ('baseline', 'plan_change') ORDER BY id ASC LIMIT 1"}]},
   // ── H-1（原交接 ①「生效后首次设计划即基线」已撤销，改期式写入）──
   { id: 'C4a H-1：生效后尚无基线的节点写计划不要求原因（仍按草稿期放行）', expect: ['C4a H-1（P43）生效后写计划'], edits: [{ file: 'plan.js', from: "if (reason === null) throw invalid('改期必须填写原因', 'reason');", to: "if (reason === null && recs.some((r) => r.kind === 'baseline')) throw invalid('改期必须填写原因', 'reason');" }] },
@@ -2341,6 +2707,23 @@ const CONFIRM_MUTATIONS = [
   {"id":"C4a P34：生效时基线只核对节点有无记录、不核对日期","expect":["C4a P34：生效时形成的基线"],"edits":[{"file":"confirm-core.js","from":"if (['node_id', 'template_key', 'batch_id', 'planned_start', 'planned_end'].some((key) => item[key] !== actual[key])) throw snapshotError();","to":"if (['node_id', 'template_key', 'batch_id'].some((key) => item[key] !== actual[key])) throw snapshotError();"}]},
   {"id":"C4a P34：提交事件缺节点计划记录时不 fail-closed","expect":["C4a P34：生效时形成的基线"],"edits":[{"file":"scope-plans.js","from":"if (!payload || payload.package_id !== row.package_id || payload.type !== 'overall' || !Array.isArray(payload.node_plans)) throw snapshotError();","to":"if (!payload || !Array.isArray(payload.node_plans)) return (await currentScopePlans(q, projectId, row.build_type)).entries;"}]},
   {"id":"C4a P34：任务详情不展示节点计划清单","expect":["C4a 生效：部分确认"],"edits":[{"file":"confirm.js","from":"const nodePlans = pkg.type === 'overall' ? await core.submittedNodePlans(q, pkg.project_id, ver.id) : [];","to":"const nodePlans = [];"}]},
+  // ── FB-2g G9：提交绑定关键排期摘要 ──
+  { id: 'FB2g G9 提交不核对关键排期摘要', expect: ['FB2g G9 提交绑定关键排期摘要'], edits: [{ file: 'confirm.js', from: 'if (opts.expectedPlanDigest !== planDigest(facts.plan && facts.plan.entries)) {', to: 'if (false) {' }] },
+  { id: 'FB2g G9 摘要比对挪到草稿转待确认的 UPDATE 之后', expect: ['FB2g G9 提交绑定关键排期摘要'], edits: [
+    { file: 'confirm.js', from: "        if (opts.expectedPlanDigest !== planDigest(facts.plan && facts.plan.entries)) {\n          throw makeError(409, 'SYSBUILD_VERSION_CHANGED', '关键排期已变化，请刷新后核对再发起');\n        }\n", to: '' },
+    { file: 'confirm.js', from: "if (up.changes === 0) throw stateError('版本状态已变化，请刷新后重试');\n      // 冻结附件集合（不变量 9）", to: "if (up.changes === 0) throw stateError('版本状态已变化，请刷新后重试');\n      if (opts && opts.expectedPlanDigest !== undefined && opts.expectedPlanDigest !== planDigest(facts.plan && facts.plan.entries)) throw makeError(409, 'SYSBUILD_VERSION_CHANGED', '关键排期已变化，请刷新后核对再发起');\n      // 冻结附件集合（不变量 9）" },
+  ] },
+  // FB-2j 328 M2：只改语法树结构、不改行为——给摘要不一致的比对加一个恒真的 && 条件，比对不再是内层 if 的测试条件本身；行为用例照常通过，只有 T11 的结构断言能抓到（首红：「摘要不一致的比对是内层某条 if 语句的测试条件」）
+  { id: 'FB2j G9 摘要比对的 if 条件被包进逻辑表达式', expect: ['FB2g G9 提交绑定关键排期摘要'], edits: [{ file: 'confirm.js', from: 'if (opts.expectedPlanDigest !== planDigest(facts.plan && facts.plan.entries)) {', to: 'if (opts.expectedPlanDigest !== planDigest(facts.plan && facts.plan.entries) && true) {' }] },
+  { id: 'FB2g G9 其他类型带摘要字段不拒', expect: ['FB2g G9 提交绑定关键排期摘要'], edits: [{ file: 'confirm.js', from: "if (pkg.type !== 'overall') throw invalid('只有需求与计划确认包可以带 expected_plan_digest', 'expected_plan_digest');", to: '' }] },
+  { id: 'FB2h H13 卡片摘要漏掉第一个阶段（读写两侧不同源）', expect: ['FB2h H13 范围之外'], edits: [{ file: 'stage-cards.js', from: 'view.plan_digest = planDigest(plan.required_nodes || []);', to: 'view.plan_digest = planDigest((plan.required_nodes || []).slice(1));' }] },
+  // FB-2i A1（324 H1）：读侧与写侧共用的范围计划清单误纳入范围外已排期的开发阶段 b_dev——摘要（读）与冻结清单（写）同时多出一个节点，首红落在卡片摘要 = 手写期望那一条
+  { id: 'FB2i H13 范围计划清单误纳入范围外已排期节点（卡片摘要与冻结清单同时多一个）', expect: ['FB2h H13 范围之外'], edits: [{ file: 'scope-plans.js', from: '    : { entries, blocked: null, missing_nodes: [], required_nodes: requiredNodes };', to: "    : await (async () => { const extra = await q.all(\"SELECT n.id AS node_id, n.name, n.template_key, s.planned_start, s.planned_end FROM sysbuild_nodes n JOIN sysbuild_node_schedule_records s ON s.node_id = n.id WHERE n.project_id = ? AND n.template_key = 'b_dev' AND s.kind IN ('baseline', 'plan_change') ORDER BY s.id DESC LIMIT 1\", [projectId]); return { entries: entries.concat(extra), blocked: null, missing_nodes: [], required_nodes: requiredNodes.concat(extra) }; })();" }] },
+  // 只有写侧（冻结清单用的 entries）误纳入：摘要比对对不上，发起被 409 拒，红灯落在「发起成功」那条
+  { id: 'FB2i H13 提交冻结清单误纳入范围外已排期节点（只有写侧）', expect: ['FB2h H13 范围之外'], edits: [{ file: 'scope-plans.js', from: '    : { entries, blocked: null, missing_nodes: [], required_nodes: requiredNodes };', to: "    : await (async () => { const extra = await q.all(\"SELECT n.id AS node_id, n.name, n.template_key, s.planned_start, s.planned_end FROM sysbuild_nodes n JOIN sysbuild_node_schedule_records s ON s.node_id = n.id WHERE n.project_id = ? AND n.template_key = 'b_dev' AND s.kind IN ('baseline', 'plan_change') ORDER BY s.id DESC LIMIT 1\", [projectId]); return { entries: entries.concat(extra), blocked: null, missing_nodes: [], required_nodes: requiredNodes }; })();" }] },
+  { id: 'FB2g G9 卡片摘要取空清单', expect: ['FB2g G9 提交绑定关键排期摘要'], edits: [{ file: 'stage-cards.js', from: 'view.plan_digest = planDigest(plan.required_nodes || []);', to: 'view.plan_digest = planDigest([]);' }] },
+  { id: 'FB2g G9 摘要不含计划开始日', expect: ['FB2g G9 提交绑定关键排期摘要'], edits: [{ file: 'scope-plans.js', from: '.map((n) => [Number(n.node_id), n.planned_start ?? null, n.planned_end ?? null])', to: '.map((n) => [Number(n.node_id), null, n.planned_end ?? null])' }] },
+  { id: 'FB2g G9 摘要不含计划结束日', expect: ['FB2g G9 提交绑定关键排期摘要'], edits: [{ file: 'scope-plans.js', from: '.map((n) => [Number(n.node_id), n.planned_start ?? null, n.planned_end ?? null])', to: '.map((n) => [Number(n.node_id), n.planned_start ?? null, null])' }] },
   // ── P35 提交后新增需求部门 ──
   { id: 'C4a P35：待确认内容包期间新建需求部门不拦（规则层）', expect: ['C4a P35', 'C4a rules（修订批）'], edits: [{ file: 'rules.js', from: "return t.side === 'demand' && t.hasPendingContentPackage ? PENDING_PACKAGE_PARTY_MESSAGE : null; // C4a P35", to: 'return null; // C4a P35' }] },
   { id: 'C4a P35：新建参与方端点不带待确认标志', expect: ['C4a P35'], edits: [{ file: 'membership.js', from: 'side: values.side, hasDevParty: identity.hasDevParty, hasPendingContentPackage: identity.hasPendingContentPackage,', to: 'side: values.side, hasDevParty: identity.hasDevParty, hasPendingContentPackage: false,' }] },
@@ -2363,7 +2746,7 @@ const CONFIRM_MUTATIONS = [
   { id: 'C4a M2：planWriteMode 不认总体规划已生效（恒 draft）', expect: ['C4a H-1 读接口信号'], edits: [{ file: 'plan.js', from: "(hasEffectiveOverall && records.some((r) => r.kind === 'plan_change'))", to: 'false' }] },
   // ── 收口前置：内容包已生效 ──
   { id: 'C4a 收口前置：读接口 close_blockers 不带内容包事实', expect: ['整体验收结项（D3'], edits: [{ file: 'plan.js', from: 'closeBlockers(n, data.facts)', to: 'closeBlockers(n, {})' }] },
-  { id: 'C4a 收口前置：收口端点不带内容包事实（恒放行）', expect: ['整体验收结项（D3'], edits: [{ file: 'plan.js', from: 'const blockers = closing ? closeBlockers(node, (await loadPlanData(q, node.project_id)).facts) : [];', to: 'const blockers = [];' }] },
+  { id: 'C4a 收口前置：收口端点不带内容包事实（恒放行）', expect: ['整体验收结项（D3'], edits: [{ file: 'plan.js', from: 'const blockers = closeBlockers(node, (await loadPlanData(q, node.project_id)).facts);', to: 'const blockers = [];' }] },
   // ── actions 与执行判定分叉 ──
   { id: 'C4a actions：包版本 submit 标志忽略对象状态', expect: ['C4a actions 与执行一致', 'C4a 提交：总体规划包成功'], edits: [{ file: 'packages.js', from: "submit: rules.opAllowed('package_version_submit', access, access.project, t),", to: 'submit: !!access.isPm,' }] },
   { id: 'C4a actions：包版本 withdraw 标志忽略对象状态', expect: ['C4a actions 与执行一致'], edits: [{ file: 'packages.js', from: "withdraw: rules.opAllowed('package_version_withdraw', access, access.project, t),", to: 'withdraw: !!access.isPm,' }] },
@@ -2374,7 +2757,7 @@ const CONFIRM_MUTATIONS = [
   {"id":"C4a MED-1：读接口 submit 标志不看 initiationEffective（恒视为立项包已生效）","expect":["C4a actions 与执行一致"],"edits":[{"file":"packages.js","from":"const facts = await versionFactsOf(q, pkg, ver, access.project);","to":"const facts = Object.assign(await versionFactsOf(q, pkg, ver, access.project), { initiationEffective: true });"}]},
   {"id":"C4a MED-1：读接口 submit 标志不看 confirmersMissing（恒视为确认人齐全）","expect":["C4a actions 与执行一致"],"edits":[{"file":"packages.js","from":"const facts = await versionFactsOf(q, pkg, ver, access.project);","to":"const facts = Object.assign(await versionFactsOf(q, pkg, ver, access.project), { confirmersMissing: null });"}]},
   {"id":"C4a MED-1：提交端点的项目级事实恒视为齐全（执行端不再核对立项前置与确认人）","expect":["C4a 提交：失败分支","C4a 提交 P37","C4a actions 与执行一致"],"edits":[{"file":"confirm.js","from":"const facts = await versionFactsOf(q, pkg, ver, access.project);","to":"const facts = Object.assign(await versionFactsOf(q, pkg, ver, access.project), { confirmersMissing: null, initiationEffective: true });"}]},
-  { id: 'C4a MED-1：提交判定的事实缺失时放行（确认人事实没取到不 fail-closed）', expect: ['C4a rules：新动作'], edits: [{ file: 'rules.js', from: "if (cm === undefined) return CONFIRMERS_UNKNOWN_MESSAGE;\n      if (cm !== null) return cm.noParty ? NO_DEMAND_PARTY_MESSAGE : `以下参与方缺少必需确认人", to: "if (cm === undefined) return null;\n      if (cm !== null) return cm.noParty ? NO_DEMAND_PARTY_MESSAGE : `以下参与方缺少必需确认人" }] }, // 锚点带上下一行（C4 起 `cm === undefined` 在 rules.js 里只剩这一处，带不带都唯一，保持原样不动）
+  { id: 'C4a MED-1：提交判定的事实缺失时放行（确认人事实没取到不 fail-closed）', expect: ['C4a rules：新动作'], edits: [{ file: 'rules.js', from: "if (cm === undefined) return b('FACT_UNKNOWN', CONFIRMERS_UNKNOWN_MESSAGE);\n      if (cm !== null) return cm.noParty ? b('NO_DEMAND_PARTY', NO_DEMAND_PARTY_MESSAGE) : b('CONFIRMERS_MISSING', `以下参与方缺少必需确认人", to: "if (cm === undefined) return null;\n      if (cm !== null) return cm.noParty ? b('NO_DEMAND_PARTY', NO_DEMAND_PARTY_MESSAGE) : b('CONFIRMERS_MISSING', `以下参与方缺少必需确认人" }] }, // 锚点带上下一行（C4 起 `cm === undefined` 在 rules.js 里只剩这一处，带不带都唯一，保持原样不动）
   { id: 'C4a MED-1：提交判定的立项事实缺失时放行（只拦明确为假）', expect: ['C4a rules：新动作'], edits: [{ file: 'rules.js', from: "t.packageType === 'overall' && t.initiationEffective !== true", to: "t.packageType === 'overall' && t.initiationEffective === false" }] },
   // LOW-1 / LOW-2：formBaselines 双向核对
   {"id":"C4a LOW-1：提交记录里的节点既无基线又不会形成基线仍放行（去掉反向核对）","expect":["C4a 生效 LOW-1 / LOW-2"],"edits":[{"file":"confirm-core.js","from":"if (current.blocked || recorded.length !== current.entries.length) throw snapshotError();","to":"if (current.blocked) return []; if (recorded.length !== current.entries.length) throw snapshotError();"}]},
@@ -2383,17 +2766,17 @@ const CONFIRM_MUTATIONS = [
   // H-1 / P43 提交前置「计划齐全」（标志与执行同源、事实缺失 fail-closed）
   {"id":"C4a H-1：读接口 submit 标志不看 planMissing（恒视为计划齐全）","expect":["C4a actions 与执行一致","C4a H-1（P43）提交前置"],"edits":[{"file":"packages.js","from":"const facts = await versionFactsOf(q, pkg, ver, access.project);","to":"const facts = Object.assign(await versionFactsOf(q, pkg, ver, access.project), { planMissing: null });"}]},
   {"id":"C4a H-1：提交端点恒视为计划齐全（执行端不再核对计划）","expect":["C4a H-1（P43）提交前置","C4a actions 与执行一致"],"edits":[{"file":"confirm.js","from":"const facts = await versionFactsOf(q, pkg, ver, access.project);","to":"const facts = Object.assign(await versionFactsOf(q, pkg, ver, access.project), { planMissing: null });"}]},
-  { id: 'C4a H-1：计划事实缺失时放行（不 fail-closed）', expect: ['C4a rules：新动作'], edits: [{ file: 'rules.js', from: 'if (t.planMissing === undefined) return PLANS_UNKNOWN_MESSAGE;', to: '' }] },
-  {"id":"C4a H-1：缺计划的判定去掉（规则层）","expect":["C4a rules：新动作","C4a H-1（P43）提交前置"],"edits":[{"file":"rules.js","from":"if (t.planMissing !== null) return t.planMissing;","to":""}]},
-  {"id":"C4a H-1：合并形态只要求项目层节点有计划","expect":["C4a H-1（P43）提交前置"],"edits":[{"file":"scope-plans.js","from":"return missing.length ? planBlocked","to":"return missing.length && !entries.some((p) => p.layer === 'project') ? planBlocked"}]},
+  { id: 'C4a H-1：计划事实缺失时放行（不 fail-closed）', expect: ['C4a rules：新动作'], edits: [{ file: 'rules.js', from: "if (t.planMissing === undefined) return b('FACT_UNKNOWN', PLANS_UNKNOWN_MESSAGE);", to: '' }] },
+  {"id":"C4a H-1：缺计划的判定去掉（规则层）","expect":["C4a rules：新动作","C4a H-1（P43）提交前置"],"edits":[{"file":"rules.js","from":"if (t.planMissing !== null) return b('PLAN_MISSING', t.planMissing);","to":""}]},
+  {"id":"C4a H-1：合并形态只要求项目层节点有计划","expect":["C4a H-1（P43）提交前置"],"edits":[{"file":"scope-plans.js","from":"return missing.length\n    ? { entries: null, blocked:","to":"return missing.length && !entries.some((p) => p.layer === 'project')\n    ? { entries: null, blocked:"}]},
   {"id":"C4a H-1：缺计划的判定不限本项目","expect":["C4a H-1（P43）提交前置"],"edits":[{"file":"scope-plans.js","from":"WHERE project_id = ? AND (batch_id IS NULL OR batch_id = ?)","to":"WHERE (project_id = ? OR 1 = 1) AND (batch_id IS NULL OR batch_id = ?)"}]},
   // H-2 确认页排期用提交快照
   {"id":"C4a H-2：确认页节点名称读节点现值","expect":["C4a H-2"],"edits":[{"file":"scope-plans.js","from":"  return plans;\n}","to":"  for (const item of plans) item.name = (await q.get('SELECT name FROM sysbuild_nodes WHERE id = ?', [item.node_id])).name;\n  return plans;\n}"}]},
   {"id":"C4a H-2：确认页批次名称读批次现值","expect":["C4a H-2"],"edits":[{"file":"scope-plans.js","from":"  return plans;\n}","to":"  for (const item of plans) if (item.batch_id !== null) item.batch_name = (await q.get('SELECT name FROM sysbuild_batches WHERE id = ?', [item.batch_id])).name;\n  return plans;\n}"}]},
-  {"id":"C4a H-2：提交快照不存节点名称","expect":["C4a 提交：总体规划包成功","C4a H-2"],"edits":[{"file":"scope-plans.js","from":"node_id: node.id, name: node.name,","to":"node_id: node.id, name: null,"}]},
+  {"id":"C4a H-2：提交快照不存节点名称","expect":["C4a 提交：总体规划包成功","C4a H-2"],"edits":[{"file":"scope-plans.js","from":"node_id: node.id, name: node.name, template_key: node.template_key, layer:","to":"node_id: node.id, name: null, template_key: node.template_key, layer:"}]},
   {"id":"C4a H-2：提交快照的层写反","expect":["C4a 提交：总体规划包成功","C4a H-2"],"edits":[{"file":"scope-plans.js","from":"layer: node.batch_id === null ? 'project' : 'batch'","to":"layer: node.batch_id === null ? 'batch' : 'project'"}]},
-  {"id":"C4a H-2：提交快照不存批次名称","expect":["C4a 提交：总体规划包成功","C4a H-2"],"edits":[{"file":"scope-plans.js","from":"batch_name: node.batch_id === null ? null : batch.name,","to":"batch_name: null,"}]},
-  {"id":"C4a H-2：提交快照不存模板键","expect":["C4a 提交：总体规划包成功","C4a H-2"],"edits":[{"file":"scope-plans.js","from":"name: node.name, template_key: node.template_key,","to":"name: node.name, template_key: null,"}]},
+  {"id":"C4a H-2：提交快照不存批次名称","expect":["C4a 提交：总体规划包成功","C4a H-2"],"edits":[{"file":"scope-plans.js","from":"batch_name: node.batch_id === null ? null : batch.name,\n      planned_start: dates.planned_start","to":"batch_name: null,\n      planned_start: dates.planned_start"}]},
+  {"id":"C4a H-2：提交快照不存模板键","expect":["C4a 提交：总体规划包成功","C4a H-2"],"edits":[{"file":"scope-plans.js","from":"name: node.name, template_key: node.template_key, layer:","to":"name: node.name, template_key: null, layer:"}]},
   // M-1 合并包生效推进批次
   { id: 'C4a M-1：合并形态生效不推进批次', expect: ['C4a M-1'], edits: [{ file: 'confirm-core.js', from: "pkg.type === 'overall' && ver.form === 'overall_batch_req' ? await advancePlanningBatches(", to: "false ? await advancePlanningBatches(" }] },
   { id: 'C4a M-1：普通形态生效也推进批次', expect: ['C4a M-1：合并形态'], edits: [{ file: 'confirm-core.js', from: "pkg.type === 'overall' && ver.form === 'overall_batch_req' ? await advancePlanningBatches(", to: "pkg.type === 'overall' ? await advancePlanningBatches(" }] },

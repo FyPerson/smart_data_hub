@@ -21,6 +21,8 @@
         }
         return parent;
     }
+    // FB-2h H1（318 M1）：界面「恒带」页面所见的绑定字段（关键排期摘要、最近上线事件编号等），取不到时不发请求、给这一句提示。
+    const PAGE_INCOMPLETE = '页面数据不完整，请刷新后再操作';
     const row = (...children) => append(el('div', 'sbui-row'), children);
     const text = (value) => el('span', '', value == null || value === '' ? '—' : value);
     const hint = (value) => value === undefined || value === null || value === '' ? null : el('p', 'sbui-hint', value);
@@ -66,6 +68,17 @@
         for (const [label, value] of values) n.appendChild(append(el('div', 'sbui-fact'), [el('span', 'sbui-label', label), value instanceof Node ? value : text(value)]));
         return n;
     }
+    function badge(label, tone) {
+        return el('span', 'sbui-badge tone-' + (tone || 'neutral'), label);
+    }
+    function tag(label) {
+        return el('span', 'sbui-tag', label);
+    }
+    function avatar(name, tone) {
+        const textValue = String(name || '—').trim();
+        const ch = Array.from(textValue)[0] || '—';
+        return el('span', 'sbui-avatar' + (tone ? ' ' + tone : ''), ch);
+    }
     function disclosure(title, content) {
         const n = el('details');
         return append(n, [el('summary', '', title), append(el('div', 'sbui-stack'), Array.isArray(content) ? content : [content])]);
@@ -109,6 +122,7 @@
         state.plan = null;
         state.materials = null;
         state.opinions = null;
+        state.testEnv = null; // F20：测试环境缓存随视图清理；缓存形态是 A.state.testEnv = { projectId, data }（写入见 sysbuild-plan.js:389，任务页 sysbuild-work.js:532 按当前项目编号取用）
         const dlg = $('sbuiDialog');
         if (dlg && dlg.open) dlg.close();
         if ($('sbuiDialogContent')) $('sbuiDialogContent').replaceChildren();
@@ -174,8 +188,11 @@
         else notice(msg, true);
         if (err && (err.status === 403 || err.status === 404) && state.route && state.route.get('project')) {
             clearView();
-            $('sbuiView').appendChild(panel('当前操作不可用', [hint(msg), link('返回项目列表', { scope: 'mine' })]));
+            const unavailable = panel('当前操作不可用', [hint(msg), link('返回项目列表', {})]);
+            $('sbuiView').appendChild(unavailable);
+            return unavailable; // FB-2g G14：写后重绘遇 403 / 404 收场在这张面板上，renderThenNotice 把本次写入结果追加进去
         }
+        return null;
     }
     function field(def) {
         if (def.type === 'checklist') {
@@ -223,7 +240,8 @@
         let busy = false;
         f.addEventListener('submit', async (e) => {
             e.preventDefault();
-            if (busy || !f.reportValidity()) return;
+            // FB-2e F15：表单忙锁以 data-submitting 为准——「保存并发起确认」等调用方在表单外挂的按钮也会置这个标记，此时普通提交直接返回，两条写路径不并行
+            if (busy || f.dataset.submitting === 'true' || f.dataset.expired === 'true' || !f.reportValidity()) return; // FB-2e F8b：data-expired = 调用方判定这份表单已过期（409），不再接受提交
             try { assertCurrent(c); } catch (err) { fail(err, c, error); return; }
             const values = Object.fromEntries(fields.map(({ control, def, readValue }) => [def.name, readValue ? readValue() : def.type === 'file' ? Array.from(control.files || []) : def.type === 'checkbox' ? control.checked : control.value]));
             const missing = fields.find(({ def }) => def.required === true && Array.isArray(values[def.name]) && values[def.name].length === 0);
@@ -241,7 +259,12 @@
             finally {
                 busy = false;
                 f.dataset.submitting = 'false';
-                if (valid(c) && f.isConnected) { save.disabled = false; save.textContent = label || '保存'; if (closeButton) closeButton.disabled = false; fields.forEach(({ control }, index) => { control.disabled = disabledStates[index]; }); }
+                if (valid(c) && f.isConnected) {
+                    save.textContent = label || '保存';
+                    if (closeButton) closeButton.disabled = false;
+                    // data-expired（调用方判定表单已过期）：提交按钮与各输入保持调用方设置的禁用状态，不在收尾时放开
+                    if (f.dataset.expired !== 'true') { save.disabled = false; fields.forEach(({ control }, index) => { control.disabled = disabledStates[index]; }); }
+                }
             }
         });
         return f;
@@ -310,6 +333,18 @@
             ids.push(result.attachment.id);
         }
         return ids;
+    }
+    // FB-2g G8（314 H2）：同 stageFiles，另带服务端回包里每个附件的内容摘要（sha256）——返回 [{ id, sha256 }]，按选择顺序。stageFiles 的签名与返回值不动。
+    async function stageFilesDetailed(projectId, files, c) {
+        const out = [];
+        for (const file of files) {
+            assertCurrent(c);
+            const data = new FormData(); data.append('file', file);
+            const result = await request('/projects/' + projectId + '/attachments/stage', { method: 'POST', body: data }, c);
+            // FB-2h H2：另带展示文件名（回包 original_name，服务端按遮蔽规则构造），供缓存键区分「同内容改名重选」
+            out.push({ id: result.attachment.id, sha256: result.attachment.sha256 || '', name: result.attachment.original_name || '' });
+        }
+        return out;
     }
     async function perform(btn, path, body, method) {
         if (btn.disabled) return;
@@ -402,25 +437,73 @@
         acceptedEntry = window.navigation?.currentEntry?.index;
         clearView();
         const c = context();
-        const params = new URLSearchParams(location.hash.slice(1));
+        let params = new URLSearchParams(location.hash.slice(1));
+        // F18：旧版地址（#todo / #help / #/…/todo / #/…/help）没有对应页面，兜底回到项目列表，不出现「该页面尚未就绪」。
+        // FB-2e F22（310 M3）：斜杠写法也要求「没有当前路由参数」，且 todo / help 只按路径段匹配（取第一个 ? 或 & 之前的路径部分，按 / 切段）——
+        //   `#/projects/1/todo` 命中；`#/x&rev=42&name=help`（help 出现在查询参数里、带 rev 路由）不命中。
+        const hasRouteParam = ['rev', 'notice', 'task', 'new', 'project'].some((k) => params.has(k));
+        const legacyPath = location.hash.slice(1).split(/[?&]/)[0];
+        const legacySlash = legacyPath.startsWith('/') && legacyPath.split('/').some((seg) => seg === 'todo' || seg === 'help');
+        if ((legacySlash || params.has('todo') || params.has('help')) && !hasRouteParam) {
+            history.replaceState(null, '', location.pathname + location.search);
+            acceptedHash = '';
+            params = new URLSearchParams('');
+        }
         state.route = params;
         $('sbuiView').setAttribute('aria-busy', 'true');
         $('sbuiView').appendChild(el('p', 'sbui-state', '正在加载…'));
-        const key = params.has('rev') ? 'revision' : params.has('notice') ? 'notice' : params.has('task') ? 'task' : params.has('new') ? 'new' : params.has('help') ? 'help' : params.has('todo') ? 'todo' : params.has('project') ? 'project' : 'list';
-        const moduleTab = key === 'help' ? 'help' : ['todo', 'task', 'revision', 'notice'].includes(key) ? 'todo' : 'list';
-        for (const anchor of $('sbuiNav').querySelectorAll('a')) {
-            const route = new URLSearchParams(anchor.hash.slice(1));
-            const tab = route.has('help') ? 'help' : route.has('todo') ? 'todo' : 'list';
-            if (tab === moduleTab) anchor.setAttribute('aria-current', 'page'); else anchor.removeAttribute('aria-current');
-        }
+        const key = params.has('rev') ? 'revision' : params.has('notice') ? 'notice' : params.has('task') ? 'task' : params.has('new') ? 'new' : params.has('project') ? 'project' : 'list';
         const handler = routes.get(key);
+        // FB-2e F20（310 M4）：返回「这一次重绘」的结果——ctx = 本次重绘的视图上下文，mounted = 新内容已挂上，failed = 加载失败（错误已由 fail 显示）。
+        //   现有调用点（不用返回值）行为不变；renderThenNotice 靠它判断提示该不该打、要不要补「刷新失败」后缀。
+        //   FB-2g G14：另带 panel（重读回 403 / 404、收场在「当前操作不可用」面板上时那张面板）与 errorText（读取失败的原因文字），供 renderThenNotice 把写入结果与读取失败一起显示。
+        const result = { ctx: c, mounted: false, failed: false, panel: null, errorText: '' };
         try {
             if (!handler) throw new Error('该页面尚未就绪');
             const node = await handler(params, c);
-            if (node) setView(node, c);
+            if (node) { setView(node, c); result.mounted = true; }
         } catch (err) {
-            if (valid(c)) { $('sbuiView').replaceChildren(); $('sbuiView').setAttribute('aria-busy', 'false'); fail(err, c); }
+            if (valid(c)) {
+                $('sbuiView').replaceChildren(); $('sbuiView').setAttribute('aria-busy', 'false');
+                result.panel = fail(err, c);
+                result.failed = true;
+                result.errorText = errorText(err);
+            }
         }
+        return result;
+    }
+    // F16（302 M4 / 303 M4）：写操作成功后重绘页面再弹全局提示——重绘期间若用户已换号 / 退出 / 跳到别的地址，就不再把上一页的提示打到新页面上。
+    //   message 为函数时在核对通过后才取值（需要用重绘后的数据拼文案时用）。
+    async function renderThenNotice(c, message, error) {
+        const hashBefore = location.hash;
+        // FB-2g G14（314 M3）①：开始重绘之前先核调用方的上下文仍有效，无效直接返回——不再先重绘（会清掉当前视图、中止请求、关弹窗）、后核对。
+        if (!valid(c)) return;
+        const redraw = await render();
+        const sameIdentity = !!c && c.session === state.session && c.userId === state.userId && c.token === state.token
+            && localStorage.getItem('token') === c.token && location.hash === hashBefore;
+        if (!sameIdentity) return;
+        // FB-2h H5（318 L1）：函数型提示放到「这次重绘仍拥有视图」的判断之后才求值（面板分支先核面板仍挂载，其余分支先核 valid(redraw.ctx)）——
+        //   同址二次重绘时旧回调读到的是新视图，不该再被调用；求值抛错按错误语气显示固定话术，不让异常吞掉整条提示。
+        const evaluate = () => {
+            if (typeof message !== 'function') return { text: message, tone: error };
+            try { return { text: message(), tone: error }; } catch (_) { return { text: '操作已完成，提示生成失败，请刷新查看', tone: true }; }
+        };
+        // FB-2g G14 ②：重读回 403 / 404、重绘收场在「当前操作不可用」面板上：写入已经成功，把本次提示作为一行追加进面板（成功语气加前缀，错误语气原样），不让写入结果消失。
+        if (redraw.panel && redraw.panel.isConnected) {
+            const shown = evaluate();
+            redraw.panel.appendChild(hint(shown.tone ? shown.text : '刚才的操作已完成：' + shown.text));
+            return;
+        }
+        // FB-2e F20：提示只打给「这一次重绘」仍是当前视图的情形（重绘期间又换了视图 / 又起了一次重绘，ctx 已失效，这条提示属于上一页，不打）。
+        if (!valid(redraw.ctx)) return;
+        const shown = evaluate();
+        // FB-2g G4 / G14 ③：这次重绘没能加载出内容（redraw.failed，错误已由 fail 显示）时，成功与错误两种语气都补「（页面刷新失败，请手动刷新）」，
+        //   并把读取失败的原因与本次提示拼在一起显示，不互相覆盖（313 M4 / 314 M3）。
+        if (redraw.failed) {
+            notice(shown.text + '（页面刷新失败，请手动刷新）' + (redraw.errorText ? '\n' + redraw.errorText : ''), shown.tone);
+            return;
+        }
+        notice(shown.text, shown.tone);
     }
     async function init() {
         const ok = await checkAuth();
@@ -430,7 +513,7 @@
         state.userId = Number(currentUser.id);
         // C6 通知链接用 query。首次接入后统一成 hash 并移除 query，之后返回列表不会重新打开旧通知。
         if (!location.hash && location.search) history.replaceState(null, '', location.pathname + '#' + location.search.slice(1));
-        $('sbuiNav').replaceChildren(link('项目列表', { scope: 'mine' }), link('等我处理', { todo: '1' }), link('帮助', { help: '1' }));
+        if ($('sbuiNav')) { $('sbuiNav').replaceChildren(); $('sbuiNav').hidden = true; }
         await render();
     }
     window.addEventListener('hashchange', () => {
@@ -481,7 +564,12 @@
         disposeInvalid();
         $('sbuiDialogContent').replaceChildren();
     });
-    window.SysBuildUI = { state, $, el, append, row, text, hint, button, link, panel, table, facts, disclosure, context, valid, assertCurrent, request, fail, errorText, notice, form, dialog, drawer, reserveDialog, closeDialog, guardDialogUnsaved, stageFiles, perform, command, navigate, render, onDispose, releaseUrl,
+    function cleanPersonName(name) {
+        return String(name == null ? '' : name)
+            .replace(/[（(]\s*(?:PM|项目经理|需求方领导|需求方负责人|开发方领导|开发负责人|开发方负责人|只读领导|开发人员|开发成员|业务负责人)\s*[）)]\s*$/i, '')
+            .trim();
+    }
+    window.SysBuildUI = { PAGE_INCOMPLETE, state, $, el, append, row, text, hint, button, link, panel, table, facts, badge, tag, avatar, disclosure, context, valid, assertCurrent, request, fail, errorText, notice, form, dialog, drawer, reserveDialog, closeDialog, guardDialogUnsaved, stageFiles, stageFilesDetailed, perform, command, navigate, render, renderThenNotice, onDispose, releaseUrl, cleanPersonName,
         registerRoute: (key, fn) => routes.set(key, fn), registerTab: (key, label, fn, visible) => tabs.set(key, { label, render: fn, visible }), tabs,
         objectUrl: (blob) => { const u = URL.createObjectURL(blob); urls.add(u); return u; },
         id: (raw) => { if (!/^[1-9][0-9]*$/.test(String(raw)) || !Number.isSafeInteger(Number(raw))) throw new Error('编号不合法'); return Number(raw); },

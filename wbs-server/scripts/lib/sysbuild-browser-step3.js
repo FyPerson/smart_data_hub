@@ -17,23 +17,46 @@ function defineCases(T) {
         await page.locator('#sbuiView[aria-busy="false"]').waitFor();
     }
 
+    // R2：验收记录与验收确认合并为「验收记录与确认」一张卡，上传入口在卡片抽屉里（按钮名随是否已传过、是否已生效变化）。
     async function upload(page, pid, node, card, body, file) {
         await visit(page, stage(pid, node));
-        const box = panel(page, card);
-        await box.getByRole('button', { name: /^(上传材料|再传一版)$/ }).click();
+        const drawer = await T.openStageCard(page, '验收记录与确认');
+        await drawer.getByRole('button', { name: /^(上传验收记录|再传一版验收记录|补传验收记录)$/ }).click();
         const dialog = page.locator('#sbuiDialog');
         await dialog.locator('[name="body"]').fill(body);
         await dialog.locator('[name="files"]').setInputFiles({ name: file, mimeType: 'text/plain', buffer: Buffer.from(body) });
         await dialog.getByRole('button', { name: '保存候选材料版本', exact: true }).click();
         await dialog.waitFor({ state: 'hidden' });
-        await box.getByText('已完成', { exact: true }).waitFor();
         const data = await api(people.pm, 'GET', '/projects/' + pid + '/materials');
-        return data.materials.find((m) => m.name === card && m.node_id === node.id).versions.at(-1);
+        const saved = data.materials.find((m) => m.name === card && m.node_id === node.id).versions.at(-1);
+        assert.ok(saved.attachments.length >= 1, '上传的验收记录版本带附件');
+        return saved;
+    }
+    // 验收确认：卡片抽屉里「一键发起验收确认」，沿用已上传的验收记录；断言落库快照与提交状态。
+    async function submitAcceptance(page, pid, node, text, material) {
+        await visit(page, stage(pid, node));
+        const drawer = await T.openStageCard(page, '验收记录与确认');
+        await drawer.getByRole('button', { name: '一键发起验收确认', exact: true }).click();
+        const dialog = page.locator('#sbuiDialog');
+        await dialog.locator('[name="text"]').fill(text);
+        await dialog.getByRole('button', { name: '保存并发起验收确认', exact: true }).click();
+        await dialog.waitFor({ state: 'hidden' });
+        const packages = (await api(people.pm, 'GET', '/projects/' + pid + '/packages')).packages;
+        const pkg = packages.find((p) => p.type === 'batch_accept' && p.batch_id === node.batch_id);
+        const vid = pkg.versions.at(-1).id;
+        const saved = await api(people.pm, 'GET', '/package-versions/' + vid);
+        assert.strictEqual(saved.snapshot_json.text, text);
+        assert.deepStrictEqual(saved.snapshot_json.material_version_ids || [], [material.id]);
+        assert.strictEqual(saved.version.status, 'pending');
+        await shot(page, '验收记录与确认-PM');
+        return vid;
     }
 
     async function submit(page, pid, node, title, text, materials) {
         await visit(page, stage(pid, node));
-        await panel(page, title).getByRole('button', { name: '建立确认草稿', exact: true }).click();
+        // 结项确认草稿入口在卡片抽屉里（「建立结项确认草稿」）。
+        const draftDrawer = await T.openStageCard(page, title);
+        await draftDrawer.getByRole('button', { name: '建立结项确认草稿', exact: true }).click();
         await page.locator('[name="text"]').fill(text);
         for (const material of materials) await page.locator('[name="material_version_ids[]"][value="' + material.id + '"]').check();
         await page.getByRole('button', { name: '保存本版草稿', exact: true }).click();
@@ -45,7 +68,7 @@ function defineCases(T) {
         assert.strictEqual(saved.actions.submit, true, JSON.stringify(saved.submit_block));
         await confirmation(page).waitFor();
         await confirmation(page).click();
-        await contains(page, '本版已提交，确认人按固定版本与冻结附件作决定。');
+        await contains(page, T.PENDING_HINT);
         assert.strictEqual((await api(people.pm, 'GET', '/package-versions/' + vid)).version.status, 'pending');
         await shot(page, title + '-PM');
         return vid;
@@ -53,9 +76,8 @@ function defineCases(T) {
 
     async function decide(page, pid, vid, text, who) {
         await openProject(page, '#project=' + pid);
-        await page.getByRole('link', { name: '查看本项目待我确认', exact: true }).click();
-        const task = page.getByRole('link', { name: '打开确认', exact: true });
-        await task.click();
+        // R1「精简导航」：项目页顶部的当前推进焦点横幅直接带到确认页（原「查看本项目待我确认」+「打开确认」两跳合并）。
+        await page.getByRole('link', { name: /^立即查阅确认 \(\d+\)$/ }).click();
         await contains(page, text);
         await page.getByLabel(/^本人的决定/).selectOption('confirm');
         await page.locator('[name="acknowledged"]').check();
@@ -72,19 +94,22 @@ function defineCases(T) {
         assert.strictEqual(await keyed.count(), count, title + '：领导知悉意图按次增加');
         const href = await keyed.first().getByRole('link', { name: '打开项目', exact: true }).getAttribute('href');
         await openProject(lead, href);
-        assert.strictEqual(await lead.getByRole('link', { name: '查看本项目待我确认', exact: true }).count(), 0, title + '：领导只有知悉');
+        assert.strictEqual(await lead.getByRole('link', { name: /^立即查阅确认/ }).count(), 0, title + '：领导只有知悉');
         await shot(lead, title + '-领导知悉');
     }
 
     async function demonstrateMaskedCards(pm, pid, node, vid, material, lead) {
         await visit(lead, stage(pid, node));
-        await panel(lead, '验收记录').getByText('已完成', { exact: true }).waitFor();
+        await panel(lead, '验收记录与确认').getByText('✓ 已完成', { exact: true }).waitFor();
         await shot(lead, '验收材料遮蔽前');
 
         const att = material.attachments[0].attachment_id;
         assert.ok(att);
         await visit(pm, stage(pid, node));
-        await panel(pm, '验收记录').getByRole('link', { name: 'v' + material.version_no, exact: true }).click();
+        // R2：材料卡与确认卡合并，材料版本入口在「验收记录与确认」抽屉的历史版本里。
+        const beforeDrawer = await T.openStageCard(pm, '验收记录与确认');
+        await beforeDrawer.getByText('材料历史版本（共 1 版）', { exact: true }).click();
+        await beforeDrawer.getByRole('link', { name: '查看版本', exact: true }).click();
         await pm.getByRole('button', { name: '查看附件记录', exact: true }).click();
         const dialog = pm.locator('#sbuiDialog');
         await dialog.getByRole('button', { name: '受控遮蔽', exact: true }).click();
@@ -97,34 +122,41 @@ function defineCases(T) {
         await dialog.waitFor({ state: 'hidden' });
         await pm.locator('#sbuiView[aria-busy="false"]').waitFor();
         await visit(pm, stage(pid, node));
-        await panel(pm, '验收记录').getByText('待补材料', { exact: true }).waitFor();
-        await panel(pm, '验收确认').getByText('已生效', { exact: true }).waitFor();
+        // 合并卡上，确认已生效仍显示「✓ 已完成」；材料遮蔽后的「待补材料」状态改在抽屉里以提示与「补传验收记录」入口体现。
+        await panel(pm, '验收记录与确认').getByText('✓ 已完成', { exact: true }).waitFor();
+        const maskedDrawer = await T.openStageCard(pm, '验收记录与确认');
+        await maskedDrawer.getByText('提示：原关联附件已遮蔽，已生效确认结论不变；可下方补传新版材料用于结项留档。', { exact: true }).waitFor();
+        await maskedDrawer.getByRole('button', { name: '补传验收记录', exact: true }).waitFor();
         await shot(pm, '验收附件遮蔽后');
         const frozen = await api(people.pm, 'GET', '/package-versions/' + vid);
         assert.deepStrictEqual([frozen.version.status, frozen.snapshot_json.material_version_ids], ['effective', [material.id]]);
 
         const replacement = await upload(pm, pid, node, '验收记录', '补传可用验收记录', '替换附件.txt');
         assert.notStrictEqual(replacement.id, material.id);
-        await panel(pm, '验收确认').getByText('已生效', { exact: true }).waitFor();
+        await visit(pm, stage(pid, node));
+        await panel(pm, '验收记录与确认').getByText('✓ 已完成', { exact: true }).waitFor();
+        const replacedDrawer = await T.openStageCard(pm, '验收记录与确认');
+        assert.strictEqual(await replacedDrawer.getByText('提示：原关联附件已遮蔽，已生效确认结论不变；可下方补传新版材料用于结项留档。', { exact: true }).count(), 0, '补传可用版本后遮蔽提示消失');
         assert.deepStrictEqual((await api(people.pm, 'GET', '/package-versions/' + vid)).snapshot_json.material_version_ids, [material.id]);
         await shot(pm, '验收补传后');
     }
 
-    async function assertReissueInDrawer(page, reader, pid, node, name, vid) {
+    // reissue：抽屉里「重新发起」按钮的名字（验收是「重新发起新一版确认」，结项是「重新发起结项确认」）。
+    async function assertReissueInDrawer(page, reader, pid, node, name, vid, reissue) {
         await visit(page, stage(pid, node));
         const box = panel(page, name);
         await T.target('step6-reissue-acceptance-and-closing', async () => {
-            await box.getByText('已生效', { exact: true }).waitFor();
-            assert.strictEqual(await box.getByRole('button', { name: '重新发起确认', exact: true }).count(), 0);
+            await box.getByText('✓ 已完成', { exact: true }).waitFor();
+            assert.strictEqual(await box.getByRole('button', { name: reissue, exact: true }).count(), 0);
             const drawer = await T.openStageCard(page, name);
-            await drawer.getByRole('button', { name: '重新发起确认', exact: true }).waitFor();
+            await drawer.getByRole('button', { name: reissue, exact: true }).waitFor();
             await drawer.getByRole('button', { name: '关闭抽屉', exact: true }).click();
             await drawer.waitFor({ state: 'hidden' });
         });
         await visit(reader, stage(pid, node));
         const readOnlyDrawer = await T.openStageCard(reader, name);
-        await readOnlyDrawer.getByText('已生效', { exact: true }).waitFor();
-        assert.strictEqual(await readOnlyDrawer.getByRole('button', { name: '重新发起确认', exact: true }).count(), 0);
+        await readOnlyDrawer.getByText('✓ 已完成 · 已生效', { exact: true }).first().waitFor();
+        assert.strictEqual(await readOnlyDrawer.getByRole('button', { name: reissue, exact: true }).count(), 0);
         const data = await api(people.pm, 'GET', '/package-versions/' + vid);
         await api(people.delegate, 'POST', '/packages/' + data.package.id + '/versions', {}, 403);
         const submit = '/package-versions/' + vid + '/submit';
@@ -139,7 +171,7 @@ function defineCases(T) {
         await dialog.locator('[name="build_type"]').selectOption('inhouse');
         await T.fillDemand(pm, '四关口演示需求部门');
         await dialog.getByRole('button', { name: '保存', exact: true }).click();
-        await panel(pm, '立项确认').waitFor();
+        await pm.getByRole('heading', { name: '立项依据与确认', exact: true }).waitFor();
         const pid = Number(new URLSearchParams(new URL(pm.url()).hash.slice(1)).get('project'));
         const plan = await api(people.pm, 'GET', '/projects/' + pid + '/plan');
         const project = await api(people.pm, 'GET', '/projects/' + pid);
@@ -148,30 +180,77 @@ function defineCases(T) {
         const leader = await pageFor(people.owner, options.mutation);
         const owner = await pageFor(people.delegate, options.mutation);
         try {
-            await T.declareViaCard(pm, pid, '第三步浏览器走查的立项来自现场会议，暂无书面依据');
+            // R2：立项必须带书面依据附件（无书面依据声明取消）；依据经接口上传，立项包草稿经「对方确认」页的草稿页保存并发起。
             const initiationText = '立项时确认的项目目标与交付范围';
-            const initiation = await submit(pm, pid, nodes.p_initiation, '立项确认', initiationText, []);
+            const basis = await T.addBasis(pid);
+            const ipk = (await api(people.pm, 'POST', '/projects/' + pid + '/packages', { type: 'initiation' }, 201)).package.id;
+            const ivid = (await api(people.pm, 'POST', '/packages/' + ipk + '/versions', {}, 201)).version.id;
+            await visit(pm, '#project=' + pid + '&tab=packages&version=' + ivid);
+            await pm.getByLabel(/^本版确认正文/).fill(initiationText);
+            await pm.getByRole('group', { name: /^本版明确引用的材料版本/ }).getByRole('checkbox', { name: '立项依据 · v' + basis.version_no, exact: true }).check();
+            await pm.getByRole('button', { name: '保存本版草稿', exact: true }).click();
+            await pm.locator('form[data-submitting="true"]').waitFor({ state: 'detached' });
+            const savedIni = await api(people.pm, 'GET', '/package-versions/' + ivid);
+            assert.strictEqual(savedIni.snapshot_json.text, initiationText);
+            assert.deepStrictEqual(savedIni.snapshot_json.material_version_ids || [], [basis.id]);
+            assert.strictEqual(savedIni.actions.submit, true, JSON.stringify(savedIni.submit_block));
+            await confirmation(pm).click();
+            await contains(pm, T.PENDING_HINT);
+            assert.strictEqual((await api(people.pm, 'GET', '/package-versions/' + ivid)).version.status, 'pending');
+            await shot(pm, '立项确认-PM');
+            const initiation = ivid;
             await visit(owner.page, '#project=' + pid);
-            assert.strictEqual(await owner.page.getByRole('link', { name: '查看本项目待我确认', exact: true }).count(), 0);
+            assert.strictEqual(await owner.page.getByRole('link', { name: /^立即查阅确认/ }).count(), 0);
             await decide(leader.page, pid, initiation, initiationText, '立项-领导');
             console.log('    四关口：PM 发起立项，领导本人确认，负责人无立项待办');
 
             for (const node of [nodes.b_dev, nodes.b_golive, nodes.p_closing]) {
                 await api(people.pm, 'POST', '/nodes/' + node.id + '/schedule', { kind: 'plan', planned_start: date, planned_end: date }, 201);
             }
-            const demand = await upload(pm, pid, nodes.p_overall, '需求文档', '范围确认原需求文档', '需求文档.txt');
+            // R3/R5：需求与计划确认须有开发方负责人，且是三方确认（需求方负责人、开发方负责人）；开发方经接口建立，其确认经接口完成。
+            const devParty = await T.assignParty(pid, 'dev', '四关口开发方', people.admin);
+            assert.ok(devParty.owner.member_id);
+            // R2：需求文档卡已改为紧凑卡片，上传走卡片抽屉「上传完整需求文档」。
+            await visit(pm, stage(pid, nodes.p_overall));
+            const reqDrawer = await T.openStageCard(pm, '需求文档');
+            await reqDrawer.getByRole('button', { name: '上传完整需求文档', exact: true }).click();
+            await dialog.locator('[name="body"]').fill('范围确认原需求文档');
+            await dialog.locator('[name="files"]').setInputFiles({ name: '需求文档.txt', mimeType: 'text/plain', buffer: Buffer.from('范围确认原需求文档') });
+            await dialog.getByRole('button', { name: '保存候选材料版本', exact: true }).click();
+            await dialog.waitFor({ state: 'hidden' });
+            const demand = (await api(people.pm, 'GET', '/projects/' + pid + '/materials')).materials.find((m) => m.name === '需求文档' && m.node_id === nodes.p_overall.id).versions.at(-1);
             const overallText = '范围确认正文及本次冻结的职责节点';
-            const overall = await submit(pm, pid, nodes.p_overall, '范围确认', overallText, [demand]);
+            const opk = (await api(people.pm, 'POST', '/projects/' + pid + '/packages', { type: 'overall' }, 201)).package.id;
+            const overall = (await api(people.pm, 'POST', '/packages/' + opk + '/versions', {}, 201)).version.id;
+            await visit(pm, '#project=' + pid + '&tab=packages&version=' + overall);
+            await pm.getByLabel(/^本期需求范围与边界说明/).fill(overallText);
+            const lock = pm.getByRole('group', { name: /^本次锁定的需求与参考材料/ });
+            const lockBox = lock.getByRole('checkbox', { name: '需求文档 · v' + demand.version_no, exact: true });
+            if (!(await lockBox.isChecked())) await lockBox.check();
+            await pm.getByRole('button', { name: '保存本版草稿', exact: true }).click();
+            await pm.locator('form[data-submitting="true"]').waitFor({ state: 'detached' });
+            const savedOverall = await api(people.pm, 'GET', '/package-versions/' + overall);
+            assert.strictEqual(savedOverall.snapshot_json.text, overallText);
+            assert.deepStrictEqual(savedOverall.snapshot_json.material_version_ids || [], [demand.id]);
+            assert.strictEqual(savedOverall.actions.submit, true, JSON.stringify(savedOverall.submit_block));
+            await confirmation(pm).click();
+            await contains(pm, T.PENDING_HINT);
+            assert.strictEqual((await api(people.pm, 'GET', '/package-versions/' + overall)).version.status, 'pending');
+            await shot(pm, '需求与计划确认-PM');
             await notice(pm, leader.page, pid, '范围确认', 1);
+            const devTask = (await api(people.pm, 'GET', '/package-versions/' + overall + '/confirm-tasks')).tasks.find((t) => t.current_revision.required_member_id === devParty.owner.member_id);
+            assert.ok(devTask, '开发方负责人有确认任务');
+            const devOpened = await api(people.admin, 'GET', '/confirm-tasks/' + devTask.task_id);
+            await api(people.admin, 'POST', '/confirm-tasks/' + devTask.task_id + '/decide', { revision_id: devOpened.revision.id, object_version_id: devOpened.task.object_version_id, decision: 'confirm', checkbox_text: devOpened.checkbox_texts.confirm });
             await decide(owner.page, pid, overall, overallText, '范围-负责人');
             console.log('    四关口：PM 带需求文档发起范围，领导只有知悉，负责人确认');
 
             const acceptance = await upload(pm, pid, nodes.b_golive, '验收记录', '验收原始记录和结论', '验收记录.txt');
             const acceptanceText = '验收确认的测试结果与交付记录';
-            const accepted = await submit(pm, pid, nodes.b_golive, '验收确认', acceptanceText, [acceptance]);
+            const accepted = await submitAcceptance(pm, pid, nodes.b_golive, acceptanceText, acceptance);
             await notice(pm, leader.page, pid, '验收确认', 2);
             await decide(owner.page, pid, accepted, acceptanceText, '验收-负责人');
-            await assertReissueInDrawer(pm, owner.page, pid, nodes.b_golive, '验收确认', accepted);
+            await assertReissueInDrawer(pm, owner.page, pid, nodes.b_golive, '验收记录与确认', accepted, '重新发起新一版确认');
             await demonstrateMaskedCards(pm, pid, nodes.b_golive, accepted, acceptance, leader.page);
             console.log('    四关口：验收生效后遮蔽唯一合格附件，材料卡待补、验收仍已生效，补传后材料卡恢复');
 
@@ -204,9 +283,8 @@ function defineCases(T) {
             assert.strictEqual(await pm.getByRole('button', { name: '完成阶段', exact: true }).count(), 0);
             const closingText = '结项确认的交接与交付记录';
             const closing = await submit(pm, pid, nodes.p_closing, '结项确认', closingText, []);
-            await notice(pm, leader.page, pid, '结项确认', 3);
-            await decide(owner.page, pid, closing, closingText, '结项-负责人');
-            await assertReissueInDrawer(pm, owner.page, pid, nodes.p_closing, '结项确认', closing);
+            await decide(leader.page, pid, closing, closingText, '结项-领导');
+            await assertReissueInDrawer(pm, leader.page, pid, nodes.p_closing, '结项确认', closing, '重新发起结项确认');
             await visit(pm, stage(pid, nodes.p_closing));
             await pm.getByRole('button', { name: '完成阶段', exact: true }).click();
             await dialog.locator('[name="checked"]').check();

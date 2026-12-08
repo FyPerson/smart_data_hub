@@ -14,7 +14,7 @@ function defineCases({ people, pageFor, visit, contains, api, fillDemand, option
         await fillDemand(pm, '第四步走查需求部门');
         await dialog.getByRole('button', { name: '保存', exact: true }).click();
         await dialog.waitFor({ state: 'hidden' });
-        await pm.getByRole('heading', { name: '立项确认', exact: true }).last().waitFor();
+        await pm.getByRole('heading', { name: '立项依据与确认', exact: true }).last().waitFor();
         const pid = Number(new URLSearchParams(new URL(pm.url()).hash.slice(1)).get('project'));
         const plan = await api(people.pm, 'GET', '/projects/' + pid + '/plan');
         const n = plan.nodes.find((node) => node.template_key === 'b_dev');

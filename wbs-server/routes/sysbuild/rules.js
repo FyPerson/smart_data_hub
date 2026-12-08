@@ -154,6 +154,8 @@ const SUBMITTABLE_TYPES_SQL_LIST = SUBMITTABLE_PACKAGE_TYPES.map((x) => `'${x}'`
 const EXCLUSIVE_PENDING_PACKAGE_TYPES = Object.freeze(['overall', 'batch_accept', 'closing']);
 const EXCLUSIVE_PENDING_SQL_LIST = EXCLUSIVE_PENDING_PACKAGE_TYPES.map((x) => `'${x}'`).join(', ');
 const PACKAGE_TYPE_LABELS = Object.freeze({ overall: '总体规划', batch_accept: '批次验收', closing: '结项', initiation: '立项' });
+// 可改发的确认任务修订状态（confirm_reissue 的状态判定）：FB-1d M6（305 B18）起立项通知名单的「确认人已变更，请改发」提示也读这一份——只有仍可改发的任务才提示，已处理（已确认）的任务按原确认人呈现历史。
+const REISSUABLE_REVISION_STATUSES = Object.freeze(['pending', 'objected', 'rejected', 'invalid']);
 // C5（R10 / F2 / F4）：保留的输入口按最终取值清单校验；写端（packages.js 建包入口）与读端（create_package_types）只读 PACKAGE_TYPES_FINAL，C8 缩枚举时一并对照。
 // 通用登记只接收 general。请求校验与登记元数据共用这份清单，数据库不存用途列。
 const PACKAGE_TYPES_FINAL = Object.freeze(['initiation', 'overall', 'batch_accept', 'closing']);
@@ -362,9 +364,12 @@ const entryNotVoided = (t) => {
 function canRegisterEntry(identity) {
   return !!(!identity.isReadonly && (identity.isAdmin || identity.isMember));
 }
-// 更正 / 作废：登记人本人或 PM（含平台管理员）；只读账号一票否决。t.isRegistrant = 操作人就是登记的 operator_user_id。
+// 更正 / 作废：普通登记允许登记人本人或 PM（含平台管理员）；历史归档留痕记录仅平台管理员（canProxyAsSuperAdmin）可修改或调整，其他人只读。只读账号一票否决。
 function canCorrectOrVoidEntry(identity, project, t) {
   if (identity.isReadonly) return false;
+  if (t.historicalArchive === true) {
+    return canProxyAsSuperAdmin(identity); // 用户 12-02 Q1：「管理员」只指平台管理员（isSuper 已回库核）；普通 admin 角色账号不算
+  }
   return !!(canActAsPm(identity) || t.isRegistrant === true);
 }
 const OBJECT_OPS = Object.freeze({
@@ -472,6 +477,14 @@ const OBJECT_OPS = Object.freeze({
       return null;
     },
   }),
+  raw_requirements_create: Object.freeze({
+    can: (identity, project, t) => canActAsPm(identity) || (!identity.isReadonly && t.isDemandMember === true),
+    state: (t) => {
+      if (!['not_started', 'in_progress', 'closed'].includes(t.nodeStatus)) return '已取消的阶段不能维护材料';
+      if (t.batchStatus !== undefined && !ACTIVE_BATCH_STATUSES.includes(t.batchStatus)) return '批次当前状态不允许维护材料';
+      return null;
+    },
+  }),
   package_create: Object.freeze({
     can: canActAsPm,
     state: (t) => {
@@ -492,6 +505,14 @@ const OBJECT_OPS = Object.freeze({
     },
   }),
   package_version_edit: Object.freeze({ can: canActAsPm, state: draftVersionState }),
+  // FB-1 B13（297 M2）：立项通知的发送与查已读走统一动作闸门（原先 initiation-notify.js 自己组合 canActAsPm + projectAllowsWrite）。
+  //   发送 target = { hasBasis }：项目当前有无合格书面立项依据（事实由 initiation-notify.js latestQualifiedBasis 取，读写两端同源；缺失按无依据拒绝）。
+  //   查已读不带 target：只认 PM（含平台管理员），回执是否已发送由名单行（can_query_read）判。
+  initiation_notify_send: Object.freeze({
+    can: canActAsPm,
+    state: (t) => (t.hasBasis === true ? null : '请先新建立项依据（须上传书面附件），不允许无书面依据立项'),
+  }),
+  initiation_read_query: Object.freeze({ can: canActAsPm, state: noStateLimit }),
   // ── C4a：内容包提交确认 / 撤回、确认任务改发 / 决策（方案 v1.2 §4.2、§4.5、§5.2「发起确认」「作出确认」；派单 C4a P22–P28）──────────────────
   // state 可以返回字符串（409 SYSBUILD_STATE）或 { code, message }（409 带指定错误码，如 SYSBUILD_TASK_SUPERSEDED）。
   // target 约定：
@@ -505,49 +526,51 @@ const OBJECT_OPS = Object.freeze({
   package_version_submit: Object.freeze({
     can: canActAsPm,
     state: (t) => {
-      if (t.versionStatus !== 'draft') return '只有草稿版本可以提交确认';
+      // FB-1 B32（302 M1）：每个拒绝原因带稳定的 block_code（前端据此分支 / 埋点，不解析文案）；code 仍是错误码，message 原文不变。
+      const b = (block, v) => (typeof v === 'string' ? { code: 'SYSBUILD_STATE', message: v, block_code: block } : { ...v, block_code: block });
+      if (t.versionStatus !== 'draft') return b('NOT_DRAFT', '只有草稿版本可以提交确认');
       // C5 S-S1c（C4 / C5 交接）：草稿建立时继承的现行总体规划版本已被替代 → 请基于现行规划重建草稿。批次需求包（第一期没有，类型本身不开放提交）共用这一条，
       //   排在「类型是否开放」之前，批次需求包的纯规则用例据此直接断言；事实由 packages.js versionFactsOf 取（只在 === true 时拒绝，缺失不拒）。
       //   C6a：批次验收包 / 结项包「只引用验收 / 结项时的现行版本」（§2.2 不变量 2），提交时 parent 按现行版本重写（packages.rewriteFormAndParent），草稿期间总体规划换版不算「过期草稿」，
       //   不拒绝（否则这两类包没有别的办法重建草稿——建新草稿要求本包没有草稿）。生效之后换版的过期由上线前置 ACCEPT_STALE / p_closing 前置 CLOSING_STALE 另挡（P168，见 packages.js computeFormAndParent 注释的三处共同保证）；总体规划包 / 批次需求包的 parent 不重写，仍按本条拒绝。
-      if (t.parentSuperseded === true && !PARENT_REWRITTEN_AT_SUBMIT_TYPES.includes(t.packageType)) return PARENT_SUPERSEDED_MESSAGE;
-      if (!SUBMITTABLE_PACKAGE_TYPES.includes(t.packageType)) return '该类型的内容包 C5 / C6 起可用提交确认';
+      if (t.parentSuperseded === true && !PARENT_REWRITTEN_AT_SUBMIT_TYPES.includes(t.packageType)) return b('PARENT_SUPERSEDED', PARENT_SUPERSEDED_MESSAGE);
+      if (!SUBMITTABLE_PACKAGE_TYPES.includes(t.packageType)) return b('TYPE_NOT_SUBMITTABLE', '该类型的内容包 C5 / C6 起可用提交确认');
       // C6a 批次验收包：只有「进行中」的批次可以提交验收（规划中或已上线均拒绝）。事实没取到拒绝。
       if (t.packageType === 'batch_accept' && t.batchStatus !== 'active') {
-        if (t.batchStatus === 'planning') return '批次还没有进入进行中，不能提交批次验收';
-        return t.batchStatus === 'live' ? '批次已正式上线，不能再提交批次验收' : BATCH_FACT_UNKNOWN_MESSAGE;
+        if (t.batchStatus === 'planning') return b('BATCH_NOT_ACTIVE', '批次还没有进入进行中，不能提交批次验收');
+        return t.batchStatus === 'live' ? b('BATCH_ALREADY_LIVE', '批次已正式上线，不能再提交批次验收') : b('FACT_UNKNOWN', BATCH_FACT_UNKNOWN_MESSAGE);
       }
       // C6a 结项包：项目内每个有效批次（不含已转出 / 被替代）都已正式上线（entries-core.batchLiveState）；不满足 409 并列出批次。
       //   closingNotReady = null（满足）或 { notLive: [批次名] }；事实没取到拒绝（packages.js versionFactsOf 在读写两端同源取）。
       if (t.packageType === 'closing') {
         const cn = t.closingNotReady;
-        if (cn === undefined) return CLOSING_FACT_UNKNOWN_MESSAGE;
-        if (cn !== null) return closingNotReadyMessage(cn);
+        if (cn === undefined) return b('FACT_UNKNOWN', CLOSING_FACT_UNKNOWN_MESSAGE);
+        if (cn !== null) return b('CLOSING_BATCH_NOT_LIVE', closingNotReadyMessage(cn));
       }
       // C6a 待确认互斥（P139）：总体规划 / 批次验收 / 结项三类包（C5 后互斥类型即这三类）同一项目同一时刻最多一个待确认版本；otherPendingPackage = 其他已待确认包的类型（null = 没有；undefined = 事实没取到，拒绝）。
       if (EXCLUSIVE_PENDING_PACKAGE_TYPES.includes(t.packageType)) {
-        if (t.otherPendingPackage === undefined) return PENDING_FACT_UNKNOWN_MESSAGE;
-        if (t.otherPendingPackage !== null) return `已有待确认的内容包：${PACKAGE_TYPE_LABELS[t.otherPendingPackage] || t.otherPendingPackage}，须先撤回或等确认完成`;
+        if (t.otherPendingPackage === undefined) return b('FACT_UNKNOWN', PENDING_FACT_UNKNOWN_MESSAGE);
+        if (t.otherPendingPackage !== null) return b('OTHER_PENDING_PACKAGE', `已有待确认的内容包：${PACKAGE_TYPE_LABELS[t.otherPendingPackage] || t.otherPendingPackage}，须先撤回或等确认完成`);
       }
       // 必需确认人齐全（P23）：confirmersMissing = null（齐全）或 { noParty, missing: [参与方（缺…）] }；undefined = 事实没取到，fail-closed。
       const cm = t.confirmersMissing;
-      if (cm === undefined) return CONFIRMERS_UNKNOWN_MESSAGE;
-      if (cm !== null) return cm.noParty ? NO_DEMAND_PARTY_MESSAGE : `以下参与方缺少必需确认人：${cm.missing.join('、')}`;
+      if (cm === undefined) return b('FACT_UNKNOWN', CONFIRMERS_UNKNOWN_MESSAGE);
+      if (cm !== null) return cm.noParty ? b('NO_DEMAND_PARTY', NO_DEMAND_PARTY_MESSAGE) : b('CONFIRMERS_MISSING', `以下参与方缺少必需确认人：${cm.missing.join('、')}`);
       // G0 前置（P37，方案 §2.3「G0 立项通过 → 总体范围与批次规划生效」）：只对总体规划包；立项包自己的提交是这个前置本身。
-      if (t.packageType === 'overall' && t.initiationEffective !== true) return INITIATION_NOT_EFFECTIVE_MESSAGE;
+      if (t.packageType === 'overall' && t.initiationEffective !== true) return b('INITIATION_NOT_EFFECTIVE', INITIATION_NOT_EFFECTIVE_MESSAGE);
       // 计划齐全（codex 19 号 H-1 / P43，只对总体规划包）：planMissing = null（齐全）或缺计划的节点标签数组；undefined = 事实没取到，fail-closed。
       if (t.packageType === 'overall') {
-        if (t.planMissing === undefined) return PLANS_UNKNOWN_MESSAGE;
-        if (t.planMissing !== null) return t.planMissing;
+        if (t.planMissing === undefined) return b('FACT_UNKNOWN', PLANS_UNKNOWN_MESSAGE);
+        if (t.planMissing !== null) return b('PLAN_MISSING', t.planMissing);
       }
       // 51 号 HIGH-1：送审内容本身被拒（集合重核、材料不可用）时原样报出原因与错误码，先于评估事实；不能让用户误以为评估不可读而去作废有效评估。
-      if (t.scopeRejection) return t.scopeRejection;
-      if (t.packageType === 'initiation' && t.initiationBasis !== 'ok') return '请选入「立项依据」中带可用附件的一版，或在立项依据卡片填写无书面依据原因（10–500字）';
-      if (t.packageType === 'overall' && t.pairedBasis !== true) return '请选入「需求文档」中带可用附件的一版';
-      if (t.packageType === 'batch_accept' && t.pairedBasis !== true) return '请选入「验收记录」中带可用附件的一版';
-      if (t.packageType === 'closing' && t.missingCards) return '以下必做事项尚未完成，不能发起结项确认：' + t.missingCards;
-      if (t.packageType === 'closing' && t.pendingWork) return t.pendingWork;
-      if (t.hasConfirmationText !== true) return { code: 'SYSBUILD_STATE', field: 'snapshot_json.text', message: '请填写本版确认正文后再发起确认' };
+      if (t.scopeRejection) return b('SCOPE_REJECTED', t.scopeRejection);
+      if (t.packageType === 'initiation' && t.initiationBasis !== 'ok') return b('INITIATION_BASIS_MISSING', '请先上传带可用附件的「立项依据」，不允许无书面依据立项');
+      if (t.packageType === 'overall' && t.pairedBasis !== true) return b('REQUIREMENTS_DOC_MISSING', '请选入「需求文档」中带可用附件的一版');
+      if (t.packageType === 'batch_accept' && t.pairedBasis !== true) return b('ACCEPTANCE_RECORD_MISSING', '请选入「验收记录」中带可用附件的一版');
+      if (t.packageType === 'closing' && t.missingCards) return b('CLOSING_CARDS_MISSING', '以下必做事项尚未完成，不能发起结项确认：' + t.missingCards);
+      if (t.packageType === 'closing' && t.pendingWork) return b('CLOSING_PENDING_WORK', t.pendingWork);
+      if (t.hasConfirmationText !== true) return b('CONFIRMATION_TEXT_MISSING', { code: 'SYSBUILD_STATE', field: 'snapshot_json.text', message: '请填写本版确认正文后再发起确认' });
       return null;
     },
   }),
@@ -564,7 +587,7 @@ const OBJECT_OPS = Object.freeze({
     state: (t) => {
       if (t.objectType !== 'package_version') return '该类型的确认任务不支持改发';
       if (t.objectStatus !== 'pending') return '任务所在的版本已不是待确认，不能改发';
-      if (!['pending', 'objected', 'rejected', 'invalid'].includes(t.revisionStatus)) return '只有待确认、有异议、不认可或已失效的修订可以改发';
+      if (!REISSUABLE_REVISION_STATUSES.includes(t.revisionStatus)) return '只有待确认、有异议、不认可或已失效的修订可以改发';
       return t.reissueBlocked || null;
     },
   }),
@@ -615,11 +638,61 @@ const OBJECT_OPS = Object.freeze({
     can: canActAsPm,
     state: (t) => t.opinionStatus === 'cut_approval' ? null : '这条意见当前没有待撤回的同意事项',
   }),
-  work_task_create: Object.freeze({ can: canActAsPm, state: noStateLimit }),
+  opinion_notify_triage: Object.freeze({
+    can: (identity, project, t) => canActAsPm(identity) || (canRegisterEntry(identity) && Number(identity.userId) === Number(t.authorUserId)),
+    state: (t) => {
+      if (t.opinionStatus !== 'triage') return '该意见已进入后续流程，无需通知 PM 初判';
+      if (t.hasPm !== true) return '当前项目未指定 PM，无法发送通知';
+      if (t.pmIsSelf === true) return '当前 PM 就是您本人，无需向自己发送初判通知';
+      return null;
+    },
+  }),
+  // 建任务（用户 12-02 Q5）：PM（含平台管理员）或非只读的本项目有效成员；非成员的普通 admin 角色账号不能建（原 canRegisterEntry 放进了所有 admin）。
+  work_task_create: Object.freeze({ can: (identity) => canActAsPm(identity) || !!(!identity.isReadonly && identity.isMember), state: noStateLimit }),
+  work_task_notify: Object.freeze({
+    can: (identity, project, t) => canActAsPm(identity) || (canRegisterEntry(identity) && Number(identity.userId) === Number(t.creatorUserId)),
+    state: (t) => t.taskStatus === 'pending' ? null : '只有待办任务可以发送钉钉通知',
+  }),
+  // 办理任务（用户 12-02 Q2）：PM（含平台管理员）或任务办理人（非只读成员）。办理人只能「提交复核」或「取消」，**不能直接标完成**——直接完成见下面的 work_task_complete。
+  //   本动作覆盖：取消（/result 的 status = cancelled）、提交复核、发复核提醒；读接口 actions.write_result / submit_review / notify_review / cancel 都读它。
   work_task_result: Object.freeze({
     can: (identity, project, t) => canActAsPm(identity) || (!identity.isReadonly && identity.isMember && identity.userId === t.assigneeUserId),
     state: (t) => t.taskStatus === 'pending' ? null : '这条任务已有结果，请刷新后查看',
   }),
+  // 直接标完成（/result 的 status = done，不经复核）：只有 PM（含平台管理员）；办理人（含复核被退回后）调用 403。
+  work_task_complete: Object.freeze({
+    can: (identity) => canActAsPm(identity),
+    state: (t) => t.taskStatus === 'pending' ? null : '这条任务已有结果，请刷新后查看',
+  }),
+  // 复核任务（用户 12-02 Q3）：可复核 = PM（含平台管理员），或非只读、本项目有效成员、且在需求方（t.memberSide === 'demand'）。已去掉「所有 admin」与「任务发起人」两个分支。
+  //   自批检查放在只读否决之后、其余判定之前，对 PM 与平台管理员同样适用：本人是任务办理人，或本人就是本轮提交事件的操作人 → 否。
+  //   t.submissionOperatorId：本轮（最新）提交事件的操作人；没有提交时为 null，事实没取到（undefined）一律 fail-closed 拒绝。
+  //   t = { taskStatus, assigneeUserId, memberSide, submissionOperatorId, reviewStatus }；读接口 actions.review 与写端点、复核提醒收件人资格同一条。
+  work_task_review: Object.freeze({
+    can: (identity, project, t) => {
+      if (identity.isReadonly) return false;
+      if (t.submissionOperatorId === undefined) return false;
+      const uid = Number(identity.userId);
+      if (Number(t.assigneeUserId) === uid) return false;
+      if (t.submissionOperatorId !== null && Number(t.submissionOperatorId) === uid) return false;
+      return !!(canActAsPm(identity) || (identity.isMember && t.memberSide === 'demand'));
+    },
+    state: (t) => {
+      if (t.taskStatus !== 'pending') return '这条任务已有结果，请刷新后查看';
+      return t.reviewStatus === 'submitted' ? null : '当前没有待复核的完成提交，请刷新后查看';
+    },
+  }),
+  // 维护固定测试环境地址（298 M1 / 用户 12-02 Q1）：PM（含平台管理员）或非只读的开发方成员；普通 admin 角色账号不算。t = { memberSide }。
+  test_env_update: Object.freeze({
+    can: (identity, project, t) => !identity.isReadonly && !!(canActAsPm(identity) || (identity.isMember && t.memberSide === 'dev')),
+    state: noStateLimit,
+  }),
+  // 建登记即上锁（用户 12-02 Q4）：创建登记时勾选「历史归档」= 创建并上锁，与专门的上锁端点同权，只许 PM（含平台管理员）；其他人带 historical_archive 403。
+  //   项目状态由所建登记的时段动作（entry_create_process / entry_create_supplement）判，这里只管「谁能勾」，所以状态类别取 resolve（四态都允许，不叠加限制）。
+  //   读接口 actions.create_archived 与写端点同源。
+  entry_create_archived: Object.freeze({ can: canActAsPm, state: noStateLimit }),
+  // 把已有登记标为历史留痕归档（POST /entries/:eid/archive-lock）：PM（含平台管理员）；状态类别 resolve，与端点原有的项目状态判断同口径。对象状态（未上锁 / 未作废 / 非表单）仍在端点判。
+  entry_archive_lock: Object.freeze({ can: canActAsPm, state: noStateLimit }),
   // 办理动作 target（entries-core.entryTarget 构造，读接口逐对象 actions 与写端点同一份）：
   //   { formKind, formKindHint, formUnreadable, isRegistrant, registrantWasPm（登记时身份快照 is_pm；C6 后没有规则读它，留待后续清理）, voided, type }。C6 起办理只剩更正与作废。
   //   事实没取到（undefined）一律 fail-closed 拒绝。
@@ -690,9 +763,12 @@ const OP_KIND = Object.freeze({
   schedule_correct: 'maintain',
   // C3b：内容包的草稿编辑都属「维护」类（方案 v1.2 §4.5：草稿编辑（内容包）进行中 / 已暂停可，已终止 / 已结项否）
   material_version_create: 'maintain',
+  raw_requirements_create: 'maintain',
   package_create: 'maintain',
   package_version_create: 'maintain',
   package_version_edit: 'maintain',
+  initiation_notify_send: 'maintain',
+  initiation_read_query: 'resolve',
   // C4a：发起确认（提交 / 撤回 / 改发）属「维护」类（§4.5：发起内容包确认 进行中 / 已暂停可，已终止 / 已结项否）；作出确认属「作出推进类确认」accept 类
   //   （进行中 / 已暂停可，已终止 / 已结项否）。
   package_version_submit: 'maintain',
@@ -709,10 +785,17 @@ const OP_KIND = Object.freeze({
   opinion_dispose: 'maintain',
   opinion_cut_decide: 'accept',
   opinion_cut_withdraw: 'maintain',
+  opinion_notify_triage: 'maintain',
   work_task_create: 'maintain',
+  work_task_notify: 'maintain',
   work_task_result: 'maintain',
+  work_task_complete: 'maintain',
+  work_task_review: 'maintain',
+  test_env_update: 'maintain',
   entry_correct: 'resolve',
   entry_void: 'resolve',
+  entry_create_archived: 'resolve',
+  entry_archive_lock: 'resolve',
   // C6 R6：登记进度汇报（开发方负责人 / 代表人 / PM 代登）；认可任务已删，不再有「需要负责人认可」（accept 类，已终止 / 已结项否）
   entry_create_dev: 'accept',
   // C6a：确认试运行结束（上线 / 再上线）= golive 类（只有进行中）；撤销上线 = 维护类（仅 admin，已终止 / 已结项 409）。
@@ -740,6 +823,7 @@ function checkOp(op, identity, project, target) {
   if (msg) return typeof msg === 'string' ? { status: 409, code: 'SYSBUILD_STATE', message: msg } : {
     status: [400, 500].includes(msg.status) ? msg.status : 409, code: msg.code, message: msg.message,
     ...(msg.field ? { field: msg.field } : {}), ...(msg.pending_work ? { pending_work: msg.pending_work } : {}),
+    ...(msg.block_code ? { block_code: msg.block_code } : {}),
   };
   return null;
 }
@@ -749,7 +833,7 @@ function opAllowed(op, identity, project, target) {
 function assertOp(op, identity, project, target) {
   const v = checkOp(op, identity, project, target);
   if (v) throw Object.assign(makeError(v.status, v.code, v.message),
-    v.field ? { field: v.field } : {}, v.pending_work ? { pending_work: v.pending_work } : {});
+    v.field ? { field: v.field } : {}, v.pending_work ? { pending_work: v.pending_work } : {}, v.block_code ? { block_code: v.block_code } : {});
 }
 // 读接口返回的 actions：每个标志 = 与写端点完全相同的「动作判定 + 项目状态查表」。前端不自行推算。
 //   edit_basics：canEditProjectBasics 且状态表允许 basics；change_status / status_targets：canChangeProjectStatus，
@@ -802,7 +886,7 @@ module.exports = {
   canViewAttachments, canStageAttachment, canMaskAttachment, canSoftDeleteAttachment, canExportConfirmationSheet,
   canViewProject, canListAll, canCreateProject, canEditProjectBasics, canChangeProjectStatus, canChangePm,
   PROJECT_ACTION_TABLE, STATUS_TRANSITIONS, projectAllowsWrite, actionsFor,
-  SUBMITTABLE_PACKAGE_TYPES, EXCLUSIVE_PENDING_PACKAGE_TYPES, EXCLUSIVE_PENDING_SQL_LIST, PACKAGE_TYPE_LABELS,
+  SUBMITTABLE_PACKAGE_TYPES, EXCLUSIVE_PENDING_PACKAGE_TYPES, EXCLUSIVE_PENDING_SQL_LIST, PACKAGE_TYPE_LABELS, REISSUABLE_REVISION_STATUSES,
   PACKAGE_TYPES_FINAL, ENTRY_PURPOSES_FINAL,
   canActAsPm, canProxyAsSuperAdmin, SUPER_ADMIN_USER_IDS, createSuperAdminMarker,
   ownsParty, OBJECT_OPS, OP_KIND, checkOp, opAllowed, assertOp,

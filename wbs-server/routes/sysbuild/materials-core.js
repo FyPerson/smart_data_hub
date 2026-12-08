@@ -120,4 +120,11 @@ async function assertMaterialFreezes(q, projectId, version) {
   }
   return selected;
 }
-module.exports = { snapshotObject, materialIdsOf, selectedMaterials, isQualifiedVersion, freezeMaterialRows, assertMaterialFreezes, boundMaterialAttachments, materialVersionRecord, materialView, attachmentPublicView };
+// FB-1 B10（297 H1）：立项包版本自己冻结的立项依据——读该版本快照 material_version_ids，取其中 material_key = initiation-basis 的材料版本，
+//   区分「引用着的」与「仍合格的」（有附件且都未删除 / 未遮蔽 / 未缺失）。立项通知复用旧包前与发送前复核共用这一个函数。
+async function initiationBasisOfSnapshot(q, projectId, snapshot) {
+  const selected = await selectedMaterials(q, projectId, snapshot, { usable: false });
+  const basis = selected.filter((m) => m.material_key === 'initiation-basis');
+  return { referencedIds: basis.map((m) => m.id), qualifiedIds: basis.filter(isQualifiedVersion).map((m) => m.id) };
+}
+module.exports = { snapshotObject, materialIdsOf, selectedMaterials, isQualifiedVersion, initiationBasisOfSnapshot, freezeMaterialRows, assertMaterialFreezes, boundMaterialAttachments, materialVersionRecord, materialView, attachmentPublicView };

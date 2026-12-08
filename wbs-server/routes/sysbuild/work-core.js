@@ -104,7 +104,64 @@ function emit(q, user, projectId, objectType, objectId, eventType, payload) {
   return writeEvent(q, { projectId, objectType, objectId, eventType, payload, operatorId: Number(user.id), operatorName: confirmations.operatorNameOf(user) });
 }
 
+// ── 任务复核的共用事实（work.js 的读写端、复核提醒收件人、发送前复核同源；FB-1 B2 / B4 / B5 / B7）────────────────────────────────
+const REVIEW_EVENT_TYPES = Object.freeze(['work_task_review_submitted', 'work_task_review_approved', 'work_task_review_rejected']);
+const REVIEW_TYPE_OF = Object.freeze({ work_task_review_submitted: 'submitted', work_task_review_approved: 'approved', work_task_review_rejected: 'rejected' });
+// 任务进入终态（已完成 / 已取消）后，没有结论的复核轮次投影为已关闭：读接口不再显示「待复核」，也不能再复核或提醒（B4）。
+function projectReviewStatus(lastType, taskStatus) {
+  if (lastType === null) return 'none';
+  return lastType === 'submitted' && taskStatus !== 'pending' ? 'closed' : lastType;
+}
+// 某任务当前的复核状态（只读最新一轮）：{ status, latest_review_event_id, latest_submission: { event_id, operator_id, operator_name, created_at, attachment_ids } | null }。
+//   latest_review_event_id = 最新复核状态事件（提交 / 到位 / 退回，三种都算）的编号，没有任何复核事件为 null——「再提交」绑定它（H2：提交与退回都推进它，退回前准备的旧请求随之失效）；
+//   复核决定（到位 / 退回）与复核提醒仍绑定 latest_submission.event_id（具体的那次提交）。
+async function latestReviewState(q, projectId, task) {
+  const rows = await q.all(
+    `SELECT id, event_type, operator_id, operator_name, payload_json, created_at FROM sysbuild_events
+      WHERE project_id = ? AND object_type = 'work_task' AND object_id = ? AND event_type IN (${REVIEW_EVENT_TYPES.map(() => '?').join(',')}) ORDER BY id ASC`,
+    [projectId, task.id, ...REVIEW_EVENT_TYPES]
+  );
+  let last = null;
+  let lastEventId = null;
+  let latestSubmission = null;
+  for (const row of rows) {
+    last = REVIEW_TYPE_OF[row.event_type];
+    lastEventId = row.id;
+    if (last === 'submitted') {
+      let payload = null;
+      try { payload = JSON.parse(row.payload_json); } catch (_) { payload = null; }
+      latestSubmission = {
+        event_id: row.id, operator_id: row.operator_id, operator_name: row.operator_name, created_at: row.created_at,
+        attachment_ids: payload && Array.isArray(payload.attachment_ids) ? payload.attachment_ids : [],
+      };
+    }
+  }
+  return { status: projectReviewStatus(last, task.status), latest_review_event_id: lastEventId, latest_submission: latestSubmission };
+}
+async function memberSideOf(q, projectId, identity) {
+  if (identity.partyId === null || identity.partyId === undefined) return null;
+  const party = await q.get('SELECT side FROM sysbuild_parties WHERE id = ? AND project_id = ?', [identity.partyId, projectId]);
+  return party ? party.side : null;
+}
+// work_task_review 动作的 target（读接口 actions.review、写端点、提醒收件人资格同一份）。review = { status, latest_submission: { operator_id } | null }。
+function reviewTarget(task, memberSide, review) {
+  return {
+    taskStatus: task.status, assigneeUserId: task.assignee_user_id, memberSide,
+    submissionOperatorId: review.latest_submission ? review.latest_submission.operator_id : null, reviewStatus: review.status,
+  };
+}
+// 某个用户此刻是否具备复核这条任务的资格（与复核动作同一条 work_task_review）：复核提醒入队时逐个候选人核、发送前再核一次（B5）。
+//   user 必须是按库行拼出的对象（id / role），不是请求上的 user——平台管理员标记不会随它走，所以只按 PM / 需求方成员资格判。
+async function isQualifiedReviewer(q, accessOptions, projectId, task, review, user) {
+  const access = await rules.loadProjectAccess(q, projectId, user, accessOptions);
+  if (!rules.canViewProject(access)) return false;
+  const identity = await rules.completeIdentity(q, access, user);
+  const side = await memberSideOf(q, projectId, identity);
+  return rules.opAllowed('work_task_review', identity, identity.project, reviewTarget(task, side, review));
+}
+
 module.exports = {
+  REVIEW_EVENT_TYPES, REVIEW_TYPE_OF, projectReviewStatus, latestReviewState, memberSideOf, reviewTarget, isQualifiedReviewer,
   responsibleUser, developerResponsible, lastInProgressNode, pendingClosingWork, pendingWorkMessage, scopeAdjustments,
   OPINION_PENDING_SQL,
   originalDemandRoster, onlyFields, readAttachmentIds, attachmentsOf, emit, invalid, invalidState,

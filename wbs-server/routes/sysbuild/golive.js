@@ -137,7 +137,7 @@ function createGoliveRoutes(ctx) {
     const out = await db.withRead(async (q) => {
       const { batch, access } = await loadBatchCtx(q, bid, req.user);
       const blockers = await golive.goliveBlockersOf(q, batch);
-      const completion_candidates = await completion.completionCandidates(q, batch.project_id, { batchId: batch.id });
+      const completion_candidates = await completion.completionCandidates(q, batch.project_id, { batchId: batch.id, day: today() }); // B22：与上线写端点 completeSelected 同一个「今天」
       return { batch: await batchView(q, batch), blockers, completion_candidates, actions: await batchActions(q, access, batch, blockers) };
     });
     res.json(out);
@@ -151,21 +151,36 @@ function createGoliveRoutes(ctx) {
   router.post('/sysbuild/batches/:bid/golive', parseJsonBody, handle(async (req, res) => {
     const bid = readIdParam(req.params.bid, 'bid', '批次编号');
     const body = bodyOf(req);
-    onlyKeys(body, ['attachment_ids', 'complete_node_ids']);
+    onlyKeys(body, ['attachment_ids', 'complete_node_ids', 'expected_golive_event_id', 'expected_stage_events']);
     const attachmentIds = readGoliveAttachmentIds(body.attachment_ids);
     const completionIds = completion.readCompletionIds(body.complete_node_ids);
+    // FB-2z-s4a（349 H1）：「一并完成」的阶段各自绑定页面所见的最近一次收口 / 重开事件编号；可省略（不带不核），带了在写事务内（completeSelected）逐项比对，任一不符整笔 409
+    const expectedStageEvents = completion.readExpectedStageEvents(body.expected_stage_events, completionIds);
+    // FB-2h H7（318 M5）：正式上线绑定页面所见的最近一次上线 / 撤销事件——JSON 正整数，或显式 null（页面所见为「没有过上线 / 撤销事件」）；键不存在 = 不核（旧调用）。
+    //   写法同撤销的 expected_golive_event_id（FB-2g G11）：类型不对 400；比对在写事务内、权限 / 批次状态判定之后、任何写入之前，不符 409。
+    let expectedGoliveEventId;
+    if (Object.hasOwn(body, 'expected_golive_event_id')) {
+      const raw = body.expected_golive_event_id;
+      if (raw !== null && (typeof raw !== 'number' || !Number.isSafeInteger(raw) || raw <= 0)) throw invalid('页面所见的上线事件编号不合法', 'expected_golive_event_id');
+      expectedGoliveEventId = raw;
+    }
     const user = req.user;
     const out = await db.withWriteTxn(async (q) => {
       const { batch, access } = await loadBatchCtx(q, bid, user);
       // 先过权限 / 项目状态 / 批次状态（blockers 先给空数组：不为没权限的人白算上线前置），再按当时状态重核
       const pre = rules.checkOp('golive', access, access.project, { batchStatus: batch.status, blockers: [] });
       if (pre) throw errorOf(pre);
+      if (expectedGoliveEventId !== undefined) {
+        const lastEvent = (await golive.goliveInfoOf(q, batch.id)).last_event; // 撤销端点与读接口 batch.last_golive_event 同一来源：该批最后一条上线 / 再上线 / 撤销事件
+        const currentId = lastEvent ? Number(lastEvent.id) : null;
+        if (currentId !== expectedGoliveEventId) throw makeError(409, 'SYSBUILD_STATE', '上线记录已变化，请刷新后核对再上线');
+      }
       const blockers = await golive.goliveBlockersOf(q, batch);
       const v = rules.checkOp('golive', access, access.project, { batchStatus: batch.status, blockers });
       if (v) throw errorOf(v, blockers);
       const day = today();
       const completedNodeIds = await completion.completeSelected(q, {
-        projectId: batch.project_id, batchId: bid, ids: completionIds, day,
+        projectId: batch.project_id, batchId: bid, ids: completionIds, day, expectedStageEvents,
         operatorId: Number(user.id), operatorName: core.operatorNameOf(user), via: 'golive',
       });
       const last = (await entries.batchLiveState(q, batch.id)).last;
@@ -187,14 +202,25 @@ function createGoliveRoutes(ctx) {
   router.post('/sysbuild/batches/:bid/revoke-golive', parseJsonBody, handle(async (req, res) => {
     const bid = readIdParam(req.params.bid, 'bid', '批次编号');
     const body = bodyOf(req);
-    onlyKeys(body, ['reason', 'attachment_ids']);
+    onlyKeys(body, ['reason', 'attachment_ids', 'expected_golive_event_id']);
     const attachmentIds = readGoliveAttachmentIds(body.attachment_ids);
     const reason = readText(body.reason, 'reason', '撤销原因', REASON_MAX, true);
+    // FB-2g G11（314 H6）：撤销绑定页面所见的上线事件——JSON 正整数；键不存在 = 不核（旧调用）
+    let expectedGoliveEventId;
+    if (Object.hasOwn(body, 'expected_golive_event_id')) {
+      const raw = body.expected_golive_event_id;
+      if (typeof raw !== 'number' || !Number.isSafeInteger(raw) || raw <= 0) throw invalid('页面所见的上线事件编号不合法', 'expected_golive_event_id');
+      expectedGoliveEventId = raw;
+    }
     const user = req.user;
     const out = await db.withWriteTxn(async (q) => {
       const { batch, access } = await loadBatchCtx(q, bid, user);
       const v = rules.checkOp('revoke_golive', access, access.project, { batchStatus: batch.status, closingPending: await golive.closingPendingOf(q, batch.project_id) });
       if (v) throw errorOf(v);
+      if (expectedGoliveEventId !== undefined) {
+        const lastEvent = (await golive.goliveInfoOf(q, batch.id)).last_event; // 与读接口 batch.last_golive_event 同一来源
+        if (!lastEvent || Number(lastEvent.id) !== expectedGoliveEventId) throw makeError(409, 'SYSBUILD_STATE', '上线记录已变化，请刷新后核对再撤销');
+      }
       const rec = await golive.recordRevoke(q, user, batch, reason);
       // L2 revoke: evidence is appended in the same transaction as the revoke event.
       await attachmentHelpers.bindStagedAttachments(q, { projectId: batch.project_id, userId: Number(user.id), attachmentIds, ownerType: 'golive_event', ownerId: rec.goliveEventId, operatorName: core.operatorNameOf(user) });

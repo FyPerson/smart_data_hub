@@ -6,14 +6,21 @@
         confirm_request: '发起确认', confirm_reissue: '改发确认', decision_objected: '异议 / 不认可告知 PM',
         schedule_notice: '改期知会', leader_confirmation_notice: '确认发起知悉', opinion_assess_notice: '意见评估知悉',
         opinion_ready_notice: '开发意见知悉', opinion_result_notice: '意见结论知悉', opinion_cut_notice: '砍需求待同意知悉',
+        opinion_triage_notice: '新意见待初判', work_task_notify: '阶段任务通知', work_task_review_notify: '任务已完成待复核', initiation_notice: '立项通知',
     };
     const statuses = { pending: '待发送', sent: '已发送', failed: '发送失败' };
     function intentLink(detail, row) {
+        if (row.purpose === 'initiation_notice') return A.link('查看立项依据', { project: detail.project.id, tab: 'plan', stage: 'initiation' });
         if (row.purpose === 'leader_confirmation_notice') return A.link('打开项目', { project: detail.project.id });
         if (row.ref_type === 'confirm_revision') return A.link('核对对应修订', { rev: row.ref_id });
         if (row.ref_type === 'notice') return A.link('核对知会', { notice: row.ref_id });
         if (row.ref_type === 'opinion') return A.link('查看意见', { project: detail.project.id, tab: 'opinions', opinion: row.ref_id });
         if (row.ref_type === 'cut_approval') return A.link('查看意见列表', { project: detail.project.id, tab: 'opinions' });
+        if (row.ref_type === 'work_task') {
+            return row.ref_node_id
+                ? A.link('查看任务', { project: detail.project.id, tab: 'plan', node: row.ref_node_id, work_task: row.ref_id })
+                : A.link('查看阶段计划', { project: detail.project.id, tab: 'plan' });
+        }
         return A.link('打开项目', { project: detail.project.id });
     }
     async function notificationsTab(detail, params, c) {
@@ -45,7 +52,6 @@
         form.prepend(A.panel(name, [A.facts([['上传人', att.uploaded_by_name || att.uploaded_by], ['上传时间', att.staged_at], ['大小', Math.ceil(att.size / 1024) + ' KB'], ['已冻结', att.frozen ? '是' : '否'], ['作为原始凭据', att.evidence_bound ? '是' : '否'], ['当前状态', att.deleted ? '已软删除' : att.masked ? '已遮蔽' : '可复核']]),
             att.masked ? A.facts([['遮蔽原因', att.mask_reason], ['操作人', att.masked_by_name || att.masked_by], ['遮蔽时间', att.masked_at]]) : null,
             att.deleted ? A.facts([['删除人', att.deleted_by_name || att.deleted_by], ['删除时间', att.deleted_at]]) : null,
-            A.disclosure('SHA-256 文件校验值', A.el('code', 'sbui-mono', att.sha256)),
         ]));
         const ops = A.row();
         if (att.actions.download === true) ops.appendChild(A.command(att.masked ? '按受控文件名下载' : '下载原文件', () => A.openAttachment(att, lease, true), '', lease));
@@ -62,7 +68,7 @@
                 await A.request('/attachments/' + att.attachment_id + '/mask', { method: 'POST', body: { reason: v.reason } }, cc);
                 await refreshCard(cc, '已受控遮蔽该附件。冻结清单与原确认记录保持可复核。');
             }, '确认受控遮蔽');
-            next.prepend(A.hint('普通成员将只看到遮蔽原因、操作人、时间与校验值；原文件由管理员按受控文件名复核。'));
+            next.prepend(A.hint('普通成员将只看到遮蔽原因、操作人与时间；原文件由管理员按受控文件名复核。'));
         }, 'danger'));
         if (att.actions.delete === true) ops.appendChild(A.button('软删除附件', () => {
             A.assertCurrent(lease);

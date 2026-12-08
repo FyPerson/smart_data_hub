@@ -12,7 +12,7 @@ const section = (html, id) => {
   return found[0];
 };
 function defineTraceL3Cases(T) {
-  const { test, U, api, sqlGet, sqlAll, expectErr, confirm: H } = T;
+  const { test, U, api, sqlRun, sqlGet, sqlAll, expectErr, confirm: H } = T;
   const post = (url, body) => api(U.pm, 'POST', url, body || {});
   const get = (url) => api(U.pm, 'GET', url);
   const patch = (url, body) => api(U.pm, 'PATCH', url, body);
@@ -94,42 +94,47 @@ function defineTraceL3Cases(T) {
     const pid = await H.newProject();
     const pk = await H.mkPackage(pid, 'initiation'); const vid = await H.mkVersion(pk);
     // 读到的原因必须与此刻真正点提交时服务端返回的原文、错误码逐字相同（提交被拒不改任何状态）。
-    async function sameAsSubmit(expectedMessage) {
+    async function sameAsSubmit(expectedMessage, expectedBlockCode) {
       const view = await get(`/sysbuild/package-versions/${vid}`);
       assert.strictEqual(view.status, 200, view.text);
       assert.strictEqual(view.body.actions.submit, false, 'submit 为假时才有原因');
-      assert.deepStrictEqual(view.body.submit_block, { code: 'SYSBUILD_STATE', message: expectedMessage });
+      assert.strictEqual(view.body.can_submit, false, 'B32：被挡时 can_submit 为假');
+      assert.deepStrictEqual(view.body.submit_block, { code: 'SYSBUILD_STATE', block_code: expectedBlockCode, message: expectedMessage });
       const denied = await post(`/sysbuild/package-versions/${vid}/submit`);
       expectErr(denied, 409, 'SYSBUILD_STATE', '提交被拒');
       assert.strictEqual(denied.body.message, view.body.submit_block.message, '读接口原因与提交端点原文不同源');
+      assert.strictEqual(denied.body.block_code, expectedBlockCode, 'B32：提交端点 409 回包带同一个稳定原因码');
       assert.strictEqual((await sqlGet('SELECT status FROM sysbuild_package_versions WHERE id=?', [vid])).status, 'draft');
     }
-    await sameAsSubmit('项目还没有需求部门参与方，无法确定必需确认人');
+    await sameAsSubmit('项目还没有需求部门参与方，无法确定必需确认人', 'NO_DEMAND_PARTY');
     await H.seedParty(pid, '原因核对需求部门', U.own, null);
-    await sameAsSubmit('请选入「立项依据」中带可用附件的一版，或在立项依据卡片填写无书面依据原因（10–500字）');
+    await sameAsSubmit('请先上传带可用附件的「立项依据」，不允许无书面依据立项', 'INITIATION_BASIS_MISSING');
     const own = await api(U.own, 'GET', `/sysbuild/package-versions/${vid}`);
     assert.strictEqual(own.status, 200, own.text);
     assert.strictEqual(own.body.actions.submit, false);
     assert.strictEqual(own.body.submit_block, null, '没有发起权限的账号不给原因');
     await H.declareInitiationBasis(vid);
-    const saved = await patch(`/sysbuild/package-versions/${vid}`, { snapshot_json: { text: '原因核对立项内容' } });
+    const snapNow = JSON.parse((await sqlGet('SELECT snapshot_json FROM sysbuild_package_versions WHERE id=?', [vid])).snapshot_json);
+    const saved = await patch(`/sysbuild/package-versions/${vid}`, { snapshot_json: { ...snapNow, text: '原因核对立项内容' } });
     assert.strictEqual(saved.status, 200, saved.text);
     const ready = await get(`/sysbuild/package-versions/${vid}`);
     assert.strictEqual(ready.body.actions.submit, true);
     assert.strictEqual(ready.body.submit_block, null, '可提交时不给原因');
+    assert.strictEqual(ready.body.can_submit, true, 'B32：可提交时 can_submit 为真，与 actions.submit 同值');
     assert.strictEqual((await post(`/sysbuild/package-versions/${vid}/submit`)).status, 200);
     const pending = await get(`/sysbuild/package-versions/${vid}`);
     assert.strictEqual(pending.body.version.status, 'pending');
     assert.strictEqual(pending.body.submit_block, null, '非草稿不给原因');
   });
 
-  test(`${P}立项依据声明单独展示——无材料旧版说明且声明转义`, async () => {
+  test(`${P}立项依据声明单独展示——历史无材料旧版说明且声明转义`, async () => {
     const pid = await H.newProject(); await H.seedParty(pid, '口头立项需求部门', U.own, U.del);
     const pk = await H.mkPackage(pid, 'initiation'); const vid = await H.mkVersion(pk);
-    const node = await sqlGet("SELECT id FROM sysbuild_nodes WHERE project_id = ? AND template_key = 'p_initiation'", [pid]);
-    assert.strictEqual((await post(`/sysbuild/nodes/${node.id}/materials/initiation-basis/not-applicable`, { reason: '口头会议 <img src=x> 已批准本次项目建设' })).status, 201);
-    const r = await patch(`/sysbuild/package-versions/${vid}`, { snapshot_json: { text: '口头立项确认内容' } });
-    assert.strictEqual(r.status, 200, r.text); assert.strictEqual((await post(`/sysbuild/package-versions/${vid}/submit`)).status, 200);
+    // 新建流程不再允许无书面依据立项，但确认单仍需正确转义并展示历史无书面依据存量记录。
+    await sqlRun(
+      "UPDATE sysbuild_package_versions SET status = 'pending', snapshot_json = ? WHERE id = ?",
+      [JSON.stringify({ text: '口头立项确认内容', no_written_basis_reason: '口头会议 <img src=x> 已批准本次项目建设' }), vid]
+    );
     const response = await get(`/sysbuild/package-versions/${vid}/confirmation-sheet`); assert.strictEqual(response.status, 200, response.text);
     const basis = section(response.text, 'sec-initiation-basis');
     assert.ok(basis.includes('无书面依据')); assert.ok(basis.includes('口头会议 &lt;img src=x&gt; 已批准本次项目建设'));
@@ -144,8 +149,8 @@ const TRACE_L3_MUTATIONS = [
   mu('确认单立项遗漏声明', '立项依据声明单独展示', 'confirmation-sheet.js', 'const reason = m.snapshot.no_written_basis_reason;', 'const reason = null;'),
   // 55 号 D1 修复：读接口拒绝原因与提交端点同一判定。
   {"id":"L3 提交原因不给出","expect":["L3 留痕：提交拒绝原因同源"],"edits":[{"file":"packages.js","from":"return v && v.status !== 403 ? {","to":"return false ? {"}]},
-  mu('提交原因不用版本事实', '提交拒绝原因同源', 'packages.js', "rules.checkOp('package_version_submit', access, access.project, versionTarget(ver, pkg, batchStatus, facts));", "rules.checkOp('package_version_submit', access, access.project, versionTarget(ver, pkg, batchStatus, {}));"),
+  mu('提交原因不用版本事实', '提交拒绝原因同源', 'packages.js', "return submitBlockOfTarget(access, versionTarget(ver, pkg, batchStatus, facts));", "return submitBlockOfTarget(access, versionTarget(ver, pkg, batchStatus, {}));"), // FB-1 B32：判定抽成 submitBlockOfTarget，锚点随之改写
   mu('提交原因对无权限也给出', '提交拒绝原因同源', 'packages.js', 'return v && v.status !== 403 ?', 'return v ?'),
-  mu('提交原因不限草稿', '提交拒绝原因同源', 'packages.js', "    if (ver.status !== 'draft') return null;\n    const v = rules.checkOp('package_version_submit'", "    const v = rules.checkOp('package_version_submit'"),
+  mu('提交原因不限草稿', '提交拒绝原因同源', 'packages.js', "    if (ver.status !== 'draft') return null;\n    return submitBlockOfTarget(access, versionTarget(ver, pkg, batchStatus, facts));", "    return submitBlockOfTarget(access, versionTarget(ver, pkg, batchStatus, facts));"),
 ];
 module.exports = { defineTraceL3Cases, TRACE_L3_MUTATIONS };

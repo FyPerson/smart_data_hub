@@ -1,5 +1,6 @@
 'use strict';
 
+const crypto = require('node:crypto');
 const { makeError } = require('./db');
 const { ACCEPTANCE_NODE_KEYS, ACTIVE_BATCH_STATUSES } = require('./templates');
 
@@ -62,19 +63,44 @@ async function currentScopePlans(q, projectId, buildType) {
   if (unavailable.length) return planBlocked('范围确认所需阶段缺失、重复或已取消：' + unavailable.join('、'));
   const entries = [];
   const missing = [];
+  const missingNodes = [];
+  const requiredNodes = [];
   for (const { node, roles } of resolved) {
     const dates = await q.get(
       "SELECT planned_start, planned_end FROM sysbuild_node_schedule_records WHERE node_id = ? AND kind IN ('baseline', 'plan_change') ORDER BY id DESC LIMIT 1",
       [node.id]
     );
-    if (!dates || !validDates(dates)) missing.push(node.batch_id === null ? node.name : `${node.name}（${batch.name}）`);
-    else entries.push({
+    const hasDates = !!(dates && validDates(dates));
+    requiredNodes.push({
+      node_id: node.id, name: node.name, template_key: node.template_key,
+      batch_id: node.batch_id, batch_name: node.batch_id === null ? null : batch.name,
+      planned_start: hasDates ? dates.planned_start : null,
+      planned_end: hasDates ? dates.planned_end : null,
+    });
+    if (!hasDates) {
+      missing.push(node.batch_id === null ? node.name : `${node.name}（${batch.name}）`);
+      missingNodes.push({
+        node_id: node.id, name: node.name, template_key: node.template_key,
+        batch_id: node.batch_id, batch_name: node.batch_id === null ? null : batch.name,
+      });
+    } else entries.push({
       node_id: node.id, name: node.name, template_key: node.template_key, layer: node.batch_id === null ? 'project' : 'batch',
       batch_id: node.batch_id, batch_name: node.batch_id === null ? null : batch.name,
       planned_start: dates.planned_start, planned_end: dates.planned_end, roles,
     });
   }
-  return missing.length ? planBlocked('以下阶段还没有有效的计划起止日期：' + missing.join('、')) : { entries, blocked: null };
+  return missing.length
+    ? { entries: null, blocked: '以下阶段还没有有效的计划起止日期：' + missing.join('、'), missing_nodes: missingNodes, required_nodes: requiredNodes }
+    : { entries, blocked: null, missing_nodes: [], required_nodes: requiredNodes };
+}
+
+// FB-2g G9（314 H3）：关键排期摘要。对「节点编号、计划开始、计划结束」的列表按节点编号排序后取 sha256 前 16 位。
+//   提交事务冻结用的 facts.plan.entries 与项目计划卡片展示用的 required_nodes 都经这一个函数（成员相同：排期齐全时 entries 与 required_nodes 一一对应，字段取同一条排期记录）。
+function planDigest(list) {
+  const rows = (Array.isArray(list) ? list : [])
+    .map((n) => [Number(n.node_id), n.planned_start ?? null, n.planned_end ?? null])
+    .sort((a, b) => a[0] - b[0]);
+  return crypto.createHash('sha256').update(JSON.stringify(rows)).digest('hex').slice(0, 16);
 }
 
 const sameRoles = (a, b) => Array.isArray(a) && a.length === b.length && a.every((role, i) => role === b[i]);
@@ -116,4 +142,4 @@ async function submittedNodePlans(q, projectId, versionId) {
   return plans;
 }
 
-module.exports = { currentScopePlans, submittedNodePlans, snapshotError, validDate };
+module.exports = { currentScopePlans, submittedNodePlans, snapshotError, validDate, planDigest };

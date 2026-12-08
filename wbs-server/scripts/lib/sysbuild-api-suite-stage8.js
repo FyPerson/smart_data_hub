@@ -63,7 +63,8 @@ function defineStage8Cases(T) {
         assert.strictEqual(before.object.materials[0].id, material.version.id);
         assert.strictEqual(before.object.materials[0].body, literal);
         assert.strictEqual(before.frozen_attachments.find((a) => a.attachment_id === att).sha256, 'd'.repeat(64));
-        await post(U.pm, '/nodes/' + node.id + '/materials/initiation-basis/versions', { body: '后续候选第二版' }, 201);
+        const att2 = await C.stageAtt(pid, U.pm, 'e');
+        await post(U.pm, '/nodes/' + node.id + '/materials/initiation-basis/versions', { body: '后续候选第二版', attachment_ids: [att2] }, 201);
         const after = await call(U.own, 'GET', '/confirm-tasks/' + tasks[0].task_id);
         assert.strictEqual(after.object.materials[0].body, literal);
         await C.confirmAll(vid);
@@ -179,10 +180,14 @@ function defineStage8Cases(T) {
         await call(U.pm, 'PATCH', '/package-versions/' + vid, { snapshot_json: { text: '需要完整冻结的版本', material_version_ids: [material.version.id] } });
         await post(U.pm, '/package-versions/' + vid + '/submit');
         const task = (await C.tasksOf(vid))[0];
+        // FB-1e：生效之后「门禁阶段自动完结」会读取阶段卡片，卡片读取里另有一道同样的冻结完整性核对（stage-cards.js），它在删掉生效闸门这一道时仍会拦下（500 + 回滚），
+        //   所以先把立项阶段节点置为已完结（夹具写法同 sysbuild-api-suite-cards.js）：自动完结不再进卡片读取，只剩 applyPackageEffect 开头这一道在拦。
+        await sqlRun("UPDATE sysbuild_nodes SET status = 'closed', opened_at = COALESCE(opened_at, datetime('now','localtime')), closed_at = datetime('now','localtime') WHERE id = ?", [node.id]);
         // 正常API无法删除冻结行；此夹具只验证同一生效闸门的防御性拒绝和整笔回滚。
         await sqlRun("DELETE FROM sysbuild_frozen_attachments WHERE object_type = 'package_version' AND object_version_id = ? AND attachment_id = ?", [vid, att]);
         const opened = await call(U.own, 'GET', '/confirm-tasks/' + task.task_id);
-        await post(U.own, '/confirm-tasks/' + task.task_id + '/decide', { revision_id: opened.revision.id, object_version_id: vid, decision: 'confirm', checkbox_text: '我已阅读以上全部内容，确认无误' }, 500);
+        const refused = await post(U.own, '/confirm-tasks/' + task.task_id + '/decide', { revision_id: opened.revision.id, object_version_id: vid, decision: 'confirm', checkbox_text: '我已阅读以上全部内容，确认无误' }, 500);
+        assert.ok(String(refused.message).includes('内容包缺少引用材料的原始冻结附件'), 'FB-1f：500 的原因就是生效闸门的冻结完整性核对（不是别的内部错误）：' + JSON.stringify(refused));
         assert.strictEqual((await sqlGet('SELECT status FROM sysbuild_package_versions WHERE id = ?', [vid])).status, 'pending');
         assert.strictEqual((await sqlGet('SELECT status FROM sysbuild_confirm_task_revisions WHERE id = ?', [task.rev_id])).status, 'pending');
         assert.strictEqual((await sqlGet('SELECT COUNT(*) AS n FROM sysbuild_confirmations WHERE task_revision_id = ?', [task.rev_id])).n, 0);
@@ -190,13 +195,13 @@ function defineStage8Cases(T) {
     test('C8 登记与条目元数据：来源显式选项、用途恒为通用且无本人确认配置（#212 C7 起条目元数据、提出人任务与浏览记录部分随需求条目流程删除，标题沿用）', async () => {
         const pid = await C.newProject();
         const party = (await post(U.pm, '/projects/' + pid + '/parties', {
-            side: 'dev', name: '开发合作方', leader_user_id: U.own, representative_user_id: U.del,
+            side: 'dev', name: '开发合作方', responsible_user_id: U.own, // B26：开发方单一负责人（领导 = 负责人 = 同一人）
         }, 201)).party.id;
         await post(U.pm, '/projects/' + pid + '/members', { user_id: U.m1, party_id: party }, 201);
         const meta = async (uid) => (await call(uid, 'GET', '/projects/' + pid + '/entries')).registration;
         const pm = await meta(U.pm);
         const owner = await meta(U.own);
-        const representative = await meta(U.del);
+        const representative = await meta(U.own); // 单一负责人同时是领导与代表人
         const ordinary = await meta(U.m1);
         assert.ok(pm.source_choices.some((source) => source.id === null) && pm.source_choices.some((source) => source.id === party));
         assert.strictEqual(owner.source_choices, null);
@@ -225,7 +230,7 @@ const STAGE8_MUTATIONS = [
     mu('材料确认正文缺失', 'C8 材料引用', 'confirm.js', 'materials: await materialsCore.selectedMaterials(q, pkg.project_id, ver.snapshot_json, { usable: false }),', 'materials: [],'),
     mu('材料详情引用缺失', 'C8 材料引用', 'packages.js', 'materials: await materialsCore.selectedMaterials(q, pkg.project_id, ver.snapshot_json, { usable: false }),', 'materials: [],'),
     mu('普通提交漏冻结材料', 'C8 材料引用', 'confirm.js', 'await materialsCore.freezeMaterialRows(q, { projectId: pid, versionId: vid, operatorId: opId, operatorName: opName }, scope.materials);', 'void vid;'),
-  {"id":"C8 材料生效漏核冻结完整性","expect":["C8 材料冻结兜底"],"edits":[{"file":"confirm-core.js","from":"async function applyPackageEffect(q, user, projectId, pkg, ver) {\n  await materialsCore.assertMaterialFreezes(q, projectId, ver);","to":"async function applyPackageEffect(q, user, projectId, pkg, ver) {"}]},
+  {"id":"C8 材料生效漏核冻结完整性","expect":["C8 材料冻结兜底"],"edits":[{"file":"confirm-core.js","from":"async function applyPackageEffect(q, user, projectId, pkg, ver, day) {\n  await materialsCore.assertMaterialFreezes(q, projectId, ver);","to":"async function applyPackageEffect(q, user, projectId, pkg, ver, day) {"}]},
     mu('旧通知任务GET不核修订', 'C8 通知修订', 'confirm.js', "if (expectedRevision !== null && expectedRevision !== undefined && expectedRevision !== c.latest.id) throw makeError(409, 'SYSBUILD_TASK_SUPERSEDED', '任务修订已变化，请明确重新打开当前任务');", "if (false) throw makeError(409, 'SYSBUILD_TASK_SUPERSEDED', '任务修订已变化，请明确重新打开当前任务');"),
     mu('通知只核第一次读锁', 'C8 通知读写交错', 'confirm.js', 'if (expectedRevision !== null && expectedRevision !== undefined && expectedRevision !== c.latest.id)', 'if (!record && expectedRevision !== null && expectedRevision !== undefined && expectedRevision !== c.latest.id)'),
     mu('旧页面改发不核修订', 'C8 通知修订', 'confirm.js', "if (expectedRevision !== null && expectedRevision !== c.latest.id) throw makeError(409, 'SYSBUILD_TASK_SUPERSEDED', '任务修订已变化，请重新打开后再改发');", "if (false) throw makeError(409, 'SYSBUILD_TASK_SUPERSEDED', '任务修订已变化，请重新打开后再改发');"),

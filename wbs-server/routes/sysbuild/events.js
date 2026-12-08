@@ -30,18 +30,21 @@ const EVENT_TYPES = Object.freeze([
   'confirm_revision_invalidated',
   // C4a 修订批三 M-1：合并形态总体规划包生效推进批次（规划中 → 进行中）
   'batch_status_changed',
-  // C5 S-S1a 登记与办理：登记创建；办理动作（更正 / 作废，payload.action 区分）；改期知会生成（C6 起结论 / 仅供参考 / 分流 / 拆分 / 知会异议的事件类型已删）
-  'entry_created', 'entry_action_recorded', 'notice_created',
+  // C5 S-S1a 登记与办理：登记创建；办理动作（更正 / 作废，payload.action 区分）；改期知会生成；历史记录归档锁定（仅管理员可调整）
+  'entry_created', 'entry_action_recorded', 'entry_history_archived', 'notice_created',
   // C6a 上线：确认试运行结束 / 再上线（golive_recorded，payload.kind 区分 golive / regolive）、撤销上线（golive_revoked）。
   //   批次状态、里程碑节点、项目状态的变化沿用 batch_status_changed / node_closed / node_reopened / project_status_changed。
   'golive_recorded', 'golive_revoked',
-  // C6b 通知：发送意图的每次尝试（payload 带渠道返回摘要，不含凭证与令牌；outcome = sent / failed / skipped）、PM 点补发
-  'send_intent_attempted', 'send_intents_resent',
+  // C6b 通知：发送意图的每次尝试（payload 带渠道返回摘要，不含凭证与令牌；outcome = sent / failed / skipped）、PM 点补发、查已读固化
+  'send_intent_attempted', 'send_intents_resent', 'send_intent_read_confirmed',
   // C8：候选材料及其只追加版本（不包含正文或附件原名）。
-  'material_created', 'material_version_created', 'material_not_applicable',
+  'material_created', 'material_version_created', 'material_not_applicable', 'material_applicable_restored', 'material_card_removed',
+  'raw_requirements_acked', 'raw_requirements_returned',
   'opinion_created', 'opinion_triaged', 'opinion_assessed',
   'opinion_concluded', 'opinion_cut_decided', 'opinion_cut_withdrawn',
   'work_task_created', 'work_task_resolved',
+  'work_task_review_submitted', 'work_task_review_approved', 'work_task_review_rejected',
+  'test_env_updated',
 ]);
 
 // 必须在调用方的 withWriteTxn 回调里用回调给的 q 调用：事件与业务写入同一事务，要么都落库要么都不落。

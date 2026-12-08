@@ -118,7 +118,7 @@ async function makeInstanceHarness(fx) { // 调用方已 await fx.ready()（fx =
   for (const u of plain.slice(0, 11)) {
     if (u.role !== 'publisher' && u.role !== 'user') await sql.run("UPDATE users SET role = 'user' WHERE id = ?", [u.id]);
   }
-  for (const role of ['leader', 'representative']) {
+  for (const role of ['leader', 'representative', 'dev-leader', 'dev-representative']) {
     const name = `sysbuild-fixture-${process.pid}-${Date.now()}-${role}`;
     const seeded = await sql.run("INSERT INTO users (username, password, display_name, role, status) VALUES (?, 'fixture-only', ?, 'user', 'active')", [name, name]);
     plain.push({ id: seeded.lastID, role: 'user' });
@@ -211,7 +211,7 @@ async function makeInprocHarness() {
   await seedUser(2, 'admin'); // 普通 admin 角色账号：既有用例里的「admin」都用它（world.adminId）
   for (const id of READONLY_IDS) await seedUser(id, 'user');
   const plain = [];
-  for (let i = 101; i <= 114; i += 1) { await seedUser(i, 'user'); plain.push(i); }
+  for (let i = 101; i <= 116; i += 1) { await seedUser(i, 'user'); plain.push(i); }
   const userInfo = {};
   for (const r of await sql.all('SELECT id, username, display_name, role FROM users', [])) userInfo[r.id] = r;
   const routes = createProjectRoutes({ db, logger, readonlyIds: READONLY_IDS, writeRoles: ['admin', 'publisher', 'user'] }); // 与 server.js 的 WRITE_ALLOWED_ROLES 同值
@@ -243,9 +243,9 @@ async function makeInprocHarness() {
   app.use('/api', planRoutes.router);
   // C3b：内容包端点
   app.use('/api', createPackageRoutes({ db, logger, readonlyIds: READONLY_IDS, writeRoles: ['admin', 'publisher', 'user'] }).router);
-  app.use('/api', require(path.join(MODULE_DIR, 'materials.js')).createMaterialRoutes({ db, logger, readonlyIds: READONLY_IDS, writeRoles: ['admin', 'publisher', 'user'], attachmentHelpers }).router);
+  app.use('/api', require(path.join(MODULE_DIR, 'materials.js')).createMaterialRoutes({ db, logger, readonlyIds: READONLY_IDS, writeRoles: ['admin', 'publisher', 'user'], attachmentHelpers, todayProvider: () => currentToday }).router);
   // C4a：内容包提交确认 / 撤回、确认任务改发 / 浏览 / 决策、待我确认（提交时用真实 attachments.js 的冻结助手）
-  const confirmRoutes = createConfirmRoutes({ db, logger, readonlyIds: READONLY_IDS, writeRoles: ['admin', 'publisher', 'user'], attachmentHelpers });
+  const confirmRoutes = createConfirmRoutes({ db, logger, readonlyIds: READONLY_IDS, writeRoles: ['admin', 'publisher', 'user'], attachmentHelpers, todayProvider: () => currentToday });
   app.use('/api', confirmRoutes.router);
   // C4c R-S1：需求确认单导出（纯读，不需要附件助手与「今天」）
   app.use('/api', createConfirmationSheetRoutes({ db, logger, readonlyIds: READONLY_IDS, writeRoles: ['admin', 'publisher', 'user'] }).router);
@@ -253,7 +253,7 @@ async function makeInprocHarness() {
   const entryRoutes = createEntryRoutes({ db, logger, readonlyIds: READONLY_IDS, writeRoles: ['admin', 'publisher', 'user'], attachmentHelpers, todayProvider: () => currentToday });
   app.use('/api', entryRoutes.router);
   app.use('/api', require(path.join(MODULE_DIR, 'work.js')).createWorkRoutes({
-    db, logger, readonlyIds: READONLY_IDS, writeRoles: ['admin', 'publisher', 'user'], attachmentHelpers,
+    db, logger, readonlyIds: READONLY_IDS, writeRoles: ['admin', 'publisher', 'user'], attachmentHelpers, notifier,
   }).router);
   // C6a：上线交接集合 / 交接确认发起 / 确认试运行结束 / 撤销上线（里程碑节点收口记的实际日期用同一个注入的「今天」）
   app.use('/api', createGoliveRoutes({ db, logger, readonlyIds: READONLY_IDS, writeRoles: ['admin', 'publisher', 'user'], attachmentHelpers, todayProvider: () => currentToday }).router);
@@ -264,6 +264,10 @@ async function makeInprocHarness() {
     myConfirmationItems: confirmRoutes.myConfirmationItems,
   });
   app.use('/api', notifyRoutes.router);
+  app.use('/api', require(path.join(MODULE_DIR, 'initiation-notify.js')).createInitiationNotifyRoutes({
+    db, logger, readonlyIds: READONLY_IDS, writeRoles: ['admin', 'publisher', 'user'], notifier,
+    submitVersion: confirmRoutes.submitVersion, projectParties: routes.projectParties,
+  }).router);
   app.use('/api', require(path.join(MODULE_DIR, 'dashboard.js')).createDashboardRoutes({
     db, logger, projectRoutes: routes, notifyRoutes, todayProvider: () => currentToday,
   }).router);
@@ -338,10 +342,69 @@ function assignUsers() {
   const p = W.plain;
   Object.assign(U, {
     admin: W.adminId, superAdmin: W.superId, ro: W.roId, // admin = 名单外的普通 admin 角色账号；superAdmin = 平台管理员
-    pm: p[0], m1: p[1], m2: p[2], out: p[3], cand: p[4], cand2: p[5], own: p[6], del: p[7], x1: p[8], x2: p[9], x3: p[10], inactive: p[10], fixtureLeader: p[11], fixtureRepresentative: p[12], // inactive 只在单条用例里短暂置为停用再恢复，与 x3 不会同时使用
+    pm: p[0], m1: p[1], m2: p[2], out: p[3], cand: p[4], cand2: p[5], own: p[6], del: p[7], x1: p[8], x2: p[9], x3: p[10], inactive: p[10], fixtureLeader: p[11], fixtureRepresentative: p[12], fixtureDevLeader: p[13], fixtureDevRepresentative: p[14], // inactive 只在单条用例里短暂置为停用再恢复，与 x3 不会同时使用
   });
 }
-const api = (uid, method, urlPath, json) => H.call(uid, method, urlPath, json === undefined ? {} : { json });
+// FB-2z-s4a（347 H1 / H2，用户 12-07 裁定）：草稿保存（PATCH package-versions/:vid）、发起（POST …/submit）、立项通知（POST initiation/notify）三个写入口的页面所见凭据在接口侧改为必带（缺 → 400）。
+//   套件里的既有用例是「按页面那样操作」的正向 / 状态 / 权限用例，请求体里没写这些凭据——这里的 api() 替它们按页面的读法补齐：凭据取自「此刻」读接口（版本详情 version.revision、项目计划卡片 plan_digest、
+//   立项通知读面 package_version / auto_source），先以发请求的人读，读不到（无权限 / 不存在）再以平台管理员读，仍读不到就补一个占位值（保证请求越过「缺字段 400」到达原有的 403 / 404 / 409 判定）。
+//   已带的字段一律不动；要断言「缺字段 → 400」或「凭据不符 → 409」的新用例用 apiUnbound（不补）或显式写字段。补齐发生在发出请求之前，请求本身仍是真实的单次调用。
+//   使用边界（主会话 12-07 裁定的接受条件）：① 已带的字段一律不动，含畸形组合（例如只写了 expected_source_revision 没写来源编号：不替它补来源编号，用例要测的 400 才测得到）；
+//   ② 所有「缺字段 → 400 / 凭据不符 → 409」的断言一律用 apiUnbound 或显式写字段，不依赖本助手；
+//   ③ 本助手不得用于任何「旧页面 / 过期凭据」类用例——这类用例必须显式带它要测的旧值（取自更早的读取、存在变量里），助手只补「没写」的字段，永远不会覆盖显式写出的旧值。
+//   本助手补的是「此刻」的凭据，用在旧页面类用例上等于把旧页面变成新页面，用例会假绿。浏览器套件 sysbuild-browser-suite.js 的 api() 里有同口径的一份，同一条规则。
+const PLACEHOLDER_BINDING = 'shim-placeholder-binding';
+const isPlainBody = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+async function readBinding(uid, urlPath) {
+  for (const who of [uid, U.superAdmin]) {
+    if (who === undefined || who === null) continue;
+    const r = await H.call(who, 'GET', urlPath, {});
+    if (r.status === 200 && r.body) return r.body;
+  }
+  return null;
+}
+async function bindLikePage(uid, method, urlPath, json) {
+  const ver = /^\/sysbuild\/package-versions\/(\d+)$/.exec(urlPath);
+  const sub = /^\/sysbuild\/package-versions\/(\d+)\/submit$/.exec(urlPath);
+  const notify = /^\/sysbuild\/projects\/(\d+)\/initiation\/notify$/.exec(urlPath);
+  if (method === 'PATCH' && ver && isPlainBody(json) && !Object.hasOwn(json, 'expected_revision')) {
+    const view = await readBinding(uid, urlPath);
+    return { ...json, expected_revision: (view && view.version && view.version.revision) || PLACEHOLDER_BINDING };
+  }
+  if (method === 'POST' && sub && (json === undefined || isPlainBody(json))) {
+    const body = { ...(json || {}) };
+    const needRevision = !Object.hasOwn(body, 'expected_revision');
+    const view = await readBinding(uid, `/sysbuild/package-versions/${sub[1]}`);
+    if (needRevision) body.expected_revision = (view && view.version && view.version.revision) || PLACEHOLDER_BINDING;
+    if (!Object.hasOwn(body, 'expected_plan_digest') && view && view.package && view.package.type === 'overall') {
+      const mats = await readBinding(uid, `/sysbuild/projects/${view.package.project_id}/materials`);
+      const card = ((mats && mats.cards) || []).find((c) => c.key === 'project-plan');
+      body.expected_plan_digest = (card && card.plan_digest) || PLACEHOLDER_BINDING;
+    }
+    // 读不到版本（无权限 / 不存在）= 类型未知，不补摘要：请求最终是 403 / 404（权限与对象判定在摘要缺失的 400 之前）
+    return body;
+  }
+  if (method === 'POST' && notify && (json === undefined || isPlainBody(json))) {
+    const body = { ...(json || {}) };
+    // 来源两个字段独立补：键都没写才补（只写了修订、没写来源编号是「畸形组合」用例要测的 400，不替它补）；只在最终的确认版本编号是 null（走自动发起分支）时才需要来源
+    const needPkg = !Object.hasOwn(body, 'expected_package_version_id');
+    const needSrc = !Object.hasOwn(body, 'expected_source_version_id') && !Object.hasOwn(body, 'expected_source_revision');
+    if (!needPkg && !needSrc) return body;
+    const state = await readBinding(uid, `/sysbuild/projects/${notify[1]}/initiation/notifications`);
+    if (needPkg) {
+      body.expected_package_version_id = state && state.package_version && (state.package_version.status === 'pending' || state.package_version.status === 'effective') ? state.package_version.id : null;
+    }
+    if (needSrc && body.expected_package_version_id === null) {
+      const src = state && state.auto_source ? state.auto_source : null;
+      body.expected_source_version_id = src ? src.version_id : null;
+      if (src) body.expected_source_revision = src.revision;
+    }
+    return body;
+  }
+  return json;
+}
+const apiUnbound = (uid, method, urlPath, json) => H.call(uid, method, urlPath, json === undefined ? {} : { json });
+const api = async (uid, method, urlPath, json) => apiUnbound(uid, method, urlPath, await bindLikePage(uid, method, urlPath, json));
 const sqlRun = (s, p) => H.sql.run(s, p);
 const sqlGet = (s, p) => H.sql.get(s, p);
 const sqlAll = (s, p) => H.sql.all(s, p);
@@ -605,6 +668,10 @@ test('列表：scope=mine 只含本人已加入的项目（含 PM）；scope=all
     assert.strictEqual(all.status, 200, all.text);
     const ids = all.body.projects.map((p) => p.id);
     assert.ok(ids.includes(a) && ids.includes(b) && ids.includes(c), `${uid} 应看到全部`);
+    const defAll = await api(uid, 'GET', '/sysbuild/projects');
+    assert.strictEqual(defAll.status, 200, defAll.text);
+    assert.strictEqual(defAll.body.scope, 'all', `${uid} 缺省 scope = all`);
+    assert.deepStrictEqual(defAll.body.projects.map((p) => p.id), ids, `${uid} 缺省看到全部项目`);
   }
   expectErr(await api(U.m1, 'GET', '/sysbuild/projects?scope=everything'), 400, 'SYSBUILD_INVALID_INPUT', '非法 scope');
 });
@@ -870,6 +937,54 @@ test('更换 PM：新 PM 是某方现任负责人 / 生效代表人 → 409 SYSB
   await sqlRun("INSERT INTO sysbuild_appointments (party_id, member_id, status, proposed_by, effective_at, ended_at, end_reason) VALUES (?, ?, 'ended', ?, '2026-10-02 10:00:00', '2026-10-05 10:00:00', '卸任')", [party3, mOld, W.adminId]);
   const ok = await api(U.admin, 'POST', `/sysbuild/projects/${pid2}/pm`, { pm_user_id: U.own, reason: '已卸任可担任' });
   assert.strictEqual(ok.status, 200, ok.text);
+});
+
+test('更换 PM（FB2h H8，318 M6）：绑定页面所见的现任 PM（expected_pm_user_id）——类型错 400；「甲换乙之后旧表单甲换丙」409 且不写事件、不新建成员行；当前 PM 成功；键不存在不核对；比对排在「已是本项目 PM」判断之前', async () => {
+  const pid = await mkProject(U.pm);
+  const post = (b) => api(U.admin, 'POST', `/sysbuild/projects/${pid}/pm`, b);
+  const pmNow = async () => (await sqlGet('SELECT pm_user_id FROM sysbuild_projects WHERE id = ?', [pid])).pm_user_id;
+  const nEvents = async () => (await eventsOf(pid, 'project_pm_changed')).length;
+  const memberRows = async (uid) => (await sqlGet('SELECT COUNT(*) AS n FROM sysbuild_members WHERE project_id = ? AND user_id = ?', [pid, uid])).n;
+  // FB-2i A4（324 M2）：候选人在本项目的成员行整份快照（不只数行数）；每条被拒分支（类型错 400 / 旧表单 409 / 换成现任 409 / 无权限 403）前后都要相同
+  //   FB-2j 328 M3：同一份快照里再放项目行整行（PM 字段、updated_at 等任何列）与按编号排序的项目事件整行（含载荷与操作人）——被拒请求原地改了项目行、或写了内容不同的事件但条数没变，都能看出来
+  const memberSnap = async (uid) => JSON.stringify({
+    members: await sqlAll('SELECT * FROM sysbuild_members WHERE project_id = ? AND user_id = ? ORDER BY id', [pid, uid]),
+    project: await sqlGet('SELECT * FROM sysbuild_projects WHERE id = ?', [pid]),
+    events: await sqlAll('SELECT id, object_type, object_id, event_type, payload_json, operator_id, operator_name FROM sysbuild_events WHERE project_id = ? ORDER BY id', [pid]),
+  });
+  const rejectedFor = async (label, candidate, send) => { const before = await memberSnap(candidate); const r = await send(); assert.strictEqual(await memberSnap(candidate), before, `${label}：被拒后候选人的成员行没有变化`); return r; };
+  // 类型：非正整数 / 非数字 / null / 超过安全整数上限 → 400（字段名 expected_pm_user_id）
+  for (const bad of ['3', 0, -1, 1.5, null, true, [U.pm], 2 ** 53]) {
+    const r = await rejectedFor(`类型错误 ${JSON.stringify(bad)}`, U.m1, () => post({ pm_user_id: U.m1, reason: '类型错误', expected_pm_user_id: bad }));
+    assert.deepStrictEqual([r.status, r.body.code, r.body.field], [400, 'SYSBUILD_INVALID_INPUT', 'expected_pm_user_id'], JSON.stringify(bad));
+  }
+  assert.deepStrictEqual([await pmNow(), await nEvents()], [U.pm, 0], '类型错误没有写入');
+  // 甲（U.pm）换乙（U.m1），页面所见现任 PM = 甲
+  const first = await post({ pm_user_id: U.m1, reason: '甲换乙', expected_pm_user_id: U.pm });
+  assert.strictEqual(first.status, 200, first.text);
+  assert.strictEqual(await pmNow(), U.m1);
+  // 旧表单（仍以为现任是甲）甲换丙 → 409，现任仍是乙，不写第二条事件、不为丙建成员行
+  const stale = await rejectedFor('旧表单甲换丙', U.cand, () => post({ pm_user_id: U.cand, reason: '旧表单甲换丙', expected_pm_user_id: U.pm }));
+  expectErr(stale, 409, 'SYSBUILD_STATE', '旧表单甲换丙');
+  assert.strictEqual(stale.body.message, '项目 PM 已变更，请刷新后再操作');
+  assert.deepStrictEqual([await pmNow(), await nEvents(), await memberRows(U.cand)], [U.m1, 1, 0], '409 没有写入');
+  // 比对排在「已是本项目 PM」判断之前：旧页面想换成的正好就是现任，也先报「项目 PM 已变更」
+  const sameAsNow = await rejectedFor('旧表单换成现任', U.m1, () => post({ pm_user_id: U.m1, reason: '旧表单换成现任', expected_pm_user_id: U.pm }));
+  expectErr(sameAsNow, 409, 'SYSBUILD_STATE', '旧页面换成现任');
+  assert.strictEqual(sameAsNow.body.message, '项目 PM 已变更，请刷新后再操作');
+  // FB-2h M3（预筛）：比对排在权限判定之后——非 admin（前任 PM 甲）带错的现任编号，报 403 而不是「项目 PM 已变更」（不向无权限者泄露现任是否换过）
+  const noPerm = await rejectedFor('非 admin 带错编号', U.cand, () => api(U.pm, 'POST', `/sysbuild/projects/${pid}/pm`, { pm_user_id: U.cand, reason: '非 admin 旧表单', expected_pm_user_id: U.cand2 }));
+  expectErr(noPerm, 403, 'SYSBUILD_FORBIDDEN', '非 admin 带错编号');
+  assert.ok(!String(noPerm.body.message).includes('项目 PM 已变更'), `无权限先报权限：${noPerm.body.message}`);
+  assert.deepStrictEqual([await pmNow(), await nEvents()], [U.m1, 1], '403 没有写入');
+  // 页面所见的现任 PM（乙）→ 成功
+  const ok = await post({ pm_user_id: U.cand, reason: '乙换丙', expected_pm_user_id: U.m1 });
+  assert.strictEqual(ok.status, 200, ok.text);
+  assert.deepStrictEqual([await pmNow(), await nEvents()], [U.cand, 2]);
+  // 键不存在 = 不核对（旧调用）
+  const legacy = await post({ pm_user_id: U.cand2, reason: '不带页面所见' });
+  assert.strictEqual(legacy.status, 200, legacy.text);
+  assert.strictEqual(await pmNow(), U.cand2);
 });
 
 test('更换 PM：新 PM 是只读账号 / 不存在 / 账号停用 各 400；与现 PM 相同 409；非 admin 403；缺 reason / 缺 pm_user_id 400；非成员 404', async () => {
@@ -1161,7 +1276,7 @@ require('./sysbuild-api-suite-plan').definePlanCases({
 
 // C3b（#113 段 3 N-S2；#212 C7 起模块 / 需求条目 / 条目集合修订 / 附件沿用随需求条目流程删除）：内容包与版本（草稿期）、现行版本解析的用例在 sysbuild-api-suite-packages.js，同一套夹具与变异自检。
 require('./sysbuild-api-suite-packages').definePackageCases({
-  test, U, api, sqlRun, sqlGet, sqlAll, expectErr, eventsOf, addMember, addParty, createEmptyProjectFixture, getMods: () => MODS, getWorld: () => W,
+  test, U, api, apiUnbound, sqlRun, sqlGet, sqlAll, expectErr, eventsOf, addMember, addParty, createEmptyProjectFixture, getMods: () => MODS, getWorld: () => W,
   getModuleDir: () => MODULE_DIR, confirm: confirmHelpers,
   // 原始 JSON 文本请求（不经 JSON.stringify）：18 号 L-1 要发 1e400 这类 JSON.stringify 会先改写成 null 的数字
   apiRaw: (uid, method, urlPath, rawText) => H.call(uid, method, urlPath, { raw: rawText }),
@@ -1169,7 +1284,7 @@ require('./sysbuild-api-suite-packages').definePackageCases({
 
 // C4a（#113 段 4）：内容包提交 / 撤回 / 浏览 / 决策 / 改发 / 生效与基线 / 提出人确认 / 待我确认 / actions 的用例，同一套夹具与变异自检。
 require('./sysbuild-api-suite-confirm').defineConfirmCases({
-  test, U, api, sqlRun, sqlGet, sqlAll, expectErr, eventsOf, addMember, addParty, addAppointment, addDelegation, getMods: () => MODS, confirm: confirmHelpers,
+  test, U, api, apiUnbound, sqlRun, sqlGet, sqlAll, expectErr, eventsOf, addMember, addParty, addAppointment, addDelegation, getMods: () => MODS, getModuleDir: () => MODULE_DIR, confirm: confirmHelpers,
   getFixedToday: () => (H && H.fixedToday) || null, SKIP,
 });
 
@@ -1229,7 +1344,13 @@ require('./sysbuild-api-suite-trace-l3').defineTraceL3Cases({
   test, U, api, sqlRun, sqlGet, sqlAll, expectErr,
   getModuleDir: () => MODULE_DIR, confirm: confirmHelpers,
 });
-require('./sysbuild-api-suite-cards').defineCardCases({ test, U, api, sqlGet, sqlAll, sqlRun, expectErr, getModuleDir: () => MODULE_DIR, confirm: confirmHelpers });
+require('./sysbuild-api-suite-fb1').defineFb1Cases({
+  test, U, api, upload: (uid, tail, formData) => H.call(uid, 'POST', tail, { formData }),
+  sqlGet, sqlAll, sqlRun, expectErr, addParty, addMember, addAppointment, addDelegation, getModuleDir: () => MODULE_DIR, getKit: () => (H && H.notifyKit) || null, confirm: confirmHelpers,
+  getDataDir: () => (H && typeof H.dataDir === 'function' ? H.dataDir() : null), // FB-2g 第三节 X6 / X7：真实实例读平台钉钉替身日志 <数据根>/external-calls.jsonl 的行数（进程内为 null，改读钉钉替身）
+  getFixedToday: () => (H && H.fixedToday) || null, SKIP, // FB-1c：M3 用例靠进程内替换 materials-core 注入读取异常，实例模式返回 T.SKIP
+});
+require('./sysbuild-api-suite-cards').defineCardCases({ test, U, api, apiUnbound, upload: (uid, tail, formData) => H.call(uid, 'POST', tail, { formData }), sqlGet, sqlAll, sqlRun, expectErr, getModuleDir: () => MODULE_DIR, getKit: () => (H && H.notifyKit) || null, confirm: confirmHelpers });
 require('./sysbuild-api-suite-step4').defineStep4Cases({ test, U, api, sqlGet, sqlAll, sqlRun, expectErr, addParty, confirm: confirmHelpers });
 require('./sysbuild-api-suite-work').defineWorkCases({
   test, U, api, upload: (uid, tail, formData) => H.call(uid, 'POST', tail, { formData }),
@@ -1241,7 +1362,7 @@ require('./sysbuild-api-suite-dashboard').defineDashboardCases({
   getModuleDir: () => MODULE_DIR, confirm: confirmHelpers,
 });
 require('./sysbuild-api-suite-superadmin').defineSuperAdminCases({
-  test, U, api, upload: (uid, tail, formData) => H.call(uid, 'POST', tail, { formData }),
+  test, U, api, apiUnbound, upload: (uid, tail, formData) => H.call(uid, 'POST', tail, { formData }),
   sqlGet, sqlAll, sqlRun, expectErr, addParty, addMember, addAppointment, addDelegation,
   getModuleDir: () => MODULE_DIR, confirm: confirmHelpers,
   getReadonlyKit: () => (H && H.readonlyKit) || null, skip: SKIP, // 只读名单只有进程内夹具能临时改；真实实例模式下该用例跳过
@@ -1267,7 +1388,11 @@ async function runAll() {
       if (rec.enabled()) console.log(rec.caseLine(c.name, e));
     }
   }
-  console.log(`\n${cases.length - failed - skipped}/${cases.length} 通过${skipped > 0 ? `（跳过 ${skipped}）` : ''}`);
+  // FB-2r Q12：外发核对按被拒步骤计数——已核（ok）步数与未核步数；每个被拒步骤都必须已核，任何未核都让对应用例自己判红（extGuard.summary），所以这里只打印汇总，不再另设「已核为 0」的整体门槛。
+  //   单独一行放在汇总行之前（汇总行格式不动，变异自检子进程按它解析）
+  const extFb1 = require('./sysbuild-api-suite-fb1');
+  console.log(`\n外发核对（按被拒步骤）：已核 ${extFb1.externalCheckedTotal()} 步，外发未核 ${extFb1.externalSkippedTotal()} 步（每个被拒步骤都必须已核：静止状态下前后三类外发计数差值为 0、全表无新增意图、本项目无新增事件；任何未核都让所在用例判红）`);
+  console.log(`${cases.length - failed - skipped}/${cases.length} 通过${skipped > 0 ? `（跳过 ${skipped}）` : ''}`);
   return failed;
 }
 
@@ -1294,6 +1419,11 @@ const MUTATIONS = [
   { id: '更换 PM 不查 pmClash（兼任 / 待接受行 / 属参与方都放行）', expect: ['更换 PM（M3', '更换 PM：新 PM 是某方'], edits: [{ file: 'projects.js', from: 'if (block) throw stateError(block.message);', to: 'if (false) throw stateError(block.message);' }] },
   { id: 'pmClash 的成员行属参与方硬门被去掉（D5）', expect: ['更换 PM（M3', 'rules：项目级判定函数'], edits: [{ file: 'rules.js', from: 'if (identity.partyId !== null && identity.partyId !== undefined) {', to: 'if (false) {' }] },
   { id: '建项不写 PM 成员行', expect: ['建项：普通用户成功'], edits: [{ file: 'projects.js', from: 'await ensurePmMemberRow(q, pid, pmId, user);', to: '' }] },
+  { id: 'FB2h H8 更换 PM 不核对页面所见的现任 PM', expect: ['更换 PM（FB2h H8'], edits: [{ file: 'projects.js', from: "if (expectedPmUserId !== undefined && Number(oldPm) !== expectedPmUserId) throw stateError('项目 PM 已变更，请刷新后再操作');", to: '' }] },
+  { id: 'FB2h H8 页面所见的现任 PM 编号不校验类型', expect: ['更换 PM（FB2h H8'], edits: [{ file: 'projects.js', from: "if (typeof raw !== 'number' || !Number.isSafeInteger(raw) || raw <= 0) throw invalid('页面所见的项目负责人编号不合法', 'expected_pm_user_id');", to: '' }] },
+  { id: 'FB2h H8 页面所见的现任 PM 拿去和新 PM 比（比错对象）', expect: ['更换 PM（FB2h H8'], edits: [{ file: 'projects.js', from: 'Number(oldPm) !== expectedPmUserId', to: 'Number(newPm) !== expectedPmUserId' }] },
+  { id: 'FB2h M3 更换 PM 的比对挪到权限判定之前', expect: ['更换 PM（FB2h H8'], edits: [{ file: 'projects.js', from: "rules.assertCan(identity, rules.canChangePm);\n      const oldPm = identity.project.pm_user_id;\n      if (expectedPmUserId !== undefined && Number(oldPm) !== expectedPmUserId) throw stateError('项目 PM 已变更，请刷新后再操作');\n", to: "const oldPm = identity.project.pm_user_id;\n      if (expectedPmUserId !== undefined && Number(oldPm) !== expectedPmUserId) throw stateError('项目 PM 已变更，请刷新后再操作');\n      rules.assertCan(identity, rules.canChangePm);\n" }] },
+  { id: 'FB2h H8 更换 PM 的比对排到「已是本项目 PM」判断之后', expect: ['更换 PM（FB2h H8'], edits: [{ file: 'projects.js', from: "if (expectedPmUserId !== undefined && Number(oldPm) !== expectedPmUserId) throw stateError('项目 PM 已变更，请刷新后再操作');\n      if (newPm === oldPm) throw stateError('该用户已是本项目 PM');", to: "if (newPm === oldPm) throw stateError('该用户已是本项目 PM');\n      if (expectedPmUserId !== undefined && Number(oldPm) !== expectedPmUserId) throw stateError('项目 PM 已变更，请刷新后再操作');" }] },
   { id: '更换 PM / 接管不写新 PM 成员行', expect: ['接管：', '更换 PM（M3'], edits: [{ file: 'projects.js', from: "await ensurePmMemberRow(q, pid, newPm, user, 'pm_change');", to: '' }] },
   { id: '更换 PM 新建成员行的事件缺 via', expect: ['接管：', '更换 PM（M3'], edits: [{ file: 'projects.js', from: "await ensurePmMemberRow(q, pid, newPm, user, 'pm_change');", to: 'await ensurePmMemberRow(q, pid, newPm, user);' }] },
   { id: 'pmClash 的兼任判断被去掉', expect: ['更换 PM：新 PM 是某方', 'rules：项目级判定函数'], edits: [{ file: 'rules.js', from: 'if (identity.ownerOfParties.length > 0 || identity.delegateOfParties.length > 0) {', to: 'if (false) {' }] },
@@ -1346,6 +1476,7 @@ const MUTATIONS = [
   ...require('./sysbuild-api-suite-trace-l2').TRACE_L2_MUTATIONS,
   ...require('./sysbuild-api-suite-trace-l3').TRACE_L3_MUTATIONS,
   ...require('./sysbuild-api-suite-cards').CARD_MUTATIONS,
+  ...require('./sysbuild-api-suite-fb1').FB1_MUTATIONS,
   ...require('./sysbuild-api-suite-step4').step4Mutations,
   ...require('./sysbuild-api-suite-work').workMutations,
   ...require('./sysbuild-api-suite-dashboard').dashboardMutations,
@@ -1403,7 +1534,7 @@ function runChild(args) {
   });
 }
 // 变异副本复制的模块文件清单（#212 C1b 把原来内联在 copyModuleDir 里的数组原样提成常量，供 sysbuild-step1/mutation-check.js 核「每个 edit 的 file 都在清单内」；清单内容与顺序未变）。
-const COPIED_MODULE_FILES = ['db.js', 'schema.js', 'rules.js', 'events.js', 'membership.js', 'membership-people.js', 'membership-visibility.js', 'projects.js', 'templates.js', 'plan.js', 'packages.js', 'materials.js', 'materials-core.js', 'confirm-core.js', 'confirm.js', 'confirmation-sheet.js', 'entries-core.js', 'entries.js', 'entry-forms.js', 'submission-scope.js', 'scope-plans.js', 'stage-cards.js', 'report-core.js', 'report-recipients.js', 'golive-core.js', 'golive.js', 'node-completion.js', 'notify-core.js', 'notify-schedule.js', 'notify.js', 'attachments.js', 'work-core.js', 'work.js', 'work-notify.js', 'dashboard.js'];
+const COPIED_MODULE_FILES = ['db.js', 'schema.js', 'rules.js', 'events.js', 'membership.js', 'membership-people.js', 'membership-visibility.js', 'projects.js', 'templates.js', 'plan.js', 'packages.js', 'materials.js', 'materials-core.js', 'confirm-core.js', 'confirm.js', 'confirmation-sheet.js', 'entries-core.js', 'entries.js', 'entry-forms.js', 'submission-scope.js', 'scope-plans.js', 'stage-cards.js', 'report-core.js', 'report-recipients.js', 'golive-core.js', 'golive.js', 'node-completion.js', 'notify-core.js', 'notify-schedule.js', 'notify.js', 'initiation-notify.js', 'attachments.js', 'work-core.js', 'work.js', 'work-notify.js', 'dashboard.js'];
 function copyModuleDir(dstDir, transform) {
   const requires = {
     "require('sqlite3')": `require(${JSON.stringify(require.resolve('sqlite3'))})`,

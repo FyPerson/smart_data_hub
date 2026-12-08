@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict');
 
 const GATES = 'B4.1 上线和结项选填完成同一事务';
+const STAGE_EVENTS = 'B4.1 一并完成的阶段绑定页面所见的收口 / 重开事件（FB-2z-s4a 349 H1）';
 const TEXT = 'B4.1 四类确认正文门';
 const EARLY = 'B4.2 先开工、可选说明及附件';
 const DEFAULT = 'B4.2 默认汇报节奏、登记与精简汇报';
@@ -46,14 +47,15 @@ function defineStep4Cases(T) {
     const cancelled = dropped.body.node.id;
     assert.strictEqual((await post('/nodes/' + cancelled + '/cancel', { reason: '覆盖结项名单过滤' })).status, 200);
     const ordinary = before.nodes.find((n) => n.template_key === 'p_overall').id;
-    assert.strictEqual((await post('/nodes/' + ordinary + '/start')).status, 200);
+    assert.strictEqual((await keptNode(ordinary)).status, 'closed', '范围确认生效后 p_overall 自动完结');
+    assert.strictEqual((await post('/nodes/' + ordinary + '/reopen', { reason: '复核范围阶段后演示普通收口拒绝跨阶段勾选' })).status, 200);
     const crossClose = await post('/nodes/' + ordinary + '/close', { complete_node_ids: [optional] });
     expectErr(crossClose, 409, 'SYSBUILD_STATE');
     assert.strictEqual(crossClose.body.field, 'complete_node_ids');
     assert.strictEqual((await keptNode(ordinary)).status, 'in_progress');
     assert.strictEqual((await keptNode(optional)).status, 'not_started');
     assert.deepStrictEqual(await actuals(optional), []);
-    assert.deepStrictEqual((await actuals(ordinary)).map((r) => r.kind), ['actual_start']);
+    assert.deepStrictEqual((await actuals(ordinary)).map((r) => r.kind), ['actual_end']);
     const sibling = await H.newProject();
     const otherNode = (await plan(sibling)).nodes.find((n) => n.template_key === 'b_dev').id;
     const go = '/batches/' + batch + '/golive';
@@ -107,6 +109,7 @@ function defineStep4Cases(T) {
     await H.prepareAdditionalClosingCards(pid);
     const closing = before.nodes.find((n) => n.template_key === 'p_closing').id;
     const initiation = before.nodes.find((n) => n.template_key === 'p_initiation').id;
+    assert.strictEqual((await keptNode(initiation)).status, 'closed', '立项确认生效后 p_initiation 已自动完结');
     assert.strictEqual((await post('/nodes/' + closing + '/start')).status, 200);
     const close = '/nodes/' + closing + '/close';
     const pre = await post(close, { complete_node_ids: [dev] });
@@ -116,8 +119,8 @@ function defineStep4Cases(T) {
     assert.strictEqual((await submit(v)).status, 200);
     await H.confirmAll(v);
     const eligible = (await plan(pid)).nodes.find((n) => n.id === closing).completion_candidates.map((n) => n.id);
-    assert.ok(eligible.includes(dev) && eligible.includes(initiation), '结项包含 live 批次的未完成节点和普通项目层节点');
-    assert.ok(!eligible.includes(optional) && !eligible.includes(milestone) && !eligible.includes(closing));
+    assert.ok(eligible.includes(dev) && eligible.includes(ordinary), '结项包含 live 批次的未完成节点和普通项目层节点');
+    assert.ok(!eligible.includes(optional) && !eligible.includes(milestone) && !eligible.includes(closing) && !eligible.includes(initiation));
     for (const bad of [optional, milestone, closing, cancelled, otherNode]) {
       const wrong = await post(close, { complete_node_ids: [dev, bad] });
       expectErr(wrong, 409, 'SYSBUILD_STATE');
@@ -130,14 +133,105 @@ function defineStep4Cases(T) {
     assert.strictEqual(done.status, 200, done.text);
     assert.deepStrictEqual(done.body.completed_node_ids, [dev]);
     assert.strictEqual((await keptNode(dev)).status, 'closed');
-    assert.strictEqual((await keptNode(initiation)).status, 'not_started', '结项未选中的原样归档');
+    assert.strictEqual((await keptNode(ordinary)).status, 'in_progress', '结项未选中的原样归档');
     assert.strictEqual((await plan(pid)).project.status, 'closed');
-    expectErr(await post('/nodes/' + initiation + '/start'), 409, 'SYSBUILD_PROJECT_READONLY');
+    expectErr(await post('/nodes/' + ordinary + '/close'), 409, 'SYSBUILD_PROJECT_READONLY');
+  });
+
+  // ── FB-2z-s4a（349 H1）：正式上线 / 项目结项里「一并完成」的阶段，绑定打开表单时所见的各阶段最近一次收口 / 重开事件 ──────────────
+  test(STAGE_EVENTS, async () => {
+    const pid = await H.newProject();
+    await H.produceEffectiveOverall(pid);
+    const before = await plan(pid);
+    const batch = before.batches[0].id;
+    const dev = before.nodes.find((n) => n.template_key === 'b_dev').id;
+    const closing = before.nodes.find((n) => n.template_key === 'p_closing').id;
+    const ordinary = before.nodes.find((n) => n.template_key === 'p_overall').id;
+    const extra = await post('/batches/' + batch + '/nodes', { name: '上线时一并完成的普通阶段' });
+    assert.strictEqual(extra.status, 201, extra.text);
+    const optional = extra.body.node.id;
+    const go = '/batches/' + batch + '/golive';
+    await H.acceptEffective(pid, batch);
+    const can = () => get('/batches/' + batch + '/handover');
+    const nodeEvents = (id) => sqlAll("SELECT id, event_type FROM sysbuild_events WHERE project_id = ? AND object_type = 'node' AND object_id = ? AND event_type IN ('node_closed','node_reopened') ORDER BY id", [pid, id]);
+    const snapshot = async (ids) => ({
+      nodes: await Promise.all(ids.map((id) => keptNode(id))),
+      actuals: await Promise.all(ids.map((id) => actuals(id))),
+      events: await Promise.all(ids.map((id) => nodeEvents(id))),
+      golive: await sqlAll('SELECT id FROM sysbuild_golive_events WHERE batch_id = ?', [batch]),
+      batch: (await plan(pid)).batches[0].status,
+      project: (await plan(pid)).project.status,
+    });
+    // 读接口：候选带各自最近一次收口 / 重开事件编号（从未收口过为 null）
+    const candBefore = (await can()).completion_candidates.find((n) => n.id === optional);
+    assert.strictEqual(candBefore.last_close_event_id, null, '从未收口过的候选为 null');
+    const seenNull = candBefore.last_close_event_id;
+    // 打开表单之后：别人把这个阶段开工、收口、又重开——主对象（上线事件）没变，重开后仍符合候选条件
+    assert.strictEqual((await post('/nodes/' + optional + '/start')).status, 200);
+    assert.strictEqual((await post('/nodes/' + optional + '/close')).status, 200);
+    assert.strictEqual((await post('/nodes/' + optional + '/reopen', { reason: '复核后重开' })).status, 200);
+    const evs = await nodeEvents(optional);
+    assert.deepStrictEqual(evs.map((e) => e.event_type), ['node_closed', 'node_reopened']);
+    const candNow = (await can()).completion_candidates.find((n) => n.id === optional);
+    assert.ok(candNow, '重开后仍是候选');
+    assert.strictEqual(candNow.last_close_event_id, evs[1].id, '候选带最近一次收口 / 重开事件编号 = 重开事件');
+    // 请求体格式：带了就要覆盖本次勾选的每个阶段、不得多带、值只收正整数或 null、整体是对象
+    for (const [label, bad] of [['空对象不覆盖已勾选阶段', {}], ['多带未勾选的阶段', { [optional]: evs[1].id, [dev]: null }], ['值是字符串', { [optional]: String(evs[1].id) }], ['值是 0', { [optional]: 0 }], ['键不是阶段编号', { x: null }], ['数组', [evs[1].id]], ['null', null]]) {
+      const r = await post(go, { complete_node_ids: [optional], expected_golive_event_id: null, expected_stage_events: bad });
+      assert.deepStrictEqual([r.status, r.body.code, r.body.field], [400, 'SYSBUILD_INVALID_INPUT', 'expected_stage_events'], `${label}：${r.text}`);
+    }
+    // 旧表单（打开时这个阶段没有收口 / 重开事件）→ 409，整笔不写：目标（上线）与附带阶段都没有新增收口记录
+    const snap0 = await snapshot([optional, dev]);
+    const stale = await post(go, { complete_node_ids: [optional], expected_golive_event_id: null, expected_stage_events: { [optional]: seenNull } });
+    expectErr(stale, 409, 'SYSBUILD_STATE', '旧表单上线');
+    assert.strictEqual(stale.body.field, 'expected_stage_events');
+    assert.deepStrictEqual(await snapshot([optional, dev]), snap0, '409 后：无上线事件、批次状态不变、附带阶段的状态 / 实际结束 / 收口事件都不变');
+    assert.strictEqual((await keptNode(optional)).status, 'in_progress', '重开的决定没有被旧表单覆盖');
+    // 凭据对得上：照常上线并一并完成（对照）
+    const live = await post(go, { complete_node_ids: [optional], expected_golive_event_id: null, expected_stage_events: { [optional]: evs[1].id } });
+    assert.strictEqual(live.status, 200, live.text);
+    assert.deepStrictEqual(live.body.completed_node_ids, [optional]);
+    assert.strictEqual((await keptNode(optional)).status, 'closed');
+    // ── 结项：同一口径 ──
+    await oldEnough(pid);
+    await H.prepareAdditionalClosingCards(pid);
+    assert.strictEqual((await post('/nodes/' + ordinary + '/reopen', { reason: '结项前复核范围阶段' })).status, 200);
+    assert.strictEqual((await post('/nodes/' + closing + '/start')).status, 200);
+    const v = await H.mkVersion(await H.mkPackage(pid, 'closing'));
+    assert.strictEqual((await submit(v)).status, 200);
+    await H.confirmAll(v);
+    const closeUrl = '/nodes/' + closing + '/close';
+    const closingView = () => plan(pid).then((data) => data.nodes.find((n) => n.id === closing));
+    const seenCandidate = (await closingView()).completion_candidates.find((n) => n.id === ordinary);
+    assert.ok(seenCandidate, '范围阶段重开后是结项候选');
+    const seenEvent = seenCandidate.last_close_event_id;
+    assert.strictEqual(seenEvent, (await nodeEvents(ordinary)).slice(-1)[0].id, '结项候选同样带最近一次收口 / 重开事件编号');
+    const closingSeen = (await closingView()).last_close_event_id; // 结项节点自己（主对象）打开时所见
+    // 打开表单之后：别人把范围阶段收口、又重开——结项节点自己的收口事件没变
+    assert.strictEqual((await post('/nodes/' + ordinary + '/close')).status, 200);
+    assert.strictEqual((await post('/nodes/' + ordinary + '/reopen', { reason: '再次复核' })).status, 200);
+    assert.strictEqual((await closingView()).last_close_event_id, closingSeen, '主对象的收口事件没变');
+    const snap1 = await snapshot([ordinary, dev, closing]);
+    const staleClose = await post(closeUrl, { complete_node_ids: [ordinary], expected_node_event_id: closingSeen, expected_stage_events: { [ordinary]: seenEvent } });
+    expectErr(staleClose, 409, 'SYSBUILD_STATE', '旧表单结项');
+    assert.strictEqual(staleClose.body.field, 'expected_stage_events');
+    assert.deepStrictEqual(await snapshot([ordinary, dev, closing]), snap1, '409 后：项目仍进行中、结项节点与附带阶段都没有新增收口记录');
+    assert.strictEqual((await plan(pid)).project.status, 'active');
+    assert.strictEqual((await keptNode(ordinary)).status, 'in_progress');
+    // 对照：凭据对得上，结项并一并完成
+    const fresh = (await closingView()).completion_candidates.find((n) => n.id === ordinary).last_close_event_id;
+    assert.notStrictEqual(fresh, seenEvent, '别人的收口 / 重开让事件编号前进');
+    const done = await post(closeUrl, { complete_node_ids: [ordinary], expected_node_event_id: closingSeen, expected_stage_events: { [ordinary]: fresh } });
+    assert.strictEqual(done.status, 200, done.text);
+    assert.deepStrictEqual(done.body.completed_node_ids, [ordinary]);
+    assert.strictEqual((await plan(pid)).project.status, 'closed');
+    // 不带该字段 = 不核（旧调用照旧可用）已由 B4.1 上线和结项选填完成同一事务 覆盖
   });
 
   test(TEXT, async () => {
     const pid = await H.newProject();
     await H.seedParty(pid, '正文验收部门', U.own, U.del);
+    await H.seedDevParty(pid);
     const batch = (await plan(pid)).batches[0].id;
     for (const type of ['initiation', 'overall', 'batch_accept', 'closing']) {
       if (type === 'overall') await H.planAllNodes(pid);
@@ -288,7 +382,7 @@ function defineStep4Cases(T) {
 
 const step4Mutations = [
   { id: 'B4.1 放过空确认正文', expect: [TEXT], edits: [
-    { file: 'rules.js', from: "if (t.hasConfirmationText !== true) return { code: 'SYSBUILD_STATE'", to: "if (false) return { code: 'SYSBUILD_STATE'" },
+    { file: 'rules.js', from: "if (t.hasConfirmationText !== true) return b('CONFIRMATION_TEXT_MISSING', { code: 'SYSBUILD_STATE'", to: "if (false) return b('CONFIRMATION_TEXT_MISSING', { code: 'SYSBUILD_STATE'" },
   ] },
   { id: 'B4.1 上线候选越过批次作用域', expect: [GATES], edits: [
     { file: 'node-completion.js', from: 'AND (? IS NULL OR n.batch_id = ?)', to: 'AND (? IS NULL OR ? IS NOT NULL)' },
@@ -305,6 +399,28 @@ const step4Mutations = [
   { id: 'B4.1 重开又改同层后续阶段', expect: ['重开只改当前阶段'], edits: [
     { file: 'plan.js', from: "await emit(q, user, node.project_id, 'node', nid, 'node_reopened', { reason });",
       to: "await q.run(\"UPDATE sysbuild_nodes SET status='in_progress',closed_at=NULL WHERE project_id=? AND batch_id IS ? AND sort_order>? AND status='closed'\", [node.project_id, node.batch_id, node.sort_order]); await emit(q, user, node.project_id, 'node', nid, 'node_reopened', { reason });" },
+  ] },
+  // FB-2z-s4a（349 H1）：一并完成的阶段绑定页面所见的收口 / 重开事件
+  { id: 'FB2z-s4a 349 H1 去掉阶段事件比对', expect: [STAGE_EVENTS], edits: [
+    { file: 'node-completion.js', from: 'if (expectedStageEvents !== undefined && ids.some(', to: 'if (false && ids.some(' },
+  ] },
+  { id: 'FB2z-s4a 349 H1 把 null 当成不核对', expect: [STAGE_EVENTS], edits: [
+    { file: 'node-completion.js', from: '|| candidates[id].last_close_event_id !== expectedStageEvents[id])) {', to: '|| (expectedStageEvents[id] !== null && candidates[id].last_close_event_id !== expectedStageEvents[id]))) {' },
+  ] },
+  { id: 'FB2z-s4a 349 H1 候选不带事件编号', expect: [STAGE_EVENTS], edits: [
+    { file: 'node-completion.js', from: '{ last_close_event_id: lastEvents[node.id] }', to: '{ last_close_event_id: null }' },
+  ] },
+  { id: 'FB2z-s4a 349 H1 请求体不必覆盖全部勾选阶段', expect: [STAGE_EVENTS], edits: [
+    { file: 'node-completion.js', from: "if (ids.some((id) => !Object.hasOwn(out, id))) throw bad('expected_stage_events 须覆盖本次勾选的每个阶段');", to: '' },
+  ] },
+  { id: 'FB2z-s4a 349 H1 请求体可多带未勾选的阶段', expect: [STAGE_EVENTS], edits: [
+    { file: 'node-completion.js', from: "if (!ids.includes(id)) throw bad('expected_stage_events 只能包含本次勾选的阶段');", to: '' },
+  ] },
+  { id: 'FB2z-s4a 349 H1 上线不把阶段凭据交给一并完成', expect: [STAGE_EVENTS], edits: [
+    { file: 'golive.js', from: 'ids: completionIds, day, expectedStageEvents,', to: 'ids: completionIds, day,' },
+  ] },
+  { id: 'FB2z-s4a 349 H1 结项不把阶段凭据交给一并完成', expect: [STAGE_EVENTS], edits: [
+    { file: 'plan.js', from: 'ids: completionIds, day, expectedStageEvents,', to: 'ids: completionIds, day,' },
   ] },
   { id: 'B4.2 开工说明接受已确认范围', expect: [EARLY], edits: [
     { file: 'plan.js', from: 'return node.batch_id !== null && !hasEffectiveOverall;', to: 'return node.batch_id !== null;' },

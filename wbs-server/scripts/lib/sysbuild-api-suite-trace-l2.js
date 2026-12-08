@@ -440,8 +440,8 @@ function defineTraceL2Cases(T) {
     assert.strictEqual((await sqlGet('SELECT COUNT(*) AS n FROM sysbuild_send_intents WHERE project_id=?', [s.pid])).n, before, '节奏临时要求不新增发送意图');
     const nc = mod('notify-core.js');
     assert.deepStrictEqual(nc.PURPOSE_LIST, ['confirm_request', 'confirm_reissue', 'decision_objected', 'schedule_notice', 'leader_confirmation_notice',
-      'opinion_assess_notice', 'opinion_ready_notice', 'opinion_result_notice', 'opinion_cut_notice']);
-    assert.deepStrictEqual(nc.REF_TYPE_LIST, ['confirm_revision', 'notice', 'opinion', 'cut_approval']);
+      'opinion_assess_notice', 'opinion_ready_notice', 'opinion_result_notice', 'opinion_cut_notice', 'opinion_triage_notice', 'work_task_notify', 'work_task_review_notify', 'initiation_notice']);
+    assert.deepStrictEqual(nc.REF_TYPE_LIST, ['confirm_revision', 'notice', 'opinion', 'cut_approval', 'work_task', 'task_review_submission', 'package_version']);
   });
 
   async function initiation() {
@@ -458,33 +458,40 @@ function defineTraceL2Cases(T) {
     const r = await post(U.pm, `/sysbuild/nodes/${node.id}/materials/${key}/versions`, { name: '立项依据', body: '会议决定的项目立项说明材料', attachment_ids: aid ? [aid] : [] });
     assert.strictEqual(r.status, 201, r.text); return { mid: r.body.version.id, aid };
   }
-  test(`${P}立项门五例——本节点附件及声明通过、他节点正文无依据拒绝、旧草稿执行新门`, async () => {
+  test(`${P}立项门五例——本节点书面附件通过、无书面声明与纯正文他节点均拒、旧草稿执行新门`, async () => {
     const s = await initiation();
     assert.strictEqual((await versionView(s.vid)).actions.submit, false);
-    expectErr(await submitVersion(s.vid), 409, 'SYSBUILD_STATE', '没有依据和声明');
+    expectErr(await submitVersion(s.vid), 409, 'SYSBUILD_STATE', '没有书面立项依据');
     const elsewhere = await sqlGet("SELECT * FROM sysbuild_nodes WHERE project_id=? AND template_key='b_dev'", [s.pid]);
     const other = await material(s, elsewhere, true, 'elsewhere-basis'); assert.strictEqual((await snap(s.vid, { material_version_ids: [other.mid] })).status, 200);
     assert.strictEqual((await versionView(s.vid)).actions.submit, false); expectErr(await submitVersion(s.vid), 409, 'SYSBUILD_STATE', '其他节点材料不充数');
-    const text = await material(s, s.node, false); assert.strictEqual((await snap(s.vid, { material_version_ids: [text.mid] })).status, 200);
+    const textOnly = await post(U.pm, `/sysbuild/nodes/${s.node.id}/materials/initiation-basis/versions`, { body: '只有正文不充数' });
+    expectErr(textOnly, 400, 'SYSBUILD_INVALID_INPUT', '立项依据卡片必须上传附件');
+    assert.strictEqual(textOnly.body.field, 'attachment_ids');
+    // 即使历史上存在无附件的材料版本，也不能通过提交门禁
+    const matRow = await sqlGet("SELECT id FROM sysbuild_materials WHERE node_id=? AND material_key='initiation-basis'", [s.node.id]);
+    const matId = matRow ? matRow.id : (await sqlRun("INSERT INTO sysbuild_materials (node_id, material_key, name) VALUES (?, 'initiation-basis', '立项依据')", [s.node.id])).lastID;
+    const bareId = (await sqlRun("INSERT INTO sysbuild_material_versions (material_id, version_no, body, created_by) VALUES (?, 1, '历史无附件纯正文', ?)", [matId, U.pm])).lastID;
+    assert.strictEqual((await snap(s.vid, { material_version_ids: [bareId] })).status, 200);
     expectErr(await submitVersion(s.vid), 409, 'SYSBUILD_STATE', '只有正文不充数');
     const good = await material(s, s.node); assert.strictEqual((await snap(s.vid, { material_version_ids: [good.mid] })).status, 200);
     assert.strictEqual((await versionView(s.vid)).actions.submit, true); assert.strictEqual((await submitVersion(s.vid)).status, 200);
     const frozen = await sqlAll("SELECT attachment_id FROM sysbuild_frozen_attachments WHERE object_type='package_version' AND object_version_id=?", [s.vid]); assert.deepStrictEqual(frozen.map((x) => x.attachment_id), [good.aid]);
-    const decl = await initiation(); assert.strictEqual((await declare(decl, '口头会议已经批准项目立项，没有形成书面文件')).status, 201);
-    assert.strictEqual((await versionView(decl.vid)).actions.submit, true); assert.strictEqual((await submitVersion(decl.vid)).status, 200);
-    await H.confirmAll(decl.vid); assert.strictEqual((await sqlGet('SELECT status FROM sysbuild_package_versions WHERE id=?', [decl.vid])).status, 'effective');
+    const decl = await initiation();
+    expectErr(await declare(decl, '口头会议已经批准项目立项，没有形成书面文件'), 409, 'SYSBUILD_STATE', '立项不允许无书面依据声明');
+    assert.strictEqual((await versionView(decl.vid)).actions.submit, false);
+    expectErr(await submitVersion(decl.vid), 409, 'SYSBUILD_STATE', '无书面依据不能提交');
   });
 
-  test(`${P}立项声明双重校验与scope同源——材料卡写入、禁止草稿代写、提交复用所选范围`, async () => {
+  test(`${P}立项声明双重校验与scope同源——禁止无书面依据声明、禁止草稿代写、提交复用所选范围`, async () => {
     const s = await initiation();
-    for (const value of [null, 1, true, [], {}, '', '不足十字', '字'.repeat(501), '无书面依据原因包含\u0001控制字符']) expectErr(await declare(s, value), 400, 'SYSBUILD_INVALID_INPUT', '无书面依据声明');
+    // 立项依据不允许标记不适用/无书面依据（无论原因内容如何均被状态门拒收）
+    expectErr(await declare(s, '口头会议已经批准项目立项，没有形成书面文件'), 409, 'SYSBUILD_STATE', '立项依据不可标为无书面依据');
     const forged = await snap(s.vid, { no_written_basis_reason: '字'.repeat(10) });
-    expectErr(forged, 400, 'SYSBUILD_INVALID_INPUT', '草稿不能代写声明');
+    expectErr(forged, 400, 'SYSBUILD_INVALID_INPUT', '草稿不能代写无书面依据声明');
     assert.strictEqual(forged.body.field, 'snapshot_json.no_written_basis_reason');
     await sqlRun('UPDATE sysbuild_package_versions SET snapshot_json=? WHERE id=?', [JSON.stringify({ no_written_basis_reason: '短' }), s.vid]);
     assert.strictEqual((await versionView(s.vid)).actions.submit, false); expectErr(await submitVersion(s.vid), 409, 'SYSBUILD_STATE', '旧草稿理由不能成为声明来源');
-    assert.strictEqual((await declare(s, '字'.repeat(10))).status, 201);
-    assert.strictEqual((await declare(s, '字'.repeat(500))).status, 201);
     await snap(s.vid, {}); const m = await material(s, s.node); await snap(s.vid, { material_version_ids: [m.mid] });
     const ver = await sqlGet('SELECT * FROM sysbuild_package_versions WHERE id=?', [s.vid]); const pkg = await sqlGet('SELECT * FROM sysbuild_packages WHERE id=?', [s.pk]);
     const sc = mod('submission-scope.js'); const scope = await sc.readSubmissionScope(q, pkg, ver);
@@ -497,11 +504,32 @@ function defineTraceL2Cases(T) {
     const denied = await submitVersion(s.vid); expectErr(denied, 400, 'SYSBUILD_INVALID_INPUT', '材料遮蔽原样拒绝'); assert.ok(denied.body.message.includes('已删除或已遮蔽'));
   });
 
+  // FB-2z-s4b（359 H1）：本用例守护的是「上线前已提交、尚未确认的存量立项版本，切换后仍能确认生效，不追溯新门」。
+  //   存量版本的真实形态（8d83cfe3 允许经「无书面依据声明」提交，见 stage-cards.js declare 与 confirm.js 写 no_written_basis_reason）：status = pending、snapshot_json 带声明（或为空对象）、
+  //   没有材料引用、没有冻结附件（冻结行由提交端点写，声明提交没有可冻结的附件）。现行提交端点会拒声明（立项门五例），所以这里直接写库造它，任务用 seedHistoricalLeaderTask 按当时规则建，不经提交端点。
+  //   旧写法（上传附件提交、再把快照清成 {}）造出的是「快照空而冻结行仍在」的版本，8d83cfe3 的两条合法提交路径都造不出它，且守不住「冻结附件为 0 也能生效」。
   test(`${P}立项切换旧待确认——旧任务走完不追溯`, async () => {
-    const old = await initiation(); await declare(old, '当前口头立项已经完成审批，没有书面依据'); assert.strictEqual((await submitVersion(old.vid)).status, 200);
-    // 模拟上线前已提交且未带新字段的版本，不重新提交、不追溯新门。
-    await sqlRun("UPDATE sysbuild_package_versions SET snapshot_json='{}' WHERE id=?", [old.vid]);
-    await H.confirmAll(old.vid); assert.strictEqual((await sqlGet('SELECT status FROM sysbuild_package_versions WHERE id=?', [old.vid])).status, 'effective');
+    // 第三项：该变体生效时是否断言「立项节点被自动完结」（auto_closed_node_ids）。声明快照的实跑值 = 立项节点编号（本线生效事务里 autoCloseGateNode 对声明快照走冻结原因分支，由此覆盖到）；
+    //   空快照的实跑值 = []（没有声明也没有材料，门禁不满足，不关节点），只断言能生效，不写死该字段。
+    const variants = [
+      ['声明提交的存量', { text: '口头立项确认内容', no_written_basis_reason: '口头会议已经批准本次项目建设，没有形成书面文件' }, true],
+      ['空快照的存量', {}, false],
+    ];
+    for (const [label, snapshot, assertAutoClose] of variants) {
+      const pid = await H.newProject(); const party = await H.seedParty(pid, '立项部门', U.own, U.del);
+      const pk = await H.mkPackage(pid, 'initiation'); const vid = await H.mkVersion(pk);
+      await sqlRun("UPDATE sysbuild_package_versions SET status='pending', snapshot_json=? WHERE id=?", [JSON.stringify(snapshot), vid]);
+      await H.seedHistoricalLeaderTask(pid, pk, vid, party);
+      assert.strictEqual((await sqlGet("SELECT COUNT(*) AS n FROM sysbuild_frozen_attachments WHERE object_type='package_version' AND object_version_id=?", [vid])).n, 0, `${label}：没有冻结附件`);
+      assert.strictEqual((await H.tasksOf(vid)).length, 1, `${label}：只有一条确认任务`);
+      const last = await H.confirmAll(vid);
+      assert.strictEqual(last.body.effective, true, `${label}：确认后生效`);
+      if (assertAutoClose) {
+        const gate = await sqlGet("SELECT id FROM sysbuild_nodes WHERE project_id=? AND template_key='p_initiation'", [pid]);
+        assert.deepStrictEqual(last.body.auto_closed_node_ids, [gate.id], `${label}：立项节点被自动完结`);
+      }
+      assert.strictEqual((await sqlGet('SELECT status FROM sysbuild_package_versions WHERE id=?', [vid])).status, 'effective', `${label}：版本已生效`);
+    }
   });
 
   async function changeScene() {
@@ -942,9 +970,10 @@ const TRACE_L2_MUTATIONS = [
   {"id":"L2 立项门遗漏","expect":["L2 留痕：立项门五例"],"edits":[{"file":"rules.js","from":"if (t.packageType === 'initiation' && t.initiationBasis !== 'ok') return","to":"if (false) return"}]},
   {"id":"L2 立项附件允许他节点","expect":["L2 留痕：立项门五例"],"edits":[{"file":"stage-cards.js","from":"m.node_id === nodeId && m.material_key === key && materialCore.isQualifiedVersion(m)","to":"materialCore.isQualifiedVersion(m)"}]},
   {"id":"L2 立项无附件也通过","expect":["L2 留痕：立项门五例"],"edits":[{"file":"stage-cards.js","from":"m.node_id === nodeId && m.material_key === key && materialCore.isQualifiedVersion(m)","to":"m.node_id === nodeId && m.material_key === key"}]},
-  {"id":"L2 立项声明被忽略","expect":["L2 留痕：立项门五例"],"edits":[{"file":"stage-cards.js","from":"return { ok: !!state.declaration, declaration: state.declaration };","to":"return { ok: false, declaration: null };"}]},
-  {"id":"L2 立项声明长度不核","expect":["L2 留痕：立项声明双重校验与scope同源"],"edits":[{"file":"stage-cards.js","from":"return length >= 10 && length <= 500 ? text : null;","to":"return text;"}]},
+  {"id":"L2 立项允许无书面声明","expect":["L2 留痕：立项门五例"],"edits":[{"file":"stage-cards.js","from":"'initiation-basis': { name: '立项依据', required: true, attachments: true },","to":"'initiation-basis': { name: '立项依据', required: true, declare: true },"}]},
   {"id":"L2 立项取数失败放行","expect":["L2 留痕：立项声明双重校验与scope同源"],"edits":[{"file":"stage-cards.js","from":"    [pkg.project_id, expectedKey, pkg.type === 'batch_accept' ? pkg.batch_id : null]\n  );\n  if (nodes.length","to":"    [pkg.project_id, expectedKey, pkg.type === 'batch_accept' ? pkg.batch_id : null]\n  ).catch(() => [{ id: selected[0]?.node_id, status: 'not_started' }]);\n  if (nodes.length"}]},
+  // FB-2z-s4b（359 H1）：生效事务对立项包加「无冻结附件就拒绝」——8d83cfe3 允许声明提交的存量立项版本（待确认、冻结 0）必须仍能确认生效，守护「立项切换旧待确认」用例（在 confirm-core.js 的 frozenSetOf / stateError 作用域内）
+  mu('存量立项无冻结附件生效被拒', '立项切换旧待确认', 'confirm-core.js', 'await materialsCore.assertMaterialFreezes(q, projectId, ver);', "await materialsCore.assertMaterialFreezes(q, projectId, ver);\n  if (pkg.type === 'initiation' && (await frozenSetOf(q, 'package_version', ver.id)).length === 0) throw stateError('立项缺冻结依据');"),
   mu('上线附件上限放宽', '上线附件校验与原子性', 'golive.js', 'raw.length > 10', 'raw.length > 20'),
   mu('上线事件漏附件绑定', '上线撤销附件', 'golive.js', "// L2 golive: binding failure rolls back the event and the existing state transitions together.\n      await attachmentHelpers.bindStagedAttachments(q, { projectId: batch.project_id, userId: Number(user.id), attachmentIds, ownerType: 'golive_event', ownerId: rec.goliveEventId, operatorName: core.operatorNameOf(user) });", ''),
   mu('撤销事件漏附件绑定', '上线撤销附件', 'golive.js', "// L2 revoke: evidence is appended in the same transaction as the revoke event.\n      await attachmentHelpers.bindStagedAttachments(q, { projectId: batch.project_id, userId: Number(user.id), attachmentIds, ownerType: 'golive_event', ownerId: rec.goliveEventId, operatorName: core.operatorNameOf(user) });", ''),
@@ -970,6 +999,6 @@ const TRACE_L2_MUTATIONS = [
   // ── #212 C6 新增变异（A.3 N5–N7）：证据触发条件 / 证据可选 / self_confirm_text 放回白名单 ──
   { id: 'C6 R6：证据触发漏判 milestone_impact', expect: [T_C6_R6], edits: [{ file: 'entries.js', from: "input.type === 'material' ? 'material' : (input.form !== null && input.form.kind === 'progress_report' && input.form.milestone_impact === true ? 'direction' : 'optional')", to: "input.type === 'material' ? 'material' : (input.form !== null && input.form.kind === 'progress_report' ? 'direction' : 'optional')" }] },
   { id: 'C6 R6：影响里程碑不要求方向类证据', expect: [T_C6_R6], edits: [{ file: 'entries.js', from: "input.type === 'material' ? 'material' : (input.form !== null && input.form.kind === 'progress_report' && input.form.milestone_impact === true ? 'direction' : 'optional')", to: "input.type === 'material' ? 'material' : 'optional'" }] },
-  { id: 'C6 R6：self_confirm_text 放回登记键白名单', expect: [T_C6_R6], edits: [{ file: 'entries.js', from: "'source_party_id', 'attachment_ids', 'no_written_evidence', 'no_evidence_reason', 'form',\n]);", to: "'source_party_id', 'attachment_ids', 'no_written_evidence', 'no_evidence_reason', 'form', 'self_confirm_text',\n]);" }] },
+  { id: 'C6 R6：self_confirm_text 放回登记键白名单', expect: [T_C6_R6], edits: [{ file: 'entries.js', from: "'no_written_evidence', 'no_evidence_reason', 'form', 'historical_archive',\n]);", to: "'no_written_evidence', 'no_evidence_reason', 'form', 'historical_archive', 'self_confirm_text',\n]);" }] },
 ];
 module.exports = { defineTraceL2Cases, TRACE_L2_MUTATIONS };

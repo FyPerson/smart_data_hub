@@ -24,15 +24,24 @@ const PURPOSES = Object.freeze({
   OPINION_READY: 'opinion_ready_notice',
   OPINION_RESULT: 'opinion_result_notice',
   OPINION_CUT: 'opinion_cut_notice',
+  OPINION_TRIAGE: 'opinion_triage_notice',
+  WORK_TASK_NOTIFY: 'work_task_notify',
+  WORK_TASK_REVIEW_NOTIFY: 'work_task_review_notify',
+  INITIATION_NOTICE: 'initiation_notice',
 });
 const PURPOSE_LIST = Object.freeze(Object.values(PURPOSES));
-const LEADER_CONFIRMATION_SUBJECTS = Object.freeze({ overall: '范围', batch_accept: '验收', closing: '结项' });
+const LEADER_CONFIRMATION_SUBJECTS = Object.freeze({ overall: '范围', batch_accept: '验收' });
 // 发送意图指向的业务对象类型
 const REF_TYPES = Object.freeze({
   REVISION: 'confirm_revision',
   NOTICE: 'notice',
   OPINION: 'opinion',
   CUT_APPROVAL: 'cut_approval',
+  WORK_TASK: 'work_task',
+  // FB-1c H1：复核提醒绑定「本轮提交事件」——ref_id = work_task_review_submitted 事件编号（不是任务编号）。轮次靠这个编号判，不靠创建时刻比较。
+  //   历史上以 work_task + 任务编号写入的复核提醒（旧形态）无法确定对应哪一轮，发送前一律跳过。
+  TASK_REVIEW_SUBMISSION: 'task_review_submission',
+  PACKAGE_VERSION: 'package_version',
 });
 const REF_TYPE_LIST = Object.freeze(Object.values(REF_TYPES));
 
@@ -40,9 +49,11 @@ const REF_TYPE_LIST = Object.freeze(Object.values(REF_TYPES));
 const PAGE = '/Sys_Build.html';
 const ROUTES = Object.freeze({
   project: (projectId) => `${PAGE}?project=${projectId}`,
+  initiation: (projectId, nodeId) => (nodeId ? `${PAGE}?project=${projectId}&tab=plan&node=${nodeId}&card=initiation-basis` : `${PAGE}?project=${projectId}&tab=plan&stage=initiation`),
   confirm: (projectId, revisionId) => `${PAGE}?project=${projectId}&rev=${revisionId}`,
   notice: (projectId, noticeId) => `${PAGE}?project=${projectId}&notice=${noticeId}`,
   opinion: (projectId, opinionId) => `${PAGE}?project=${projectId}&tab=opinions&opinion=${opinionId}`,
+  task: (projectId, nodeId, taskId) => `${PAGE}?project=${projectId}&tab=plan&node=${nodeId}&work_task=${taskId}`,
   sendIntents: (projectId) => `${PAGE}?project=${projectId}&view=send-intents`,
 });
 
@@ -65,7 +76,7 @@ async function enqueueSendIntent(q, a) {
     "INSERT INTO sysbuild_send_intents (project_id, purpose, ref_type, ref_id, recipient_user_id, channel, status) VALUES (?, ?, ?, ?, ?, 'dingtalk', 'pending')",
     [a.projectId, a.purpose, a.refType, a.refId, a.recipientUserId]
   );
-  if (Array.isArray(q.sendIntentIds)) q.sendIntentIds.push(ins.lastID);
+  if (a.manual !== true && Array.isArray(q.sendIntentIds)) q.sendIntentIds.push(ins.lastID);
   return ins.lastID;
 }
 
@@ -101,10 +112,18 @@ async function failedIntentCount(q, projectId) {
   return a ? Number(a.n) : 0;
 }
 // 待办 send_failed 类的条目（项目内，按 id 从新到旧）：补发能处理的两种，kind = intent_failed / intent_pending_timeout，条目与 counts 同口径。
+// FB-1c H1：对外展示的引用——复核提醒的 ref 是「本轮提交事件」，读侧（意图列表 / 待办失败项）仍按所属任务呈现（ref_type = work_task、ref_id = 任务编号），前端不必认新类型。
+//   用法：FROM sysbuild_send_intents i ${DISPLAY_REF_JOIN} …，选 ${DISPLAY_REF_TYPE_SQL} / ${DISPLAY_REF_ID_SQL}。
+//   FB-1e L2（306）：关联条件与发送前的事件查找（work-notify.js）一致——同项目、object_type = 'work_task'、event_type = 'work_task_review_submitted'，按事件编号取；
+//   关联不上（事件不是提交事件 / 不在本项目——异常引用）时不再把事件编号当任务编号：ref_type 保持原值 task_review_submission、ref_id 为 null（引用失效，前端不给任务跳转）；
+//   关联上了才映射成 work_task + 任务编号。
+const DISPLAY_REF_JOIN = "LEFT JOIN sysbuild_events rev ON i.ref_type = 'task_review_submission' AND rev.id = i.ref_id AND rev.project_id = i.project_id AND rev.object_type = 'work_task' AND rev.event_type = 'work_task_review_submitted'";
+const DISPLAY_REF_TYPE_SQL = "CASE WHEN i.ref_type = 'task_review_submission' AND rev.object_id IS NOT NULL THEN 'work_task' ELSE i.ref_type END";
+const DISPLAY_REF_ID_SQL = "CASE WHEN i.ref_type = 'task_review_submission' THEN rev.object_id ELSE i.ref_id END";
 async function failedSendItems(q, projectId) {
   const rows = await q.all(
-    `SELECT i.id AS id, i.status AS status, i.purpose AS purpose, i.ref_type AS ref_type, i.ref_id AS ref_id, i.attempts AS attempts, i.last_error AS last_error, i.updated_at AS updated_at
-       FROM sysbuild_send_intents i WHERE i.project_id = ? AND ${intentFailedWhere} ORDER BY i.id DESC`,
+    `SELECT i.id AS id, i.status AS status, i.purpose AS purpose, ${DISPLAY_REF_TYPE_SQL} AS ref_type, ${DISPLAY_REF_ID_SQL} AS ref_id, i.attempts AS attempts, i.last_error AS last_error, i.updated_at AS updated_at
+       FROM sysbuild_send_intents i ${DISPLAY_REF_JOIN} WHERE i.project_id = ? AND ${intentFailedWhere} ORDER BY i.id DESC`,
     [projectId, `-${RESEND_PENDING_MINUTES} minutes`]
   );
   const items = rows.map((f) => ({
@@ -118,4 +137,5 @@ module.exports = {
   PURPOSES, PURPOSE_LIST, LEADER_CONFIRMATION_SUBJECTS, REF_TYPES, REF_TYPE_LIST, ROUTES, PAGE,
   RESEND_PENDING_MINUTES, SCAN_MAX_ATTEMPTS, OVERDUE_DAYS,
   enqueueSendIntent, userOfMember, enqueueRevisionIntent, enqueuePmIntent, failedIntentCount, failedSendItems, PENDING_TIMEOUT_TEXT,
+  DISPLAY_REF_JOIN, DISPLAY_REF_TYPE_SQL, DISPLAY_REF_ID_SQL,
 };

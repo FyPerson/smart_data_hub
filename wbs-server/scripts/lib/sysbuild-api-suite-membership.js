@@ -41,13 +41,14 @@ function defineMembershipCases(T) {
       const byAdmin = type === 'outsource';
       const extra = { build_type: type, demand_parties: [label('甲部', U.own, U.del), label('乙部', U.x1, U.x2)] };
       if (byAdmin) extra.pm_user_id = U.pm;
-      if (type !== 'procurement') extra.dev_party = label('开发方', U.x3, type === 'outsource' ? U.m1 : null);
+      // FB-1 B26：开发方只设一名负责人——外包用 responsible_user_id（领导 = 负责人 = 同一人）；自研旧字段只填领导（FB-1b：按单一负责人处理，领导即生效负责人）。旧字段两个不同账号的 400 见 FB1 用例。
+      if (type !== 'procurement') extra.dev_party = type === 'outsource' ? { name: '开发方', responsible_user_id: U.x3 } : label('开发方', U.x3, null);
       const pid = await create(extra, byAdmin ? U.admin : U.pm);
       const view = await detail(pid);
       assert.strictEqual(view.project.pm_user_id, U.pm);
       assert.deepStrictEqual(view.parties.map((p) => [p.name, p.owner.user_id, p.delegate?.user_id ?? null]), type === 'procurement'
         ? [['甲部', U.own, U.del], ['乙部', U.x1, U.x2]]
-        : [['甲部', U.own, U.del], ['乙部', U.x1, U.x2], ['开发方', U.x3, type === 'outsource' ? U.m1 : null]]);
+        : [['甲部', U.own, U.del], ['乙部', U.x1, U.x2], ['开发方', U.x3, U.x3]]); // FB-1b：自研旧载荷只填领导 → 领导即生效负责人
       assert.ok(view.members.every((m) => m.status === 'joined' && m.joined_at), '保存后直接加入');
       const mine = await detail(pid, U.del);
       assert.deepStrictEqual(mine.me.delegate_of_parties, [view.parties[0].id]);
@@ -126,6 +127,11 @@ function defineMembershipCases(T) {
     const dev = { side: 'dev', ...label('开发方', U.x1, null) };
     assert.strictEqual((await post(U.pm, '/projects/' + pid + '/parties', dev)).status, 201);
     expectErr(await post(U.pm, '/projects/' + pid + '/parties', { ...dev, leader_user_id: U.x2 }), 409, 'SYSBUILD_STATE');
+    // FB-1e：新增需求方时领导与负责人给同一账号 → 400（读取层「须由不同账号担任」）。建档路径另有「同一项目的指定账号不能重复」同码同字段的第二道，盖住了读取层这一道；
+    //   新增参与方没有那一道（没有这条断言时，去掉读取层判定只会变成加成员时的 409「已有本项目成员记录」，上面的建档断言看不出来）。
+    const sameAccount = await post(U.pm, '/projects/' + pid + '/parties', { side: 'demand', ...label('丙部', U.x3, U.x3) });
+    expectErr(sameAccount, 400, 'SYSBUILD_INVALID_INPUT');
+    assert.deepStrictEqual([sameAccount.body.field, sameAccount.body.message], ['representative_user_id', '领导与负责人须由不同账号担任']);
     assert.strictEqual((await post(U.admin, '/projects/' + pid + '/pm', { pm_user_id: U.admin, reason: '接管项目' })).status, 200);
     assert.strictEqual((await detail(pid, U.admin)).parties[0].actions.assign_people, true);
     expectErr(await put(U.pm, partyPath, change), 403, 'SYSBUILD_FORBIDDEN');
@@ -178,12 +184,13 @@ function defineMembershipCases(T) {
     assert.strictEqual(rotation.status, 200, rotation.text);
     const dev = (await detail(pid)).parties[1];
     assert.strictEqual(dev.owner.user_id, U.x2);
-    assert.strictEqual(dev.delegate, null);
-    assert.strictEqual((await put(U.pm, assignment(dev), swap(dev, U.x2, U.x3))).status, 200);
+    assert.strictEqual(dev.delegate.user_id, U.x2, 'FB-1b：旧字段只填领导换人 = 单一负责人，领导即生效负责人');
+    // B26 / B28：开发方只设一名负责人——旧字段给两个不同账号 400（见 FB1 用例）；领导与负责人给同一账号 = 单一负责人，已是同一人则不变。
+    assert.strictEqual((await put(U.pm, assignment(dev), swap(dev, U.x2, U.x2))).status, 200);
     const newDev = (await detail(pid)).parties[1];
     assert.strictEqual(newDev.owner.appointment_id, dev.owner.appointment_id);
+    assert.strictEqual(newDev.delegate.member_id, newDev.owner.member_id);
     assert.strictEqual((await post(U.pm, '/members/' + newDev.owner.member_id + '/remove', { reason: '离开项目' })).status, 200);
-    assert.strictEqual((await post(U.pm, '/members/' + newDev.delegate.member_id + '/remove', { reason: '离开开发方' })).status, 200);
     const end = await detail(pid, U.del);
     assert.strictEqual(end.parties[1].owner, null);
     assert.strictEqual(end.parties[1].delegate, null);
@@ -335,7 +342,7 @@ function defineMembershipCases(T) {
   });
 
   test(QUALIFICATION + '：同一负责人随换领导换授权，旧修订不可办理，改发保持历史来源', async () => {
-    const pid = await create();
+    const pid = await create({ dev_party: { name: '开发方', responsible_user_id: U.fixtureDevLeader } }); // B26：开发方单一负责人
     const ini = await H.produceEffectiveInitiation(pid);
     assert.ok(ini);
     const party = (await detail(pid)).parties[0];
@@ -410,7 +417,7 @@ const MEMBERSHIP_MUTATIONS = [
   { id: 'D2：加成员不拦操作人本人', expect: [PROTECTION], edits: [{ file: 'membership-people.js', from: 'if (userId === Number(operator.id) || userId === Number(project.pm_user_id)) throw stateError(', to: 'if (false) throw stateError(' }] },
   { id: '成员管理只读否决被去掉（只读 PM 可建参与方）', expect: [PROTECTION], edits: [{ file: 'rules.js', from: "party_add: Object.freeze({\n    can: canActAsPm,", to: "party_add: Object.freeze({\n    can: (identity) => identity.isPm," }] },
   { id: 'R8：添加成员按 person_name 键拒绝（键出现即拒，不按值判断）', expect: [PROTECTION], edits: [{ file: 'membership.js', from: "if (Object.prototype.hasOwnProperty.call(body, 'person_name'))", to: 'if (false)' }] },
-  { id: '授权可授给本方现任负责人本人', expect: [PROTECTION], edits: [{ file: 'membership-people.js', from: 'if (leaderId === representativeId)', to: 'if (false)' }] },
+  { id: '新增需求方允许领导与负责人同一账号', expect: [PERMISSIONS], edits: [{ file: 'membership-people.js', from: 'if (leaderId === representativeId)', to: 'if (false)' }] },
   { id: '移出成员不级联本人名下的授权', expect: [PROTECTION], edits: [{ file: 'membership-people.js', from: "for (const item of delegations) await revokeDelegation(q, operator, projectId, item, '成员移出');", to: '' }] },
   { id: '状态查表：已终止放行 membership', expect: [PERMISSIONS], edits: [{ file: 'rules.js', from: 'membership: Object.freeze({ active: true, paused: true, terminated: false, closed: true })', to: 'membership: Object.freeze({ active: true, paused: true, terminated: true, closed: true })' }] },
   { id: '检查顺序：项目状态 409 先于权限 403（成员动作）', expect: [PERMISSIONS], edits: [{ file: 'rules.js', from: 'if (!def.can(identity, project, t)) return', to: 'if (!def.can(identity, project, t) && projectAllowsWrite(project.status, OP_KIND[op])) return' }] },

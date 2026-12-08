@@ -135,10 +135,19 @@ function projectCompletion(status, closing, today) {
   return { date, days_remaining: days, tone, delay_days: delay, as_of: today };
 }
 
-// 项目层结项的业务前置由计划视图和结项端点共用。
+// 阶段完成的业务前置由计划视图和收口端点共用：
+//   非结项阶段若存在未完成的本阶段必做卡片，不得标为完成；项目层结项额外核对全项目必做项、批次上线、结项包与未结工作。
 function closeBlockers(node, facts) {
-  if (node.template_key !== 'p_closing' || node.batch_id !== null) return [];
   const f = facts || {};
+  if (node.template_key !== 'p_closing' || node.batch_id !== null) {
+    const nodeMissing = (f.missingCardsByNode && f.missingCardsByNode[node.id]) || [];
+    if (!nodeMissing.length) return [];
+    return [{
+      code: 'REQUIRED_CARDS_INCOMPLETE',
+      message: '以下本阶段必做事项尚未完成，不能标为完成：' + nodeMissing.map((card) => card.name).join('、'),
+      node_ids: [node.id],
+    }];
+  }
   const out = [];
   const closingCards = f.closingCards || [];
   if (!(f.closing && typeof f.closing.closingEffectiveAt === 'string') && !closingCards.some((card) => card.key === 'closing')) {
@@ -291,6 +300,21 @@ function createPlanRoutes(ctx) {
     rules.assertVisible(access);
     return { batch, access };
   }
+  // FB-2h H7：节点最近一次收口 / 重开事件的编号（没有为 null）。读接口节点字段 last_close_event_id 与收口端点的 expected_node_event_id 比对同用这个口径（事件类型 node_closed / node_reopened，对象 = 该节点）。
+  //   FB-2z-s4a：集合定义移到 node-completion.js（「一并完成」候选的 last_close_event_id 同用），这里引用同一个常量，不各写一份。
+  const CLOSE_EVENT_TYPES_SQL = completion.CLOSE_EVENT_TYPES_SQL;
+  //   FB-2h L6：带 project_id 过滤，与读侧 lastCloseEventsOf 同口径。node_cascade_reopened 目前没有写入方（routes 里没有一处写它），所以不在 CLOSE_EVENT_TYPES_SQL 里；
+  //   以后恢复写入该事件时，要同步把它加进 CLOSE_EVENT_TYPES_SQL，否则读侧 last_close_event_id 与收口端点的比对会漏掉级联重开。
+  async function lastNodeCloseEventId(q, projectId, nid) {
+    const row = await q.get(`SELECT id FROM sysbuild_events WHERE project_id = ? AND object_type = 'node' AND object_id = ? AND event_type IN ${CLOSE_EVENT_TYPES_SQL} ORDER BY id DESC LIMIT 1`, [projectId, nid]);
+    return row ? Number(row.id) : null;
+  }
+  async function lastCloseEventsOf(q, projectId) {
+    const rows = await q.all(`SELECT object_id AS nid, MAX(id) AS id FROM sysbuild_events WHERE project_id = ? AND object_type = 'node' AND event_type IN ${CLOSE_EVENT_TYPES_SQL} GROUP BY object_id`, [projectId]);
+    const out = {};
+    for (const r of rows) out[r.nid] = Number(r.id);
+    return out;
+  }
   // 整个项目的批次 / 节点 / 排期记录（读接口与收口前置共用）。
   async function loadPlanData(q, projectId) {
     const batches = await q.all('SELECT id, project_id, seq, name, is_default, status, dev_assignee_member_id FROM sysbuild_batches WHERE project_id = ? ORDER BY seq, id', [projectId]);
@@ -319,12 +343,22 @@ function createPlanRoutes(ctx) {
     const facts = { overall: (await effectiveOverallVersionId(q, projectId)) !== null };
     // C6a：整体验收结项的收口前置事实（结项包生效时刻、批次上线情况；与结项包提交前置同一个函数 entries-core.closingFactsOf）
     facts.closing = await entriesCore.closingFactsOf(q, projectId);
-    const closing = nodes.find((node) => node.template_key === 'p_closing' && node.batch_id === null && node.status === 'in_progress');
-    if (closing) {
+    facts.missingCardsByNode = {};
+    // B24（299 L1）：incomplete_required_cards 始终计算（原先全部节点都未开始时不取卡片，新项目的每个阶段都显示「没有未完成必做卡」）。
+    {
       const project = await q.get('SELECT id, build_type FROM sysbuild_projects WHERE id = ?', [projectId]);
-      facts.closingCards = stageCards.missingCards(await stageCards.loadProjectCards(q, project), true);
-      facts.pendingWork = await pendingClosingWork(q, projectId);
-      facts.completionCandidates = await completion.completionCandidates(q, projectId, { excludeId: closing.id });
+      const allCards = await stageCards.loadProjectCards(q, project);
+      for (const card of allCards) {
+        if (!card.required || card.complete) continue;
+        if (!hasKey(facts.missingCardsByNode, card.node_id)) facts.missingCardsByNode[card.node_id] = [];
+        facts.missingCardsByNode[card.node_id].push(card);
+      }
+      const closing = nodes.find((node) => node.template_key === 'p_closing' && node.batch_id === null && node.status === 'in_progress');
+      if (closing) {
+        facts.closingCards = stageCards.missingCards(allCards, true);
+        facts.pendingWork = await pendingClosingWork(q, projectId);
+        facts.completionCandidates = await completion.completionCandidates(q, projectId, { excludeId: closing.id, day: today() }); // B22：按收口日校验实际开始
+      }
     }
     return { batches, nodes, recsByNode, activeAssignees, facts, overallPending: await overallPendingOf(q, projectId) };
   }
@@ -388,12 +422,18 @@ function createPlanRoutes(ctx) {
       const batch = n.batch_id === null ? null : (batchById[n.batch_id] || null);
       const actions = {};
       for (const [flag, op, corrects] of NODE_ACTION_OPS) actions[flag] = rules.opAllowed(op, access, project, nodeTarget(n, batch, recs, corrects, data.overallPending, data.devStartReady[n.id]));
-      if (n.template_key === 'p_closing' && n.batch_id === null && (data.facts.closingCards?.length || data.facts.pendingWork?.length)) actions.close = false;
+      // B22（299 M3）：收口标志与 close_blockers、写端点 POST …/close 的前置检查同一份事实、同一个函数 closeBlockers——
+      //   进行中节点只要有收口前置未满足（缺必做卡 / 结项包未生效 / 批次未上线 / 有未结工作……）标志就为假，「标志为真则执行不会被前置拦下」。
+      const blockers = n.status === 'in_progress' ? closeBlockers(n, data.facts) : [];
+      if (blockers.length > 0) actions.close = false;
       return Object.assign({
         id: n.id, batch_id: n.batch_id, template_key: n.template_key, name: n.name, g_stage: n.g_stage, sort_order: n.sort_order,
         is_golive_milestone: n.is_golive_milestone === 1, status: n.status, opened_at: n.opened_at, closed_at: n.closed_at,
+        // FB-2h H7：最近一次收口 / 重开事件编号（没有为 null），收口表单按打开时所见带回 expected_node_event_id
+        last_close_event_id: hasKey(data.lastCloseEvents || {}, n.id) ? data.lastCloseEvents[n.id] : null,
       }, deriveSchedule(n, recs, todayStr), {
-        close_blockers: n.status === 'in_progress' ? closeBlockers(n, data.facts) : [],
+        close_blockers: blockers,
+        incomplete_required_cards: (data.facts.missingCardsByNode?.[n.id] || []).map((card) => ({ key: card.key, name: card.name })),
         ...(n.template_key === 'p_closing' && n.batch_id === null ? { completion_candidates: data.facts.completionCandidates || [] } : {}),
         has_baseline: recs.some((r) => r.kind === 'baseline'),
         plan_write_mode: planWriteMode(recs, data.facts.overall),
@@ -419,6 +459,7 @@ function createPlanRoutes(ctx) {
     const row = await q.get('SELECT build_type FROM sysbuild_projects WHERE id = ?', [projectId]);
     access.buildType = row.build_type;
     const data = await loadPlanData(q, projectId);
+    data.lastCloseEvents = await lastCloseEventsOf(q, projectId);
     const todayStr = today();
     data.reports = {};
     data.devStartReady = {};
@@ -576,20 +617,33 @@ function createPlanRoutes(ctx) {
   router.post('/sysbuild/nodes/:nid/close', parseJsonBody, handle(async (req, res) => {
     const nid = readIdParam(req.params.nid, 'nid', '节点编号');
     const body = bodyOf(req);
-    onlyKeys(body, ['complete_node_ids']);
+    onlyKeys(body, ['complete_node_ids', 'expected_node_event_id', 'expected_stage_events']);
     const completionIds = completion.readCompletionIds(body.complete_node_ids);
+    // FB-2z-s4a（349 H1）：「一并完成」的阶段各自绑定页面所见的最近一次收口 / 重开事件编号；可省略（不带不核），带了在写事务内（completeSelected）逐项比对，任一不符整笔 409
+    const expectedStageEvents = completion.readExpectedStageEvents(body.expected_stage_events, completionIds);
+    // FB-2h H7（318 M5）：节点收口绑定页面所见的最近一次收口 / 重开事件（读接口节点的 last_close_event_id）——JSON 正整数，或显式 null（页面所见为「没有过收口 / 重开事件」）；键不存在 = 不核（旧调用）。
+    //   写法同上线端点（FB-2g G11 同一写法）：类型不对 400；比对在写事务内、权限 / 节点状态判定之后、任何写入之前，不符 409。
+    let expectedNodeEventId;
+    if (Object.hasOwn(body, 'expected_node_event_id')) {
+      const raw = body.expected_node_event_id;
+      if (raw !== null && (typeof raw !== 'number' || !Number.isSafeInteger(raw) || raw <= 0)) throw invalid('页面所见的阶段收口事件编号不合法', 'expected_node_event_id');
+      expectedNodeEventId = raw;
+    }
     const user = req.user;
     const out = await db.withWriteTxn(async (q) => {
       const { node, batch, recs, access } = await loadNodeCtx(q, nid, user);
       rules.assertOp('node_close', access, access.project, nodeTarget(node, batch, recs, null));
+      if (expectedNodeEventId !== undefined && (await lastNodeCloseEventId(q, node.project_id, nid)) !== expectedNodeEventId) {
+        throw stateError('阶段的收口 / 重开记录已变化，请刷新后核对再完成');
+      }
       // 业务规则：收口前置检查（与读接口 close_blockers 同一个函数）。
       const day = today();
       const closing = node.template_key === 'p_closing' && node.batch_id === null;
-      const blockers = closing ? closeBlockers(node, (await loadPlanData(q, node.project_id)).facts) : [];
+      const blockers = closeBlockers(node, (await loadPlanData(q, node.project_id)).facts);
       if (blockers.length > 0) throw Object.assign(makeError(409, 'SYSBUILD_CLOSE_BLOCKED', '收口前置条件未满足'), { blockers });
       if (!closing && completionIds.length) throw completion.ineligibleSelection();
       const completedNodeIds = await completion.completeSelected(q, {
-        projectId: node.project_id, excludeId: nid, ids: completionIds, day,
+        projectId: node.project_id, excludeId: nid, ids: completionIds, day, expectedStageEvents,
         operatorId: Number(user.id), operatorName: operatorNameOf(user), via: 'closing',
       });
       // codex 17 号 M-1：自动记的实际结束不得早于该节点最后一条实际开始（含更正）——在条件 UPDATE 之前核对。更正端点已拒绝未来日期，

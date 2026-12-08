@@ -3,13 +3,14 @@
 const { makeError } = require('./db');
 const { hasControlChar } = require('./rules');
 const { ACCEPTANCE_NODE_KEYS, ACTIVE_BATCH_STATUSES } = require('./templates');
-const { currentScopePlans } = require('./scope-plans');
+const { currentScopePlans, planDigest } = require('./scope-plans');
 const materialCore = require('./materials-core');
 const { batchLiveState } = require('./entries-core');
 
 const CUSTOM_PREFIX = 'required-custom-';
+const RAW_REQ_KEY = 'raw-requirements';
 const MATERIALS = Object.freeze({
-  'initiation-basis': { name: '立项依据', required: true, declare: true },
+  'initiation-basis': { name: '立项依据', required: true, attachments: true },
   'contract-order': { name: '合同或订单', required: true, declare: true },
   'requirements-document': { name: '需求文档', required: true, attachments: true },
   'acceptance-record': { name: '验收记录', required: true, attachments: true },
@@ -31,7 +32,7 @@ function nodeCards(buildType, node) {
   if (node.batch_id === null) {
     if (node.template_key === 'p_initiation') { material('initiation-basis'); confirm('initiation', '立项确认'); }
     if (node.template_key === 'p_contract' && buildType !== 'inhouse') material('contract-order');
-    if (node.template_key === 'p_overall') { material('requirements-document'); confirm('overall', '范围确认'); automatic('project-plan', '项目计划'); }
+    if (node.template_key === 'p_overall') { material('requirements-document'); automatic('project-plan', '项目计划'); confirm('overall', '需求与计划确认'); }
     if (node.template_key === 'p_closing') confirm('closing', '结项确认');
     return result;
   }
@@ -47,6 +48,11 @@ function nodeCards(buildType, node) {
 }
 
 function classifyMaterial(buildType, node, key, row) {
+  if (key === RAW_REQ_KEY) {
+    return node.batch_id === null && node.template_key === 'p_overall'
+      ? { key: RAW_REQ_KEY, kind: 'material', name: '原始需求说明', required: false, raw_requirements: true }
+      : { invalid: 'wrong_stage' };
+  }
   if (Object.hasOwn(MATERIALS, key)) {
     return nodeCards(buildType, node).find((card) => card.key === key) || { invalid: 'wrong_stage' };
   }
@@ -69,6 +75,15 @@ function frozenReason(snapshot) {
   return validReason(materialCore.snapshotObject(snapshot).no_written_basis_reason);
 }
 
+async function isCustomCardRemoved(q, projectId, materialId) {
+  if (!materialId) return false;
+  const row = await q.get(
+    "SELECT id FROM sysbuild_events WHERE project_id = ? AND object_type = 'material' AND object_id = ? AND event_type = 'material_card_removed' ORDER BY id DESC LIMIT 1",
+    [projectId, materialId]
+  );
+  return !!row;
+}
+
 async function materialState(q, projectId, nodeId, descriptor, row) {
   const material = row === undefined
     ? await q.get('SELECT id, name FROM sysbuild_materials WHERE node_id = ? AND material_key = ?', [nodeId, descriptor.key]) : row;
@@ -82,10 +97,10 @@ async function materialState(q, projectId, nodeId, descriptor, row) {
   let declaration = null;
   if (!qualified.length && descriptor.declare) {
     const latest = await q.get(
-      "SELECT id, payload_json FROM sysbuild_events WHERE project_id = ? AND object_type = 'material' AND object_id = ? AND event_type = 'material_not_applicable' ORDER BY id DESC LIMIT 1",
+      "SELECT id, event_type, payload_json FROM sysbuild_events WHERE project_id = ? AND object_type = 'material' AND object_id = ? AND event_type IN ('material_not_applicable', 'material_applicable_restored') ORDER BY id DESC LIMIT 1",
       [projectId, material.id]
     );
-    if (latest) {
+    if (latest && latest.event_type === 'material_not_applicable') {
       const upload = versions.length ? await q.get(
         "SELECT id FROM sysbuild_events WHERE project_id = ? AND object_type = 'material_version' AND object_id = ? AND event_type = 'material_version_created' ORDER BY id DESC LIMIT 1",
         [projectId, versions[0].id]
@@ -125,18 +140,18 @@ async function submissionBasis(q, pkg, buildType, selected) {
   if (nodes.length !== 1 || nodes[0].status === 'cancelled') return { ok: false, declaration: null };
   const nodeId = nodes[0].id;
   if (selected.some((m) => m.node_id === nodeId && m.material_key === key && materialCore.isQualifiedVersion(m))) return { ok: true, declaration: null };
-  if (pkg.type !== 'initiation') return { ok: false, declaration: null };
-  const state = await materialState(q, pkg.project_id, nodeId, { key, ...MATERIALS[key] });
-  return { ok: !!state.declaration, declaration: state.declaration };
+  return { ok: false, declaration: null };
 }
 
-async function loadProjectCards(q, project) {
+// FB-1 B29（300 M4）：options.nodeId 把读取范围收到一个节点——只关心某个阶段（自动完结判断）的调用不必加载全项目卡片，其他阶段的数据异常不会阻断当前操作。
+async function loadProjectCards(q, project, options) {
+  const onlyNodeId = options && options.nodeId ? options.nodeId : null;
   const nodes = await q.all(
     `SELECT n.id, n.batch_id, n.name, n.template_key, n.status, n.is_golive_milestone, b.status AS batch_status, b.name AS batch_name
        FROM sysbuild_nodes n LEFT JOIN sysbuild_batches b ON b.id = n.batch_id AND b.project_id = n.project_id
-      WHERE n.project_id = ?
+      WHERE n.project_id = ? AND (? IS NULL OR n.id = ?)
       ORDER BY CASE WHEN n.batch_id IS NULL AND n.template_key = 'p_closing' THEN 2 WHEN n.batch_id IS NULL THEN 0 ELSE 1 END, b.seq, n.sort_order, n.id`,
-    [project.id]
+    [project.id, onlyNodeId, onlyNodeId]
   );
   const versions = await q.all(
     `SELECT p.type, p.batch_id, v.id, v.snapshot_json
@@ -144,7 +159,9 @@ async function loadProjectCards(q, project) {
       WHERE p.project_id = ?`, [project.id]
   );
   const effective = Object.fromEntries(versions.map((v) => [`${v.type}:${v.batch_id}`, v]));
-  const plan = await currentScopePlans(q, project.id, project.build_type);
+  // 项目计划卡只在 p_overall 上有；只读某个节点时，该节点不是 p_overall 就不取计划（计划取数的异常也不波及当前阶段）。
+  const plan = !onlyNodeId || nodes.some((n) => n.batch_id === null && n.template_key === 'p_overall')
+    ? await currentScopePlans(q, project.id, project.build_type) : null;
   const result = [];
   for (const node of nodes) {
     if (node.status === 'cancelled' || (node.batch_id !== null && !ACTIVE_BATCH_STATUSES.includes(node.batch_status))) continue;
@@ -153,14 +170,22 @@ async function loadProjectCards(q, project) {
     const defs = nodeCards(project.build_type, node);
     for (const m of stored) {
       const custom = classifyMaterial(project.build_type, node, m.material_key, m);
-      if (custom?.custom) defs.push(custom);
+      if (custom?.custom && !(await isCustomCardRemoved(q, project.id, m.id))) defs.push(custom);
     }
     for (const card of defs) {
       const view = { ...card, node_id: node.id, node_name: node.name, batch_id: node.batch_id, batch_name: node.batch_name };
       if (card.kind === 'confirmation') {
         view.complete = Object.hasOwn(effective, `${card.key}:${node.batch_id}`);
       } else if (card.kind === 'automatic') {
-        view.complete = card.key === 'project-plan' ? plan.blocked === null : (await batchLiveState(q, node.batch_id)).live;
+        if (card.key === 'project-plan') {
+          view.complete = plan.blocked === null;
+          view.plan_blocked = plan.blocked || null;
+          view.missing_plan_nodes = plan.missing_nodes || [];
+          view.required_plan_nodes = plan.required_nodes || [];
+          view.plan_digest = planDigest(plan.required_nodes || []); // FB-2g G9：与提交事务冻结的 facts.plan.entries 同一个摘要函数
+        } else {
+          view.complete = (await batchLiveState(q, node.batch_id)).live;
+        }
       } else {
         const row = byKey[card.key] || null;
         const state = await materialState(q, project.id, node.id, card, row);
@@ -193,4 +218,51 @@ function assertPlacement(descriptor) {
   if (descriptor?.invalid === 'missing_custom') throw stateError('请先在当前阶段建立这张材料卡片');
 }
 
-module.exports = { CUSTOM_PREFIX, classifyMaterial, requiresAttachments, materialState, validReason, frozenReason, submissionBasis, loadProjectCards, missingCards, missingCardNames, assertPlacement };
+async function loadRawRequirementsState(q, projectId, nodeId) {
+  const material = await q.get('SELECT id, name FROM sysbuild_materials WHERE node_id = ? AND material_key = ?', [nodeId, RAW_REQ_KEY]);
+  if (!material) return { material_id: null, version_count: 0, latest_version: null, review: null, reviews: [] };
+  const versions = await q.all('SELECT id FROM sysbuild_material_versions WHERE material_id = ? ORDER BY version_no DESC', [material.id]);
+  if (!versions.length) return { material_id: material.id, version_count: 0, latest_version: null, review: null, reviews: [] };
+  const latestRecord = await materialCore.materialVersionRecord(q, versions[0].id);
+  const latestVersion = await materialCore.materialView(q, latestRecord);
+  const reviewRows = await q.all(
+    `SELECT id, event_type, payload_json, operator_name, created_at
+       FROM sysbuild_events
+      WHERE project_id = ? AND object_type = 'material' AND object_id = ?
+        AND event_type IN ('raw_requirements_acked', 'raw_requirements_returned')
+      ORDER BY id ASC`,
+    [projectId, material.id]
+  );
+  const reviews = reviewRows.map((row) => {
+    let payload = {};
+    try { payload = JSON.parse(row.payload_json || '{}') || {}; } catch (_) { payload = {}; }
+    return {
+      id: row.id,
+      status: row.event_type === 'raw_requirements_acked' ? 'acked' : 'returned',
+      by: row.operator_name || null,
+      at: row.created_at || null,
+      note: payload.note || null,
+      reason: payload.reason || null,
+      version_id: payload.version_id || null,
+      version_no: payload.version_no || null,
+    };
+  });
+  let review = null;
+  if (reviews.length) {
+    const latestReview = reviews[reviews.length - 1];
+    const latestUpload = await q.get(
+      "SELECT id FROM sysbuild_events WHERE project_id = ? AND object_type = 'material_version' AND object_id = ? AND event_type = 'material_version_created' ORDER BY id DESC LIMIT 1",
+      [projectId, versions[0].id]
+    );
+    if (!latestUpload || latestReview.id > latestUpload.id) review = latestReview;
+  }
+  return { material_id: material.id, version_count: versions.length, latest_version: latestVersion, review, reviews };
+}
+
+// FB-1d M3（305 B25）：原始需求最新版当前能否被收悉 / 退回——有最新版，且它还没被确认收悉（退回后可再收悉或再退回）。
+//   材料列表的 raw_requirements.actions.ack / return_raw 与写端点（ack / return，事务内重读状态）共用这一个判定，已收悉的版本被旧页面再次收悉 / 退回时写端点 409。
+function rawRequirementsReviewable(rawState) {
+  return !!rawState && rawState.latest_version !== null && !(rawState.review && rawState.review.status === 'acked');
+}
+
+module.exports = { CUSTOM_PREFIX, RAW_REQ_KEY, classifyMaterial, requiresAttachments, isCustomCardRemoved, materialState, loadRawRequirementsState, rawRequirementsReviewable, validReason, frozenReason, submissionBasis, loadProjectCards, missingCards, missingCardNames, assertPlacement };

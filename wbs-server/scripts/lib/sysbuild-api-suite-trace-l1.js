@@ -22,9 +22,7 @@ function defineTraceL1Cases(T) {
   const detail = async (eid) => { const r = await get(U.pm, `/sysbuild/entries/${eid}`); assert.strictEqual(r.status, 200, r.text); return r.body.entry; };
   async function scene(withDev = true) {
     const pid = await H.newProject();
-    const eff = await H.produceEffectiveOverall(pid);
-    await addMember(pid, U.m1, { party: eff.party });
-    const s = { pid, eff, batch: await H.defaultBatchId(pid) };
+    const s = { pid, batch: await H.defaultBatchId(pid) };
     if (withDev) {
       s.dev = await addParty(pid, '研发方', 'dev');
       s.owner = await addMember(pid, U.x1, { party: s.dev });
@@ -33,6 +31,9 @@ function defineTraceL1Cases(T) {
       await addDelegation(s.dev, s.delegate, s.apt, 'active');
       await addMember(pid, U.x3, { party: s.dev });
     }
+    const eff = await H.produceEffectiveOverall(pid);
+    s.eff = eff;
+    await addMember(pid, U.m1, { party: eff.party });
     return s;
   }
   const scopeMod = () => require(path.join(T.getModuleDir(), 'submission-scope.js'));
@@ -235,7 +236,7 @@ const TRACE_L1_MUTATIONS = [
   mu('送审拒绝状态码一律409', 'scope材料删除遮蔽', 'rules.js', 'status: [400, 500].includes(msg.status) ? msg.status : 409, code: msg.code', 'status: 409, code: msg.code'),
   {"id":"L1 scope漏包附件来源","expect":["L1 留痕：scope四来源附件"],"edits":[{"file":"submission-scope.js","from":"const rows = await readAttachmentSet(q, { ...owner, projectId: pkg.project_id });","to":"const rows = [];"}]},
   {"id":"L1 scope漏材料附件来源","expect":["L1 留痕：scope四来源附件"],"edits":[{"file":"submission-scope.js","from":"[...rows, ...materials.flatMap((m) => m.frozen)]","to":"rows"}]},
-  {"id":"L1 scope材料不可用仍通过","expect":["L1 留痕：scope材料删除遮蔽"],"edits":[{"file":"submission-scope.js","from":"const materials = await materialsCore.selectedMaterials(q, pkg.project_id, snapshot, { usable: true });","to":"const materials = await materialsCore.selectedMaterials(q, pkg.project_id, snapshot, { usable: false });"}]},
+  {"id":"L1 scope材料不可用仍通过","expect":["L1 留痕：scope材料删除遮蔽"],"edits":[{"file":"submission-scope.js","from":"const materials = await materialsCore.selectedMaterials(q, projectId, snapshot, { usable: true });","to":"const materials = await materialsCore.selectedMaterials(q, projectId, snapshot, { usable: false });"}]},
   // M2043（撤回的零行拒绝）：expect 改挂 sysbuild-api-suite-c5.js 的探针用例（A.5）；id 不变（`L1 放弃版本零行未拒绝`）
   { id: 'L1 放弃版本零行未拒绝', expect: ['C5：撤回条件更新探针'], edits: [{ file: 'confirm.js', from: "if (up.changes === 0) throw stateError('版本状态已变化，请刷新后重试');\n      const revs", to: 'const revs' }] },
 ];

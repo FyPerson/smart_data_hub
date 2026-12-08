@@ -23,6 +23,8 @@ const T_CPKG = `${P}结项包提交`;
 const T_GB = `${P}读接口只留阻塞原因与动作标志`;
 const T_GOLIVE = `${P}确认试运行结束`;
 const T_REVOKE = `${P}撤销上线`;
+const T_G11 = 'FB2g G11 撤销上线绑定页面所见的上线事件（expected_golive_event_id，314 H6）';
+const T_H7_GOLIVE = 'FB2h H7 正式上线绑定页面所见的最近上线 / 撤销事件（expected_golive_event_id，318 M5）';
 const T_CLOSE = `${P}整体结项`;
 const T_FLAGS = `${P}actions 同源`;
 const T_RULES = `${P}rules`;
@@ -283,16 +285,16 @@ function defineGoliveCases(T) {
     assert.strictEqual((await tasksOf(pv3)).length, 0, '被拒不生成任务');
   });
 
-  test(`${T_UAT}——普通验收阶段先完成，独立发起验收确认后即可上线`, async () => {
+  test(`${T_UAT}——验收必做卡未完成前阻止收口，验收确认生效后自动完结并可上线`, async () => {
     const s = await mkPlan({ buildType: 'outsource' });
     const uat = await startNode(s.pid, 'b_uat');
-    const ok = await closeNodeReq(uat);
-    assert.strictEqual(ok.status, 200, ok.text);
-    assert.strictEqual((await nodeRow(uat)).status, 'closed');
+    expectErr(await closeNodeReq(uat), 409, 'SYSBUILD_CLOSE_BLOCKED', '验收必做卡未完成阻止收口');
+    assert.strictEqual((await nodeRow(uat)).status, 'in_progress');
     const denied = await goliveReq(U.pm, s.batch1);
     expectErr(denied, 409, 'SYSBUILD_GOLIVE_BLOCKED');
     assert.deepStrictEqual(denied.body.blockers.map((blocker) => blocker.code), ['ACCEPT_NOT_EFFECTIVE']);
     await H.acceptEffective(s.pid, s.batch1);
+    assert.strictEqual((await nodeRow(uat)).status, 'closed', '验收确认生效后 b_uat 自动完结');
     // 外包批次的其余节点收口后可上线；里程碑是「试运行结束」b_trial
     await H.closeBatchNodes(s.pid, s.batch1);
     const g = await post(U.pm, `/sysbuild/batches/${s.batch1}/golive`);
@@ -353,6 +355,7 @@ function defineGoliveCases(T) {
     async function overallDraftProject() {
       const pid = await newProject();
       await seedParty(pid, '甲部', U.own, U.del);
+      await H.seedDevParty(pid);
       await H.seedEffectiveInitiation(pid);
       const vid = await mkVersion(await mkPackage(pid, 'overall'));
       await H.planAllNodes(pid);
@@ -382,8 +385,8 @@ function defineGoliveCases(T) {
     assert.strictEqual(fails.length, 0, fails.join(' ‖ ')); // 单行：变异记录只保留失败信息首行，各标签都要在这一行里
   });
 
-  // ═══════════════════════ 5 结项包提交（§2）═══════════════════════
-  test(`${T_CPKG}——结项包：确认人 = 每个需求部门的生效代表人各一条（不含负责人）；提交前置 = 每个有效批次已正式上线（未上线 409 并列出批次）；缺代表人拒绝并列出参与方；父总体版本取现行版本（建草稿与提交都重写）；草稿期间 parent 过期不拒绝`, async () => {
+  // ═══════════════════════ 5 结项包提交（§2；一头一尾：结项由需求方现任领导确认）═══════════════════════
+  test(`${T_CPKG}——结项包：确认人 = 每个需求部门的现任领导各一条（不含负责人）；提交前置 = 每个有效批次已正式上线（未上线 409 并列出批次）；缺现任领导拒绝并列出参与方；父总体版本取现行版本（建草稿与提交都重写）；草稿期间 parent 过期不拒绝`, async () => {
     const s = await mkPlan({ partyB: true });
     const clPk = await mkPackage(s.pid, 'closing');
     const clV = await mkVersion(clPk);
@@ -393,7 +396,7 @@ function defineGoliveCases(T) {
     expectErr(r0, 409, 'SYSBUILD_STATE', '批次未上线');
     assert.strictEqual(r0.body.message, '不能提交结项：以下批次还没有正式上线：第 1 批');
     assert.strictEqual((await get(U.pm, `/sysbuild/package-versions/${clV}`)).body.actions.submit, false);
-    // ② 上线后：提交成功，确认人只有两个代表人
+    // ② 上线后：提交成功，确认人为两个需求部门的现任领导，不重复发领导知悉
     await ready(s);
     await goLive(s);
     await sqlRun('UPDATE sysbuild_package_versions SET parent_overall_version_id = NULL WHERE id = ?', [clV]); // 夹具：草稿的 parent 丢了
@@ -405,24 +408,25 @@ function defineGoliveCases(T) {
     assert.strictEqual(sheetCl.status, 200, String(sheetCl.text).slice(0, 200)); // 需求确认单导出对结项包不报错
     assert.ok(sheetCl.text.includes('结项包'), '确认单写中文类型名');
     const tasks = await tasksOf(clV);
-    assert.deepStrictEqual(tasks.map((t) => t.user_id).sort((a, b) => a - b), [U.del, U.x2].sort((a, b) => a - b), '结项包确认人 = 每个需求部门的生效代表人，不含负责人');
+    assert.deepStrictEqual(tasks.map((t) => t.user_id).sort((a, b) => a - b), [U.own, U.x1].sort((a, b) => a - b), '结项包确认人 = 每个需求部门的现任领导');
     assert.deepStrictEqual(tasks.map((t) => t.party_id).sort((a, b) => a - b), [s.A, s.B].sort((a, b) => a - b));
     const noticeRows = await sqlAll("SELECT ref_id, recipient_user_id FROM sysbuild_send_intents WHERE purpose = 'leader_confirmation_notice' AND ref_id IN (?, ?) ORDER BY id", tasks.map((t) => t.rev_id));
-    assert.deepStrictEqual(noticeRows.map((row) => [row.ref_id, row.recipient_user_id]), [[tasks[0].rev_id, U.own], [tasks[1].rev_id, U.x1]]);
+    assert.deepStrictEqual(noticeRows, [], '结项由领导本人确认，不再重复发领导知悉');
     assert.strictEqual((await sqlGet('SELECT parent_overall_version_id AS p FROM sysbuild_package_versions WHERE id = ?', [clV])).p, s.eff.pv, '提交时 parent 按现行版本重写');
     const ev = (await payloads(s.pid, 'package_version_submitted')).filter((p) => p.type === 'closing');
     assert.deepStrictEqual([ev[0].parent_from, ev[0].parent_to], [stale, s.eff.pv]);
     await confirmAll(clV);
     assert.strictEqual((await sqlGet('SELECT status FROM sysbuild_package_versions WHERE id = ?', [clV])).status, 'effective');
-    // ③ 缺生效负责人：乙部只有负责人（结项包不要求负责人，所以文案只写缺代表人）
+    // ③ 缺现任领导：乙部无领导任职，结项提交拒绝并列出缺现任领导
     const s2 = await mkPlan();
     await ready(s2);
     await H.productionGolive(s2.batch1);
-    await seedParty(s2.pid, '乙部', U.x1, null); // 上线之后才有的需求部门，只有负责人（验收包提交时它还不存在）
+    const partyB = await addParty(s2.pid, '乙部', 'demand');
+    await addMember(s2.pid, U.x1, { party: partyB });
     const v2 = await mkVersion(await mkPackage(s2.pid, 'closing'));
     const r2 = await post(U.pm, `/sysbuild/package-versions/${v2}/submit`);
-    expectErr(r2, 409, 'SYSBUILD_STATE', '缺代表人');
-    assert.strictEqual(r2.body.message, '以下参与方缺少必需确认人：乙部（缺生效负责人）');
+    expectErr(r2, 409, 'SYSBUILD_STATE', '缺现任领导');
+    assert.strictEqual(r2.body.message, '以下参与方缺少必需确认人：乙部（缺现任领导）');
   });
 
   // 4.3 第 6 条（C5-RC27 / RC29）：旧库遗留的待确认旧变更包版本（夹具直接写库，版本 6 结构）不再挡上线前置（(a)）与排期 / 取消（(b)），也不再挡新建需求部门参与方（(c) P35）；
@@ -501,6 +505,7 @@ function defineGoliveCases(T) {
       // PLAN_PENDING ① 读接口样本走正常入口（C5-RC11）：立项包生效 → 总体规划草稿 → 提交（待确认）→ GET /batches/:bid/handover（批次规划中，没有夹具）
       const pid = await newProject();
       await seedParty(pid, '甲部', U.own, U.del);
+      await H.seedDevParty(pid);
       await H.seedEffectiveInitiation(pid);
       const vid = await mkVersion(await mkPackage(pid, 'overall'));
       const bid = await defaultBatchId(pid);
@@ -716,6 +721,132 @@ function defineGoliveCases(T) {
   });
 
   // ═══════════════════════ 11 撤销上线 ═══════════════════════
+  test(T_G11, async () => {
+    const s = await mkPlan();
+    await ready(s);
+    const g1 = await goLive(s);
+    const seenId = g1.golive_event.id; // 页面（交接页）所见的最新上线事件
+    const lastEventId = async () => (await get(U.pm, `/sysbuild/projects/${s.pid}/plan`)).body.batches.find((b) => b.id === s.batch1).last_golive_event.id;
+    assert.strictEqual(await lastEventId(), seenId);
+    // 类型：非正整数 / 非数字 / 空 → 400（字段名 expected_golive_event_id），批次仍已上线
+    for (const bad of ['3', 0, -1, 1.5, null, true, [seenId], 2 ** 53]) { // FB-2h T4：加一个超过安全整数上限的正整数
+      const r = await revokeReq(U.admin, s.batch1, { reason: '类型错误', expected_golive_event_id: bad });
+      assert.deepStrictEqual([r.status, r.body.code, r.body.field], [400, 'SYSBUILD_INVALID_INPUT', 'expected_golive_event_id'], JSON.stringify(bad));
+    }
+    assert.strictEqual((await batchRow(s.batch1)).status, 'live');
+    // 另一位管理员先撤销，项目经理再上线（regolive）→ 页面所见的旧事件编号不再是最新
+    const other = await revokeReq(U.admin, s.batch1, { reason: '另一位管理员先撤销', expected_golive_event_id: seenId });
+    assert.strictEqual(other.status, 200, other.text);
+    const g2 = await goLive(s);
+    assert.notStrictEqual(g2.golive_event.id, seenId);
+    // FB-2h T4：真实交接接口里核对「首轮上线 → 撤销 → 再上线」三条事件的编号与种类，浏览器替身的字段形状（batch.last_golive_event.{id,kind}）以此为准
+    const evAll = await eventsAll(s.batch1);
+    assert.deepStrictEqual(evAll.map((e) => [e.id, e.kind]), [[seenId, 'golive'], [other.body.golive_event.id, 'revoke'], [g2.golive_event.id, 'regolive']]);
+    const lastView = (await handoverGet(U.admin, s.batch1)).batch.last_golive_event;
+    assert.deepStrictEqual([lastView.id, lastView.kind], [g2.golive_event.id, 'regolive']);
+    // FB-2h L4：字段形状 = 浏览器替身 seenEvent 用的键集合（sysbuild-browser-step7.js 的 seenEvent：id / kind / at / reason / by / by_name / attachment_ids / attachments），键集合全等
+    assert.deepStrictEqual(Object.keys(lastView).sort(), ['at', 'attachment_ids', 'attachments', 'by', 'by_name', 'id', 'kind', 'reason'], '读接口 last_golive_event 的键集合与浏览器替身一致');
+    const nBefore = (await eventsAll(s.batch1)).length;
+    const stale = await revokeReq(U.admin, s.batch1, { reason: '按旧页面撤销', expected_golive_event_id: seenId });
+    expectErr(stale, 409, 'SYSBUILD_STATE', '旧事件编号');
+    assert.strictEqual(stale.body.message, '上线记录已变化，请刷新后核对再撤销');
+    assert.strictEqual((await batchRow(s.batch1)).status, 'live', '批次仍是已上线');
+    assert.strictEqual((await eventsAll(s.batch1)).length, nBefore, '没有新增撤销事件');
+    // 当前编号 → 成功；省略 = 不核对（与现状一致，见撤销上线用例）
+    const fresh = await revokeReq(U.admin, s.batch1, { reason: '按最新页面撤销', expected_golive_event_id: g2.golive_event.id });
+    assert.strictEqual(fresh.status, 200, fresh.text);
+    assert.strictEqual(fresh.body.golive_event.kind, 'revoke');
+    // 比对排在状态类检查之后：批次已不在上线状态时仍报状态错误而不是 409「上线记录已变化」
+    //   FB-2h T4：重复撤销带的是首轮上线编号（seenId，既不是刚撤销的编号也不是最新事件编号）：实现若先比对、后判状态，或事件读取函数撤销后仍返回最后一条上线事件，都会报「上线记录已变化」而不是批次状态错误
+    const notLive = await revokeReq(U.admin, s.batch1, { reason: '重复撤销', expected_golive_event_id: seenId });
+    assert.ok(!notLive.body.message.includes('上线记录已变化'), `未上线时先报状态：${notLive.body.message}`);
+    expectErr(notLive, 409, 'SYSBUILD_STATE', '批次未上线');
+  });
+
+  // FB-2h H7（318 M5）：正式上线绑定页面所见的最近上线 / 撤销事件（写法同 T_G11；首次上线页面所见没有事件，显式带 null）
+  test(T_H7_GOLIVE, async () => {
+    const s = await mkPlan();
+    await ready(s);
+    const nEv = async () => (await eventsAll(s.batch1)).length;
+    // FB-2i A4（324 M2）：上线的真实写集合 = 上线事件表 + 批次行 + 正式上线里程碑节点行（状态 / 收口时间等）+ 项目事件流水；每条被拒路径前后整份比对（取代只比事件数与批次状态）
+    const milestoneId = await nodeIdOf(s.pid, 'b_golive');
+    //   FB-2j 328 M3：上线成功时 node-completion.js completeSelected（:56-74）还会写三处——sysbuild_nodes（status / opened_at / closed_at / updated_at，:63-68）、
+    //   sysbuild_node_schedule_records（实际结束记录，:70）、sysbuild_events（node_closed 事件及载荷，:71）；所以快照在原有「上线事件表 + 批次行 + 里程碑节点行」之外，
+    //   改为比整个项目的节点行、节点排期记录、按编号排序的项目事件整行（含载荷与操作人），而不是只比事件条数。
+    const writeSet = async () => JSON.stringify({
+      golive_events: await eventsAll(s.batch1),
+      batch: await batchRow(s.batch1),
+      milestone: await nodeRow(milestoneId),
+      nodes: await sqlAll('SELECT id, status, opened_at, closed_at, updated_at FROM sysbuild_nodes WHERE project_id = ? ORDER BY id', [s.pid]),
+      schedule_records: await sqlAll('SELECT r.* FROM sysbuild_node_schedule_records r JOIN sysbuild_nodes n ON n.id = r.node_id WHERE n.project_id = ? ORDER BY r.id', [s.pid]),
+      project_events: await sqlAll('SELECT id, object_type, object_id, event_type, payload_json, operator_id, operator_name FROM sysbuild_events WHERE project_id = ? ORDER BY id', [s.pid]),
+    });
+    const rejected = async (label, send) => { const before = await writeSet(); const r = await send(); assert.strictEqual(await writeSet(), before, `${label}：被拒后上线事件 / 批次行 / 里程碑节点行 / 项目事件都没有变化`); return r; };
+    // 类型：非正整数 / 非数字 / 超过安全整数上限 → 400（字段名 expected_golive_event_id）；一个事件也没写
+    for (const bad of ['3', 0, -1, 1.5, true, [1], 2 ** 53]) {
+      const r = await rejected(`类型错误 ${JSON.stringify(bad)}`, () => goliveReq(U.pm, s.batch1, { expected_golive_event_id: bad }));
+      assert.deepStrictEqual([r.status, r.body.code, r.body.field], [400, 'SYSBUILD_INVALID_INPUT', 'expected_golive_event_id'], JSON.stringify(bad));
+    }
+    assert.strictEqual(await nEv(), 0);
+    // 页面说看到了某个事件，实际一个事件都没有 → 409，不上线
+    const phantom = await rejected('页面所见事件不存在', () => goliveReq(U.pm, s.batch1, { expected_golive_event_id: 99999999 }));
+    expectErr(phantom, 409, 'SYSBUILD_STATE', '页面所见事件不存在');
+    assert.strictEqual(phantom.body.message, '上线记录已变化，请刷新后核对再上线');
+    assert.deepStrictEqual([await nEv(), (await batchRow(s.batch1)).status], [0, 'active'], '没有写入、批次仍是进行中');
+    // FB-2i A3（324 M1）：可操作对象（批次进行中、可上线）上，无权限的管理员（未接管）带错误编号仍报 403，不泄露「上线记录已变化」——
+    //   比对若挪到权限判定之前（M3 顺序变异），这里就会先报 409。已完成对象的状态优先用例在本用例末尾（那里管理员请求落在已上线批次上，判别力另算）。
+    const permWrong = await rejected('可上线批次上无权限者带错编号', () => goliveReq(U.admin, s.batch1, { expected_golive_event_id: 99999999 }));
+    expectErr(permWrong, 403, 'SYSBUILD_FORBIDDEN', '可上线批次上无权限者带错编号');
+    assert.ok(!String(permWrong.body.message).includes('上线记录已变化'), `可上线批次上无权限先报权限：${permWrong.body.message}`);
+    assert.deepStrictEqual([await nEv(), (await batchRow(s.batch1)).status], [0, 'active'], '无权限被拒后没有写入、批次仍是进行中');
+    // FB-2i A2（324 H2）：首次上线之前交接读接口返回的 last_golive_event 是 null（页面据此带显式 null）
+    assert.strictEqual((await handoverGet(U.admin, s.batch1)).batch.last_golive_event, null, '首次上线前交接读接口的 last_golive_event 为 null');
+    // null = 页面所见没有过事件，与实际一致 → 成功（首次上线 kind = golive）
+    const first = await goliveReq(U.pm, s.batch1, { expected_golive_event_id: null });
+    assert.strictEqual(first.status, 200, first.text);
+    assert.strictEqual(first.body.golive_event.kind, 'golive');
+    const firstId = first.body.golive_event.id;
+    // 管理员撤销（带页面所见的上线事件），此时最近事件是撤销事件
+    const rv = await revokeReq(U.admin, s.batch1, { reason: '撤销后旧页面再上线', expected_golive_event_id: firstId });
+    assert.strictEqual(rv.status, 200, rv.text);
+    const revokeId = rv.body.golive_event.id;
+    // FB-2i A2（324 H2）：撤销成功后立即读交接接口（用户刷新页面看到的就是它）：last_golive_event 的编号与种类必须是刚才这次撤销事件，不是首轮上线事件；
+    //   下面「再上线」带的编号取自这次读到的值（不取自撤销写接口的回包），读侧撤销后仍返回首轮上线事件时：这里先判红，用户刷新后再上线也会 409
+    const afterRevoke = (await handoverGet(U.admin, s.batch1)).batch.last_golive_event;
+    assert.deepStrictEqual([afterRevoke && afterRevoke.id, afterRevoke && afterRevoke.kind], [revokeId, 'revoke'], '撤销后交接读接口的 last_golive_event = 刚才的撤销事件（编号与种类）');
+    assert.notStrictEqual(afterRevoke.id, firstId, '读到的不是首轮上线事件');
+    const seenAfterRevoke = afterRevoke.id;
+    const nBefore = await nEv();
+    // 旧页面（打开时没有事件、或只看到首轮上线事件）再上线 → 409；事件数不变、批次仍是进行中
+    for (const [seen, label] of [[null, '旧页面所见没有事件'], [firstId, '旧页面所见首轮上线事件']]) {
+      const stale = await rejected(label, () => goliveReq(U.pm, s.batch1, { expected_golive_event_id: seen }));
+      expectErr(stale, 409, 'SYSBUILD_STATE', label);
+      assert.strictEqual(stale.body.message, '上线记录已变化，请刷新后核对再上线', label);
+    }
+    assert.deepStrictEqual([await nEv(), (await batchRow(s.batch1)).status], [nBefore, 'active'], '409 之后没有新增事件、批次不变');
+    // 最新的撤销事件编号 → 成功，kind = regolive
+    const again = await goliveReq(U.pm, s.batch1, { expected_golive_event_id: seenAfterRevoke }); // FB-2i A2：编号取自撤销后读到的交接接口
+    assert.strictEqual(again.status, 200, again.text);
+    assert.strictEqual(again.body.golive_event.kind, 'regolive');
+    // 键不存在 = 不核对（旧调用）：撤销后不带该键仍可再上线
+    assert.strictEqual((await revokeReq(U.admin, s.batch1, { reason: '再撤销', expected_golive_event_id: again.body.golive_event.id })).status, 200);
+    const legacy = await goliveReq(U.pm, s.batch1, {});
+    assert.strictEqual(legacy.status, 200, legacy.text);
+    // 读接口 batch.last_golive_event.id 就是页面应带回的编号
+    assert.strictEqual((await handoverGet(U.admin, s.batch1)).batch.last_golive_event.id, legacy.body.golive_event.id);
+    // FB-2h M3（预筛）：比对排在权限 / 批次状态判定之后。批次此刻已上线、页面所见编号是旧的（firstId）：
+    //   项目经理再上线 → 报批次状态错误（409 SYSBUILD_STATE，不是「上线记录已变化」）；admin 未接管（无权限）→ 403，同样不泄露事件是否变化。
+    const nLive = await nEv();
+    const staleOnLive = await rejected('已上线批次带旧编号', () => goliveReq(U.pm, s.batch1, { expected_golive_event_id: firstId }));
+    expectErr(staleOnLive, 409, 'SYSBUILD_STATE', '已上线批次带旧编号');
+    assert.ok(!staleOnLive.body.message.includes('上线记录已变化'), `已上线先报状态：${staleOnLive.body.message}`);
+    assert.strictEqual(staleOnLive.body.message, '批次已正式上线', '已完成对象（已上线）报具体的状态原因（FB-2i A3，324 M1）');
+    const staleNoPerm = await rejected('已上线批次上无权限者带旧编号', () => goliveReq(U.admin, s.batch1, { expected_golive_event_id: firstId }));
+    expectErr(staleNoPerm, 403, 'SYSBUILD_FORBIDDEN', '无权限者带旧编号');
+    assert.ok(!String(staleNoPerm.body.message).includes('上线记录已变化'), `无权限先报权限：${staleNoPerm.body.message}`);
+    assert.strictEqual(await nEv(), nLive, '两次被拒都没有写入事件');
+  });
+
   test(`${T_REVOKE}——POST /batches/:bid/revoke-golive：admin（不必接管）写原因；批次须已上线、项目进行中 / 已暂停（已终止 / 已结项 409）、没有待确认的结项包（P150）；成功：revoke 事件、批次 → 进行中、里程碑 → 进行中并写节点事件、本批其他已收口节点不动；再上线走全部前置，kind = regolive（交接快照列：上线 '[]'、撤销 NULL、再上线 '[]'）`, async () => {
     const s = await mkPlan({ m1: true });
     const bGolive = await nodeIdOf(s.pid, 'b_golive');
@@ -824,11 +955,11 @@ function defineGoliveCases(T) {
     assert.ok(r1.body.blockers[0].message.includes('结项 · 结项确认'), r1.body.blockers[0].message);
     assert.deepStrictEqual((await planNodeOf(closingNode)).close_blockers, r1.body.blockers, '读接口 close_blockers 同源');
     assert.strictEqual(await projStatus(s.pid), 'active', '被拒不结项');
-    // ② 结项包：提交（只有代表人确认）→ 生效
+    // ② 结项包：提交（由需求方领导确认）→ 生效
     const clPk = await mkPackage(s.pid, 'closing');
     const clV1 = await mkVersion(clPk);
     assert.strictEqual((await post(U.pm, `/sysbuild/package-versions/${clV1}/submit`)).status, 200);
-    assert.deepStrictEqual((await tasksOf(clV1)).map((t) => t.user_id), [U.del]);
+    assert.deepStrictEqual((await tasksOf(clV1)).map((t) => t.user_id), [U.own]);
     await confirmAll(clV1);
     // ④ 撤销后再上线：结项包须重新确认（P141）。结项包 v1 的生效时刻前移到三小时前，再上线事件回拨到一小时前（晚于结项包生效）
     await sqlRun("UPDATE sysbuild_package_versions SET effective_at = datetime('now','localtime','-3 hours') WHERE id = ?", [clV1]);
@@ -1248,16 +1379,26 @@ const GOLIVE_MUTATIONS = [
   gm('撤销上线放行 PM', [T_REVOKE, T_RULES, T_FLAGS], 'rules.js', 'revoke_golive: Object.freeze({\n    can: canChangeProjectStatus,', 'revoke_golive: Object.freeze({\n    can: canActAsPm,'),
   // 第二层兜底（recordRevoke 的条件更新 AND status = 'live'）会把同一个 409 SYSBUILD_STATE 接住，端点层看不出差别，只有 rules 层能判红
   gm('撤销上线不核对批次已上线', [T_RULES],'rules.js', "if (t.batchStatus !== 'live') return t.batchStatus === undefined ? BATCH_FACT_UNKNOWN_MESSAGE : '只有已正式上线的批次可以撤销上线';", ''),
+  { id: 'FB2g G11 撤销不核对页面所见的上线事件', expect: [T_G11], edits: [{ file: 'golive.js', from: "if (!lastEvent || Number(lastEvent.id) !== expectedGoliveEventId) throw makeError(409, 'SYSBUILD_STATE', '上线记录已变化，请刷新后核对再撤销');", to: '' }] },
+  { id: 'FB2g G11 撤销事件编号不校验为正整数', expect: [T_G11], edits: [{ file: 'golive.js', from: "if (typeof raw !== 'number' || !Number.isSafeInteger(raw) || raw <= 0) throw invalid('页面所见的上线事件编号不合法', 'expected_golive_event_id');", to: '' }] },
+  { id: 'FB2h H7 上线不核对页面所见的最近事件', expect: [T_H7_GOLIVE], edits: [{ file: 'golive.js', from: "if (currentId !== expectedGoliveEventId) throw makeError(409, 'SYSBUILD_STATE', '上线记录已变化，请刷新后核对再上线');", to: '' }] },
+  { id: 'FB2h H7 上线事件编号不校验类型', expect: [T_H7_GOLIVE], edits: [{ file: 'golive.js', from: "if (raw !== null && (typeof raw !== 'number' || !Number.isSafeInteger(raw) || raw <= 0)) throw invalid('页面所见的上线事件编号不合法', 'expected_golive_event_id');", to: '' }] },
+  { id: 'FB2h H7 上线把 null 当成不核对', expect: [T_H7_GOLIVE], edits: [{ file: 'golive.js', from: 'if (expectedGoliveEventId !== undefined) {\n        const lastEvent = (await golive.goliveInfoOf(q, batch.id)).last_event; // 撤销端点与读接口 batch.last_golive_event 同一来源：该批最后一条', to: 'if (expectedGoliveEventId !== undefined && expectedGoliveEventId !== null) {\n        const lastEvent = (await golive.goliveInfoOf(q, batch.id)).last_event; // 撤销端点与读接口 batch.last_golive_event 同一来源：该批最后一条' }] },
+  { id: 'FB2h M3 上线的编号比对挪到权限 / 批次状态判定之前', expect: [T_H7_GOLIVE], edits: [{ file: 'golive.js', from: "const pre = rules.checkOp('golive', access, access.project, { batchStatus: batch.status, blockers: [] });\n      if (pre) throw errorOf(pre);\n      if (expectedGoliveEventId !== undefined) {\n        const lastEvent = (await golive.goliveInfoOf(q, batch.id)).last_event; // 撤销端点与读接口 batch.last_golive_event 同一来源：该批最后一条上线 / 再上线 / 撤销事件\n        const currentId = lastEvent ? Number(lastEvent.id) : null;\n        if (currentId !== expectedGoliveEventId) throw makeError(409, 'SYSBUILD_STATE', '上线记录已变化，请刷新后核对再上线');\n      }\n", to: "if (expectedGoliveEventId !== undefined) {\n        const lastEvent = (await golive.goliveInfoOf(q, batch.id)).last_event;\n        const currentId = lastEvent ? Number(lastEvent.id) : null;\n        if (currentId !== expectedGoliveEventId) throw makeError(409, 'SYSBUILD_STATE', '上线记录已变化，请刷新后核对再上线');\n      }\n      const pre = rules.checkOp('golive', access, access.project, { batchStatus: batch.status, blockers: [] });\n      if (pre) throw errorOf(pre);\n" }] },
+  // FB-2i A2（324 H2）：只改交接读侧（batchView）——批次最近事件是撤销事件时，读接口仍返回首轮上线事件的编号与种类；写侧核对仍取真实最近事件，所以只有「撤销后读交接接口」那条断言能抓住
+  { id: 'FB2i H7 交接读侧撤销后仍返回首轮上线事件', expect: [T_H7_GOLIVE], edits: [{ file: 'golive.js', from: 'last_golive_event: await goliveEventView(q, info.last_event) };\n  }\n  async function batchActions', to: "last_golive_event: await goliveEventView(q, info.last_event && info.last_event.kind === 'revoke' ? Object.assign({}, info.last_event, await q.get(\"SELECT id, kind FROM sysbuild_golive_events WHERE batch_id = ? AND kind = 'golive' ORDER BY id ASC LIMIT 1\", [batch.id])) : info.last_event) };\n  }\n  async function batchActions" }] },
+  { id: 'FB2h H7 上线事件编号取错来源（恒取第一条）', expect: [T_H7_GOLIVE], edits: [{ file: 'golive.js', from: 'const lastEvent = (await golive.goliveInfoOf(q, batch.id)).last_event; // 撤销端点与读接口 batch.last_golive_event 同一来源：该批最后一条上线 / 再上线 / 撤销事件', to: "const lastEvent = await q.get('SELECT id FROM sysbuild_golive_events WHERE batch_id = ? ORDER BY id ASC LIMIT 1', [batch.id]);" }] },
+  { id: 'FB2g G11 撤销事件编号与最新上线事件取错来源（恒取第一条）', expect: [T_G11], edits: [{ file: 'golive.js', from: 'const lastEvent = (await golive.goliveInfoOf(q, batch.id)).last_event; // 与读接口 batch.last_golive_event 同一来源', to: "const lastEvent = await q.get('SELECT id FROM sysbuild_golive_events WHERE batch_id = ? ORDER BY id ASC LIMIT 1', [batch.id]);" }] },
   gm('撤销上线放行待确认的结项包（P150）', [T_REVOKE, T_RULES],'rules.js', "if (t.closingPending === true) return '本项目有待确认的结项包，请先撤回结项包再撤销上线';", ''),
   gm('撤销上线项目状态类别改成 close（暂停不能撤销）', [T_REVOKE, T_RULES], 'rules.js', "  revoke_golive: 'maintain',", "  revoke_golive: 'close',"),
   // ── rules.js：提交内容包 ──
   gm('批次验收包提交不核对批次进行中', [T_PKG, T_RULES], 'rules.js', "if (t.packageType === 'batch_accept' && t.batchStatus !== 'active') {", 'if (false) {'),
-  gm('结项包提交不核对批次已上线', [T_CPKG, T_RULES], 'rules.js', 'if (cn !== null) return closingNotReadyMessage(cn);', ''),
-  gm('结项包提交前置事实没取到也放行', [T_RULES], 'rules.js', 'if (cn === undefined) return CLOSING_FACT_UNKNOWN_MESSAGE;', ''),
-  gm('待确认互斥不拦（四类包可同时待确认）', [T_EXCL, T_RULES], 'rules.js', 'if (t.otherPendingPackage !== null) return `已有待确认的内容包：${PACKAGE_TYPE_LABELS[t.otherPendingPackage] || t.otherPendingPackage}，须先撤回或等确认完成`;', ''),
-  gm('待确认互斥事实没取到也放行', [T_RULES], 'rules.js', 'if (t.otherPendingPackage === undefined) return PENDING_FACT_UNKNOWN_MESSAGE;', ''),
+  gm('结项包提交不核对批次已上线', [T_CPKG, T_RULES], 'rules.js', "if (cn !== null) return b('CLOSING_BATCH_NOT_LIVE', closingNotReadyMessage(cn));", ''),
+  gm('结项包提交前置事实没取到也放行', [T_RULES], 'rules.js', "if (cn === undefined) return b('FACT_UNKNOWN', CLOSING_FACT_UNKNOWN_MESSAGE);", ''),
+  gm('待确认互斥不拦（四类包可同时待确认）', [T_EXCL, T_RULES], 'rules.js', "if (t.otherPendingPackage !== null) return b('OTHER_PENDING_PACKAGE', `已有待确认的内容包：${PACKAGE_TYPE_LABELS[t.otherPendingPackage] || t.otherPendingPackage}，须先撤回或等确认完成`);", ''),
+  gm('待确认互斥事实没取到也放行', [T_RULES], 'rules.js', "if (t.otherPendingPackage === undefined) return b('FACT_UNKNOWN', PENDING_FACT_UNKNOWN_MESSAGE);", ''),
   gm('待确认互斥把立项包也算进去', [T_EXCL, T_RULES], 'rules.js', "const EXCLUSIVE_PENDING_PACKAGE_TYPES = Object.freeze(['overall', 'batch_accept', 'closing']);", "const EXCLUSIVE_PENDING_PACKAGE_TYPES = Object.freeze(['overall', 'batch_accept', 'closing', 'initiation']);"),
-  gm('验收包 / 结项包草稿 parent 过期也拒绝（没有别的办法重建草稿）', [T_PKG, T_CPKG, T_RULES], 'rules.js', 'if (t.parentSuperseded === true && !PARENT_REWRITTEN_AT_SUBMIT_TYPES.includes(t.packageType)) return PARENT_SUPERSEDED_MESSAGE;', 'if (t.parentSuperseded === true) return PARENT_SUPERSEDED_MESSAGE;'),
+  gm('验收包 / 结项包草稿 parent 过期也拒绝（没有别的办法重建草稿）', [T_PKG, T_CPKG, T_RULES], 'rules.js', "if (t.parentSuperseded === true && !PARENT_REWRITTEN_AT_SUBMIT_TYPES.includes(t.packageType)) return b('PARENT_SUPERSEDED', PARENT_SUPERSEDED_MESSAGE);", "if (t.parentSuperseded === true) return b('PARENT_SUPERSEDED', PARENT_SUPERSEDED_MESSAGE);"),
   gm('提交开放清单漏掉结项包', [T_CPKG, T_RULES], 'rules.js', "const SUBMITTABLE_PACKAGE_TYPES = Object.freeze(['overall', 'initiation', 'batch_accept', 'closing']);", "const SUBMITTABLE_PACKAGE_TYPES = Object.freeze(['overall', 'initiation', 'batch_accept']);"),
   // ── entries-core.js：统一上线判据与结项前置 ──
   gm('上线判据：同一秒也算已上线（严格晚于改成不早于）', [T_LIVE], 'entries-core.js', "return { last, live: LIVE_EVENT_KINDS.includes(ev.kind) && typeof ev.now_at === 'string' && ev.now_at > ev.created_at };", "return { last, live: LIVE_EVENT_KINDS.includes(ev.kind) && typeof ev.now_at === 'string' && ev.now_at >= ev.created_at };"),
@@ -1278,7 +1419,7 @@ const GOLIVE_MUTATIONS = [
   // ── confirm-core.js：确认人范围 ──
   gm('结项包确认人也含负责人', [T_CPKG], 'confirm-core.js', "    if (role === 'owner') {", "    if (packageType === 'closing') {\n      const owner = await currentOwner(q, p.id);\n      if (owner) out.entries.push({ partyId: p.id, kind: 'owner', memberId: owner.memberId, appointmentId: owner.appointmentId, delegationId: null });\n    }\n    if (role === 'owner') {"),
   gm('批次验收包确认人不含代表人', [T_PKG], 'confirm-core.js', "batch_accept: 'delegate'", "batch_accept: 'owner'"),
-  gm('结项包确认人不含代表人', [T_CPKG], 'confirm-core.js', "closing: 'delegate'", "closing: 'owner'"),
+  gm('结项包确认人误用代表人而非领导', [T_CPKG], 'confirm-core.js', "closing: 'owner'", "closing: 'delegate'"),
   // ── packages.js ──
   gm('待确认互斥的事实恒为空', [T_EXCL], 'packages.js', 'facts.otherPendingPackage = other ? other.type : null;', 'facts.otherPendingPackage = null;'),
   gm('结项包提交前置的事实恒为满足', [T_CPKG], 'packages.js', 'facts.closingNotReady = cf.notLive.length === 0', 'facts.closingNotReady = true || cf.notLive.length === 0'),

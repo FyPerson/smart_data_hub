@@ -17,6 +17,7 @@ function defineFrontendCases(T) {
             demand_parties: [[U.own, U.del], [U.x1, U.x2]].map(([leader, representative]) => ({
                 name: '需求方' + leader, leader_user_id: leader, representative_user_id: representative,
             })),
+            dev_party: { name: '开发方', responsible_user_id: U.fixtureDevRepresentative }, // B26：开发方单一负责人
         }, 201)).project.id;
         await addMember(pid, U.m1);
         async function submitAndConfirm(type) {

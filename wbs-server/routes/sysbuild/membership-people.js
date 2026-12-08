@@ -6,6 +6,7 @@ const { writeEvent } = require('./events');
 
 const NAME_MAX = 50;
 const REASON_MAX = 500;
+const DEVELOPER_MAX = 30;
 const ASSIGNMENT_SOURCE = 'direct_assignment';
 const hasKey = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
 const stateError = (message, field) => Object.assign(makeError(409, 'SYSBUILD_STATE', message), field ? { field } : {});
@@ -31,6 +32,21 @@ function readId(value, field, label, optional = false) {
   return id;
 }
 
+function readUserIdList(value, field, label) {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value)) throw invalid(`${label}必须是账号列表`, field);
+  if (value.length > DEVELOPER_MAX) throw invalid(`${label}最多指定 ${DEVELOPER_MAX} 人`, field);
+  const ids = [];
+  const seen = new Set();
+  for (const item of value) {
+    const id = readId(item, field, label);
+    if (seen.has(id)) throw invalid(`${label}不能重复`, field);
+    seen.add(id);
+    ids.push(id);
+  }
+  return ids;
+}
+
 function assertFields(value, fields, prefix) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw invalid('人员指定参数必须是 JSON 对象', prefix || 'body');
@@ -44,14 +60,48 @@ function readPair(value, side, prefix = '') {
   const leaderField = prefix + 'leader_user_id';
   const representativeField = prefix + 'representative_user_id';
   const leaderId = readId(value.leader_user_id, leaderField, '领导账号');
-  const representativeId = readId(value.representative_user_id, representativeField, '负责人账号', side === 'dev');
+  const representativeId = readId(value.representative_user_id, representativeField, '负责人账号', side === 'dev' || side === 'any');
+  // FB-1 B26（300 H2）：开发方只设一名负责人——旧字段（leader_user_id / representative_user_id）载荷里两个不同账号 → 400（不能再建 / 改成两人配置）；
+  //   两个字段给同一账号、或只填领导 = 单一负责人（按 responsible_user_id 同一条路径落，FB-1b）。
+  //   换人接口（readRoleChange）读请求时还不知道是哪类参与方，用 side = 'any' 原样返回，由 replacePeople 按参与方类别判定（开发方同上，需求方仍要求两个不同账号）。
+  if (side === 'any') return { leaderId, representativeId, leaderField, representativeField, single: false };
+  if (side === 'dev') {
+    if (representativeId !== null && representativeId !== leaderId) throw invalid('开发方只设一名负责人，领导账号与负责人账号须为同一人', representativeField);
+    // FB-1b：旧载荷只填领导、负责人留空 = 单一负责人（该人即生效负责人，与两字段同一账号同一条路径），不再建「只有领导、没有授权」的开发方（Q6）。
+    return { leaderId, representativeId: leaderId, leaderField, representativeField, single: true };
+  }
   if (leaderId === representativeId) throw invalid('领导与负责人须由不同账号担任', representativeField);
-  return { leaderId, representativeId, leaderField, representativeField };
+  return { leaderId, representativeId, leaderField, representativeField, single: false };
 }
 
 function readParty(value, side, prefix = '') {
-  assertFields(value, prefix ? ['name', 'leader_user_id', 'representative_user_id'] : ['side', 'name', 'leader_user_id', 'representative_user_id'], prefix.slice(0, -1));
-  return { side, name: readText(value.name, prefix + 'name', '参与方名称', NAME_MAX), ...readPair(value, side, prefix) };
+  if (side === 'dev' && value && typeof value === 'object' && !Array.isArray(value) && hasKey(value, 'responsible_user_id')) {
+    const allowed = prefix ? ['name', 'responsible_user_id', 'developer_user_ids'] : ['side', 'name', 'responsible_user_id', 'developer_user_ids'];
+    assertFields(value, allowed, prefix.slice(0, -1));
+    const name = readText(value.name, prefix + 'name', '参与方名称', NAME_MAX);
+    const responsibleField = prefix + 'responsible_user_id';
+    const developerField = prefix + 'developer_user_ids';
+    const responsibleId = readId(value.responsible_user_id, responsibleField, '开发方负责人账号');
+    const developerIds = readUserIdList(value.developer_user_ids, developerField, '开发人员账号');
+    if (developerIds.includes(responsibleId)) throw invalid('开发人员不能与开发方负责人重复', developerField);
+    return {
+      side, name, leaderId: responsibleId, representativeId: responsibleId,
+      leaderField: responsibleField, representativeField: responsibleField,
+      developerIds, developerField, singleResponsible: true,
+    };
+  }
+  const baseFields = side === 'dev'
+    ? ['name', 'leader_user_id', 'representative_user_id', 'developer_user_ids']
+    : ['name', 'leader_user_id', 'representative_user_id'];
+  assertFields(value, prefix ? baseFields : ['side', ...baseFields], prefix.slice(0, -1));
+  const name = readText(value.name, prefix + 'name', '参与方名称', NAME_MAX);
+  const pair = readPair(value, side, prefix);
+  const developerField = prefix + 'developer_user_ids';
+  const developerIds = side === 'dev' ? readUserIdList(value.developer_user_ids, developerField, '开发人员账号') : [];
+  if (developerIds.includes(pair.leaderId) || (pair.representativeId !== null && developerIds.includes(pair.representativeId))) {
+    throw invalid('开发人员不能与领导或负责人重复', developerField);
+  }
+  return { side, name, ...pair, developerIds, developerField, singleResponsible: pair.single === true };
 }
 
 function readInitialParties(body) {
@@ -64,12 +114,33 @@ function readInitialParties(body) {
 }
 
 function readRoleChange(body) {
+  if (body && typeof body === 'object' && !Array.isArray(body) && hasKey(body, 'responsible_user_id')) {
+    assertFields(body, ['responsible_user_id', 'expected_appointment_id', 'expected_delegation_id', 'reason']);
+    for (const field of ['expected_appointment_id', 'expected_delegation_id']) {
+      if (!hasKey(body, field)) throw invalid('必须提供当前身份或明确留空', field);
+    }
+    const responsibleId = readId(body.responsible_user_id, 'responsible_user_id', '开发方负责人账号');
+    return {
+      singleResponsible: true,
+      leaderId: responsibleId,
+      representativeId: responsibleId,
+      leaderField: 'responsible_user_id',
+      representativeField: 'responsible_user_id',
+      expectedAppointmentId: readId(body.expected_appointment_id, 'expected_appointment_id', '任职', true),
+      expectedDelegationId: readId(body.expected_delegation_id, 'expected_delegation_id', '授权', true),
+      reason: readText(body.reason, 'reason', '更换原因', REASON_MAX),
+    };
+  }
   assertFields(body, ['leader_user_id', 'representative_user_id', 'expected_appointment_id', 'expected_delegation_id', 'reason']);
-  for (const field of ['expected_appointment_id', 'expected_delegation_id', 'representative_user_id']) {
+  // FB-1d M1（305）：旧载荷只填领导（representative_user_id 缺省或留空）时不在这里 400——代表字段是否必填由 replacePeople 按参与方类别判定
+  //   （开发方：缺省 / 留空 = 领导本人单一负责人；需求方：缺省 / 留空仍 400「请选择负责人」）。两个 expected 字段仍必须显式提供（可明确留空）。
+  for (const field of ['expected_appointment_id', 'expected_delegation_id']) { // 旧载荷的两个并发校验字段必须显式提供
     if (!hasKey(body, field)) throw invalid('必须提供当前身份或明确留空', field);
   }
+  const pair = readPair(body, 'any');
   return {
-    ...readPair(body, 'dev'),
+    ...pair,
+    singleResponsible: false,
     expectedAppointmentId: readId(body.expected_appointment_id, 'expected_appointment_id', '任职', true),
     expectedDelegationId: readId(body.expected_delegation_id, 'expected_delegation_id', '授权', true),
     reason: readText(body.reason, 'reason', '更换原因', REASON_MAX),
@@ -112,8 +183,10 @@ async function addMember(q, project, operator, partyId, userId) {
 }
 
 async function pairMembers(q, project, operator, partyId, pair, reuse) {
+  const leader = await eligibleMember(q, project, operator, pair.leaderId, pair.leaderField, partyId, reuse);
+  if (pair.singleResponsible) return { leader, representative: leader };
   return {
-    leader: await eligibleMember(q, project, operator, pair.leaderId, pair.leaderField, partyId, reuse),
+    leader,
     representative: pair.representativeId === null ? null : await eligibleMember(q, project, operator, pair.representativeId, pair.representativeField, partyId, reuse),
   };
 }
@@ -156,6 +229,9 @@ async function assignRepresentative(q, operator, projectId, partyId, memberId, a
 
 async function addParty(q, project, operator, values) {
   await pairMembers(q, project, operator, null, values, false);
+  for (const devUid of (values.developerIds || [])) {
+    await eligibleMember(q, project, operator, devUid, values.developerField || 'developer_user_ids', null, false);
+  }
   const order = await q.get('SELECT COALESCE(MAX(sort_order), 0) AS top FROM sysbuild_parties WHERE project_id = ?', [project.id]);
   const sortOrder = order.top + 1;
   const ins = await q.run('INSERT INTO sysbuild_parties (project_id, side, name, sort_order, created_by) VALUES (?, ?, ?, ?, ?)',
@@ -163,16 +239,26 @@ async function addParty(q, project, operator, values) {
   const partyId = ins.lastID;
   await emit(q, operator, project.id, 'party', partyId, 'party_created', { side: values.side, name: values.name, source: ASSIGNMENT_SOURCE });
   const leader = await addMemberRow(q, operator, project.id, partyId, values.leaderId);
-  const representative = values.representativeId === null ? null : await addMemberRow(q, operator, project.id, partyId, values.representativeId);
   const appointmentId = await assignLeader(q, operator, project.id, partyId, leader.id, null, null);
-  if (representative) await assignRepresentative(q, operator, project.id, partyId, representative.id, appointmentId, null, null);
+  if (values.singleResponsible) {
+    await assignRepresentative(q, operator, project.id, partyId, leader.id, appointmentId, null, null);
+  } else {
+    const representative = values.representativeId === null ? null : await addMemberRow(q, operator, project.id, partyId, values.representativeId);
+    if (representative) await assignRepresentative(q, operator, project.id, partyId, representative.id, appointmentId, null, null);
+  }
+  for (const devUid of (values.developerIds || [])) {
+    await addMemberRow(q, operator, project.id, partyId, devUid);
+  }
   return { id: partyId, side: values.side, name: values.name, sort_order: sortOrder };
 }
 
 async function addInitialParties(q, project, operator, parties) {
   const seen = new Set();
   for (const party of parties) {
-    for (const [id, field] of [[party.leaderId, party.leaderField], [party.representativeId, party.representativeField]]) {
+    const pairs = [[party.leaderId, party.leaderField]];
+    if (!party.singleResponsible) pairs.push([party.representativeId, party.representativeField]);
+    for (const devUid of (party.developerIds || [])) pairs.push([devUid, party.developerField || 'developer_user_ids']);
+    for (const [id, field] of pairs) {
       if (id === null) continue;
       if (seen.has(id)) throw invalid('同一项目的指定账号不能重复', field);
       seen.add(id);
@@ -193,10 +279,43 @@ async function currentRoles(q, partyId) {
   return { appointment, delegation };
 }
 
-async function replacePeople(q, project, operator, party, values) {
+async function replacePeople(q, project, operator, party, rawValues) {
+  let values = rawValues;
+  // B26（300 H2）：旧字段载荷在这里按参与方类别收口——开发方：两个不同账号 → 400；同一账号或负责人留空 = 单一负责人（走下面 singleResponsible 同一条路径，FB-1b）。
+  //   需求方仍要求领导与负责人是两个不同账号（原先在读请求处判，现在读请求时不知类别，统一在这里判）。
+  if (!values.singleResponsible && values.leaderId !== undefined) {
+    if (party.side === 'dev') {
+      if (values.representativeId !== null && values.representativeId !== values.leaderId) throw invalid('开发方只设一名负责人，领导账号与负责人账号须为同一人', values.representativeField);
+      // FB-1b：负责人留空（只填领导）与同一账号同路径——领导即单一负责人。
+      if (values.representativeId === null || values.representativeId === values.leaderId) values = { ...values, representativeId: values.leaderId, singleResponsible: true };
+    } else if (values.representativeId === values.leaderId) {
+      throw invalid('领导与负责人须由不同账号担任', values.representativeField);
+    }
+  }
   const { appointment, delegation } = await currentRoles(q, party.id);
   if ((appointment?.id ?? null) !== values.expectedAppointmentId || (delegation?.id ?? null) !== values.expectedDelegationId) {
     throw stateError('参与方的任职或授权已变化，请刷新后重试');
+  }
+  if (values.singleResponsible) {
+    if (party.side !== 'dev') throw invalid('只有开发方支持单一负责人指定', 'responsible_user_id');
+    const existing = await pairMembers(q, project, operator, party.id, values, true);
+    if (appointment && delegation && appointment.user_id === values.leaderId && delegation.user_id === values.leaderId && delegation.appointment_id === appointment.id) {
+      return { changed: false, appointment_id: appointment.id, delegation_id: delegation.id };
+    }
+    // B28（300 M3）：两人配置收敛为一人，现任任职就是目标本人时保留任职编号（按任职编号绑定的待确认任务不失去依据），只重建需要变更的授权。
+    if (appointment && appointment.user_id === values.leaderId) {
+      if (delegation) await revokeDelegation(q, operator, project.id, delegation, values.reason);
+      const keptDelegationId = await assignRepresentative(q, operator, project.id, party.id, appointment.member_id, appointment.id, delegation, values.reason);
+      return { changed: true, appointment_id: appointment.id, delegation_id: keptDelegationId };
+    }
+    if (appointment) await endAppointment(q, operator, project.id, appointment, values.reason);
+    if (delegation && delegation.appointment_id !== appointment?.id) {
+      await revokeDelegation(q, operator, project.id, delegation, values.reason);
+    }
+    const member = existing.leader || await addMemberRow(q, operator, project.id, party.id, values.leaderId);
+    const appointmentId = await assignLeader(q, operator, project.id, party.id, member.id, appointment, values.reason);
+    const delegationId = await assignRepresentative(q, operator, project.id, party.id, member.id, appointmentId, delegation, values.reason);
+    return { changed: true, appointment_id: appointmentId, delegation_id: delegationId };
   }
   if (delegation && delegation.appointment_id !== appointment?.id) throw stateError('本方生效授权的任职依据已失效，请先撤销授权');
   if (values.representativeId === null && (party.side === 'demand' || delegation)) {

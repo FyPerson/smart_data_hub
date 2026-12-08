@@ -13,7 +13,8 @@ const express = require('express');
 const rules = require('./rules');
 const { makeError } = require('./db');
 const { writeEvent } = require('./events');
-const { versionTarget, versionFactsOf, rewriteFormAndParent } = require('./packages');
+const { versionTarget, versionFactsOf, rewriteFormAndParent, draftRevision } = require('./packages');
+const { planDigest } = require('./scope-plans');
 const core = require('./confirm-core');
 const entriesCore = require('./entries-core');
 const notifyCore = require('./notify-core'); // C6b：改发 / 有异议 · 不认可 时写发送意图
@@ -68,6 +69,12 @@ function createConfirmRoutes(ctx) {
   const { db, logger, attachmentHelpers } = ctx;
   const router = express.Router();
   const accessOpts = () => ({ readonlyIds: ctx.readonlyIds, writeRoles: ctx.writeRoles });
+  function today() {
+    const v = typeof ctx.todayProvider === 'function' ? ctx.todayProvider() : new Date();
+    if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)) return v;
+    if (v instanceof Date && !Number.isNaN(v.getTime())) return core.localDateString(v);
+    return core.localDateString(new Date());
+  }
 
   function sendError(res, err) {
     if (res.headersSent) return;
@@ -76,6 +83,7 @@ function createConfirmRoutes(ctx) {
       const body = { code: err.code, message: err.message };
       if (err.field) body.field = err.field;
       if (err.pending_work) body.pending_work = err.pending_work;
+      if (err.block_code) body.block_code = err.block_code; // B32：提交被挡的稳定原因码，与读接口 submit_block.block_code 同源
       return res.status(err.status).json(body);
     }
     const cause = err && (err.cause || err);
@@ -172,13 +180,31 @@ function createConfirmRoutes(ctx) {
   });
 
   // ── POST /sysbuild/package-versions/:vid/submit：提交确认（P22–P24）──────────────────
-  async function submitVersion(q, user, vid) {
+  async function submitVersion(q, user, vid, opts) {
     {
       const { ver, pkg, access, batchStatus } = await loadVersionCtx(q, vid, user);
       // 权限 / 项目状态 / 对象状态 / 必需确认人齐全（P23）/ 立项前置（P37）全部在这一个 assertOp 里判（target 的项目级事实与读接口 actions.submit 同源，
       //   MED-1）。
       const facts = await versionFactsOf(q, pkg, ver, access.project);
       rules.assertOp('package_version_submit', access, access.project, versionTarget(ver, pkg, batchStatus, facts));
+      // FB-2z-s4a（347 H1，用户 12-07 裁定）：手动发起入口（路由）必带页面所见的草稿修订（路由入口先判，缺 → 400），需求与计划包另必带关键排期摘要（包类型要在事务内才知道，这里判，缺 → 400，带字段名）；
+      //   比对（不符 → 409）仍在下面、任何写入之前。requireBinding 只由本文件的 POST submit 路由置真；立项通知自动发起（initiation-notify.js 在同一写事务内刚改写并读回草稿，
+      //   来源修订已由 expected_source_revision 在事务内比对）不带，行为不变。
+      if (opts && opts.requireBinding === true && pkg.type === 'overall' && opts.expectedPlanDigest === undefined) {
+        throw invalid('需求与计划确认包发起须带 expected_plan_digest（页面所见的关键排期摘要）', 'expected_plan_digest');
+      }
+      // FB-1 B31（302 H1）：请求带了 expected_revision（页面上看到的草稿修订标识，packages.draftRevision）就核对仍是当前修订，期间被他人改过 → 409，不替发起人提交没看过的内容。
+      if (opts && opts.expectedRevision !== undefined && opts.expectedRevision !== draftRevision(ver.snapshot_json)) {
+        throw makeError(409, 'SYSBUILD_VERSION_CHANGED', '草稿已被修改，请刷新后核对最新内容再发起');
+      }
+      // FB-2g G9（314 H3）：需求与计划包的关键排期不在草稿快照里（提交事务按当时的排期现算并冻结进提交事件），页面预览时的排期摘要要与此刻冻结用的排期一致；
+      //   摘要函数与项目计划卡片的 plan_digest 是同一个（scope-plans.planDigest）。只对 overall 有意义，其他类型带了 400。比对在任何写入之前。
+      if (opts && opts.expectedPlanDigest !== undefined) {
+        if (pkg.type !== 'overall') throw invalid('只有需求与计划确认包可以带 expected_plan_digest', 'expected_plan_digest');
+        if (opts.expectedPlanDigest !== planDigest(facts.plan && facts.plan.entries)) {
+          throw makeError(409, 'SYSBUILD_VERSION_CHANGED', '关键排期已变化，请刷新后核对再发起');
+        }
+      }
       const pid = pkg.project_id;
       // 必需确认人的具体名单（assertOp 已核对齐全；同一写事务内与上面的 confirmersMissing 读到的是同一状态）。
       const required = await core.resolvePackageConfirmers(q, pid, pkg.type);
@@ -212,6 +238,7 @@ function createConfirmRoutes(ctx) {
         const t = await core.createTaskWithRevision(q, user, {
           projectId: pid, objectType: 'package_version', objectId: pkg.id, objectVersionId: vid, purpose: 'package_confirm', partyId: e.partyId,
           requiredMemberId: e.memberId, basisAppointmentId: e.appointmentId, basisDelegationId: e.delegationId,
+          skipAutoIntent: !!(opts && opts.skipAutoIntent === true),
         });
         tasks.push({ task_id: t.taskId, revision_id: t.revisionId, party_id: e.partyId, kind: e.kind, required_member_id: e.memberId });
       }
@@ -239,8 +266,19 @@ function createConfirmRoutes(ctx) {
   }
   router.post('/sysbuild/package-versions/:vid/submit', parseJsonBody, handle(async (req, res) => {
     const vid = readIdParam(req.params.vid, 'vid', '版本编号');
-    onlyKeys(bodyOf(req), []);
-    res.json(await db.withWriteTxn((q) => submitVersion(q, req.user, vid)));
+    const body = bodyOf(req);
+    onlyKeys(body, ['expected_revision', 'expected_plan_digest']);
+    // FB-2z-s4a（347 H1）：expected_revision 必带，缺 → 400（带字段名）
+    if (!Object.hasOwn(body, 'expected_revision')) throw invalid('缺少 expected_revision（页面所见的草稿修订标识）', 'expected_revision');
+    if (typeof body.expected_revision !== 'string' || !body.expected_revision) throw invalid('expected_revision 须是草稿的修订标识文本', 'expected_revision');
+    const expectedRevision = body.expected_revision;
+    let expectedPlanDigest;
+    if (Object.hasOwn(body, 'expected_plan_digest')) {
+      if (typeof body.expected_plan_digest !== 'string' || !body.expected_plan_digest) throw invalid('expected_plan_digest 须是关键排期摘要文本', 'expected_plan_digest');
+      expectedPlanDigest = body.expected_plan_digest;
+    }
+    const submitOpts = { expectedRevision, expectedPlanDigest, requireBinding: true };
+    res.json(await db.withWriteTxn((q) => submitVersion(q, req.user, vid, submitOpts)));
   }));
 
   // ── POST /sysbuild/package-versions/:vid/withdraw：撤回提交（P25）────────────────────────────────────
@@ -493,11 +531,12 @@ function createConfirmRoutes(ctx) {
     }
     if (c.task.object_type === 'package_version') {
       if (decision === 'confirm') {
-        const eff = await core.takeEffectIfComplete(q, user, c.task.project_id, c.obj.pkg, c.obj.ver);
+        const eff = await core.takeEffectIfComplete(q, user, c.task.project_id, c.obj.pkg, c.obj.ver, today());
         result.effective = eff.effective;
         result.superseded_version_ids = eff.superseded;
         result.baseline_node_ids = eff.baselineNodes;
         result.advanced_batch_ids = eff.advancedBatches; // M-1：合并形态总体规划包生效时由「规划中」推进到「进行中」的批次
+        result.auto_closed_node_ids = eff.autoClosedNodes; // 口径 1：门禁阶段确认生效后自动完结的阶段节点
       } else {
         result.effective = false;
       }
@@ -544,7 +583,8 @@ function createConfirmRoutes(ctx) {
   }));
 
   // myConfirmationItems：C6b GET /my/todo 的 confirm 类与角标计数用（与 GET /my/confirmations 同源）。
-  return { router, myConfirmationItems };
+  // submitVersion：立项「发送通知」一步发起确认复用同一事务内实现，保证提交校验与事件 100% 同源。
+  return { router, myConfirmationItems, submitVersion };
 }
 
 module.exports = { createConfirmRoutes };

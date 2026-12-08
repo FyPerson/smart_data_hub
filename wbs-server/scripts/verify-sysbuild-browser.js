@@ -42,7 +42,13 @@ const rec = require('./lib/sysbuild-mut-record'); // C1c：机器基线输出，
             failed = red === suite.FRONT_MUTATIONS.length ? 0 : 1;
         } else {
             const result = await suite.run({ fx, env: testEnv.env(), keepArtifacts: flags.includes('--keep-artifacts') });
-            failed = result.failures.length ? 1 : 0;
+            // FB-2z-br2（MED-4）：套件内部已做判定对账（对不上会追加「（判定对账）」独立失败）；这里再从消费方核一次：没有失败时，通过数必须等于被选中数减去没跑的数
+            const accounted = result.passed === result.selected.length - (result.notRun ? result.notRun.length : 0);
+            if (!result.failures.length && !accounted) console.log('浏览器检查对账不符：通过 ' + result.passed + '，被选中 ' + result.selected.length + '，未跑 ' + (result.notRun ? result.notRun.length : 0));
+            // FB-2z-br3（LOW-3）：与自检模式（:21 / :25 / :34）同口径——页面错误必须为 0（套件内部也会把它判进用例，这里从消费方再核一次）
+            const pageErrorsClean = Array.isArray(result.pageErrors) && result.pageErrors.length === 0;
+            if (!result.failures.length && !pageErrorsClean) console.log('浏览器检查页面错误不为 0：' + JSON.stringify(result.pageErrors));
+            failed = result.failures.length || !accounted || !pageErrorsClean ? 1 : 0;
         }
     } finally {
         await fx.teardown();

@@ -62,6 +62,8 @@ function makeDingDouble() {
     config: { dingtalk_app_key: SECRETS[0], dingtalk_app_secret: SECRETS[1], dingtalk_robot_code: SECRETS[2], platform_base_url: BASE_URL },
     configError: null, tokenError: null, sendMode: 'ok', sendErrcode: 88002, thrown: null, mobileMap: {}, mobileError: null, gate: null, expiredServed: false,
     tokenHook: null, mobileHook: null, // 修订批 3（N3）：取令牌 / 手机号反查期间让用例改库（async (第几次调用) => …），造「外发前一刻收件人资格变化」
+    readStatusMap: {}, // processQueryKey -> messageReadInfoList（测试立项已读查询用）
+    readStatusError: null,
   });
   const state = defaults();
   const calls = [];
@@ -120,6 +122,17 @@ function makeDingDouble() {
         default: return okBody;
       }
     },
+    async getReadStatus(token, robotCode, processQueryKey) {
+      calls.push({ api: 'getReadStatus', token, robotCode, processQueryKey });
+      if (state.readStatusError) throw state.readStatusError;
+      const list = Object.prototype.hasOwnProperty.call(state.readStatusMap, processQueryKey)
+        ? state.readStatusMap[processQueryKey]
+        : (state.readStatusMap['*'] || []);
+      const readUserIds = list.filter((item) => item && item.readStatus === 'READ').map((item) => item.userId);
+      return { readUserIds, readDetails: list, raw: { errcode: 0, sendStatus: 'SUCCESS', messageReadInfoList: list } };
+    },
+    classifyReadStatus: (res, uid, at, nowMs) => real.classifyReadStatus(res, uid, at, nowMs),
+    isBeyondReadWindow: (at, nowMs) => real.isBeyondReadWindow(at, nowMs),
     classifyError: (x) => real.classifyError(x),
     escapeMarkdown: (s) => real.escapeMarkdown(s),
     clearCachedToken() { calls.push({ api: 'clearCachedToken' }); },
@@ -156,7 +169,8 @@ function defineNotifyCases(T) {
     const A = await seedParty(pid, '甲部', U.own, U.del);
     const mM1 = await addMember(pid, U.m1, { party: A.party });
     const B = opt.partyB ? await seedParty(pid, '乙部', U.x1, U.x2) : null;
-    return { pid, A, B, mM1 };
+    const D = opt.noDev ? null : await H.seedDevParty(pid);
+    return { pid, A, B, D, mM1 };
   }
   async function changeRepresentative(s, userId) {
     const updated = await api(U.pm, 'PUT', `/sysbuild/parties/${s.A.party}/people`, {
@@ -187,8 +201,9 @@ function defineNotifyCases(T) {
     const tasks = await tasksOf(pv);
     const own = ownerTasks.find((t) => t.user_id === U.own);
     const del = tasks.find((t) => t.user_id === U.del);
+    const dev = tasks.find((t) => t.user_id === U.fixtureDevRepresentative);
     assert.ok(del && (!includeInitiationTask || own), '前置：负责人有范围任务，需要时领导有独立的立项任务');
-    return { pk, pv, tasks, ridOwn: own?.rev_id, ridDel: del.rev_id, tidOwn: own?.task_id, tidDel: del.task_id };
+    return { pk, pv, tasks, ridOwn: own?.rev_id, ridDel: del.rev_id, tidOwn: own?.task_id, tidDel: del.task_id, ridDev: dev?.rev_id, tidDev: dev?.task_id };
   }
   const memberIdOf = async (pid, uid) => (await sqlGet('SELECT id FROM sysbuild_members WHERE project_id = ? AND user_id = ? AND removed_at IS NULL ORDER BY id LIMIT 1', [pid, uid])).id;
   const todayStr = () => (T.getFixedToday && T.getFixedToday()) || (() => { const d = new Date(); const p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; })();
@@ -228,10 +243,11 @@ function defineNotifyCases(T) {
     const tasks = await tasksOf(pv);
     rows = await intentsAfter(pid, mark);
     assert.deepStrictEqual(brief(rows), [
-      ['confirm_request', 'confirm_revision', U.del], ['confirm_request', 'confirm_revision', U.x2],
+      ['confirm_request', 'confirm_revision', U.del], ['confirm_request', 'confirm_revision', U.x2], ['confirm_request', 'confirm_revision', U.fixtureDevRepresentative],
       ['leader_confirmation_notice', 'confirm_revision', U.own], ['leader_confirmation_notice', 'confirm_revision', U.x1],
     ]);
-    assert.deepStrictEqual(rows.map((r) => r.ref_id), [...tasks, ...tasks].map((t) => t.rev_id));
+    const demandTasks = tasks.filter((t) => t.user_id !== U.fixtureDevRepresentative);
+    assert.deepStrictEqual(rows.map((r) => r.ref_id), [...tasks, ...demandTasks].map((t) => t.rev_id));
     if (kit) {
       const notices = kit.ding.sends().filter((call) => call.title === '【系统建设记录】确认发起知悉');
       assert.deepStrictEqual(notices.map((call) => call.userIds[0]).sort(), [`ding-u${U.own}`, `ding-u${U.x1}`].sort());
@@ -292,7 +308,9 @@ function defineNotifyCases(T) {
     assert.strictEqual(changed.status, 200, changed.text);
     assert.strictEqual((await leaderNotices(scene.pid)).length, 1, '改发不新增领导知悉');
     assert.strictEqual((await replay(notice)).outcome, 'sent', '有效提交中，首修订已被改发仍可发送');
-    const decision = await openAndDecide(U.del, sub.tidDel, 'confirm');
+    const decision1 = await openAndDecide(U.del, sub.tidDel, 'confirm');
+    assert.strictEqual(decision1.body.effective, false);
+    const decision = await openAndDecide(U.fixtureDevRepresentative, sub.tidDev, 'confirm');
     assert.strictEqual(decision.body.effective, true);
     assert.strictEqual((await replay(notice)).outcome, 'sent', '负责人先确认不影响知悉');
     assert.strictEqual((await post(U.admin, `/sysbuild/projects/${scene.pid}/status`, { to: 'terminated', reason: '终止已确认项目' })).status, 200);
@@ -338,7 +356,7 @@ function defineNotifyCases(T) {
     const identical = await mkPreparedVersion(await mkPackage(same.pid, 'overall'));
     const submitted = await post(U.pm, `/sysbuild/package-versions/${identical}/submit`);
     assert.strictEqual(submitted.status, 200, submitted.text);
-    assert.deepStrictEqual(submitted.body.tasks.map((task) => task.required_member_id), [same.A.mOwn]);
+    assert.deepStrictEqual(submitted.body.tasks.map((task) => task.required_member_id), [same.A.mOwn, same.D.mDel]);
     assert.deepStrictEqual(await leaderNotices(same.pid), []);
   });
 
@@ -348,8 +366,8 @@ function defineNotifyCases(T) {
     const scene = await mkScene();
     await produceEffectiveOverall(scene.pid);
     const batch = await H.defaultBatchId(scene.pid);
+    const title = '【系统建设记录】确认发起知悉';
     const assertText = (stage) => {
-      const title = '【系统建设记录】确认发起知悉';
       const calls = kit.ding.sends().filter((call) => call.title === title);
       assert.deepStrictEqual(calls.map((call) => [call.userIds, call.title, call.markdown]), [[
         [`ding-u${U.own}`], title,
@@ -365,7 +383,10 @@ function defineNotifyCases(T) {
     const version = await mkVersion(await mkPackage(scene.pid, 'closing'));
     const submitted = await post(U.pm, `/sysbuild/package-versions/${version}/submit`);
     assert.strictEqual(submitted.status, 200, submitted.text);
-    assertText('结项');
+    const closingNotices = kit.ding.sends().filter((call) => call.title === title);
+    assert.deepStrictEqual(closingNotices, [], '结项由需求方领导本人签字，不再额外发送确认发起知悉');
+    const closingConfirm = kit.ding.sends().filter((call) => call.userIds.includes(`ding-u${U.own}`) && call.title !== title);
+    assert.strictEqual(closingConfirm.length, 1, '结项发起后直接向需求方领导发送正式待确认通知');
   });
 
   function leaderDelivery(kit) {
@@ -697,7 +718,7 @@ function defineNotifyCases(T) {
     const failedList = await get(U.pm, `${url}?status=failed`);
     assert.deepStrictEqual(failedList.body.items.map((i) => i.id).sort((a, b) => a - b), [f1, f2], '按 status 筛选仍是原始状态（待发送超时的 pending 不在 failed 筛选里）');
     const sample = failedList.body.items[0];
-    assert.deepStrictEqual(Object.keys(sample).sort(), ['attempts', 'channel', 'created_at', 'id', 'last_error', 'purpose', 'recipient_name', 'recipient_user_id', 'ref_id', 'ref_type', 'status', 'updated_at']);
+    assert.deepStrictEqual(Object.keys(sample).sort(), ['attempts', 'channel', 'created_at', 'id', 'last_error', 'purpose', 'recipient_name', 'recipient_user_id', 'ref_id', 'ref_node_id', 'ref_type', 'status', 'updated_at']);
     // PM 详情带发送失败条数（非 PM 详情不带）
     assert.deepStrictEqual((await get(U.pm, `/sysbuild/projects/${pid}`)).body.notify, { send_failed: 3 });
     assert.strictEqual((await get(U.m1, `/sysbuild/projects/${pid}`)).body.notify, undefined);
@@ -919,7 +940,8 @@ function defineNotifyCases(T) {
     if (!kit) return SKIP;
     const s = await mkScene();
     const sub = await submitOverall(s.pid, { includeInitiationTask: false });
-    const D = await addParty(s.pid, '开发方', 'dev');
+    const D = s.D.party;
+    await sqlRun("UPDATE sysbuild_appointments SET status = 'ended', ended_at = datetime('now','localtime'), end_reason = '测试切换开发负责人' WHERE party_id = ? AND status = 'active'", [D]);
     const mDev = await addMember(s.pid, U.x1, { party: D });
     const aptDev = await addAppointment(D, mDev, 'active');
     await sqlRun('UPDATE sysbuild_confirm_task_revisions SET required_member_id = ?, basis_appointment_id = ?, basis_delegation_id = NULL WHERE id = ?', [mDev, aptDev, sub.ridDel]);
@@ -2258,11 +2280,13 @@ function defineNotifyCases(T) {
     const nc = require(path.join(dir, 'notify-core.js'));
     // eslint-disable-next-line global-require, import/no-dynamic-require
     const schema = require(path.join(dir, 'schema.js'));
-    assert.deepStrictEqual([...nc.PURPOSE_LIST].sort(), ['confirm_reissue', 'confirm_request', 'decision_objected', 'leader_confirmation_notice',
-      'opinion_assess_notice', 'opinion_cut_notice', 'opinion_ready_notice', 'opinion_result_notice', 'schedule_notice']);
-    assert.deepStrictEqual([...nc.REF_TYPE_LIST].sort(), ['confirm_revision', 'cut_approval', 'notice', 'opinion']);
+    assert.deepStrictEqual([...nc.PURPOSE_LIST].sort(), ['confirm_reissue', 'confirm_request', 'decision_objected', 'initiation_notice', 'leader_confirmation_notice',
+      'opinion_assess_notice', 'opinion_cut_notice', 'opinion_ready_notice', 'opinion_result_notice', 'opinion_triage_notice', 'schedule_notice', 'work_task_notify', 'work_task_review_notify']);
+    assert.deepStrictEqual([...nc.REF_TYPE_LIST].sort(), ['confirm_revision', 'cut_approval', 'notice', 'opinion', 'package_version', 'task_review_submission', 'work_task']);
+    assert.strictEqual(nc.ROUTES.initiation(7, 4), '/Sys_Build.html?project=7&tab=plan&node=4&card=initiation-basis');
     assert.strictEqual(nc.ROUTES.confirm(7, 9), '/Sys_Build.html?project=7&rev=9');
     assert.strictEqual(nc.ROUTES.project(7), '/Sys_Build.html?project=7');
+    assert.strictEqual(nc.ROUTES.task(7, 4, 9), '/Sys_Build.html?project=7&tab=plan&node=4&work_task=9');
     // L5（修订批 1）：其余页面路由的形状（C7 页面按这些查询参数解析）
     assert.strictEqual(nc.ROUTES.notice(7, 9), '/Sys_Build.html?project=7&notice=9');
     assert.strictEqual(nc.ROUTES.sendIntents(7), '/Sys_Build.html?project=7&view=send-intents');
@@ -2314,7 +2338,7 @@ function defineNotifyCases(T) {
 const nm = (id, expect, file, from, to) => ({ id: `C6b ${id}`, expect, edits: [{ file, from, to }] });
 const FIXED = "if (data.ownerRecipient) {";
 const NOTIFY_MUTATIONS = [
-  nm('B3.2 验收与结项知悉称呼错置', [T_LEADER_TEXT], 'notify-core.js', "batch_accept: '验收', closing: '结项'", "batch_accept: '结项', closing: '验收'"),
+  nm('B3.2 范围与验收知悉称呼错置', [T_LEADER_TEXT], 'notify-core.js', "overall: '范围', batch_accept: '验收'", "overall: '验收', batch_accept: '范围'"),
   nm('B3.1 提交漏发领导知悉', [T_TRIG], 'confirm.js', 'if (Object.hasOwn(notifyCore.LEADER_CONFIRMATION_SUBJECTS, pkg.type)) {', 'if (false) {'),
   nm('B3.1 领导知悉走通用确认消息', [T_TRIG], 'notify.js', 'if (data.intent.purpose === PURPOSES.LEADER_CONFIRMATION_NOTICE) {', 'if (false) {'),
   nm('B3.1 已生效提交不发知悉', [T_LEADER], 'notify.js', "if (submitted.status !== 'pending' && submitted.status !== 'effective')", "if (submitted.status !== 'pending')"),
@@ -2324,7 +2348,7 @@ const NOTIFY_MUTATIONS = [
   nm('B3.1 发前忽略修订失效', [T_LEADER], 'notify.js', "if (invalid) return skip('本次确认提交已有失效任务');", ''),
   nm('B3.1 同账号同时收到确认与知悉', [T_LEADER], 'confirm.js', 'if (leader === null || confirmerUsers.has(leader)) continue;', 'if (leader === null) continue;'),
   // ── notify-core.js：意图登记 ──
-  nm('意图不登记到本事务的意图清单（提交后没人发）', [T_TRIG, T_SCHED], 'notify-core.js', 'if (Array.isArray(q.sendIntentIds)) q.sendIntentIds.push(ins.lastID);', ''),
+  nm('意图不登记到本事务的意图清单（提交后没人发）', [T_TRIG, T_SCHED], 'notify-core.js', 'if (a.manual !== true && Array.isArray(q.sendIntentIds)) q.sendIntentIds.push(ins.lastID);', ''),
   nm('改发的意图用途恒为首次（confirm_request）', [T_TRIG], 'notify-core.js', 'purpose: o.reissue === true ? PURPOSES.CONFIRM_REISSUE : PURPOSES.CONFIRM_REQUEST,', 'purpose: PURPOSES.CONFIRM_REQUEST,'),
   nm('有异议 / 不认可的通知发给了别人（不是项目 PM）', [T_TRIG], 'notify-core.js', 'recipientUserId: Number(p.pm_user_id) });', 'recipientUserId: Number(o.refId) });'),
   nm('PM 项目视图的失败条数只数无意图的改期知会（漏了失败的意图）', [T_RESEND], 'notify-core.js', 'return a ? Number(a.n) : 0;', 'return 0;'), // 修订批 2（P184）：failedIntentCount 只数补发能处理的意图失败，无账号的改期知会拆到 needsOfflineCount
