@@ -67,6 +67,8 @@
             border-bottom: 1px solid #f1f5f9;
             color: #1f2937;
             vertical-align: middle;
+            /* 长流程号、英文名称也可换行，不能继续抬高整表的最小宽度。 */
+            overflow-wrap: anywhere;
         }
         .data-table tr:last-child td {
             border-bottom: none;
@@ -93,9 +95,12 @@
             color: #6b7280;
             font-family: ui-monospace, monospace;
             font-size: 12px;
+            white-space: nowrap;
         }
         .data-table .col-desc {
-            max-width: 380px;
+            /* 长描述按剩余空间截断，让状态提醒出现时表格仍能随窗口收缩。 */
+            width: 25%;
+            max-width: 0;
             overflow: hidden;
             text-overflow: ellipsis;
             white-space: nowrap;
@@ -106,6 +111,15 @@
         .data-table .col-reject.has-reject {
             color: #dc2626;
             font-weight: 600;
+        }
+        @media (max-width: 1279px) {
+            .unified-page .data-table th,
+            .unified-page .data-table td {
+                padding: 8px 6px;
+            }
+            .data-table th {
+                white-space: normal;
+            }
         }
 
         /* 状态徽章 base 已并入共享层 components.css .u-status-badge（前端统一 C4 Commit 3；
@@ -165,7 +179,16 @@
         .val-external     { background: var(--sem-staging-bg); color: var(--sem-staging-fg); }
         .friction-mark { color: #b91c1c; font-size: 16px; }
         /* 阶段2 盯效率：超时未回填标记（橙=刚超 / 红=严重超） */
-        .unreplied-timeout-mark { font-size: 12px; margin-left: 6px; padding: 1px 6px; border-radius: 4px; white-space: nowrap; }
+        /* 提醒独占第二行，避免与主状态横排时把整张列表撑宽。 */
+        .unreplied-timeout-mark {
+            display: block;
+            width: fit-content;
+            margin-top: 4px;
+            font-size: 12px;
+            padding: 1px 6px;
+            border-radius: 4px;
+            white-space: nowrap;
+        }
         .unreplied-timeout-mark.ut-orange { color: #b45309; background: #fff7ed; border: 1px solid #fed7aa; }
         .unreplied-timeout-mark.ut-red { color: #b91c1c; background: #fef2f2; border: 1px solid #fecaca; }
 
