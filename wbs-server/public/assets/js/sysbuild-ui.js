@@ -6,7 +6,7 @@
     const controllers = new Set();
     const urls = new Set();
     const disposers = new Set();
-    const state = { session: 0, view: 0, dialog: 0, dialogLease: null, token: null, userId: null, user: null, route: null, detail: null, plan: null };
+    const state = { session: 0, view: 0, dialog: 0, dialogLease: null, token: null, userId: null, user: null, route: null, mountedRoute: null, returnFocusHref: null, detail: null, plan: null };
     const $ = (id) => document.getElementById(id);
     const el = (tag, cls, text) => {
         const n = document.createElement(tag);
@@ -109,7 +109,9 @@
         }
         if (!valid(c)) throw new StaleView();
     }
-    function clearView() {
+    // keepDom = true（只用于 render 换路由）：旧内容留在屏上直到新内容一次换入，不先清空，避免打开抽屉 / 换页时整页闪白（用户 12-08）。
+    //   留屏期间旧内容 inert + aria-hidden（不可点、不进无障碍树），视图 aria-busy = true 照旧；其余调用（换号、403 面板）照旧整块清空。
+    function clearView(keepDom) {
         state.view += 1;
         state.dialog += 1;
         state.dialogLease = null;
@@ -127,7 +129,22 @@
         if (dlg && dlg.open) dlg.close();
         if ($('sbuiDialogContent')) $('sbuiDialogContent').replaceChildren();
         if ($('sbuiNotice')) $('sbuiNotice').replaceChildren();
-        if ($('sbuiView')) $('sbuiView').replaceChildren();
+        const view = $('sbuiView');
+        if (!view) return;
+        if (keepDom && view.childElementCount) {
+            view.inert = true;
+            view.setAttribute('aria-hidden', 'true');
+            view.classList.add('is-refreshing');
+            return;
+        }
+        view.replaceChildren();
+        settleView(view);
+        state.mountedRoute = null; // 屏上已没有任何页面内容
+    }
+    function settleView(view) {
+        view.inert = false;
+        view.removeAttribute('aria-hidden');
+        view.classList.remove('is-refreshing');
     }
     function clearSession() {
         state.session += 1;
@@ -375,6 +392,7 @@
     let acceptedEntry = window.navigation?.currentEntry?.index;
     let programmaticHash = null;
     function drawerBusy() {
+        if ($('sbuiView').classList.contains('is-refreshing')) return false; // 留屏的旧内容不算（原先换路由时旧抽屉已被清掉）
         const pane = $('sbuiView').querySelector('.sbui-drawer');
         return !!pane && (pane.querySelector('[data-submitting="true"]') !== null ||
             ($('sbuiDialog').open && $('sbuiDialog').querySelector('form[data-submitting="true"]') !== null));
@@ -425,17 +443,26 @@
             location.hash = next;
         }
     }
-    function setView(node, ctx) {
+    function setView(node, ctx, keepScroll) {
         assertCurrent(ctx);
+        const y = window.scrollY;
         $('sbuiView').replaceChildren(node);
+        settleView($('sbuiView'));
         $('sbuiView').setAttribute('aria-busy', 'false');
+        // 同一页面（同项目、同页签、同阶段，只差抽屉等参数）保持滚动位置；换页回到顶部（原先先清空整页，滚动自然归零）
+        if (keepScroll) { if (window.scrollY !== y) window.scrollTo(0, y); } else window.scrollTo(0, 0);
     }
     async function render() {
         if (location.hash !== acceptedHash) previousHash = acceptedHash;
         acceptedHash = location.hash;
         acceptedHistoryState = history.state;
         acceptedEntry = window.navigation?.currentEntry?.index;
-        clearView();
+        // 保持滚动按「屏上此刻挂着的页面」判断，不按「上一次请求的路由」（codex 371 M-2：A 页切到慢加载的 B，B 没挂上又回 A，屏上仍是 A，不该滚回顶部）
+        const prevRoute = state.mountedRoute;
+        // 焦点交还（codex 371 M-2）：从页面上的链接打开抽屉时记下这条链接，抽屉关闭、同一页面重新挂上后把焦点还给它
+        const active = document.activeElement;
+        if (active && active.matches && active.matches('a[href]') && active.closest('#sbuiView') && !active.closest('.sbui-drawer')) state.returnFocusHref = active.getAttribute('href');
+        clearView(true);
         const c = context();
         let params = new URLSearchParams(location.hash.slice(1));
         // F18：旧版地址（#todo / #help / #/…/todo / #/…/help）没有对应页面，兜底回到项目列表，不出现「该页面尚未就绪」。
@@ -451,8 +478,15 @@
         }
         state.route = params;
         $('sbuiView').setAttribute('aria-busy', 'true');
-        $('sbuiView').appendChild(el('p', 'sbui-state', '正在加载…'));
+        if (!$('sbuiView').childElementCount) $('sbuiView').appendChild(el('p', 'sbui-state', '正在加载…'));
         const key = params.has('rev') ? 'revision' : params.has('notice') ? 'notice' : params.has('task') ? 'task' : params.has('new') ? 'new' : params.has('project') ? 'project' : 'list';
+        const routeKey = (p) => (p.has('rev') ? 'revision' : p.has('notice') ? 'notice' : p.has('task') ? 'task' : p.has('new') ? 'new' : p.has('project') ? 'project' : 'list');
+        const sameValue = (k) => (prevRoute.get(k) || '') === (params.get(k) || '');
+        // 独立的修订 / 通知 / 任务页还要比对象编号：换了一条就是换页（codex 371 M-2）
+        const objectParam = { revision: 'rev', notice: 'notice', task: 'task' }[key];
+        const keepScroll = !!prevRoute && routeKey(prevRoute) === key && sameValue('project') && sameValue('tab')
+            && (!objectParam || sameValue(objectParam))
+            && (sameValue('node') || !prevRoute.get('node') || !params.get('node'));
         const handler = routes.get(key);
         // FB-2e F20（310 M4）：返回「这一次重绘」的结果——ctx = 本次重绘的视图上下文，mounted = 新内容已挂上，failed = 加载失败（错误已由 fail 显示）。
         //   现有调用点（不用返回值）行为不变；renderThenNotice 靠它判断提示该不该打、要不要补「刷新失败」后缀。
@@ -461,14 +495,33 @@
         try {
             if (!handler) throw new Error('该页面尚未就绪');
             const node = await handler(params, c);
-            if (node) { setView(node, c); result.mounted = true; }
+            if (node) {
+                // setView 开头 assertCurrent 对过期的本轮上下文抛 StaleView（进 catch，valid(c) 为假时什么都不做），
+                //   所以下面记录屏上页面、交还焦点只在本轮内容真正挂上之后执行；删改 setView 的这道检查前先看这里（codex 372 M-1）
+                setView(node, c, keepScroll);
+                state.mountedRoute = params;
+                result.mounted = true;
+                if (!keepScroll) state.returnFocusHref = null; // 换页：不再交还
+                else if (state.returnFocusHref && !node.querySelector('.sbui-drawer')) {
+                    const back = Array.from(node.querySelectorAll('a[href]')).find((a) => a.getAttribute('href') === state.returnFocusHref);
+                    state.returnFocusHref = null;
+                    if (back) back.focus({ preventScroll: true });
+                }
+            }
         } catch (err) {
             if (valid(c)) {
-                $('sbuiView').replaceChildren(); $('sbuiView').setAttribute('aria-busy', 'false');
+                $('sbuiView').replaceChildren(); settleView($('sbuiView')); $('sbuiView').setAttribute('aria-busy', 'false');
+                state.mountedRoute = null;
                 result.panel = fail(err, c);
                 result.failed = true;
                 result.errorText = errorText(err);
             }
+        }
+        // 处理函数没返回内容也没报错（自行跳转等）：不让旧内容一直以不可点的状态留在屏上，回到原先「正在加载」的样子
+        if (valid(c) && !result.mounted && !result.failed && $('sbuiView').classList.contains('is-refreshing')) {
+            $('sbuiView').replaceChildren(el('p', 'sbui-state', '正在加载…'));
+            settleView($('sbuiView'));
+            state.mountedRoute = null;
         }
         return result;
     }

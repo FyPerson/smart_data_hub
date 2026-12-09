@@ -1,5 +1,6 @@
 // C8 准备稿：定稿材料候选版本。只追加；由被生效内容包引用的版本确定执行依据。
 'use strict';
+const removals = require('./removals');
 const express = require('express');
 const rules = require('./rules');
 const { makeError } = require('./db');
@@ -64,7 +65,7 @@ function createMaterialRoutes(ctx) {
     const allCards = await cards.loadProjectCards(q, c.access.project, { nodeId: c.node.id }); // B29：只读当前节点的卡片
     if (allCards.some((card) => card.node_id === c.node.id && card.required && !card.complete)) return false;
     const pendingTask = await q.get(
-      "SELECT id FROM sysbuild_tasks WHERE project_id = ? AND node_id = ? AND status = 'pending' LIMIT 1",
+      `SELECT id FROM sysbuild_tasks WHERE project_id = ? AND node_id = ? AND status = 'pending'${removals.notRemovedSql('sysbuild_tasks', 'work_task')} LIMIT 1`,
       [c.node.project_id, c.node.id]
     );
     if (pendingTask) return false;

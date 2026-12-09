@@ -393,8 +393,9 @@ const EXPECTED_UPDATABLE = {
   sysbuild_card_instances: ['status'],
   sysbuild_opinions: ['category', 'status', 'triage_text', 'triaged_by', 'triaged_at', 'needs_assessment', 'skip_reason',
     'assessment_text', 'assessment_hours', 'assessment_source', 'assessed_by', 'assessed_at', 'assessed_for_user_id', 'assessed_for_delegation_id',
-    'outcome', 'outcome_text', 'resolved_by', 'resolved_at', 'cut_scope_version_id', 'adjustment_version_id', 'updated_at'],
-  sysbuild_tasks: ['status', 'result_text', 'resolved_by', 'resolved_at'],
+    'outcome', 'outcome_text', 'resolved_by', 'resolved_at', 'cut_scope_version_id', 'adjustment_version_id', 'updated_at',
+    'title', 'body'],
+  sysbuild_tasks: ['status', 'result_text', 'resolved_by', 'resolved_at', 'title', 'assignee_user_id', 'planned_on'],
   sysbuild_cut_approvals: ['status', 'decided_by', 'delegation_id', 'decision_text', 'decided_at'],
 };
 // 10 号 M-5：枚举按值集合全等（同数量替换也能检出）

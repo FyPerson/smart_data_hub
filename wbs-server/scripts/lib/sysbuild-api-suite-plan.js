@@ -40,7 +40,7 @@ const MILESTONE_KEY = { outsource: 'b_trial', procurement: 'b_trial', inhouse: '
 const pad2 = (n) => String(n).padStart(2, '0');
 const fmt = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
 // 节点动作的 8 个 actions 标志（C3a 预筛 M3 / D7：更正实际日期按种类拆成两个）。
-const NODE_FLAGS = ['cancel', 'close', 'correct_actual_end', 'correct_actual_start', 'rename', 'reopen', 'schedule_plan', 'start'];
+const NODE_FLAGS = ['admin_complete', 'cancel', 'close','correct_actual_end', 'correct_actual_start', 'rename', 'reopen', 'schedule_plan', 'start'];
 function addDays(dateStr, n) {
   const [y, m, d] = dateStr.split('-').map(Number);
   return fmt(new Date(y, m - 1, d + n));
@@ -152,6 +152,12 @@ function definePlanCases(T) {
       party_add: 'membership', party_rename: 'membership', member_add: 'membership', member_remove: 'membership',
       party_people: 'membership', appointment_end: 'membership', delegation_revoke: 'membership',
       batch_update: 'maintain', node_start: 'maintain', node_close: 'close', node_reopen: 'maintain', node_cancel: 'maintain',
+      // 2026-12-08 平台管理员直接完成：与普通收口同为 close 行（只有进行中的项目可以）
+      node_admin_complete: 'close',
+      record_remove: 'resolve',
+      work_task_admin_edit: 'resolve',
+      opinion_admin_edit: 'resolve',
+      opinion_void: 'resolve',
       node_rename: 'maintain', node_add: 'maintain', node_reorder: 'maintain', schedule_plan: 'maintain', schedule_correct: 'maintain',
       // C3b 新动作（本测试断言键集合全等，随 OBJECT_OPS 同步；C3b 围栏外的一处改动，见 C3b 报告「偏离」；#212 C7 起模块 / 条目 / 条目集合修订的七个键删除）
       package_create: 'maintain', package_version_create: 'maintain', package_version_edit: 'maintain',

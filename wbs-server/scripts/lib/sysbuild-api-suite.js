@@ -255,6 +255,8 @@ async function makeInprocHarness() {
   app.use('/api', require(path.join(MODULE_DIR, 'work.js')).createWorkRoutes({
     db, logger, readonlyIds: READONLY_IDS, writeRoles: ['admin', 'publisher', 'user'], attachmentHelpers, notifier,
   }).router);
+  // 平台管理员整理记录（12-08）：移除登记 / 任务 / 意见、作废意见
+  app.use('/api', require(path.join(MODULE_DIR, 'record-admin.js')).createRecordAdminRoutes({ db, logger, readonlyIds: READONLY_IDS, writeRoles: ['admin', 'publisher', 'user'] }).router);
   // C6a：上线交接集合 / 交接确认发起 / 确认试运行结束 / 撤销上线（里程碑节点收口记的实际日期用同一个注入的「今天」）
   app.use('/api', createGoliveRoutes({ db, logger, readonlyIds: READONLY_IDS, writeRoles: ['admin', 'publisher', 'user'], attachmentHelpers, todayProvider: () => currentToday }).router);
   // C6b：PM 补发 / 发送意图列表、我的待办（待办的待我确认 / 知会两类读 confirm / entries 导出的同一取数函数）
@@ -1366,6 +1368,7 @@ require('./sysbuild-api-suite-superadmin').defineSuperAdminCases({
   sqlGet, sqlAll, sqlRun, expectErr, addParty, addMember, addAppointment, addDelegation,
   getModuleDir: () => MODULE_DIR, confirm: confirmHelpers,
   getReadonlyKit: () => (H && H.readonlyKit) || null, skip: SKIP, // 只读名单只有进程内夹具能临时改；真实实例模式下该用例跳过
+  getFixedToday: () => (H && H.fixedToday) || null, // 直接完成里程碑 / 结项只能记当天（codex 370 M-2），用例取夹具注入的今天
 });
 }
 
@@ -1534,7 +1537,7 @@ function runChild(args) {
   });
 }
 // 变异副本复制的模块文件清单（#212 C1b 把原来内联在 copyModuleDir 里的数组原样提成常量，供 sysbuild-step1/mutation-check.js 核「每个 edit 的 file 都在清单内」；清单内容与顺序未变）。
-const COPIED_MODULE_FILES = ['db.js', 'schema.js', 'rules.js', 'events.js', 'membership.js', 'membership-people.js', 'membership-visibility.js', 'projects.js', 'templates.js', 'plan.js', 'packages.js', 'materials.js', 'materials-core.js', 'confirm-core.js', 'confirm.js', 'confirmation-sheet.js', 'entries-core.js', 'entries.js', 'entry-forms.js', 'submission-scope.js', 'scope-plans.js', 'stage-cards.js', 'report-core.js', 'report-recipients.js', 'golive-core.js', 'golive.js', 'node-completion.js', 'notify-core.js', 'notify-schedule.js', 'notify.js', 'initiation-notify.js', 'attachments.js', 'work-core.js', 'work.js', 'work-notify.js', 'dashboard.js'];
+const COPIED_MODULE_FILES = ['db.js', 'schema.js', 'rules.js', 'events.js', 'membership.js', 'membership-people.js', 'membership-visibility.js', 'projects.js', 'templates.js', 'plan.js', 'packages.js', 'materials.js', 'materials-core.js', 'confirm-core.js', 'confirm.js', 'confirmation-sheet.js', 'entries-core.js', 'entries.js', 'entry-forms.js', 'submission-scope.js', 'scope-plans.js', 'stage-cards.js', 'report-core.js', 'report-recipients.js', 'golive-core.js', 'golive.js', 'node-completion.js', 'notify-core.js', 'notify-schedule.js', 'notify.js', 'initiation-notify.js', 'attachments.js', 'work-core.js', 'work.js', 'work-notify.js', 'dashboard.js', 'removals.js', 'record-admin.js', 'intent-skip.js'];
 function copyModuleDir(dstDir, transform) {
   const requires = {
     "require('sqlite3')": `require(${JSON.stringify(require.resolve('sqlite3'))})`,

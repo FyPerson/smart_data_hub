@@ -919,6 +919,14 @@ body:has(#sysbuildApp) {
 .sbui-file-missing { font-size: 12.5px; }
 .sbui-tasks-degraded { margin-top: 8px; }
 .sbui-req-picked { margin-top: 4px; }
+/* 换路由时旧内容留屏、新内容一次换入（用户 12-08：打开抽屉整页闪一下）；加载超过 300ms 才在顶部出一条细进度条 */
+#sbuiView.is-refreshing { cursor: progress; }
+#sbuiView.is-refreshing::before { content: ''; position: fixed; top: 0; left: 0; height: 2px; width: 100%; z-index: 2000; background: var(--sbui-accent); transform-origin: left; transform: scaleX(0); animation: sbui-refresh-bar 1.6s ease-out .3s forwards; }
+@keyframes sbui-refresh-bar { from { transform: scaleX(0); } to { transform: scaleX(.85); } }
+/* 任务表整行可点：任务名是普通文字，整行悬停高亮（共享层 .u-corr-table tbody tr 已给 cursor 与悬停底色） */
+.sbui-task-title { font-weight: 600; color: var(--sbui-ink, #1f2937); text-decoration: none; overflow-wrap: anywhere; }
+.sbui-row-link:hover .sbui-task-title { color: var(--sbui-accent); }
+.sbui-task-title:focus-visible { outline: 2px solid var(--sbui-accent); outline-offset: 2px; border-radius: 2px; }
 @media (max-width: 1200px) {
     .sbui-app { padding: 20px; }
     .sbui-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }

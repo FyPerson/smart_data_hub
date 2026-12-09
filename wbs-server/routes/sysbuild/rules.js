@@ -416,6 +416,41 @@ const OBJECT_OPS = Object.freeze({
       return t.isMilestone ? '正式上线里程碑以上线事件收口，不能走节点收口' : null;
     },
   }),
+  // 平台管理员直接完成（2026-12-08 用户定：「管理员对任意环节、节点都可以直接标记完成，管理员特指 admin 账户」，用于补录已过去的阶段）：
+  //   只有平台管理员（编号 1，canProxyAsSuperAdmin，只读否决照旧）；未开始或进行中的阶段都可以，不看必做事项、确认包、上线与结项前置，
+  //   被跳过的前置在端点里随事件留痕。正式上线里程碑直接完成 = 同时记本批正式上线，所以批次须是规划中或进行中；结项直接完成 = 项目标为已结项。
+  node_admin_complete: Object.freeze({
+    can: canProxyAsSuperAdmin,
+    state: (t) => {
+      if (t.nodeStatus !== 'not_started' && t.nodeStatus !== 'in_progress') return '只有未开始或进行中的阶段可以直接标为完成';
+      if (t.isProjectLayer) return null;
+      if (!ACTIVE_BATCH_STATUSES.includes(t.batchStatus)) return BATCH_FACT_UNKNOWN_MESSAGE;
+      return t.isMilestone && t.batchStatus === 'live' ? '批次已正式上线，里程碑不能再直接完成' : null;
+    },
+  }),
+  // 平台管理员整理记录（2026-12-08 用户定：「管理员可以有删除、编辑、作废的操作功能」）：只有平台管理员（编号 1，只读否决照旧），四种项目状态都可以。
+  //   移除 = 在对象上记一条 record_removed 事件，对象从此在所有读取处按不存在处理；编辑 = 改标题等，改前改后写进事件；意见作废 = 记一条 opinion_voided 事件，仍可见、不能再办理。
+  //   t = { removed（已移除）, voided（意见已作废）, blocker（端点核出的引用阻断说明，没有为 null） }
+  record_remove: Object.freeze({
+    can: canProxyAsSuperAdmin,
+    state: (t) => t.removed ? '这条记录已被移除，请刷新后查看' : (t.blocker || null),
+  }),
+  work_task_admin_edit: Object.freeze({
+    can: canProxyAsSuperAdmin,
+    state: (t) => t.removed ? '这条任务已被移除，请刷新后查看' : null,
+  }),
+  opinion_admin_edit: Object.freeze({
+    can: canProxyAsSuperAdmin,
+    state: (t) => t.removed ? '这条意见已被移除，请刷新后查看' : (t.blocker || null), // blocker：删减审批中 / 已计入范围调整（codex 371 M-4）
+  }),
+  opinion_void: Object.freeze({
+    can: canProxyAsSuperAdmin,
+    state: (t) => {
+      if (t.removed) return '这条意见已被移除，请刷新后查看';
+      if (t.voided) return '这条意见已作废，请刷新后查看';
+      return t.blocker || null;
+    },
+  }),
   node_reopen: Object.freeze({
     can: canActAsPm,
     state: (t) => {
@@ -754,6 +789,11 @@ const OP_KIND = Object.freeze({
   batch_update: 'maintain',
   node_start: 'maintain',
   node_close: 'close',
+  node_admin_complete: 'close',
+  record_remove: 'resolve',
+  work_task_admin_edit: 'resolve',
+  opinion_admin_edit: 'resolve',
+  opinion_void: 'resolve',
   node_reopen: 'maintain',
   node_cancel: 'maintain',
   node_rename: 'maintain',
@@ -808,6 +848,8 @@ if (OP_KIND_MISSING.length > 0 || OP_KIND_EXTRA.length > 0) {
   throw new Error(`rules.js: OP_KIND 与 OBJECT_OPS 不全等（漏登记: ${OP_KIND_MISSING.join(',') || '无'}；多余或类别不在状态表: ${OP_KIND_EXTRA.join(',') || '无'}）`);
 }
 // 判定一个动作。允许返回 null，否则返回业务拒绝。
+// 对已有意见的办理动作（作废后一律拒绝）；opinion_create 不针对已有意见，opinion_admin_edit / opinion_void / record_remove 是平台管理员整理记录，不在此列。
+const OPINION_VOID_GATED = new Set(['opinion_triage', 'opinion_assess', 'opinion_dispose', 'opinion_cut_decide', 'opinion_cut_withdraw', 'opinion_notify_triage']);
 function checkOp(op, identity, project, target) {
   if (!Object.prototype.hasOwnProperty.call(OBJECT_OPS, op)) throw makeError(500, 'SYSBUILD_INTERNAL', '内部错误：动作未登记');
   const def = OBJECT_OPS[op];
@@ -818,6 +860,9 @@ function checkOp(op, identity, project, target) {
   if (!projectAllowsWrite(project.status, OP_KIND[op])) return { status: 409, code: 'SYSBUILD_PROJECT_READONLY', message: '当前项目状态不允许该写入' };
   // L1：登记办理与读接口 actions 共用此处；不可读表单只保留作废出口（entry_void 只核汇报节奏不可作废与是否已作废，C6 起无引用保护）。
   if (op.startsWith('entry_') && op !== 'entry_void' && t.formUnreadable === true) return { status: 409, code: 'SYSBUILD_STATE', message: '表单无法读取，除作废外不能办理，请先作废后重新登记' };
+  // 意见作废（12-08）：已作废的意见除平台管理员编辑与移除外一律不能办理。opinionVoided 由 work.js opinionTarget 从意见行的 void_event_id 列取，
+  //   行里没有这一列（加载方漏取）= 事实未知，fail-closed 拒绝，不当作未作废。
+  if (OPINION_VOID_GATED.has(op) && t.opinionVoided !== false) return { status: 409, code: 'SYSBUILD_STATE', message: t.opinionVoided === true ? '这条意见已作废，不能再办理' : '无法确定这条意见是否已作废，请刷新后重试' };
   if (def.noSelf && isSelfManagedTarget(identity, t)) return { status: 409, code: 'SYSBUILD_STATE', message: SELF_TARGET_MESSAGE };
   const msg = def.state(t);
   if (msg) return typeof msg === 'string' ? { status: 409, code: 'SYSBUILD_STATE', message: msg } : {

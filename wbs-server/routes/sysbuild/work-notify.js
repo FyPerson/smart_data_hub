@@ -1,5 +1,6 @@
 'use strict';
 
+const removals = require('./removals');
 const rules = require('./rules');
 const work = require('./work-core');
 const { PURPOSES, REF_TYPES, ROUTES, enqueueSendIntent } = require('./notify-core');
@@ -61,10 +62,10 @@ async function describe(q, intent, user, readonlyIds) {
          FROM sysbuild_tasks t
          LEFT JOIN sysbuild_nodes n ON n.id = t.node_id AND n.project_id = t.project_id
          LEFT JOIN users u ON u.id = t.created_by
-        WHERE t.id = ? AND t.project_id = ?`,
+        WHERE t.id = ? AND t.project_id = ?${removals.notRemovedSql('t', 'work_task')}`,
       [intent.ref_id, pid]
     );
-    if (!task) return skip('任务已不存在');
+    if (!task) return skip('任务已不存在或已被平台管理员移除');
     const route = ROUTES.task(pid, task.node_id, task.id);
     if (task.status !== 'pending') return skip('任务已完成或已取消', route);
     if (Number(task.assignee_user_id) !== Number(user.id)) return skip('收件人已不是该任务负责人', route);
@@ -100,10 +101,10 @@ async function describe(q, intent, user, readonlyIds) {
          FROM sysbuild_tasks t
          LEFT JOIN sysbuild_nodes n ON n.id = t.node_id AND n.project_id = t.project_id
          LEFT JOIN users u ON u.id = t.assignee_user_id
-        WHERE t.id = ? AND t.project_id = ?`,
+        WHERE t.id = ? AND t.project_id = ?${removals.notRemovedSql('t', 'work_task')}`,
       [submission.object_id, pid]
     );
-    if (!task) return skip('任务已不存在');
+    if (!task) return skip('任务已不存在或已被平台管理员移除');
     const route = ROUTES.task(pid, task.node_id, task.id);
     if (task.status !== 'pending') return skip('任务已完成或已取消', route);
     // B5（298 M4 / 预筛 LOW-1）：发送前复核与入队用同一条复核资格（work_task_review），并要求「最新复核事件是提交、且这条提醒绑定的就是该次提交」——
@@ -144,8 +145,9 @@ async function describe(q, intent, user, readonlyIds) {
     approval = await q.get('SELECT id, opinion_id, party_id, status FROM sysbuild_cut_approvals WHERE id = ? AND project_id = ?', [intent.ref_id, pid]);
     if (!approval) return skip('待同意记录已不存在');
   }
-  const opinion = await q.get('SELECT * FROM sysbuild_opinions WHERE id = ? AND project_id = ?', [approval ? approval.opinion_id : intent.ref_id, pid]);
-  if (!opinion) return skip('意见已不存在');
+  // 被平台管理员移除或作废的意见不再外发任何提醒（12-08）
+  const opinion = await q.get(`SELECT * FROM sysbuild_opinions WHERE id = ? AND project_id = ?${removals.opinionLiveSql('sysbuild_opinions')}`, [approval ? approval.opinion_id : intent.ref_id, pid]);
+  if (!opinion) return skip('意见已不存在，或已被平台管理员移除或作废');
   const route = ROUTES.opinion(pid, opinion.id);
   const notNeeded = () => skip('意见状态或收件人资格已变化', route);
   const target = (summary) => ({ route, summary, skip: '' });
@@ -196,7 +198,7 @@ async function myWork(q, user, accessOptions) {
     // 「等我处理」只按本人身份算：平台管理员的代办权限不算他的待办（isSuper 置假），否则他作为普通成员的项目里会冒出 PM 的事项。
     const identity = { ...access, isSuper: false, userId: uid };
     const open = await q.all(
-      "SELECT id, title, status, updated_at FROM sysbuild_opinions WHERE project_id = ? AND status IN ('triage','assessment','disposition','cut_approval') ORDER BY id DESC",
+      `SELECT id, title, status, updated_at FROM sysbuild_opinions WHERE project_id = ? AND status IN ('triage','assessment','disposition','cut_approval')${removals.opinionLiveSql('sysbuild_opinions')} ORDER BY id DESC`,
       [project.id]
     );
     const developer = open.some((row) => row.status === 'assessment') ? await work.developerResponsible(q, project.id) : null;
@@ -204,7 +206,7 @@ async function myWork(q, user, accessOptions) {
       ? await q.all(
         `SELECT a.opinion_id, a.party_id FROM sysbuild_cut_approvals a
            JOIN sysbuild_opinions o ON o.id = a.opinion_id AND o.project_id = a.project_id
-          WHERE a.project_id = ? AND a.status = 'pending' AND o.status = 'cut_approval' ORDER BY a.id`, [project.id])
+          WHERE a.project_id = ? AND a.status = 'pending' AND o.status = 'cut_approval'${removals.opinionLiveSql('o')} ORDER BY a.id`, [project.id])
       : [];
     const qualifyingCuts = new Set();
     for (const row of cut) {
@@ -217,13 +219,13 @@ async function myWork(q, user, accessOptions) {
       const applicable = OPINION_ACTIONS[item.status];
       if (!applicable) continue;
       const [op, label] = applicable;
-      const target = { opinionStatus: item.status, isDevResponsible: developer?.userId === uid, isCutResponsible: qualifyingCuts.has(item.id), cutStatus: 'pending' };
+      const target = { opinionStatus: item.status, isDevResponsible: developer?.userId === uid, isCutResponsible: qualifyingCuts.has(item.id), cutStatus: 'pending', opinionVoided: false }; // 上面的查询已排除作废与移除的意见（opinionLiveSql）
       if (rules.opAllowed(op, identity, identity.project, target)) opinions.push({
         project_id: project.id, system_name: project.system_name, object_type: 'opinion', object_id: item.id, opinion_id: item.id,
         title: item.title, message: label + ' · ' + item.title, created_at: item.updated_at,
       });
     }
-    const pending = await q.all("SELECT id, node_id, title, assignee_user_id, status, created_at FROM sysbuild_tasks WHERE project_id = ? AND assignee_user_id = ? AND status = 'pending' ORDER BY id DESC", [project.id, uid]);
+    const pending = await q.all(`SELECT id, node_id, title, assignee_user_id, status, created_at FROM sysbuild_tasks WHERE project_id = ? AND assignee_user_id = ? AND status = 'pending'${removals.notRemovedSql('sysbuild_tasks', 'work_task')} ORDER BY id DESC`, [project.id, uid]);
     for (const task of pending) {
       if (rules.opAllowed('work_task_result', identity, identity.project, { taskStatus: task.status, assigneeUserId: task.assignee_user_id })) tasks.push({
         project_id: project.id, system_name: project.system_name, object_type: 'work_task', object_id: task.id,

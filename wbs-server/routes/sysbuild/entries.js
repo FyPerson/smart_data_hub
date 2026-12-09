@@ -11,6 +11,7 @@
 //   结论确认、仅供参考知会、分流与拆分、开发方认可、知会异议已随 C6 删除；改期知会的接收人查看（GET /my/notices、GET /notices/:nid）保留。
 // 仍不做（代码里遇到的明确 409，不做半套）：评论与评论转登记（第二期）。
 'use strict';
+const removals = require('./removals');
 const { attachmentStateFields } = require('./attachments');
 const express = require('express');
 const rules = require('./rules');
@@ -161,8 +162,9 @@ function createEntryRoutes(ctx) {
     const identity = await rules.completeIdentity(q, access, user);
     return { access, identity };
   }
+  // 被平台管理员移除的登记按不存在处理（详情与所有写端点 404，12-08）。
   async function loadEntryCtx(q, eid, user) {
-    const entry = await q.get(`SELECT ${entries.ENTRY_COLS} FROM sysbuild_entries WHERE id = ?`, [eid]);
+    const entry = await q.get(`SELECT ${entries.ENTRY_COLS} FROM sysbuild_entries WHERE id = ?${removals.notRemovedSql('sysbuild_entries', 'entry')}`, [eid]);
     if (!entry) throw rules.notFound();
     const pc = await loadProjectCtx(q, entry.project_id, user);
     return { entry, access: pc.access, identity: pc.identity };
@@ -340,7 +342,7 @@ function createEntryRoutes(ctx) {
     const user = req.user;
     const out = await db.withRead(async (q) => {
       const { access, identity } = await loadProjectCtx(q, pid, user);
-      const rows = await q.all(`SELECT ${entries.ENTRY_COLS} FROM sysbuild_entries WHERE ${conds.join(' AND ')} ORDER BY id DESC`, params);
+      const rows = await q.all(`SELECT ${entries.ENTRY_COLS} FROM sysbuild_entries WHERE ${conds.join(' AND ')}${removals.notRemovedSql('sysbuild_entries', 'entry')} ORDER BY id DESC`, params);
       const list = [];
       const historicalArchiveIds = [];
       for (const entry of rows) {
@@ -379,6 +381,8 @@ function createEntryRoutes(ctx) {
         entry: await detailView(q, access, identity, entry, user),
         historical_archive: facts.historicalArchive === true,
         can_archive_lock: canArchiveLock,
+        // 平台管理员移除（12-08）：与写端点 record-admin.js 同一条判定；不放进 entry.actions（那里的键集合只有更正与作废）
+        can_admin_remove: rules.opAllowed('record_remove', identity, access.project, { removed: false, blocker: null }),
         latest_event_id: await latestEntryEventId(q, entry), // B33：上锁请求带它（expected_event_id），服务端核对仍是该登记最新事件
       };
     });

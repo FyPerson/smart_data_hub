@@ -13,7 +13,8 @@
     const taskHref = (project, node, workTask) => ({ project, tab: 'plan', node, work_task: workTask });
     const textField = (name, label, max, required = false) => ({ name, label, max, required, type: 'textarea', full: true });
     const prose = (text) => A.el('div', 'sbui-pre', text || '—');
-    const opinionState = (opinion) => opinionStates[opinion.status] || outcomes[opinion.outcome];
+    const opinionState = (opinion) => (opinion.voided ? '已作废' : opinionStates[opinion.status] || outcomes[opinion.outcome]);
+    const opinionTone = (o) => (o.voided ? 'neutral' : o.status === 'concluded' ? 'green' : o.status === 'cut_approval' ? 'red' : 'amber');
     const shortTime = (ts) => (typeof ts === 'string' && ts.length >= 16 ? ts.slice(5, 16) : (ts || ''));
     const fullTime = (ts) => (typeof ts === 'string' && ts.length >= 16 ? ts.slice(0, 16) : (ts || ''));
     function isDesignOrDevStage(node) {
@@ -241,6 +242,56 @@
         });
         return bar;
     }
+
+    // 平台管理员整理记录（12-08）：移除 / 作废 / 编辑。按钮只看服务端 actions；请求都带页面所见的原值，服务端不一致就 409，关表单重绘并提示原因。
+    const reasonField = (label) => textField('reason', label, 500, true);
+    async function adminSubmit(path, body, cc, done) {
+        try { await A.request(path, { method: 'POST', body }, cc); } catch (err) {
+            if (err && err.status === 409 && A.valid(cc)) { await A.renderThenNotice(cc, A.errorText(err), true); return; }
+            throw err;
+        }
+        await done(cc);
+    }
+    function adminRemove(kind, obj, label, back, c) {
+        const form = A.dialog('移除' + label, [reasonField('移除原因')], (v, cc) => adminSubmit('/' + kind + '/' + obj.id + '/remove', { reason: v.reason, expected_title: obj.title ?? null }, cc, async (lease) => {
+            A.navigate(back);
+            await A.renderThenNotice(lease, '已移除' + label + '「' + (obj.title || '#' + obj.id) + '」，全部记录里留有移除记录。');
+        }), '确认移除', A.reserveDialog(c));
+        form.prepend(A.hint('移除后这条' + label + '在列表、详情、待办里都不再出现，相关的待发通知不再发送；项目「全部记录」保留一条移除记录（标题、原编号、原因）。'));
+    }
+    function adminVoidOpinion(o, c) {
+        const form = A.dialog('作废意见', [reasonField('作废原因')], (v, cc) => adminSubmit(opinionPath(o.id) + '/void', { reason: v.reason, expected_title: o.title }, cc, async () => { await A.render(); }), '确认作废', A.reserveDialog(c));
+        form.prepend(A.hint('作废后意见仍可查看、标为已作废，不能再办理，不进任何待办与未结统计。'));
+    }
+    function adminEditOpinion(o, c) {
+        A.dialog('编辑意见', [
+            { name: 'title', label: '标题', value: o.title, max: 100, required: true, full: true },
+            { ...textField('body', '内容', 4000, true), value: o.body },
+            reasonField('修改原因'),
+        ], (v, cc) => {
+            const body = { reason: v.reason, expected: { title: o.title, body: o.body } };
+            if (v.title !== o.title) body.title = v.title;
+            if (v.body !== o.body) body.body = v.body;
+            return adminSubmit(opinionPath(o.id) + '/admin-edit', body, cc, async () => { await A.render(); });
+        }, '保存修改', A.reserveDialog(c));
+    }
+    function adminEditTask(task, assignees, c) {
+        const people = (assignees || []).map((a) => [a.id, A.cleanPersonName(a.name) || ('#' + a.id)]);
+        if (!people.some(([id]) => Number(id) === Number(task.assignee_user_id))) people.unshift([task.assignee_user_id, A.cleanPersonName(task.assignee_name) || ('#' + task.assignee_user_id)]);
+        const form = A.dialog('编辑任务', [
+            { name: 'title', label: '任务标题', value: task.title, max: 100, required: true, full: true },
+            { name: 'assignee_user_id', label: '负责人', value: task.assignee_user_id, options: people },
+            { name: 'planned_on', label: '计划完成日', type: 'date', value: task.planned_on || '' },
+            reasonField('修改原因'),
+        ], (v, cc) => {
+            const body = { reason: v.reason, expected: { title: task.title, assignee_user_id: task.assignee_user_id, planned_on: task.planned_on ?? null } };
+            if (v.title !== task.title) body.title = v.title;
+            if (A.id(v.assignee_user_id) !== Number(task.assignee_user_id)) body.assignee_user_id = A.id(v.assignee_user_id);
+            if ((v.planned_on || null) !== (task.planned_on ?? null)) body.planned_on = v.planned_on || null;
+            return adminSubmit('/tasks/' + task.id + '/admin-edit', body, cc, async () => { await A.render(); });
+        }, '保存修改', A.reserveDialog(c));
+        if (task.status !== 'pending') form.prepend(A.hint('任务已有结果：可以改标题与计划完成日，负责人不能更换。'));
+    }
     async function opinionDetail(detail, id, c, back) {
         const pid = detail.project.id;
         const { opinion: o } = await A.request(opinionPath(id), null, c);
@@ -275,7 +326,11 @@
         if (o.actions.assess === true) actions.appendChild(A.command(assessLabel(o), (cc) => assess(detail, o, cc), 'primary', c));
         if (o.actions.dispose === true) actions.appendChild(A.command('PM 定去向', (cc) => dispose(o, cc), 'primary', c));
         if (o.actions.cut_withdraw === true) actions.appendChild(A.command('撤回同意请求', (cc) => withdrawCut(o, cc), '', c));
+        if (o.actions.admin_edit === true) actions.appendChild(A.command('编辑', (cc) => adminEditOpinion(o, cc), '', c));
+        if (o.actions.void === true) actions.appendChild(A.command('作废', (cc) => adminVoidOpinion(o, cc), 'danger', c));
+        if (o.actions.admin_remove === true) actions.appendChild(A.command('移除', (cc) => adminRemove('opinions', o, '意见', back, cc), 'danger', c));
         if (actions.childElementCount) host.appendChild(actions);
+        if (o.voided) host.appendChild(A.panel('已作废', [A.facts([['作废人', A.cleanPersonName(o.voided.by) || '—'], ['作废时间', fullTime(o.voided.at)]]), prose(o.voided.reason)]));
         if (o.triage_text) host.appendChild(A.panel('PM 初判', [prose(o.triage_text), o.skip_reason ? A.hint('跳过评估：' + o.skip_reason) : null]));
         if (o.assessment_source) host.appendChild(A.panel('开发意见与工时', [
             A.facts([['记录来源', o.assessment_by_admin === true ? '管理员代办' : o.assessment_source === 'proxy' ? (o.assessed_for_user_id ? 'PM 代录' : 'PM 代录，开发负责人待指定') : '开发负责人本人'], ['工时', o.assessment_hours + ' 小时']]),
@@ -306,7 +361,7 @@
             A.badge(categories[o.category] || '待归类', o.category === 'cut' ? 'red' : o.category === 'requirement' ? 'blue' : o.category === 'improvement' ? 'purple' : 'neutral'),
             A.link(o.title, { ...href(pid, o.id), ...(all ? { opinions: 'all' } : {}) }),
             proposedAt(o, A.state.plan.nodes),
-            A.badge(opinionState(o), o.status === 'concluded' ? 'green' : o.status === 'cut_approval' ? 'red' : 'amber'),
+            A.badge(opinionState(o), opinionTone(o)),
             waitingFor(o),
         ]);
         return A.panel('意见', [
@@ -386,6 +441,26 @@
     });
     // 不给按钮的两种原因只显示说明（CONFIRM_RESEND 有「确认重发」入口，不在此显示）。
     const reviewBlockText = (block) => reviewNotifyBlockText[block] ? A.el('p', 'sbui-hint sbui-review-block', reviewNotifyBlockText[block]) : null;
+    // 任务表整行可点（用户 12-08 定：任务名不做按钮样式）：任务名是外观为普通文字的原生链接（键盘、右键新标签页照常），
+    //   点行内非交互区域转发到同一链接；行内按钮 / 链接各自生效。保留表格行语义，不给行加 role（codex 370 M-5）。
+    function taskTitleLink(title, params) {
+        const a = A.el('a', 'sbui-task-title', title);
+        a.href = '#' + new URLSearchParams(params).toString();
+        return a;
+    }
+    function taskRows(wrap, targets) {
+        wrap.querySelectorAll('tbody tr').forEach((tr, index) => {
+            const params = targets[index];
+            if (!params) return;
+            tr.classList.add('sbui-row-link');
+            tr.addEventListener('click', (ev) => {
+                if (ev.target.closest('a, button, input, select, textarea, summary, details, label')) return;
+                if (String(window.getSelection?.() || '')) return; // 拖选文字时不跳转
+                A.navigate(params);
+            });
+        });
+        return wrap;
+    }
     function taskNotifyCell(task, c) {
         const ns = task.notify_summary || { status: 'none', sent_count: 0 };
         const closed = task.status !== 'pending';
@@ -437,14 +512,14 @@
                 A.row(...opLinks),
             ]));
         }
-        parts.push(tasks.length ? A.table(['任务', '负责人', '发起人', '计划完成', '状态', '钉钉通知'], tasks.map((t) => [
-            A.row(A.link(t.title, taskHref(detail.project.id, node.id, t.id)), t.source_opinion_id ? A.badge('来自意见', 'blue') : null),
+        parts.push(tasks.length ? taskRows(A.table(['任务', '负责人', '发起人', '计划完成', '状态', '钉钉通知'], tasks.map((t) => [
+            A.row(taskTitleLink(t.title, taskHref(detail.project.id, node.id, t.id)), t.source_opinion_id ? A.badge('来自意见', 'blue') : null),
             A.cleanPersonName(t.assignee_name) || '—',
             A.cleanPersonName(t.creator_name) || '—',
             t.planned_on || '待排',
             taskStatusBadge(t),
             taskNotifyCell(t, c),
-        ])) : A.hint(focusStage ? '本阶段暂无下游任务。点右上角「新增任务」即可指派并手动发送钉钉通知。' : '暂无任务。'));
+        ])), tasks.map((t) => taskHref(detail.project.id, node.id, t.id))) : A.hint(focusStage ? '本阶段暂无下游任务。点右上角「新增任务」即可指派并手动发送钉钉通知。' : '暂无任务。'));
         return A.panel(focusStage ? '阶段任务与复核闭环' : '任务', parts, ops.childElementCount ? ops : null);
     }
     function submitTaskReview(detail, task, c) {
@@ -565,7 +640,7 @@
     async function taskView(detail, id, selected, c, back) {
         // F20：测试环境缓存只在项目编号一致时复用；读取失败降级为不显示快捷入口，但视图过期 / 取消不吞。
         const cachedEnv = A.state.testEnv && Number(A.state.testEnv.projectId) === Number(detail.project.id) ? A.state.testEnv.data : null;
-        const [{ task }, testEnvData] = await Promise.all([
+        const [{ task, assignees }, testEnvData] = await Promise.all([
             A.request('/tasks/' + id, null, c),
             cachedEnv ? Promise.resolve(cachedEnv) : A.request('/projects/' + detail.project.id + '/test-env', null, c).catch((err) => {
                 if (err && (err.stale || err.name === 'AbortError')) throw err;
@@ -601,6 +676,8 @@
         if (task.actions?.cancel === true) {
             buttons.appendChild(A.command('取消任务', (cc) => taskResult(detail, task, 'cancelled', cc), '', c));
         }
+        if (task.actions?.admin_edit === true) buttons.appendChild(A.command('编辑', (cc) => adminEditTask(task, assignees, cc), '', c));
+        if (task.actions?.admin_remove === true) buttons.appendChild(A.command('移除', (cc) => adminRemove('tasks', task, '任务', back, cc), 'danger', c));
         const facts = [
             ['状态', taskStatusLabel(task)],
             ['负责人', A.cleanPersonName(task.assignee_name) || '—'],
@@ -637,6 +714,6 @@
         return A.link(item.title, item.kind === 'task' ? taskHref(pid, item.node_id, item.id) : href(pid, item.id));
     }
 
-    A.work = { proposalButton, taskPanel, taskView, itemLink };
+    A.work = { proposalButton, taskPanel, taskView, itemLink, adminRemove };
     A.registerTab('opinions', '意见', opinionTab);
 })();

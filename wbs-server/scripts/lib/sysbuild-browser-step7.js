@@ -5,6 +5,7 @@ const STAGES = '第七步首页与左栏顺序和阶段操作文案';
 const CLOSEOUT_WORDING = '第七步抽屉遮罩与收尾页面用词';
 const WORK_BACK_LINKS = '第七步意见与任务抽屉返回原页';
 const ENV_BAR = '第七步固定测试环境入口栏';
+const ADMIN_DIRECT = '平台管理员在阶段页直接完成阶段：填写后点确认，请求打到本阶段并收口';
 
 // FB-2（前端修复批 2）新增场景与前端变异。mutation-check 的用例名静态扫描只认固定的几个场景文件，所以这些场景放在本文件里。
 // 约定：签字类动作截住真实请求，核对请求体带了用户所看的版本标识（revision / event_id / object_version_id）。
@@ -4945,10 +4946,40 @@ function defineCases(T) {
             await bar.getByText('联系开发方负责人领取测试账号', { exact: false }).waitFor();
             await bar.getByRole('button', { name: '维护测试地址', exact: true }).waitFor();
         });
+    }], [ADMIN_DIRECT, async () => {
+        // codex 371 H-1：直接完成弹窗曾在提交时引用已删除的变量，点确认后请求发不出去；接口用例直调接口、原先的浏览器检查只打开弹窗，都没抓到。
+        //   本用例真点确认：核对请求打到本阶段、回 200、弹窗关闭、阶段已收口，且普通阶段带了完成日期。
+        const pid = await project('直接完成走查_' + suffix);
+        const { nodes } = await api(people.pm, 'GET', '/projects/' + pid + '/plan');
+        const node = nodes.find((entry) => entry.template_key === 'p_initiation');
+        const admin = await T.pageFor(people.superAdmin, T.options.mutation);
+        await visit(admin.page, '#project=' + pid + '&tab=plan&node=' + node.id);
+        await admin.page.getByRole('button', { name: '管理员直接完成', exact: true }).click();
+        const dialog = admin.page.locator('#sbuiDialog');
+        await dialog.locator('[name="reason"]').waitFor();
+        await dialog.locator('[name="actual_end"]').fill('2026-09-29');
+        await dialog.locator('[name="reason"]').fill('按线下 OA 审批补录立项');
+        await dialog.locator('[name="checked"]').check();
+        const urlEnd = '/admin-complete';
+        const req = admin.page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith(urlEnd), { timeout: 8000 });
+        req.catch(() => {});
+        const res = admin.page.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith(urlEnd), { timeout: 8000 });
+        res.catch(() => {});
+        await dialog.getByRole('button', { name: '确认直接完成', exact: true }).click();
+        await target('step7-admin-direct-submit', async () => {
+            const sent = await req;
+            assert.ok(sent.url().endsWith('/nodes/' + node.id + urlEnd), '请求打到本阶段，实际 ' + sent.url());
+            assert.deepStrictEqual([sent.postDataJSON().actual_end, sent.postDataJSON().reason], ['2026-09-29', '按线下 OA 审批补录立项']);
+            assert.strictEqual((await res).status(), 200, '直接完成成功');
+            await dialog.waitFor({ state: 'hidden', timeout: 8000 });
+            const after = (await api(people.pm, 'GET', '/projects/' + pid + '/plan')).nodes.find((entry) => entry.id === node.id);
+            assert.deepStrictEqual([after.status, after.actual_end], ['closed', '2026-09-29']);
+        });
     }]];
 }
 
 const MUTATIONS = [
+    { id: 'step7-admin-direct-wrong-node', file: 'sysbuild-plan.js', from: "try { await A.request('/nodes/' + node.id + '/admin-complete',", to: "try { await A.request('/nodes/' + (node.id + 1) + '/admin-complete',", expect: ADMIN_DIRECT, expectFailure: '[step7-admin-direct-submit]' },
     { id: 'step7-testenv-url-hidden', file: 'sysbuild-plan.js', from: 'bar.appendChild(urlRow);', to: 'void urlRow;', expect: ENV_BAR, expectFailure: '[step7-testenv-shown]' },
     { id: 'step7-testenv-empty-badge-missing', file: 'sysbuild-plan.js', from: "left.appendChild(A.badge('未登记', 'neutral'));", to: 'void 0;', expect: ENV_BAR, expectFailure: '[step7-testenv-empty]' },
     { id: 'step7-testenv-save-wrong-url', file: 'sysbuild-plan.js', from: '                    url: v.url,\n', to: "                    url: v.url + '/x',\n", expect: ENV_BAR, expectFailure: '[step7-testenv-persisted]' },

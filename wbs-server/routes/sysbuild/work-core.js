@@ -1,5 +1,6 @@
 'use strict';
 
+const removals = require('./removals');
 const rules = require('./rules');
 const confirmations = require('./confirm-core');
 const { writeEvent } = require('./events');
@@ -7,7 +8,8 @@ const { makeError } = require('./db');
 
 const invalid = (message, field) => Object.assign(makeError(400, 'SYSBUILD_INVALID_INPUT', message), { field });
 const invalidState = (message, field) => Object.assign(makeError(409, 'SYSBUILD_STATE', message), field ? { field } : {});
-const OPINION_PENDING_SQL = "status <> 'concluded'";
+// 未结意见：未下结论，且没有被平台管理员移除或作废（12-08）。表须以 sysbuild_opinions 原名出现（不带别名），片段里按表名引用 id。
+const OPINION_PENDING_SQL = "status <> 'concluded' AND NOT EXISTS (SELECT 1 FROM sysbuild_events rr_op WHERE rr_op.object_type = 'opinion' AND rr_op.object_id = sysbuild_opinions.id AND rr_op.event_type IN ('record_removed', 'opinion_voided'))";
 
 async function responsibleUser(q, projectId, partyId, options) {
   const role = await confirmations.currentDelegate(q, partyId, options);
@@ -36,7 +38,7 @@ async function lastInProgressNode(q, projectId) {
 
 async function pendingClosingWork(q, projectId) {
   return q.all(
-    `SELECT 'task' AS kind, id, title, node_id FROM sysbuild_tasks WHERE project_id = ? AND status = 'pending'
+    `SELECT 'task' AS kind, id, title, node_id FROM sysbuild_tasks WHERE project_id = ? AND status = 'pending'${removals.notRemovedSql('sysbuild_tasks', 'work_task')}
        UNION ALL
        SELECT 'opinion' AS kind, id, title, node_id FROM sysbuild_opinions WHERE project_id = ? AND ${OPINION_PENDING_SQL}
        ORDER BY kind, id`,
@@ -51,7 +53,7 @@ function pendingWorkMessage(items) {
 async function scopeAdjustments(q, projectId, versionId) {
   return q.all(
     `SELECT id AS opinion_id, title, category, outcome, outcome_text, resolved_at
-       FROM sysbuild_opinions WHERE project_id = ? AND adjustment_version_id = ? AND status = 'concluded' ORDER BY id`,
+       FROM sysbuild_opinions WHERE project_id = ? AND adjustment_version_id = ? AND status = 'concluded'${removals.opinionLiveSql('sysbuild_opinions')} ORDER BY id`,
     [projectId, versionId]
   );
 }

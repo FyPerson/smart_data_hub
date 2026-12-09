@@ -724,10 +724,11 @@
             opinion_concluded: '意见得到结论', opinion_cut_decided: '需求方本人表态', opinion_cut_withdrawn: '撤回同意请求',
             work_task_created: '新增阶段任务', work_task_resolved: '记录任务结果',
             material_applicable_restored: '恢复材料为适用', material_card_removed: '删除自建材料卡片',
+            record_removed: '平台管理员移除记录', opinion_voided: '平台管理员作废意见', work_task_admin_edited: '平台管理员编辑任务', opinion_admin_edited: '平台管理员编辑意见',
         });
         function dotTone(eventType) {
             if (['package_version_effective', 'confirmation_recorded', 'node_closed', 'golive_recorded', 'opinion_concluded', 'work_task_resolved'].includes(eventType)) return 'green';
-            if (['opinion_created', 'package_version_submitted', 'node_rescheduled', 'project_status_changed'].includes(eventType)) return 'amber';
+            if (['opinion_created', 'package_version_submitted', 'node_rescheduled', 'project_status_changed', 'record_removed', 'opinion_voided'].includes(eventType)) return 'amber';
             return 'blue';
         }
         const host = A.panel('全项目时间线', [A.hint('按时间倒序永久记录全部关键事实；点击右侧按钮直达对应对象核对原文与凭据。')]);
@@ -737,6 +738,7 @@
         let first = true;
         const more = A.command('加载更早记录', async (cc) => { await load(cc); }, '', c);
         function target(e) {
+            if (e.event_type === 'record_removed') return { project: detail.project.id, tab: 'overview' }; // 对象已移除，详情打不开
             if (e.object_type === 'entry') return { project: detail.project.id, tab: 'entries', entry: e.object_id };
             if (e.object_type === 'package_version') return { project: detail.project.id, tab: 'packages', version: e.object_id };
             if (e.object_type === 'confirm_task') return { task: e.object_id };

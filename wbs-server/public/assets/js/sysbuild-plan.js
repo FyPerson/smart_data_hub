@@ -173,6 +173,47 @@
             form.appendChild(A.hint('请先处理以上事项，再重新打开检查清单。'));
         }
     }
+    // 平台管理员直接完成（补录已过去的阶段）：不看必做事项与确认前置，被跳过的事项由服务端随事件留痕；按打开时所见的收口 / 重开事件绑定。
+    async function adminCompleteNode(detail, node, c) {
+        const lease = A.reserveDialog(c);
+        // 预览接口与写端同一条权限规则、同一个跳过清单函数（codex 370 M-3）；无权或状态不符时由接口报错
+        const preview = await A.request('/nodes/' + node.id + '/admin-complete-preview', null, lease);
+        A.assertCurrent(lease);
+        if (!preview || !Array.isArray(preview.skipped_blockers) || preview.last_close_event_id === undefined || typeof preview.same_day_only !== 'boolean') throw new Error(A.PAGE_INCOMPLETE);
+        const seenCloseEventId = preview.last_close_event_id;
+        const now = new Date();
+        const pad = (n) => String(n).padStart(2, '0');
+        const todayStr = now.getFullYear() + '-' + pad(now.getMonth() + 1) + '-' + pad(now.getDate()); // 只作普通阶段完成日期的默认值
+        const closing = node.batch_id === null && node.template_key === 'p_closing';
+        const fields = [
+            // 实际开始默认留空，只在管理员明确录入时提交（codex 370 M-4）：弹窗打开期间别处更正过实际开始时，不把旧值写回
+            { name: 'actual_start', label: '实际开始（可选）', type: 'date', value: '', hint: preview.actual_start ? '当前记录为 ' + preview.actual_start + '；不填保留，填了不同日期会追加一条更正记录。' : '不填则与完成日期相同。' },
+        ];
+        // 里程碑与结项只能记当天（codex 370 M-2）：上线与结项按操作时刻参与后续规则
+        if (!preview.same_day_only) fields.push({ name: 'actual_end', label: '完成日期', type: 'date', required: true, value: todayStr });
+        fields.push(
+            { name: 'reason', label: '说明（依据或来源）', type: 'textarea', max: 500, required: true, full: true },
+            { name: 'checked', label: node.is_golive_milestone ? '确认直接完成，并同时记本批正式上线' : closing ? '确认直接完成，并同时将项目标为已结项' : '确认直接完成，不再走本阶段的完成条件', type: 'checkbox', required: true, full: true },
+        );
+        const form = A.dialog('直接完成阶段 · ' + node.name, fields, async (v, cc) => {
+            if (!v.checked) throw new Error('请先勾选确认');
+            // 只限当天的节点不传完成日期，由服务端在写入时取当天（codex 371 M-1）
+            const body = { reason: v.reason, expected_node_event_id: seenCloseEventId };
+            if (!preview.same_day_only) body.actual_end = v.actual_end;
+            if (v.actual_start) body.actual_start = v.actual_start;
+            try { await A.request('/nodes/' + node.id + '/admin-complete', { method: 'POST', body }, cc); } catch (err) {
+                if (err && err.status === 409 && err.body && err.body.code === 'SYSBUILD_STATE' && A.valid(cc)) { await A.renderThenNotice(cc, A.errorText(err), true); return; }
+                throw err;
+            }
+            await A.render();
+        }, '确认直接完成', lease);
+        const skipped = preview.skipped_blockers.map((b) => (b.source === 'golive' ? '上线条件：' : '') + String(b.message || b.code || ''));
+        form.prepend(A.panel('将跳过的完成条件', [skipped.length
+            ? A.append(A.el('ul', 'sbui-checklist'), skipped.map((text) => A.el('li', '', text)))
+            : A.hint('本阶段没有未满足的完成条件。')]));
+        form.prepend(A.hint('仅平台管理员可用，用于补录已经过去的阶段。操作人记为管理员，不发送通知。'
+            + (preview.same_day_only ? (node.is_golive_milestone ? '试运行阶段直接完成即记本批正式上线，完成日期记为今天。' : '结项直接完成即关闭项目，完成日期记为今天。') : '')));
+    }
     async function planChange(detail, node, c) {
         const lease = A.reserveDialog(c);
         const mode = node.plan_write_mode;
@@ -260,6 +301,7 @@
         const ops = A.el('div', 'sbui-stage-header-ops');
         if (node.actions.start === true) ops.appendChild(A.command('开始阶段', (cc) => startNode(detail, node, cc), '', c));
         if (node.actions.close === true) ops.appendChild(A.command('完成阶段', () => closeNode(detail, node, c), 'primary', c));
+        if (node.actions.admin_complete === true) ops.appendChild(A.command('管理员直接完成', () => adminCompleteNode(detail, node, c), node.actions.close === true ? '' : 'primary', c));
         if (node.actions.reopen === true) ops.appendChild(A.button('重开阶段', () => reasonNode(node, 'reopen', c)));
         // F12（303 M3）：排期入口只看服务端 schedule_plan，不再因「立项闸门」前端额外隐藏。
         if (node.actions.schedule_plan === true) ops.appendChild(A.command(node.plan_write_mode === 'draft' ? '设置草稿计划' : '改期', () => planChange(detail, node, c), '', c));

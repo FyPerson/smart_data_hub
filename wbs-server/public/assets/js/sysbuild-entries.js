@@ -273,6 +273,8 @@
         host.appendChild(A.panel('附件与原始凭据', [A.attachmentList(e.attachments, c)]));
         const ops = A.row();
         Object.keys(actions).forEach((key) => { if (e.actions[key] === true) ops.appendChild(A.command(actions[key], () => act(detail, e, key, c), ['void'].includes(key) ? 'danger' : '', c)); });
+        // 平台管理员移除（12-08）：只看服务端 actions.admin_remove；移除后回登记列表
+        if (data.can_admin_remove === true) ops.appendChild(A.command('移除', (cc) => A.work.adminRemove('entries', e, '登记', { project: detail.project.id, tab: 'entries' }, cc), 'danger', c));
         if (!isArchived && canLock) {
             ops.appendChild(A.command('设为历史留痕归档', () => lockAsHistoricalArchive(e, c, data.latest_event_id), '', c));
         }

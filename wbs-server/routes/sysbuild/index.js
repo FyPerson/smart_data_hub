@@ -23,6 +23,7 @@ const { createConfirmRoutes } = require('./confirm');
 const { createConfirmationSheetRoutes } = require('./confirmation-sheet');
 const { createEntryRoutes } = require('./entries');
 const { createWorkRoutes } = require('./work');
+const { createRecordAdminRoutes } = require('./record-admin');
 const { createGoliveRoutes } = require('./golive');
 const { createNotifier, createNotifyRoutes } = require('./notify');
 const { createInitiationNotifyRoutes } = require('./initiation-notify');
@@ -155,6 +156,10 @@ module.exports = (deps) => {
     notifier,
   });
   router.use(work.router);
+
+  // 平台管理员整理记录：移除登记 / 任务 / 意见、作废意见（12-08）
+  const recordAdmin = createRecordAdminRoutes({ db, logger, readonlyIds: deps.READONLY_LEADER_IDS, writeRoles: deps.WRITE_ALLOWED_ROLES });
+  router.use(recordAdmin.router);
 
   // 上线交接集合 / 交接确认发起 / 确认试运行结束（上线、再上线）/ 撤销上线（C6a）：发起交接确认时冻结登记附件用 attachments.helpers；todayProvider 可选（里程碑节点收口记的实际日期，缺省 = 服务器本地日期）。
   const golive = createGoliveRoutes({

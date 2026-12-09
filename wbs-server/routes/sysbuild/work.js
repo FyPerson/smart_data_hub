@@ -10,6 +10,8 @@ const { effectiveOverallVersionId } = require('./packages');
 const work = require('./work-core');
 const workNotify = require('./work-notify');
 const notifyCore = require('./notify-core');
+const removals = require('./removals');
+const intentSkip = require('./intent-skip');
 
 const TITLE_MAX = 100;
 const BODY_MAX = 4000;
@@ -93,6 +95,8 @@ function opinionTarget(context, opinion, approval) {
     isCutResponsible: approval?.responsible?.userId === context.identity.userId,
     hasCutResponsible: !!approval?.responsible, // 平台管理员代办表态的前置：该部门有现任负责人
     cutStatus: approval?.row?.status,
+    // 作废闸门（rules OPINION_VOID_GATED）：意见行须带 void_event_id 列（removals.opinionVoidColumn）；没带 = undefined = 事实未知，闸门拒绝。
+    opinionVoided: opinion && Object.hasOwn(opinion, 'void_event_id') ? opinion.void_event_id !== null : undefined,
   };
 }
 // 开发评估的登记方式：平台管理员代办（不要求截图，2026-11-27 用户定）、PM 代录（须带截图）、开发负责人本人。
@@ -115,6 +119,10 @@ function opinionActions(context, opinion) {
     dispose: rules.opAllowed('opinion_dispose', identity, identity.project, target),
     cut_withdraw: rules.opAllowed('opinion_cut_withdraw', identity, identity.project, target),
     notify_triage: rules.opAllowed('opinion_notify_triage', identity, identity.project, target),
+    // 平台管理员整理记录（12-08）：编辑、作废、移除。作废与移除另有引用阻断（派生了任务、删减审批中、已计入范围调整），读接口只给是否有权，阻断原因在写端点返回。
+    admin_edit: rules.opAllowed('opinion_admin_edit', identity, identity.project, { removed: false }),
+    void: rules.opAllowed('opinion_void', identity, identity.project, { removed: false, voided: target.opinionVoided !== false, blocker: null }),
+    admin_remove: rules.opAllowed('record_remove', identity, identity.project, { removed: false, blocker: null }),
   };
 }
 
@@ -226,7 +234,8 @@ function createWorkRoutes({ db, logger, readonlyIds, writeRoles, attachmentHelpe
     return { identity, developer, memberSide: party?.side || null };
   }
 
-  const loadOpinion = (q, id) => q.get('SELECT * FROM sysbuild_opinions WHERE id = ?', [id]);
+  // 被平台管理员移除的意见按不存在处理（详情与所有写端点 404）；作废的仍可读，带 void_event_id 供作废闸门判定。
+  const loadOpinion = (q, id) => q.get(`SELECT o.*, ${removals.opinionVoidColumn('o')} FROM sysbuild_opinions o WHERE o.id = ?${removals.notRemovedSql('o', 'opinion')}`, [id]);
   async function opinionContext(q, id, user) {
     const opinion = await loadOpinion(q, id);
     if (!opinion) throw rules.notFound();
@@ -258,11 +267,14 @@ function createWorkRoutes({ db, logger, readonlyIds, writeRoles, attachmentHelpe
       try { assessmentByAdmin = !!event && JSON.parse(event.payload_json)?.by_super_admin === true; } catch (_) { assessmentByAdmin = false; }
     }
     const task = opinion.outcome === 'now'
-      ? await q.get('SELECT id, node_id FROM sysbuild_tasks WHERE project_id = ? AND source_opinion_id = ?', [opinion.project_id, opinion.id]) : null;
+      ? await q.get(`SELECT id, node_id FROM sysbuild_tasks WHERE project_id = ? AND source_opinion_id = ?${removals.notRemovedSql('sysbuild_tasks', 'work_task')}`, [opinion.project_id, opinion.id]) : null;
     const notifyMap = await loadIntentSummaries(q, opinion.project_id, notifyCore.PURPOSES.OPINION_TRIAGE, notifyCore.REF_TYPES.OPINION, opinion.id, Number(context.identity.project.pm_user_id));
     const triageNotifySummary = notifyMap[opinion.id] || summarizeIntents([]);
+    const voidRow = opinion.void_event_id === null || opinion.void_event_id === undefined ? null : await removals.voidOf(q, opinion.id);
     return {
       ...opinion,
+      // 平台管理员作废（12-08）：原因、时间、操作人；未作废为 null
+      voided: voidRow ? { reason: voidRow.reason, at: voidRow.at, by: voidRow.by_name } : null,
       assessment_by_admin: assessmentByAdmin,
       attachments,
       assessment_attachments: assessmentAttachments,
@@ -430,8 +442,9 @@ function createWorkRoutes({ db, logger, readonlyIds, writeRoles, attachmentHelpe
     const projectId = readId(req.params.id, 'id', '项目');
     res.json(await db.withRead(async (q) => {
       const context = await projectContext(q, projectId, req.user);
-      const rows = await q.all(`SELECT id, node_id, title, author_user_id, author_name, category, status, outcome, updated_at, ${work.OPINION_PENDING_SQL} AS is_pending
-        FROM sysbuild_opinions WHERE project_id = ? ORDER BY id DESC`, [projectId]);
+      const rows = await q.all(`SELECT id, node_id, title, author_user_id, author_name, category, status, outcome, updated_at, ${work.OPINION_PENDING_SQL} AS is_pending,
+        ${removals.opinionVoidColumn('sysbuild_opinions')}
+        FROM sysbuild_opinions WHERE project_id = ?${removals.notRemovedSql('sysbuild_opinions', 'opinion')} ORDER BY id DESC`, [projectId]);
       const waitFor = await opinionWaiters(q, context, rows);
       const notifyMap = await loadIntentSummaries(q, projectId, notifyCore.PURPOSES.OPINION_TRIAGE, notifyCore.REF_TYPES.OPINION, null, Number(context.identity.project.pm_user_id));
       const emptyNotify = summarizeIntents([]);
@@ -440,7 +453,8 @@ function createWorkRoutes({ db, logger, readonlyIds, writeRoles, attachmentHelpe
         opinions: rows.map((opinion) => ({
           ...opinion,
           is_pending: opinion.is_pending === 1,
-          waiting_for: waitFor(opinion),
+          voided: opinion.void_event_id !== null, // 平台管理员已作废（12-08）：不再等任何人
+          waiting_for: opinion.void_event_id !== null ? null : waitFor(opinion),
           triage_notify_summary: notifyMap[opinion.id] || emptyNotify,
           actions: opinionActions(context, opinion),
         })),
@@ -827,10 +841,11 @@ function createWorkRoutes({ db, logger, readonlyIds, writeRoles, attachmentHelpe
         WHERE project_id = ? AND object_type = 'work_task'
           AND (? IS NULL OR object_id = ?)
           AND event_type IN ('work_task_review_submitted', 'work_task_review_approved', 'work_task_review_rejected')
+          AND NOT EXISTS (SELECT 1 FROM sysbuild_events rr WHERE rr.object_type = 'work_task' AND rr.object_id = sysbuild_events.object_id AND rr.event_type = '${removals.REMOVED}')
         ORDER BY id ASC`,
       [projectId, taskId, taskId]
     );
-    const taskRows = await q.all('SELECT id, status FROM sysbuild_tasks WHERE project_id = ? AND (? IS NULL OR id = ?)', [projectId, taskId, taskId]);
+    const taskRows = await q.all(`SELECT id, status FROM sysbuild_tasks WHERE project_id = ? AND (? IS NULL OR id = ?)${removals.notRemovedSql('sysbuild_tasks', 'work_task')}`, [projectId, taskId, taskId]);
     const taskStatusOf = Object.create(null);
     for (const t of taskRows) taskStatusOf[t.id] = t.status;
     const grouped = Object.create(null);
@@ -974,6 +989,9 @@ function createWorkRoutes({ db, logger, readonlyIds, writeRoles, attachmentHelpe
       review: rules.opAllowed('work_task_review', identity, identity.project, work.reviewTarget(task, memberSide, review)),
       notify_review: writeResult && review.status === 'submitted' && reminderBlock === null,
       notify_review_block: reminderBlock,
+      // 平台管理员整理记录（12-08）：编辑与移除；与写端点同一条判定（rules work_task_admin_edit / record_remove）
+      admin_edit: rules.opAllowed('work_task_admin_edit', identity, identity.project, { removed: false }),
+      admin_remove: rules.opAllowed('record_remove', identity, identity.project, { removed: false, blocker: null }),
     };
   }
   const taskTarget = (task) => ({ taskStatus: task.status, assigneeUserId: task.assignee_user_id, creatorUserId: task.created_by });
@@ -981,7 +999,8 @@ function createWorkRoutes({ db, logger, readonlyIds, writeRoles, attachmentHelpe
       COALESCE(uc.display_name, uc.username) AS creator_name FROM sysbuild_tasks t
      LEFT JOIN users u ON u.id = t.assignee_user_id
      LEFT JOIN users uc ON uc.id = t.created_by`;
-  const loadTask = (q, id) => q.get(taskColumnQuery + ' WHERE t.id = ?', [id]);
+  // 被平台管理员移除的任务按不存在处理（详情、列表与所有写端点）。
+  const loadTask = (q, id) => q.get(taskColumnQuery + ' WHERE t.id = ?' + removals.notRemovedSql('t', 'work_task'), [id]);
   async function taskContext(q, id, user) {
     const task = await loadTask(q, id);
     if (!task) throw rules.notFound();
@@ -1015,7 +1034,7 @@ function createWorkRoutes({ db, logger, readonlyIds, writeRoles, attachmentHelpe
       const context = await projectContext(q, projectId, req.user);
       const { identity } = context;
       if (nodeId !== null && !await q.get('SELECT id FROM sysbuild_nodes WHERE id = ? AND project_id = ?', [nodeId, projectId])) throw rules.notFound();
-      const tasks = await q.all(taskColumnQuery + ' WHERE t.project_id = ? AND (? IS NULL OR t.node_id = ?) ORDER BY t.id DESC', [projectId, nodeId, nodeId]);
+      const tasks = await q.all(taskColumnQuery + ' WHERE t.project_id = ? AND (? IS NULL OR t.node_id = ?)' + removals.notRemovedSql('t', 'work_task') + ' ORDER BY t.id DESC', [projectId, nodeId, nodeId]);
       const notifyMap = await loadIntentSummaries(q, projectId, notifyCore.PURPOSES.WORK_TASK_NOTIFY, notifyCore.REF_TYPES.WORK_TASK);
       const reviewMap = await loadTaskReviewMap(q, projectId);
       const emptyNotify = summarizeIntents([]);
@@ -1041,7 +1060,9 @@ function createWorkRoutes({ db, logger, readonlyIds, writeRoles, attachmentHelpe
     const id = readId(req.params.id, 'id', '任务');
     res.json(await db.withRead(async (q) => {
       const { task, context } = await taskContext(q, id, req.user);
-      return { task: await taskDetail(q, context, task) };
+      const detail = await taskDetail(q, context, task);
+      // 平台管理员编辑任务时的负责人候选（与新建任务同一口径 assigneesOf）
+      return { task: detail, assignees: detail.actions.admin_edit ? await assigneesOf(q, context.identity.project) : [] };
     }));
   }));
   router.post('/sysbuild/tasks/:id/notify', parseJson, handle(async (req, res) => {
@@ -1286,6 +1307,90 @@ function createWorkRoutes({ db, logger, readonlyIds, writeRoles, attachmentHelpe
       return { task: await taskDetail(q, context, await loadTask(q, id)) };
     });
     res.json(result);
+  }));
+
+  // ── 平台管理员整理记录（2026-12-08 用户定：「管理员可以有删除、编辑、作废的操作功能」；只有平台管理员，四种项目状态都可以）──
+  //   编辑须带页面所见的原值（expected，全部可编辑字段），与当前不一致 409（签字绑定看过的版本）；改前改后与原因写进事件。
+  function readExpected(body, fields) {
+    const expected = body.expected;
+    if (!expected || typeof expected !== 'object' || Array.isArray(expected)) throw invalid('须带页面所见的原值（expected）', 'expected');
+    work.onlyFields(expected, fields);
+    for (const f of fields) if (!has(expected, f)) throw invalid('页面所见的原值缺少 ' + f, 'expected');
+    return expected;
+  }
+  const sameValue = (a, b) => (a === undefined ? null : a) === (b === undefined ? null : b);
+  router.post('/sysbuild/tasks/:id/admin-edit', parseJson, handle(async (req, res) => {
+    const id = readId(req.params.id, 'id', '任务');
+    const body = req.body;
+    const fields = ['title', 'assignee_user_id', 'planned_on'];
+    work.onlyFields(body, [...fields, 'reason', 'expected']);
+    const reason = readText(body.reason, 'reason', '修改原因', REASON_MAX);
+    const expected = readExpected(body, fields);
+    const patch = {};
+    if (has(body, 'title')) patch.title = readText(body.title, 'title', '任务标题', TITLE_MAX);
+    if (has(body, 'assignee_user_id')) patch.assignee_user_id = readId(body.assignee_user_id, 'assignee_user_id', '任务负责人');
+    if (has(body, 'planned_on')) patch.planned_on = planDay(body.planned_on);
+    const user = req.user;
+    const out = await db.withWriteTxn(async (q) => {
+      const { task, context } = await taskContext(q, id, user);
+      const { identity } = context;
+      rules.assertOp('work_task_admin_edit', identity, identity.project, { removed: false });
+      if (fields.some((f) => !sameValue(expected[f], task[f]))) throw invalidState('这条任务已被修改，请刷新后再改', 'expected');
+      const changes = {};
+      for (const f of Object.keys(patch)) if (!sameValue(patch[f], task[f])) changes[f] = { from: task[f] ?? null, to: patch[f] };
+      if (Object.keys(changes).length === 0) throw invalid('没有要修改的内容', 'title');
+      if (changes.assignee_user_id) {
+        if (task.status !== 'pending') throw invalidState('任务已有结果，不能更换负责人', 'assignee_user_id');
+        const review = (await loadTaskReviewMap(q, task.project_id, task.id))[task.id] || emptyTaskReview();
+        if (review.status === 'submitted') throw invalidState('任务正在等待复核，不能更换负责人，请先处理复核', 'assignee_user_id');
+        const candidate = await assigneesOf(q, identity.project, patch.assignee_user_id);
+        if (!candidate.length) throw invalid('任务负责人须是本项目可办理的成员或项目经理', 'assignee_user_id');
+        changes.assignee_user_id.from_name = task.assignee_name ?? null;
+        changes.assignee_user_id.to_name = candidate[0].name;
+      }
+      const next = { title: task.title, assignee_user_id: task.assignee_user_id, planned_on: task.planned_on };
+      for (const f of Object.keys(changes)) next[f] = patch[f];
+      const up = await q.run('UPDATE sysbuild_tasks SET title = ?, assignee_user_id = ?, planned_on = ? WHERE id = ?', [next.title, next.assignee_user_id, next.planned_on, id]);
+      if (up.changes !== 1) throw invalidState('这条任务已被修改，请刷新后再改');
+      if (changes.assignee_user_id) {
+        // 换办理人：原办理人待发的任务通知记为无需发送（codex 371 M-7）；不自动通知新办理人，沿用手动提醒
+        const stale = (await intentSkip.openIntentsOf(q, task.project_id, 'work_task', id)).filter((it) => it.recipient_user_id === task.assignee_user_id);
+        changes.assignee_user_id.skipped_intents = await intentSkip.skipIntents(q, user, task.project_id, stale, '任务已改由他人办理');
+      }
+      await work.emit(q, user, task.project_id, 'work_task', id, 'work_task_admin_edited', { changes, reason, by_super_admin: true });
+      return { task: await taskDetail(q, context, await loadTask(q, id)) };
+    });
+    res.json(out);
+  }));
+  router.post('/sysbuild/opinions/:id/admin-edit', parseJson, handle(async (req, res) => {
+    const id = readId(req.params.id, 'id', '意见');
+    const body = req.body;
+    const fields = ['title', 'body'];
+    work.onlyFields(body, [...fields, 'reason', 'expected']);
+    const reason = readText(body.reason, 'reason', '修改原因', REASON_MAX);
+    const expected = readExpected(body, fields);
+    const patch = {};
+    if (has(body, 'title')) patch.title = readText(body.title, 'title', '标题', TITLE_MAX);
+    if (has(body, 'body')) patch.body = readText(body.body, 'body', '内容', BODY_MAX);
+    const user = req.user;
+    const out = await db.withWriteTxn(async (q) => {
+      const { opinion, context } = await opinionContext(q, id, user);
+      // 删减审批中、已计入范围调整的意见不能改：审批与调整记录读的是意见现行的标题与正文，改了会让既有结论配上新文字（codex 371 M-4）
+      const blocker = opinion.status === 'cut_approval' ? '这条意见的删减审批进行中，请先撤回删减再修改'
+        : opinion.adjustment_version_id !== null ? '这条意见已计入范围调整记录，不能再修改标题或正文' : null;
+      rules.assertOp('opinion_admin_edit', context.identity, context.identity.project, { removed: false, blocker });
+      if (fields.some((f) => !sameValue(expected[f], opinion[f]))) throw invalidState('这条意见已被修改，请刷新后再改', 'expected');
+      const changes = {};
+      for (const f of Object.keys(patch)) if (!sameValue(patch[f], opinion[f])) changes[f] = { from: opinion[f], to: patch[f] };
+      if (Object.keys(changes).length === 0) throw invalid('没有要修改的内容', 'title');
+      const next = { title: opinion.title, body: opinion.body };
+      for (const f of Object.keys(changes)) next[f] = patch[f];
+      const up = await q.run("UPDATE sysbuild_opinions SET title = ?, body = ?, updated_at = datetime('now','localtime') WHERE id = ?", [next.title, next.body, id]);
+      if (up.changes !== 1) throw invalidState('这条意见已被修改，请刷新后再改');
+      await work.emit(q, user, opinion.project_id, 'opinion', id, 'opinion_admin_edited', { changes, reason, by_super_admin: true });
+      return { opinion: await opinionDetail(q, context, await loadOpinion(q, id)) };
+    });
+    res.json(out);
   }));
 
   return { router };

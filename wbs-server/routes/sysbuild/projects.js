@@ -346,10 +346,14 @@ function createProjectRoutes(ctx) {
       const visibleRows = [];
       let candidateBefore = before;
       for (;;) {
+        // 被平台管理员移除的登记 / 任务 / 意见：它自己的事件不再出现，只留 record_removed 这一条痕（12-08）
         const rows = await q.all(
           `SELECT id, project_id, object_type, object_id, event_type, operator_id, operator_name, created_at,
-                  CASE WHEN event_type IN ('material_not_applicable', 'material_applicable_restored') THEN json_extract(payload_json, '$.material_key') END AS declaration_key
-           FROM sysbuild_events WHERE project_id = ? AND (? IS NULL OR id < ?) ORDER BY id DESC LIMIT ?`,
+                  CASE WHEN event_type IN ('material_not_applicable', 'material_applicable_restored') THEN json_extract(payload_json, '$.material_key') END AS declaration_key,
+                  CASE WHEN event_type = 'record_removed' THEN payload_json END AS removal_payload
+           FROM sysbuild_events WHERE project_id = ? AND (? IS NULL OR id < ?)
+             AND (sysbuild_events.event_type = 'record_removed' OR NOT EXISTS (SELECT 1 FROM sysbuild_events rr WHERE rr.event_type = 'record_removed' AND rr.object_type = sysbuild_events.object_type AND rr.object_id = sysbuild_events.object_id))
+           ORDER BY id DESC LIMIT ?`,
           [pid, candidateBefore, candidateBefore, 100]
         );
         for (const event of rows) {
@@ -360,7 +364,14 @@ function createProjectRoutes(ctx) {
         candidateBefore = rows[rows.length - 1].id;
       }
       const hasMore = visibleRows.length > limit;
-      const items = visibleRows.slice(0, limit).map(({ declaration_key, ...event }) => {
+      const items = visibleRows.slice(0, limit).map(({ declaration_key, removal_payload, ...event }) => {
+        // 平台管理员移除的痕（12-08）：被移除对象的事件已不在时间线里，这一条写明移除了什么（类别、标题、原编号、原因）
+        if (event.event_type === 'record_removed') {
+          let p = null;
+          try { p = JSON.parse(removal_payload); } catch (_) { p = null; }
+          const kind = { entry: '登记', work_task: '任务', opinion: '意见' }[event.object_type] || '记录';
+          return { ...event, label: p ? `移除${kind}「${p.title}」（原编号 #${event.object_id}），原因：${p.reason}` : '移除记录（详情无法读取）' };
+        }
         if (event.event_type === 'material_not_applicable') return { ...event, label: declaration_key === 'initiation-basis' ? '填写了无书面依据原因' : '将材料标为不适用' };
         if (event.event_type === 'material_applicable_restored') return { ...event, label: declaration_key === 'initiation-basis' ? '撤销无书面依据声明' : '恢复材料为适用' };
         if (event.event_type === 'material_card_removed') return { ...event, label: '删除自建材料卡片' };

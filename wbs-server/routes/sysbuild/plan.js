@@ -386,7 +386,7 @@ function createPlanRoutes(ctx) {
   }
   // 标志 → [动作, 带的 corrects]：更正实际日期按种类拆成两个标志（预筛 M3 / D7），各自 = opAllowed(schedule_correct, 带对应 corrects)。
   const NODE_ACTION_OPS = Object.freeze([
-    ['start', 'node_start', null], ['close', 'node_close', null], ['reopen', 'node_reopen', null], ['cancel', 'node_cancel', null],
+    ['start', 'node_start', null], ['close', 'node_close', null], ['admin_complete', 'node_admin_complete', null], ['reopen', 'node_reopen', null], ['cancel', 'node_cancel', null],
     ['rename', 'node_rename', null], ['schedule_plan', 'schedule_plan', null],
     ['correct_actual_start', 'schedule_correct', 'actual_start'], ['correct_actual_end', 'schedule_correct', 'actual_end'],
   ]);
@@ -665,6 +665,119 @@ function createPlanRoutes(ctx) {
         await emit(q, user, node.project_id, 'project', node.project_id, 'project_status_changed', { from: 'active', to: 'closed', reason: '整体验收结项节点收口' });
       }
       return Object.assign(await nodeResponse(q, node.project_id, nid, user), { completed_node_ids: completedNodeIds });
+    });
+    res.json(out);
+  }));
+
+  // ── POST /sysbuild/nodes/:nid/admin-complete：平台管理员直接完成（补录已过去的阶段，2026-12-08 用户定）────────────────
+  //   body：{ actual_end（普通阶段必填、不晚于今天；里程碑与结项可省略，服务端取当天，传了须等于当天）, actual_start（可选，不晚于完成日期）, reason（必填）, expected_node_event_id（可选，与收口端点同口径） }。
+  //   不查收口前置（必做事项、确认包、批次上线、结项包、未结工作）；当时未满足的前置写进事件 skipped_blockers 留痕。不发任何通知。
+  //   实际开始：节点还没有实际开始时记一条（缺省 = 完成日期）；已有实际开始且填了不同日期时追加一条更正记录（原因 = 本次说明）。
+  //   正式上线里程碑：同一事务记一条上线事件（上一条批次事件是撤销时 kind = regolive，否则 golive，与 POST …/golive 同判定），批次 规划中 / 进行中 → 已上线；
+  //   项目层结项（p_closing）：项目 进行中 → 已结项。
+  //   里程碑与结项的完成日期只能是当天（codex 370 M-2，用户 12-08 定）：上线事件与结项按操作时刻参与后续规则（正式上线判据、结项包是否须重确认），不另存业务日期。
+  // 将跳过的完成条件：写端与 GET …/admin-complete-preview 同一个函数（codex 370 M-3）。source = close（阶段完成条件）/ golive（上线前置）；保留原条件携带的节点、批次编号（370 L-1）。
+  async function adminCompleteSkipped(q, node, batch) {
+    const pick = (source) => (b) => Object.assign({ source, code: b.code, message: b.message },
+      Array.isArray(b.node_ids) ? { node_ids: b.node_ids } : {}, Array.isArray(b.batch_ids) ? { batch_ids: b.batch_ids } : {});
+    const skipped = closeBlockers(node, (await loadPlanData(q, node.project_id)).facts).map(pick('close'));
+    if (node.is_golive_milestone === 1 && batch) for (const b of await goliveCore.goliveBlockersOf(q, batch)) skipped.push(pick('golive')(b));
+    return skipped;
+  }
+  const adminCompleteSameDayOnly = (node) => node.is_golive_milestone === 1 || (node.template_key === 'p_closing' && node.batch_id === null);
+
+  // ── GET /sysbuild/nodes/:nid/admin-complete-preview：直接完成弹窗的预览（只读；与写端同一条权限规则、同一个跳过清单函数）────────
+  router.get('/sysbuild/nodes/:nid/admin-complete-preview', handle(async (req, res) => {
+    const nid = readIdParam(req.params.nid, 'nid', '节点编号');
+    const out = await db.withRead(async (q) => {
+      const { node, batch, recs, access } = await loadNodeCtx(q, nid, req.user);
+      rules.assertOp('node_admin_complete', access, access.project, nodeTarget(node, batch, recs, null));
+      return {
+        node_id: nid,
+        skipped_blockers: await adminCompleteSkipped(q, node, batch),
+        actual_start: lastActual(recs, 'actual_start'),
+        same_day_only: adminCompleteSameDayOnly(node),
+        last_close_event_id: await lastNodeCloseEventId(q, node.project_id, nid),
+      };
+    });
+    res.json(out);
+  }));
+
+  router.post('/sysbuild/nodes/:nid/admin-complete', parseJsonBody, handle(async (req, res) => {
+    const nid = readIdParam(req.params.nid, 'nid', '节点编号');
+    const body = bodyOf(req);
+    onlyKeys(body, ['actual_start', 'actual_end', 'reason', 'expected_node_event_id']);
+    // 完成日期：只限当天的节点（里程碑、结项）可省略，由服务端在写事务内取当天（codex 371 M-1：不用浏览器日期，跨午夜不误拒）；其余节点必填。
+    const endGiven = body.actual_end === undefined ? null : readDate(body.actual_end, 'actual_end', '完成日期');
+    const startDay = body.actual_start === undefined || body.actual_start === null || body.actual_start === '' ? null : readDate(body.actual_start, 'actual_start', '实际开始');
+    const reason = readText(body.reason, 'reason', '说明', REASON_MAX, true);
+    if (endGiven !== null && endGiven > today()) throw invalid('完成日期不能晚于今天', 'actual_end');
+    if (startDay !== null && endGiven !== null && startDay > endGiven) throw invalid('实际开始不能晚于完成日期', 'actual_start');
+    let expectedNodeEventId;
+    if (Object.hasOwn(body, 'expected_node_event_id')) {
+      const raw = body.expected_node_event_id;
+      if (raw !== null && (typeof raw !== 'number' || !Number.isSafeInteger(raw) || raw <= 0)) throw invalid('页面所见的阶段收口事件编号不合法', 'expected_node_event_id');
+      expectedNodeEventId = raw;
+    }
+    const user = req.user;
+    const out = await db.withWriteTxn(async (q) => {
+      const { node, batch, recs, access } = await loadNodeCtx(q, nid, user);
+      rules.assertOp('node_admin_complete', access, access.project, nodeTarget(node, batch, recs, null));
+      if (expectedNodeEventId !== undefined && (await lastNodeCloseEventId(q, node.project_id, nid)) !== expectedNodeEventId) {
+        throw stateError('阶段的收口 / 重开记录已变化，请刷新后核对再完成');
+      }
+      const sameDayOnly = adminCompleteSameDayOnly(node);
+      if (endGiven === null && !sameDayOnly) throw invalid('须填写完成日期', 'actual_end');
+      const businessDay = today(); // 本次写入只取一次当天：默认值与「只能是当天」校验共用，跨午夜不误拒（codex 372 M-3）
+      const endDay = endGiven === null ? businessDay : endGiven;
+      if (startDay !== null && startDay > endDay) throw invalid('实际开始不能晚于完成日期', 'actual_start');
+      const prevStart = lastActual(recs, 'actual_start');
+      if (startDay === null && prevStart !== null && prevStart > endDay) throw invalid('已记录的实际开始晚于完成日期，请同时填写正确的实际开始', 'actual_start');
+      const milestone = node.is_golive_milestone === 1;
+      const closing = node.template_key === 'p_closing' && node.batch_id === null;
+      if (sameDayOnly && endDay !== businessDay) throw invalid(milestone ? '试运行阶段直接完成即记正式上线，完成日期只能是今天' : '结项直接完成即关闭项目，完成日期只能是今天', 'actual_end');
+      const skipped = await adminCompleteSkipped(q, node, batch);
+      const from = node.status;
+      const done = await q.run(
+        `UPDATE sysbuild_nodes SET status = 'closed', opened_at = COALESCE(opened_at, datetime('now','localtime')),
+          closed_at = datetime('now','localtime'), updated_at = datetime('now','localtime') WHERE id = ? AND status = ?`,
+        [nid, from]
+      );
+      if (done.changes !== 1) throw stateError('节点状态已变化，请刷新后重试');
+      const uid = Number(user.id);
+      if (prevStart === null) {
+        await q.run("INSERT INTO sysbuild_node_schedule_records (node_id, kind, actual_date, created_by) VALUES (?, 'actual_start', ?, ?)", [nid, startDay ?? endDay, uid]);
+      } else if (startDay !== null && startDay !== prevStart) {
+        const ins = await q.run(
+          "INSERT INTO sysbuild_node_schedule_records (node_id, kind, actual_date, corrects_kind, reason, created_by) VALUES (?, 'actual_correct', ?, 'actual_start', ?, ?)",
+          [nid, startDay, reason, uid]
+        );
+        await emit(q, user, node.project_id, 'node', nid, 'node_actual_corrected', { record_id: ins.lastID, corrects: 'actual_start', before: prevStart, after: startDay, reason });
+      }
+      await q.run("INSERT INTO sysbuild_node_schedule_records (node_id, kind, actual_date, created_by) VALUES (?, 'actual_end', ?, ?)", [nid, endDay, uid]);
+      let goliveEventId = null;
+      let goliveKind = null;
+      if (milestone) {
+        const last = (await entriesCore.batchLiveState(q, batch.id)).last;
+        goliveKind = last !== null && last.kind === 'revoke' ? 'regolive' : 'golive'; // 与 golive.js 正常上线同判定（codex 370 M-1）
+        const ins = await q.run('INSERT INTO sysbuild_golive_events (batch_id, kind, created_by) VALUES (?, ?, ?)', [batch.id, goliveKind, uid]);
+        goliveEventId = ins.lastID;
+        const up = await q.run("UPDATE sysbuild_batches SET status = 'live' WHERE id = ? AND status = ?", [batch.id, batch.status]);
+        if (up.changes !== 1) throw stateError('批次状态已变化，请刷新后重试');
+      }
+      await emit(q, user, node.project_id, 'node', nid, 'node_closed', {
+        actual_date: endDay, via: 'admin_direct', from, reason, skipped_blockers: skipped, ...(milestone ? { golive_event_id: goliveEventId } : {}),
+      });
+      if (milestone) {
+        await emit(q, user, node.project_id, 'batch', batch.id, 'golive_recorded', { kind: goliveKind, golive_event_id: goliveEventId, via: 'admin_direct', milestone_node_id: nid });
+        await emit(q, user, node.project_id, 'batch', batch.id, 'batch_status_changed', { from: batch.status, to: 'live', via: 'admin_direct', golive_event_id: goliveEventId });
+      }
+      if (closing) {
+        const pr = await q.run("UPDATE sysbuild_projects SET status = 'closed', updated_at = datetime('now','localtime') WHERE id = ? AND status = 'active'", [node.project_id]);
+        if (pr.changes !== 1) throw stateError('项目状态已变化，请刷新后重试');
+        await emit(q, user, node.project_id, 'project', node.project_id, 'project_status_changed', { from: 'active', to: 'closed', reason: '平台管理员直接完成结项：' + reason, via: 'admin_direct', closing_node_id: nid });
+      }
+      return Object.assign(await nodeResponse(q, node.project_id, nid, user), { skipped_blockers: skipped });
     });
     res.json(out);
   }));

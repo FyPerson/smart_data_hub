@@ -45,6 +45,8 @@ const EVENT_TYPES = Object.freeze([
   'work_task_created', 'work_task_resolved',
   'work_task_review_submitted', 'work_task_review_approved', 'work_task_review_rejected',
   'test_env_updated',
+  // 平台管理员整理记录（12-08）：移除（挂在项目上，被移除对象自身的事件随之隐藏，只留这一条痕）、意见作废、任务 / 意见编辑（payload 带改前改后）
+  'record_removed', 'opinion_voided', 'work_task_admin_edited', 'opinion_admin_edited',
 ]);
 
 // 必须在调用方的 withWriteTxn 回调里用回调给的 q 调用：事件与业务写入同一事务，要么都落库要么都不落。

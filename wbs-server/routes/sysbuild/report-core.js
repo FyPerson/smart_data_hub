@@ -1,5 +1,6 @@
 // 汇报事实与应交日：只读。节点视图、开始条件、待办和登记校验共用本文件。
 'use strict';
+const removals = require('./removals');
 const { makeError } = require('./db');
 const { DEVELOPMENT_NODE_KEYS } = require('./templates');
 const forms = require('./entry-forms');
@@ -82,8 +83,8 @@ async function reportStateOf(q, node, todayProvider) {
     state.start_unreadable = (latestStart !== null && !validDay(latestStart)) || (direct && !startDays[1]) || (cascade && !startDays[2]) || !startDays.some(validDay);
     state.started_on = state.start_unreadable ? null : startDays.filter(validDay).sort().slice(-1)[0]; // L2 start maximum of three sources
     const { ENTRY_COLS } = require('./entries-core');
-    const entries = await q.all(`SELECT ${ENTRY_COLS} FROM sysbuild_entries WHERE project_id = ? AND node_id = ? ORDER BY id DESC`, [node.project_id, node.id]);
-    const actionRows = await q.all('SELECT id, entry_id, action, text, created_by, created_at FROM sysbuild_entry_actions WHERE entry_id IN (SELECT id FROM sysbuild_entries WHERE project_id = ? AND node_id = ?) ORDER BY id', [node.project_id, node.id]);
+    const entries = await q.all(`SELECT ${ENTRY_COLS} FROM sysbuild_entries WHERE project_id = ? AND node_id = ?${removals.notRemovedSql('sysbuild_entries', 'entry')} ORDER BY id DESC`, [node.project_id, node.id]);
+    const actionRows = await q.all('SELECT id, entry_id, action, text, created_by, created_at FROM sysbuild_entry_actions WHERE entry_id IN (SELECT id FROM sysbuild_entries WHERE project_id = ? AND node_id = ?' + removals.notRemovedSql('sysbuild_entries', 'entry') + ') ORDER BY id', [node.project_id, node.id]);
     const actions = Object.create(null);
     for (const action of actionRows) {
       if (!own(actions, action.entry_id)) actions[action.entry_id] = [];

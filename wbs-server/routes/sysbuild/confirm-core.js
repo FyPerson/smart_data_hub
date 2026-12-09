@@ -7,6 +7,7 @@
 //   依赖只有 rules / db / events，避免与 packages.js 成环。
 // 所有状态写入都带旧状态条件并核对影响行数（0 → 409）；SQL 只经 q 助手（静态守卫 S5）；不 DELETE（S3）。
 'use strict';
+const removals = require('./removals');
 const { currentScopePlans, submittedNodePlans, snapshotError, validDate } = require('./scope-plans');
 const materialsCore = require('./materials-core');
 const stageCards = require('./stage-cards');
@@ -432,7 +433,7 @@ async function autoCloseGateNode(q, user, projectId, pkg, ver, day) {
   const cards = await stageCards.loadProjectCards(q, project, { nodeId: node.id }); // B29 同类：自动完结只关心目标阶段的卡片
   if (cards.some((card) => card.node_id === node.id && card.required && !card.complete)) return [];
   const pendingTask = await q.get(
-    "SELECT id FROM sysbuild_tasks WHERE project_id = ? AND node_id = ? AND status = 'pending' LIMIT 1",
+    `SELECT id FROM sysbuild_tasks WHERE project_id = ? AND node_id = ? AND status = 'pending'${removals.notRemovedSql('sysbuild_tasks', 'work_task')} LIMIT 1`,
     [projectId, node.id]
   );
   if (pendingTask) return [];
