@@ -1,9 +1,9 @@
 
 'use strict';
 module.exports = [
-    { id: '#212 B2.3 错把 v7 账本配为定义 1', expect: 'V7 账本定义 2 升级到 V9 后保留链和序号，非空来源拒绝', from: 'const LEDGER_DEFINITION_BY_SCHEMA = Object.freeze([null, 1, 1, 1, 1, 1, 1, 2, 3, 4]);', to: 'const LEDGER_DEFINITION_BY_SCHEMA = Object.freeze([null, 1, 1, 1, 1, 1, 1, 1, 3, 4]);' },
-    { id: '#212 B2.3 v7 账本漏升定义', expect: 'V7 账本定义 2 升级到 V9 后保留链和序号，非空来源拒绝', from: 'if (locked.ledgerDefinition !== null && locked.ledgerDefinition !== LEDGER_DEFINITION_BY_SCHEMA[VERSION]) {', to: 'if (locked.ledgerDefinition === 1) {' },
-    { id: '#212 B5.1 错把 v8 账本当成 v9 定义', expect: 'V8 账本定义 3 升级到 V9 后保留链和序号，非空来源拒绝', from: 'const LEDGER_DEFINITION_BY_SCHEMA = Object.freeze([null, 1, 1, 1, 1, 1, 1, 2, 3, 4]);', to: 'const LEDGER_DEFINITION_BY_SCHEMA = Object.freeze([null, 1, 1, 1, 1, 1, 1, 2, 4, 4]);' },
+    { id: '#212 B2.3 错把 v7 账本配为定义 1', expect: 'V7 账本定义 2 升级到 V10 后保留链和序号，非空来源拒绝', from: 'const LEDGER_DEFINITION_BY_SCHEMA = Object.freeze([null, 1, 1, 1, 1, 1, 1, 2, 3, 4, 5]);', to: 'const LEDGER_DEFINITION_BY_SCHEMA = Object.freeze([null, 1, 1, 1, 1, 1, 1, 1, 3, 4, 5]);' },
+    { id: '#212 B2.3 v7 账本漏升定义', expect: 'V7 账本定义 2 升级到 V10 后保留链和序号，非空来源拒绝', from: 'if (locked.ledgerDefinition !== null && locked.ledgerDefinition !== LEDGER_DEFINITION_BY_SCHEMA[VERSION]) {', to: 'if (locked.ledgerDefinition === 1) {' },
+    { id: '#212 B5.1 错把 v8 账本当成 v9 定义', expect: 'V8 账本定义 3 升级到 V10 后保留链和序号，非空来源拒绝', from: 'const LEDGER_DEFINITION_BY_SCHEMA = Object.freeze([null, 1, 1, 1, 1, 1, 1, 2, 3, 4, 5]);', to: 'const LEDGER_DEFINITION_BY_SCHEMA = Object.freeze([null, 1, 1, 1, 1, 1, 1, 2, 4, 4, 5]);' },
     { id: '失败回执误报已提交', expect: '非空旧结构拒绝', from: 'error.applied = applied; error.outcome = outcome;', to: "error.applied = true; error.outcome = 'committed';" },
     { id: '已回滚误报未执行', expect: '重建中途 DDL 失败', from: 'error.applied = applied; error.outcome = outcome;', to: "error.applied = applied; error.outcome = 'not_started';" },
     { id: '未知结构冒认当前版', expect: '未知结构 / 额外触发器', from: 'KNOWN.find((r) => r.digest === digest)', to: 'KNOWN[5]' },
@@ -22,7 +22,11 @@ module.exports = [
     { id: 'DDL失败反而提交删除', expect: '重建中途 DDL 失败', from: "await run(db, 'ROLLBACK'); transaction = false; applied = false; outcome = 'rolled_back';", to: "await run(db, 'COMMIT'); transaction = false; applied = true; outcome = 'committed';" },
     { id: '报告已存在仍先执行迁移', file: 'cli.cjs', expect: 'CLI拒绝未知重复', from: 'if (o.report) checkReportTarget(o.report);', to: 'if (false) checkReportTarget(o.report);' },
     { id: '报告失败误称迁移未执行', file: 'cli.cjs', expect: 'CLI真实迁移已提交', from: 'error.applied = result && result.applied === true;', to: 'error.applied = false;' },
-    { id: '跳过旧快照兼容检查', expect: 'C8旧快照预留字段', from: 'known && known.version === VERSION && !blocked.length ? await compatibilityOf(db)', to: 'false ? await compatibilityOf(db)' },
+    { id: '跳过旧快照兼容检查', expect: 'C8旧快照预留字段', from: '(known?.version === VERSION || discard) && !blocked.length ? await compatibilityOf(db)', to: 'false ? await compatibilityOf(db)' },
+    { id: 'V10 清空预览摘要多末尾换行', expect: 'V9 非空库按已核行数清空重建', from: "update(lines.join('\\n'), 'utf8')", to: "update(lines.join('\\n') + '\\n', 'utf8')" },
+    { id: 'V10 部署步骤漏归档附件', file:'deploy-prestart.cjs', expect:'V9 清空后归档原附件并建立空活动目录',
+        from:'if (archivePlan) archived = resetUploads.archiveAfterCommit(archivePlan);',
+        to:'if (false) archived = resetUploads.archiveAfterCommit(archivePlan);' },
     { id: '待确认包缺材料冻结也放行', expect: 'C8材料与内容包冻结检查', from: "if (version.status !== 'draft') await materialReader.assertMaterialFreezes", to: 'if (false) await materialReader.assertMaterialFreezes' },
     { id: '兼容检查允许写SQL', expect: '兼容读取助手', from: "if (!/^\\s*SELECT\\b/i.test(sql))", to: 'if (false)' },
     { id: '备份结构不一致也继续迁移', expect: '备份检出未知结构', from: 'if (copied.blocked.length || JSON.stringify(copied) !== JSON.stringify(before))', to: 'if (false)' },

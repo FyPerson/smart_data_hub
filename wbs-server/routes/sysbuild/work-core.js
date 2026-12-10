@@ -1,6 +1,7 @@
 'use strict';
 
 const removals = require('./removals');
+const { closingReasons, projectLedger } = require('./task-facts');
 const rules = require('./rules');
 const confirmations = require('./confirm-core');
 const { writeEvent } = require('./events');
@@ -8,8 +9,6 @@ const { makeError } = require('./db');
 
 const invalid = (message, field) => Object.assign(makeError(400, 'SYSBUILD_INVALID_INPUT', message), { field });
 const invalidState = (message, field) => Object.assign(makeError(409, 'SYSBUILD_STATE', message), field ? { field } : {});
-// 未结意见：未下结论，且没有被平台管理员移除或作废（12-08）。表须以 sysbuild_opinions 原名出现（不带别名），片段里按表名引用 id。
-const OPINION_PENDING_SQL = "status <> 'concluded' AND NOT EXISTS (SELECT 1 FROM sysbuild_events rr_op WHERE rr_op.object_type = 'opinion' AND rr_op.object_id = sysbuild_opinions.id AND rr_op.event_type IN ('record_removed', 'opinion_voided'))";
 
 async function responsibleUser(q, projectId, partyId, options) {
   const role = await confirmations.currentDelegate(q, partyId, options);
@@ -37,25 +36,29 @@ async function lastInProgressNode(q, projectId) {
 }
 
 async function pendingClosingWork(q, projectId) {
-  return q.all(
-    `SELECT 'task' AS kind, id, title, node_id FROM sysbuild_tasks WHERE project_id = ? AND status = 'pending'${removals.notRemovedSql('sysbuild_tasks', 'work_task')}
-       UNION ALL
-       SELECT 'opinion' AS kind, id, title, node_id FROM sysbuild_opinions WHERE project_id = ? AND ${OPINION_PENDING_SQL}
-       ORDER BY kind, id`,
-    [projectId, projectId]
+  const tasks = await q.all(
+    `SELECT t.id,t.title,t.node_id,t.handle_status,t.close_kind,t.scope_impact,t.disposition,t.work_hours,
+            EXISTS (SELECT 1 FROM sysbuild_task_confirm_rounds r WHERE r.task_id=t.id AND r.project_id=t.project_id AND r.status='pending') AS awaiting_vote
+       FROM sysbuild_tasks t WHERE t.project_id = ?${removals.notRemovedSql('t','work_task')} ORDER BY t.id`, [projectId]
   );
+  return tasks.flatMap(task => closingReasons(task).map(kind => ({kind,id:task.id,title:task.title,node_id:task.node_id})));
 }
 
 function pendingWorkMessage(items) {
-  return '以下任务或意见尚未结束：' + items.map((item) => (item.kind === 'task' ? '任务 #' : '意见 #') + item.id + ' ' + item.title).join('、');
+  const reasons={
+    unclassified:'未定性',
+    pending_confirm:'待需求部门确认',
+    unfinished:'本期任务未办完',
+    hours_missing:'新增范围尚未报工时',
+  };
+  return Object.entries(reasons).flatMap(([kind,label])=>{
+    const blocked=items.filter(item=>item.kind===kind);
+    return blocked.length ? label+'：'+blocked.map(item=>'任务 #'+item.id+' '+item.title).join('、') : [];
+  }).join('；');
 }
 
-async function scopeAdjustments(q, projectId, versionId) {
-  return q.all(
-    `SELECT id AS opinion_id, title, category, outcome, outcome_text, resolved_at
-       FROM sysbuild_opinions WHERE project_id = ? AND adjustment_version_id = ? AND status = 'concluded'${removals.opinionLiveSql('sysbuild_opinions')} ORDER BY id`,
-    [projectId, versionId]
-  );
+async function scopeAdjustments(q, projectId) {
+  return (await projectLedger(q, projectId)).scope;
 }
 
 async function originalDemandRoster(q, projectId, versionId) {
@@ -112,7 +115,7 @@ const REVIEW_TYPE_OF = Object.freeze({ work_task_review_submitted: 'submitted', 
 // 任务进入终态（已完成 / 已取消）后，没有结论的复核轮次投影为已关闭：读接口不再显示「待复核」，也不能再复核或提醒（B4）。
 function projectReviewStatus(lastType, taskStatus) {
   if (lastType === null) return 'none';
-  return lastType === 'submitted' && taskStatus !== 'pending' ? 'closed' : lastType;
+  return lastType === 'submitted' && taskStatus !== 'in_review' ? 'closed' : lastType;
 }
 // 某任务当前的复核状态（只读最新一轮）：{ status, latest_review_event_id, latest_submission: { event_id, operator_id, operator_name, created_at, attachment_ids } | null }。
 //   latest_review_event_id = 最新复核状态事件（提交 / 到位 / 退回，三种都算）的编号，没有任何复核事件为 null——「再提交」绑定它（H2：提交与退回都推进它，退回前准备的旧请求随之失效）；
@@ -126,9 +129,12 @@ async function latestReviewState(q, projectId, task) {
   let last = null;
   let lastEventId = null;
   let latestSubmission = null;
+  let latestDecision = null;
   for (const row of rows) {
     last = REVIEW_TYPE_OF[row.event_type];
     lastEventId = row.id;
+    // 补充方案 F4：最近一次验收结论（通过 / 退回）与作出人；之后再提交即清空。「告知提出人结果」用它区分提出人自己验收通过（不必告知）与 PM 直接标完成。
+    latestDecision = last === 'submitted' ? null : { type: last, operator_id: row.operator_id };
     if (last === 'submitted') {
       let payload = null;
       try { payload = JSON.parse(row.payload_json); } catch (_) { payload = null; }
@@ -138,7 +144,7 @@ async function latestReviewState(q, projectId, task) {
       };
     }
   }
-  return { status: projectReviewStatus(last, task.status), latest_review_event_id: lastEventId, latest_submission: latestSubmission };
+  return { status: projectReviewStatus(last, task.handle_status), latest_review_event_id: lastEventId, latest_submission: latestSubmission, latest_decision: latestDecision };
 }
 async function memberSideOf(q, projectId, identity) {
   if (identity.partyId === null || identity.partyId === undefined) return null;
@@ -148,12 +154,12 @@ async function memberSideOf(q, projectId, identity) {
 // work_task_review 动作的 target（读接口 actions.review、写端点、提醒收件人资格同一份）。review = { status, latest_submission: { operator_id } | null }。
 function reviewTarget(task, memberSide, review) {
   return {
-    taskStatus: task.status, assigneeUserId: task.assignee_user_id, memberSide,
+    taskStatus: task.handle_status, assigneeUserId: task.assignee_user_id, creatorUserId: task.created_by, memberSide,
     submissionOperatorId: review.latest_submission ? review.latest_submission.operator_id : null, reviewStatus: review.status,
   };
 }
 // 某个用户此刻是否具备复核这条任务的资格（与复核动作同一条 work_task_review）：复核提醒入队时逐个候选人核、发送前再核一次（B5）。
-//   user 必须是按库行拼出的对象（id / role），不是请求上的 user——平台管理员标记不会随它走，所以只按 PM / 需求方成员资格判。
+//   user 必须是按库行拼出的对象（id / role），不是请求上的 user——平台管理员标记不会随它走，所以只按「是提出人」判（补充方案 F12：只有提出人验收）。
 async function isQualifiedReviewer(q, accessOptions, projectId, task, review, user) {
   const access = await rules.loadProjectAccess(q, projectId, user, accessOptions);
   if (!rules.canViewProject(access)) return false;
@@ -165,6 +171,5 @@ async function isQualifiedReviewer(q, accessOptions, projectId, task, review, us
 module.exports = {
   REVIEW_EVENT_TYPES, REVIEW_TYPE_OF, projectReviewStatus, latestReviewState, memberSideOf, reviewTarget, isQualifiedReviewer,
   responsibleUser, developerResponsible, lastInProgressNode, pendingClosingWork, pendingWorkMessage, scopeAdjustments,
-  OPINION_PENDING_SQL,
   originalDemandRoster, onlyFields, readAttachmentIds, attachmentsOf, emit, invalid, invalidState,
 };

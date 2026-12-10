@@ -152,6 +152,7 @@ const RULES = [
   ['S13', '停用标识与路由不再出现在 routes/sysbuild、本模块前端脚本和页面里'],
   ['S14', '浏览器套件里 .screenshot( / .unrouteAll( / .unroute( / .close( / .newContext( / .newPage( / .addInitScript( 只能出现在 boundedStep 的回调里（且位置只能是 await / return / 箭头表达式体，嵌套函数按位置继承）；boundedStep / stepOrThrow 实参不得展开、个数与回调形态固定；boundedStep 须有计时器竞速、名字只声明一次、期限实参受限（白名单：sql() 的 sqlite db.close 一条，标记只认真实注释；组合期限绑定主上下文关闭调用）'],
   ['S15', '浏览器套件里用例计通过只在唯一判定点：证据来源清单与登记原文全等、passed += 1 全文件恰一处且 if 条件全等、pageFor / buildPage 只往登记的证据载体 push、bodyFailed 恰一处声明与恰一处写入（await task(page) 所在 try 的 catch 第一句）'],
+  ['S16', '发送意图只由登记的手动通知函数写入，每个调用显式给出 manual: true'],
 ];
 
 // ── 文件清单与解析 ─────────────────────────────────────────────────────────────────────
@@ -225,7 +226,7 @@ function parseFile(root, rel) {
   } catch (e) {
     return { rel, error: e.message, line: e.loc ? e.loc.line : 1 };
   }
-  const info = { rel, src, strings: [], calls: [], idents: [], fns: [], decls: [], regexNames: new Set() };
+  const info = { rel, src, ast, strings: [], calls: [], idents: [], fns: [], decls: [], regexNames: new Set() };
   const folded = new Set();
   walk(ast, (node) => {
     switch (node.type) {
@@ -436,6 +437,54 @@ function memberName(callee) {
   if (callee.computed && callee.property.type === 'Literal' && typeof callee.property.value === 'string') return callee.property.value;
   return null;
 }
+const MANUAL_SEND_FUNCTIONS = Object.freeze({
+  'work.js': ['notifyTaskAssignee', 'notifyTaskReviewer'],
+  'initiation-notify.js': ['sendInitiationNotifications'],
+  'manual-notify.js': ['enqueueManualProjectIntent'],
+  'item-notify.js': ['enqueueManualItemIntent'],
+});
+function inspectManualSends(ast, rel) {
+  const name = 'enqueueSendIntent';
+  const allowed = MANUAL_SEND_FUNCTIONS[rel] || [];
+  const issues = [];
+  const issue = (node, msg) => issues.push({ rule:'S16', file:rel, line:node.loc.start.line, msg });
+  function visit(node, parent, grand, owner) {
+    if (!node || typeof node.type !== 'string') return;
+    if ((node.type === 'FunctionDeclaration' || node.type === 'FunctionExpression') && node.id) owner = node.id.name;
+    const namedMember = memberName(node) === name;
+    const namedId = node.type === 'Identifier' && node.name === name;
+    if (namedMember || namedId) {
+      if (parent?.type === 'CallExpression' && parent.callee === node) {
+        if (!allowed.includes(owner)) issue(node, '发送意图调用位于手动函数白名单之外：' + (owner || '顶层'));
+        const arg = parent.arguments[1];
+        const props = arg?.type === 'ObjectExpression' ? arg.properties : [];
+        let manual = false;
+        for (const prop of props) {
+          if (prop.type === 'SpreadElement' || prop.computed) manual = false;
+          else if ((prop.key.name || prop.key.value) === 'manual') {
+            manual = prop.kind === 'init' && prop.value.type === 'Literal' && prop.value.value === true;
+          }
+        }
+        if (!manual) issue(node, '发送意图的对象实参须显式给出 manual: true，后续属性不能覆盖该值');
+      } else {
+        const memberKey = namedId && parent?.type === 'MemberExpression' && parent.property === node && !parent.computed;
+        const declaration = rel === 'notify-core.js' && parent?.type === 'FunctionDeclaration' && parent.id === node;
+        const shorthand = parent?.type === 'Property' && parent.shorthand;
+        const binding = shorthand && grand?.type === 'ObjectPattern';
+        const exported = rel === 'notify-core.js' && shorthand && grand?.type === 'ObjectExpression';
+        if (!(memberKey || declaration || binding || exported)) issue(node, '发送意图函数只能直接调用，不得另取别名或转交');
+      }
+    }
+    for (const key of Object.keys(node)) {
+      if (key === 'loc') continue;
+      const child = node[key];
+      if (Array.isArray(child)) for (const entry of child) visit(entry, node, parent, owner);
+      else visit(child, node, parent, owner);
+    }
+  }
+  visit(ast, null, null, '');
+  return issues;
+}
 function leadingKeywordText(v) {
   let s = v;
   for (;;) {
@@ -502,6 +551,7 @@ function scan(root) {
   const dbFile = files.find((f) => f.rel === 'db.js');
 
   for (const f of files) {
+    findings.push(...inspectManualSends(f.ast, f.rel));
     // ── S1 / S2：UPDATE（schema.js 不扫）──
     if (f.rel !== 'schema.js' && schema) {
       for (const s of f.strings) {
@@ -518,7 +568,16 @@ function scan(root) {
             if (!allowed.includes(c)) add('S1', f.rel, line, `UPDATE ${u.table} SET 的列 ${c} 不在登记列内（登记: ${allowed.join(', ')}）`);
           }
           const cond = schema.CONDITIONAL_UPDATES[u.table] || {};
-          for (const c of u.cols) {
+          const required = {
+            sysbuild_tasks: 'rev',
+            sysbuild_task_confirm_rounds: 'status',
+            sysbuild_task_confirm_votes: 'status',
+          }[u.table];
+          if (u.table === 'sysbuild_tasks' && !u.cols.includes('rev')) {
+            add('S2', f.rel, line, 'UPDATE sysbuild_tasks 必须更新 rev');
+          }
+          const conditionCols = required ? new Set([...u.cols, required]) : u.cols;
+          for (const c of conditionCols) {
             if (!Object.prototype.hasOwnProperty.call(cond, c)) continue;
             if (badFrag.has(`${u.table}.${c}`)) continue; // BRANCH-S2S（与 BRANCH-WF 互为两层防线，成对删除自检；登记片段已在 S0 判红，S2 不重复）
             const r = whereHasConjunct(u.where, cond[c]);
@@ -1824,6 +1883,9 @@ const MUTATIONS = [
   { id: 'M3-A 大写 UPDATE … SET 兜底（只被兜底分支拦）', rule: 'S1', edits: [{ create: 'zz_mut.js', text: `${HEAD}module.exports = (q, c) => q.run('UPDATE sysbuild_projects SET' + c);\n` }] },
   { id: 'M3-B SET 项是模板插值（只被「SET 项无法解析」分支拦）', rule: 'S1', edits: [{ create: 'zz_mut.js', text: `${HEAD}module.exports = (q, cols) => q.run(${BT}UPDATE sysbuild_projects SET \${cols} WHERE id = ?${BT}, [1]);\n` }] },
   { id: "M3-C 条件片段在括号内、括号内的 OR 在深度 1（12-R 起由白名单文法拦）", rule: 'S2', edits: [{ create: 'zz_mut.js', text: `${HEAD}module.exports = (q) => q.run("UPDATE sysbuild_package_versions SET snapshot_json = ? WHERE id = ? AND (0 OR 1 AND status = 'draft' AND 1)", [1, 2]);\n` }] },
+  { id: 'U1 S2 事项只改标题仍须推进版本', rule: 'S2', edits: [{ create: 'zz_mut.js', text: `${HEAD}module.exports = (q) => q.run("UPDATE sysbuild_tasks SET title = ? WHERE id = ? AND rev = ?", ['改名', 1, 1]);\n` }] },
+  { id: 'U1 S2 更正确认轮次原因也须限定轮次状态', rule: 'S2', edits: [{ create: 'zz_mut.js', text: `${HEAD}module.exports = (q) => q.run("UPDATE sysbuild_task_confirm_rounds SET close_reason = ? WHERE id = ?", ['更正', 1]);\n` }] },
+  { id: 'U1 S2 更正部门表态说明也须限定原状态', rule: 'S2', edits: [{ create: 'zz_mut.js', text: `${HEAD}module.exports = (q) => q.run("UPDATE sysbuild_task_confirm_votes SET decision_text = ? WHERE id = ?", ['更正', 1]);\n` }] },
   { id: "M3-D deps['dbRunAsync'] 字符串键（只被 S4 字符串分支拦）", rule: 'S4', edits: [{ create: 'zz_mut.js', text: `${HEAD}module.exports = (deps) => deps['dbRunAsync']('SELECT 1');\n` }] },
   { id: 'M3-E1a schema.js 副本缺 UPDATABLE_COLUMNS 导出', rule: 'S0', edits: [{ file: 'schema.js', from: 'module.exports = { SCHEMA_OBJECTS, TABLE_NAMES, ENUMS, UPDATABLE_COLUMNS, CONDITIONAL_UPDATES, dateCheck };', to: 'module.exports = { SCHEMA_OBJECTS, TABLE_NAMES, ENUMS, CONDITIONAL_UPDATES, dateCheck };' }] },
   { id: 'M3-E1b schema.js 副本缺 CONDITIONAL_UPDATES 导出', rule: 'S0', edits: [{ file: 'schema.js', from: 'module.exports = { SCHEMA_OBJECTS, TABLE_NAMES, ENUMS, UPDATABLE_COLUMNS, CONDITIONAL_UPDATES, dateCheck };', to: 'module.exports = { SCHEMA_OBJECTS, TABLE_NAMES, ENUMS, UPDATABLE_COLUMNS, dateCheck };' }] },
@@ -1972,6 +2034,19 @@ function selfTest() {
   let total = 0;
   let ok = 0;
   const check = (pass, label) => { total += 1; if (pass) ok += 1; console.log(`  ${pass ? '✓' : '✗'} ${label}`); return pass; };
+  {
+    const source = fs.readFileSync(path.join(DEFAULT_ROOT,'manual-notify.js'),'utf8');
+    const inspect = (copy, rel) => inspectManualSends(acorn.parse(copy,{ecmaVersion:'latest',locations:true}),rel);
+    check(inspect(source,'manual-notify.js').length === 0, 'S16 手动入口原文件允许显式 manual:true');
+    const appended = source + '\nfunction submitBusiness(q) { return core.enqueueSendIntent(q,{manual:true}); }';
+    check(inspect(appended,'manual-notify.js').some(r=>r.msg.includes('白名单之外')), 'S16 向业务函数副本追加带 manual:true 的属性调用仍判红');
+    const flag = source.replace(/manual\s*:\s*true/, 'manual:false');
+    check(flag !== source && inspect(flag,'manual-notify.js').some(r=>r.msg.includes('对象实参')), 'S16 合法手动入口去掉真值判红');
+    const direct = 'function business(q) { enqueueSendIntent(q,{manual:true}); }';
+    check(inspect(direct,'work.js').some(r=>r.msg.includes('白名单之外')), 'S16 白名单外直接调用判红');
+    const indirect = "const sender = core['enqueueSendIntent'];";
+    check(inspect(indirect,'work.js').some(r=>r.msg.includes('别名')), 'S16 另取发送函数引用判红');
+  }
 
   const base = runGuard(__filename, ['--root', DEFAULT_ROOT]);
   const baseOk = check(base.kind === 'green', `未变异基线（真实 routes/sysbuild/）${base.kind === 'green' ? `${base.detail} 全绿` : `不是全绿（${base.kind}: ${base.detail}${base.fails.length ? ` | ${base.fails.join(' | ')}` : ''}），变异结果不可信，终止`}`);

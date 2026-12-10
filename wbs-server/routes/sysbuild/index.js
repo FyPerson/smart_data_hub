@@ -54,8 +54,7 @@ module.exports = (deps) => {
     // 发布前预建上传目录；失败即初始化失败（503 SCHEMA_NOT_READY），不带着建不出目录的状态就绪。
     beforePublish: () => { fs.mkdirSync(UPLOAD_SUBDIR, { recursive: true }); },
   });
-  // C6b 通知：发送侧用未包装的 rawDb（回写发送结果）；各路由拿到的 db 是包装后的——withWriteTxn 提交成功后在事务外派发本事务写下的发送意图（回滚不发）。
-  //   backgroundJobs（server.js 传 INSTANCE_CONFIG.background === 'on'）：只在后台任务开关为 on 时，模块就绪后扫描 pending / failed 的意图补发；缺省 false（隔离实例默认 off）。
+  // 发送器使用模块注入的钉钉渠道与配置，手动接口在事务提交后逐人投递。
   //   修订批 1（K1）：发送前复核收件人此刻还能不能作出确认，要按只读账号集合判项目可见性（与站内「待我确认」同一个函数 confirm-core.confirmAvailabilityBlock），所以也传 readonlyIds。
   //   配置读取只能以「解构简写 / 字面量键直接调用」形态出现（verify-instance-config-keys F-form / F-call-arg），所以按发送侧要用的 4 个键
   //   逐个字面量调用，其余键一律 null（顺带把 sysbuild 能读的配置收成白名单）。
@@ -67,7 +66,7 @@ module.exports = (deps) => {
     platform_base_url: () => readSystemConfig('platform_base_url'),
   });
   const getSystemConfig = async (key) => (Object.prototype.hasOwnProperty.call(SYS_CFG_READERS, key) ? SYS_CFG_READERS[key]() : null);
-  const notifier = createNotifier({ db: rawDb, logger, dingtalkNotify: deps.dingtalkNotify, getSystemConfig, readonlyIds: deps.READONLY_LEADER_IDS, backgroundJobs: deps.backgroundJobs === true });
+  const notifier = createNotifier({ db: rawDb, logger, dingtalkNotify: deps.dingtalkNotify, getSystemConfig, readonlyIds: deps.READONLY_LEADER_IDS });
   const db = notifier.wrapDb(rawDb);
 
   const router = express.Router();
@@ -185,12 +184,7 @@ module.exports = (deps) => {
     db, logger, projectRoutes: projects, notifyRoutes, todayProvider: deps.todayProvider,
   }).router);
 
-  // 初始化成功后触发一次「模块就绪时扫描」（后台任务开关 off 时 notifier.onReady 什么也不做）；返回的仍是底层单飞的同一个 Promise。
-  const initSchema = () => {
-    const p = db.initSchema();
-    p.then(() => { if (db.getReadiness().ready) notifier.onReady(); }).catch(() => {});
-    return p;
-  };
+  const initSchema = () => db.initSchema();
 
   const _internals = {
     db: db._internals,

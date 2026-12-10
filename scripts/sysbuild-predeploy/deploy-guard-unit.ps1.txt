@@ -72,13 +72,33 @@ function Exit-Deploy { param($Code) $script:UnitExit = $Code; throw 'UNIT_CONTRO
 function Invoke-Git { param($ArgList, $TimeoutSec) $script:Tape += ('GIT ' + ($ArgList -join ' ') + ' TIMEOUT ' + $TimeoutSec); if ($script:ModuleGateMode) { return $script:ModuleProbeRes }; return (New-FakeProc -ExitCode $(if ($script:ToolExists) { 0 } else { 1 })) }
 function Stop-BeforeStop { param($Reason, $Note) $script:UnitExit = 1; $script:Tape += 'BEFORE_STOP'; throw 'UNIT_CONTROL_EXIT' }
 $flowResults = @()
-foreach ($mode in @('off', 'ok', 'sysbuild_migration_fail', 'sysbuild_migration_unknown', 'real_ok', 'real_fail', 'real_unknown', 'real_missing', 'real_committed_failure', 'real_noop')) {
+foreach ($mode in @('off', 'ok', 'sysbuild_migration_fail', 'sysbuild_migration_unknown', 'real_ok', 'real_fail', 'real_unknown', 'real_missing', 'real_committed_failure', 'real_noop', 'real_discard',
+    'real_discard_absent','real_discard_wrong_target','real_discard_wrong_files','real_discard_wrong_bytes','real_discard_not_empty','real_discard_unverified','real_discard_wrong_type','real_discard_committed_failure')) {
     $script:Tape = @(); $script:UnitExit = $null; $script:SysbuildMigrationRequested = $mode -ne 'off'; $script:Id = 'unit'; $script:NewCommit = 'a' * 40
     $RemoteRepo = 'E:\fixture repo'; $RemoteDb = 'E:\fixture db\module.sqlite'; $RemoteTmpDir = 'E:\fixture tmp'; $RemoteSqlite3 = 'E:\fixture repo\wbs-server\node_modules\sqlite3'
-    $SysbuildMigrationFromVersion = $(if ($mode -eq 'real_noop') { '9' } else { '0' }); $DryRunFailAt = $(if ($mode -like 'sysbuild_*') { $mode } else { '' })
+    $SysbuildMigrationFromVersion = $(if ($mode -eq 'real_noop') { '10' } else { '0' }); $DryRunFailAt = $(if ($mode -like 'sysbuild_*') { $mode } else { '' })
     $script:FlowReal = $mode.StartsWith('real_')
-    $realData = @{ fromVersion=[int]$SysbuildMigrationFromVersion; toVersion=9; applied=$true; outcome='committed'; contractSha256='91f6f61bf27fcac6734939a1d28912306b7dcf35f8981d525d5a34121f4c5fcf'; compatibilityIssues=0; report="$RemoteTmpDir\sysbuild_migration_unit.json"; reportSha256=('b'*64); backup=@{ verified=$true; path="$RemoteTmpDir\before.sqlite"; sha256=('a'*64) } }
+    $SysbuildDiscardCountsSha256 = ''
+    if ($mode -like 'real_discard*') { $SysbuildMigrationFromVersion='9'; $SysbuildDiscardCountsSha256='a'*64 }
+    $realData = @{ fromVersion=[int]$SysbuildMigrationFromVersion; toVersion=10; applied=$true; outcome='committed'; contractSha256='b12e602a52f7d2f7ec142a75ef28b57c429ff055bf79615482d0fddb340ceb9d'; compatibilityIssues=0; report="$RemoteTmpDir\sysbuild_migration_unit.json"; reportSha256=('b'*64); backup=@{ verified=$true; path="$RemoteTmpDir\before.sqlite"; sha256=('a'*64) } }
     $realTag = 'SYSBUILD_MIGRATION_OK'; $realExit = 0
+    if ($mode -like 'real_discard*' -and $mode -ne 'real_discard_absent') {
+        $realData.attachmentArchive=@{
+            source="$RemoteRepo\wbs-server\uploads\sysbuild"; archive="$RemoteTmpDir\sysbuild_reset_unit"; verified=$true
+            before=@{files=2;bytes=7}; archived=@{files=2;bytes=7}; empty=@{files=0;bytes=0}
+        }
+        switch ($mode) {
+            'real_discard_wrong_target' { $realData.attachmentArchive.archive="$RemoteTmpDir\sysbuild_reset_other" }
+            'real_discard_wrong_files' { $realData.attachmentArchive.archived.files=1 }
+            'real_discard_wrong_bytes' { $realData.attachmentArchive.archived.bytes=6 }
+            'real_discard_not_empty' { $realData.attachmentArchive.empty.files=1 }
+            'real_discard_unverified' { $realData.attachmentArchive.verified=$false }
+            'real_discard_wrong_type' { $realData.attachmentArchive.before.files='2' }
+            'real_discard_committed_failure' {
+                $realTag='SYSBUILD_MIGRATION_FAIL';$realExit=1;$realData.attachmentArchive.verified=$false
+            }
+        }
+    }
     if ($mode -eq 'real_fail') { $realData.applied=$false; $realData.outcome='rolled_back'; $realTag='SYSBUILD_MIGRATION_FAIL'; $realExit=1 }
     if ($mode -eq 'real_committed_failure') { $realTag='SYSBUILD_MIGRATION_FAIL'; $realExit=1 }
     if ($mode -eq 'real_noop') { $realData.applied=$false; $realData.outcome='noop'; $realData.backup=$null }

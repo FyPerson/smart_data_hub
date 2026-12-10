@@ -86,18 +86,26 @@ function defineDashboardCases({ test, U, api, sqlRun, sqlGet, addParty, addMembe
     const materialCards = (await get(U.pm, '/projects/' + pid + '/materials')).body.cards.filter((card) => card.required);
     assert.deepStrictEqual(active.required, { done: materialCards.filter((card) => card.complete).length, total: materialCards.length });
 
-    const sameNumber = 1000000 + pid;
-    await sqlRun("INSERT INTO sysbuild_opinions(id,project_id,author_user_id,author_name,author_side,title,body) VALUES (?,?,?,'项目成员','internal','同编号意见','只用于同编号去重的对照')", [sameNumber, pid, U.pm]);
-    for (let i = 0; i < 54; i += 1) {
-      await sqlRun("INSERT INTO sysbuild_tasks(id,project_id,node_id,title,assignee_user_id,created_by) VALUES (?,?,?,'卡片计数夹具',?,?)", [sameNumber + i, pid, dev.id, U.pm, U.pm]);
+    // 同一任务可以同时等 PM 定性和等本人办理。卡片按实际任务去重，顶部只展示每类前 50 条。
+    const create = async (title, assignee) => {
+      const res = await post(U.pm, '/nodes/' + dev.id + '/tasks', { title, assignee_user_id: assignee });
+      assert.strictEqual(res.status, 201, res.text);
+      return res.body.task.id;
+    };
+    const dual = await create('同时待定性与待办理', U.pm);
+    const classifyOnly = await create('只待定性', null);
+    for (let i = 0; i < 53; i += 1) {
+      await sqlRun(`INSERT INTO sysbuild_tasks(project_id,node_id,title,assignee_user_id,created_by,handle_status,kind,scope_impact,disposition,classified_by,classified_at)
+        VALUES (?,?,'卡片计数夹具',?,?,'todo','bug','in_scope','now',?,datetime('now','localtime'))`, [pid,dev.id,U.pm,U.pm,U.pm]);
     }
     const todo = (await get(U.pm, '/my/todo')).body;
     assert.strictEqual(todo.items.work_task.length, 50);
     assert.ok(todo.counts.work_task >= 54);
+    assert.ok(todo.items.task_classify.some(t => t.project_id === pid && t.work_task_id === dual));
     const response = await cards(U.pm);
     const counted = find(response, pid).card;
-    assert.deepStrictEqual([counted.pending_opinions, counted.waiting.count, response.body.default_view], [1, 55, 'list']);
-    assert.ok(counted.waiting.top_action && counted.waiting.top_action.route, '卡片待办带直达路由');
+    assert.deepStrictEqual([counted.unclassified, counted.waiting.count, response.body.default_view], [2, 55, 'list']);
+    assert.deepStrictEqual(counted.waiting.top_action.route, { project:pid, tab:'plan', node:dev.id, work_task:classifyOnly, section:'classify' });
     assert.ok(response.body.waiting_summary && response.body.waiting_summary.project_count >= 1 && response.body.waiting_summary.total_count >= 55);
     const defaultAdminCards = await get(U.admin, '/project-cards');
     assert.strictEqual(defaultAdminCards.body.scope, 'all', 'admin 缺省查看全部项目');
@@ -110,21 +118,22 @@ function defineDashboardCases({ test, U, api, sqlRun, sqlGet, addParty, addMembe
     assert.deepStrictEqual(response.body.projects.map(({ card, ...fields }) => fields), old.body.projects);
     assert.strictEqual(find(await cards(U.out), pid), undefined, '非成员自己的列表没有该项目');
     expectErr(await cards(U.out, 'all'), 403, 'SYSBUILD_FORBIDDEN');
-    assert.strictEqual(find(await cards(U.ro, 'all'), pid).card.pending_opinions, 1, '可列全部且可查看项目详情的只读角色沿旧口径');
+    assert.strictEqual(find(await cards(U.ro, 'all'), pid).card.unclassified, 2, '有项目详情资格的只读角色可见待定性计数');
     for (const viewer of [U.pm, U.own, U.del, U.x1, U.x2, U.ro, U.admin, U.out]) {
-      for (const subpath of ['', '/materials', '/opinions']) {
+      for (const subpath of ['', '/materials', '/tasks']) {
         const read = await get(viewer, '/projects/' + pid + subpath);
         assert.strictEqual(read.status, viewer === U.out ? 404 : 200, subpath + ' 项目可见性：' + read.text);
       }
     }
     for (const viewer of [U.del, U.x2]) {
-      const list = (await get(viewer, '/projects/' + pid + '/opinions')).body.opinions;
-      assert.ok(list.some((item) => item.id === sameNumber), '项目成员可读本项目内部成员提出的意见');
+      const list = (await get(viewer, '/projects/' + pid + '/tasks')).body.tasks;
+      assert.ok(list.some((item) => item.id === dual), '项目成员可读本项目成员提出的任务');
       const material = (await get(viewer, '/projects/' + pid + '/materials')).body;
       const need = material.cards.filter((card) => card.required);
       const view = find(await cards(viewer), pid).card;
       assert.deepStrictEqual(view.required, { done: need.filter((card) => card.complete).length, total: need.length });
-      assert.strictEqual(view.pending_opinions, list.filter((item) => item.status !== 'concluded').length);
+      assert.strictEqual(view.unclassified, list.filter((item) => item.disposition === null && item.close_kind !== 'withdrawn').length);
+      assert.strictEqual(view.waiting.count, 0, '需求方和开发方成员不继承 PM 的待定性或待办理计数');
     }
 
     const cardModule = require(path.join(getModuleDir(), 'dashboard.js'));
@@ -133,6 +142,7 @@ function defineDashboardCases({ test, U, api, sqlRun, sqlGet, addParty, addMembe
       handle: [{ project_id: pid, revision_id: 1 }],
       report_due: [{ project_id: pid, node_id: 3, due_on: day }, { project_id: pid, node_id: 3, due_on: day }],
       work_task: [{ project_id: pid, work_task_id: 1 }],
+      task_classify: [{ project_id:pid, work_task_id:1 }],
       overdue: [{ project_id: pid, revision_id: 2 }],
     });
     assert.strictEqual(single[pid].count, 3);
@@ -161,10 +171,12 @@ function defineDashboardCases({ test, U, api, sqlRun, sqlGet, addParty, addMembe
     assert.strictEqual(submitted.status, 200, submitted.text);
     assert.strictEqual(find(await cards(U.del), pid).card.waiting.count, 1, '实际产生的待确认修订');
     const task = (await H.tasksOf(vid))[0];
+    const reminder = await post(U.pm, '/confirm-revisions/' + task.rev_id + '/notify', { user_id:U.del });
+    assert.strictEqual(reminder.status, 200, reminder.text);
     const rejected = await H.openAndDecide(U.del, task.task_id, 'object');
     assert.strictEqual(rejected.status, 200, rejected.text);
     // 使用真实生成的意图，模拟渠道失败。
-    const sent = await sqlGet("SELECT id FROM sysbuild_send_intents WHERE project_id=? AND purpose='confirm_request' ORDER BY id DESC LIMIT 1", [pid]);
+    const sent = await sqlGet("SELECT id FROM sysbuild_send_intents WHERE id=? AND project_id=? AND purpose='confirm_request'", [reminder.body.results[0].intent_id,pid]);
     assert.ok(sent?.id);
     await sqlRun("UPDATE sysbuild_send_intents SET status='failed',last_error='隔离样本渠道失败' WHERE id=?", [sent.id]);
     const pmTodo = (await get(U.pm, '/my/todo')).body;
@@ -246,8 +258,8 @@ const dashboardMutations = [
   { id: 'B6.1 卡片待办误用截断清单', expect: [CARDS], edits: [
     { file: 'dashboard.js', from: 'notifyRoutes.todoFor(q, req.user, true)', to: 'notifyRoutes.todoFor(q, req.user)' },
   ] },
-  { id: 'B6.1 同编号任务和意见误合并', expect: [CARDS], edits: [
-    { file: 'dashboard.js', from: "return 'work_task:' + row.work_task_id", to: "return 'opinion:' + row.work_task_id" },
+  { id: 'U4 卡片把同一任务的定性与办理重复计数', expect: [CARDS], edits: [
+    { file: 'dashboard.js', from: "return 'work_task:' + row.work_task_id", to: "return kind + ':' + row.work_task_id" },
   ] },
   { id: 'B6.1 卡片漏掉实际早开工', expect: [CARDS], edits: [
     { file: 'dashboard.js', from: 'range_unconfirmed_started: nodes.some((node) => rangeUnconfirmedStarted(node, perNode[node.id] || [], overall))', to: 'range_unconfirmed_started: false' },

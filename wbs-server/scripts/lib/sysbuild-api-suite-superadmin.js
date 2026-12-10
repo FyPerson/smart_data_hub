@@ -9,13 +9,13 @@ const T_PM = '平台管理员：不接管即可做 PM 的动作，普通管理�
 const T_INIT = '平台管理员：本人发起立项——暂存附件、建依据版本、发送立项通知，自动建出待确认的立项版本（普通管理员仍被拒）';
 const T_GATE = '平台管理员：标记不可冒用，只读否决与项目状态限制照旧';
 const T_CONFIRM = '平台管理员：代办确认如实留痕';
-const T_WORK = '平台管理员：代办开发评估与砍需求表态，待办不串';
-const T_CUT = '平台管理员：多部门砍需求表态与结论文案';
-const T_SELF = '平台管理员：本人就是开发负责人或表态负责人时按本人记';
-const T_RO = '平台管理员：同时在只读名单时经真实端点一律被拒';
+const T_WORK = 'U2 平台管理员代填事项影响与定性，代办资格不计入个人待办';
+const T_CUT = 'U3 平台管理员按部门现任授权代办表态，保留历史身份与说明';
+const T_SELF = 'U3 平台管理员本人是办理或确认负责人时按本人记';
+const T_RO = '平台管理员：只读账号不能代办，现任负责人仍可亲自表态';
 const T_DIRECT = '平台管理员：直接完成任意阶段，跳过完成条件并如实留痕（里程碑记上线、结项关项目）';
-const T_RECORD = '平台管理员：移除登记 / 任务 / 意见与作废意见，被移除的各处不再出现、项目上留一条痕、在途通知不再外发';
-const T_EDIT = '平台管理员：编辑任务与意见，绑定页面所见的原值，改前改后留痕';
+const T_RECORD = 'U2 平台管理员移除登记和任务，保留一条审计记录并停止相关通知';
+const T_EDIT = 'U2 平台管理员按所见字段和版本编辑任务，记录修改前后';
 
 function defineSuperAdminCases(T) {
   const { test, U, api, upload, sqlGet, sqlAll, sqlRun, expectErr, addParty, addMember, addAppointment, addDelegation, confirm: H } = T;
@@ -47,19 +47,44 @@ function defineSuperAdminCases(T) {
     const lead = await addMember(pid, U.x1, { party });
     return addDelegation(party, await addMember(pid, responsible, { party }), await addAppointment(party, lead, 'active'), 'active');
   };
-  const act = (uid, id, body) => post(uid, `/opinions/${id}/actions`, body);
-  const opinionOf = async (uid, id) => (await get(uid, `/opinions/${id}`)).body.opinion;
-  // 开发方领导提出砍需求，PM 初判合理，进入各需求部门表态。
+  async function startDev(pid) {
+    const node = (await nodesOf(pid)).b_dev;
+    assert.ok(node);
+    if (node.status !== 'in_progress') {
+      const reopened = node.status === 'closed';
+      const r = await post(U.pm, '/nodes/' + node.id + (reopened ? '/reopen' : '/start'), reopened ? {reason:'继续办理测试事项'} : {});
+      assert.strictEqual(r.status, 200, r.text);
+    }
+  }
+  async function newTask(pid, uid = U.pm, extra = {}) {
+    const r = await post(uid,'/projects/' + pid + '/tasks',{title:'补录事项',body:'补录线下议定的说明',...extra});
+    assert.strictEqual(r.status,201,r.text);
+    return r.body.task;
+  }
+  const taskOf = async (uid,id) => (await get(uid,'/tasks/' + id)).body.task;
+  const latestRound = task => task.confirm_rounds.reduce((a,b)=>a.round_no > b.round_no ? a : b);
   const openCutIn = async (pid, parties) => {
-    const created = await post(U.x1, `/projects/${pid}/opinions`, { title: '本期移出一项范围', body: '开发方提出本期移出一项范围。' });
-    assert.strictEqual(created.status, 201, created.text);
-    const classified = await act(U.pm, created.body.opinion.id, { action: 'triage', category: 'cut', decision: 'continue', text: '初判合理，请需求方负责人表态' });
-    assert.deepStrictEqual([classified.status, classified.body.opinion.approvals.map((row) => row.party_id)], [200, parties.map((party) => party.party)]);
-    return created.body.opinion.id;
+    await startDev(pid);
+    const task = await newTask(pid);
+    const r = await post(U.pm,'/tasks/' + task.id + '/classify',{expected_rev:task.rev,disposition:'now',kind:'improvement',scope_impact:'decrease'});
+    assert.strictEqual(r.status,200,r.text);
+    const round = latestRound(r.body.task);
+    assert.strictEqual(round.status,'pending');
+    assert.deepStrictEqual(round.votes.map(v=>v.party_id),parties.map(p=>p.party));
+    return r.body.task;
   };
-  // 砍需求表态：平台管理员代办时带回代办对象的授权编号（expected），负责人本人不带。
-  const cutDecide = (uid, id, party, decision = 'agree', extra = {}) => act(uid, id, { action: 'cut_decide', party_id: party.party, decision, ...extra });
-  const cutProxy = (id, party, decision = 'agree', extra = {}) => cutDecide(U.superAdmin, id, party, decision, { expected_delegation_id: party.dlg, ...extra });
+  const vote = (uid, task, party, decision = 'agree', extra = {}) => post(uid,'/task-confirm-rounds/' + latestRound(task).id + '/decide',{
+    expected_rev:task.rev, party_id:party.party, decision, ...extra,
+  });
+  const proxy = (task, party, decision = 'agree', extra = {}) => vote(U.superAdmin,task,party,decision,{expected_delegation_id:party.dlg,...extra});
+  async function screenshot(pid,uid) {
+    const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jP0sAAAAASUVORK5CYII=','base64');
+    const form=new FormData();
+    form.append('file',new Blob([png],{type:'image/png'}),'开发评估截图.png');
+    const r=await upload(uid,'/sysbuild/projects/'+pid+'/attachments/stage',form);
+    assert.strictEqual(r.status,200,r.text);
+    return r.body.attachment.id;
+  }
 
   test(T_PM, async () => {
     const pid = await H.newProject();
@@ -241,16 +266,13 @@ function defineSuperAdminCases(T) {
     assert.strictEqual(statusOf(readonly, 'confirm_decide', { ...decide, isRequired: true }), 200, '只读账号本人的确认不受影响');
     assert.strictEqual(statusOf(base, 'confirm_decide', { ...decide, qualificationLoss: '必需确认人已不是本项目成员，请联系项目经理改发' }), 409);
     assert.strictEqual(statusOf(base, 'confirm_decide', { ...decide, revisionStatus: 'confirmed' }), 409);
-    const cut = { opinionStatus: 'cut_approval', cutStatus: 'pending', isCutResponsible: false, hasCutResponsible: true, opinionVoided: false };
-    assert.deepStrictEqual([base, readonly, ordinary, pm].map((identity) => statusOf(identity, 'opinion_cut_decide', cut)), [200, 403, 403, 403]);
-    // 作废闸门（12-08）：意见已作废、或判定对象没带作废事实（加载方漏取）一律 409，不当作未作废
-    assert.deepStrictEqual([{ ...cut, opinionVoided: true }, { ...cut, opinionVoided: undefined }].map((t) => statusOf(base, 'opinion_cut_decide', t)), [409, 409]);
-    assert.deepStrictEqual(
-      [false, undefined].map((value) => statusOf(base, 'opinion_cut_decide', { ...cut, hasCutResponsible: value })), [409, 409],
-      '代办表态须有现任负责人，事实没取到也拒绝'
-    );
-    assert.strictEqual(statusOf(ordinary, 'opinion_cut_decide', { ...cut, isCutResponsible: true, hasCutResponsible: undefined }), 200, '本人表态不看 hasCutResponsible');
-    assert.strictEqual(statusOf(base, 'opinion_cut_decide', { ...cut, cutStatus: 'agree' }), 409);
+    const target = { roundStatus:'pending',voteStatus:'pending',scopeCurrent:true,hasOwner:true,ownVote:false };
+    assert.deepStrictEqual([base,readonly,ordinary,pm].map(i=>statusOf(i,'task_confirm_decide',target)),[200,403,403,403]);
+    assert.strictEqual(statusOf(readonly,'task_confirm_decide',{...target,ownVote:true}),200, '只读现任负责人可亲自表态');
+    for(const invalid of [{hasOwner:false},{hasOwner:undefined},{scopeCurrent:false},{roundStatus:'voided'},{voteStatus:'agree'}]) {
+      assert.strictEqual(statusOf(base,'task_confirm_decide',{...target,...invalid}),409,JSON.stringify(invalid));
+    }
+
     // 进度汇报代登（entry_create_dev）：PM 与平台管理员可代登，普通管理员与只读的平台管理员不可
     assert.deepStrictEqual([base, readonly, ordinary, pm].map((identity) => statusOf(identity, 'entry_create_dev', { devPartyId: 5 })), [200, 403, 403, 200]);
 
@@ -379,7 +401,7 @@ function defineSuperAdminCases(T) {
       [[U.superAdmin, true, U.cand, fresh.body.view_id]], '代的是改发后的现任领导，事件引用的是重新打开的那次浏览'
     );
 
-    // 代办有异议：与本人的异议同样处理——修订记有异议、版本仍待确认、PM 收到知会；留痕标代办
+    // 代办异议沿用本人的处理：修订记录异议、版本仍待确认，实际表态人可手动知会 PM。
     //   知会按用途、所指修订、收件人逐项核对（用途 decision_objected，ref_id = 修订编号）
     const objectionNotices = (projectId, revisionId) => sqlAll("SELECT recipient_user_id FROM sysbuild_send_intents WHERE project_id = ? AND purpose = 'decision_objected' AND ref_id = ? ORDER BY id", [projectId, revisionId]);
     for (const [decision, status] of [['object', 'objected'], ['reject', 'rejected']]) {
@@ -392,6 +414,10 @@ function defineSuperAdminCases(T) {
         (await eventsOf(disputed.pid, 'confirmation_recorded')).map((event) => [event.operator_id, payloadOf(event).decision, payloadOf(event).by_super_admin, payloadOf(event).on_behalf_of_user_id]),
         [[U.superAdmin, decision, true, U.own]]
       );
+      assert.deepStrictEqual(await objectionNotices(disputed.pid,disputed.task.rev_id), [], '代办异议只留痕，通知须显式操作');
+      denied(await post(U.own,'/confirm-revisions/'+disputed.task.rev_id+'/notify-objection'),'被代办人不能代替实际操作人发信');
+      const manual=await post(U.superAdmin,'/confirm-revisions/'+disputed.task.rev_id+'/notify-objection');
+      assert.strictEqual(manual.status,200,manual.text);
       assert.deepStrictEqual(await objectionNotices(disputed.pid, disputed.task.rev_id), [{ recipient_user_id: U.pm }], '代办的' + decision + '照常知会 PM');
     }
 
@@ -403,257 +429,151 @@ function defineSuperAdminCases(T) {
     assert.strictEqual(takenOpened.body.actions.decide_mode, 'admin', '兼任 PM 仍是代办，不是本人确认');
     assert.strictEqual((await H.decideRaw(U.superAdmin, taken.task.task_id, H.decideBodyOf(takenOpened.body, 'reject'))).status, 200);
     assert.deepStrictEqual(await confirmationsOf(taken.pv), [{ actor_user_id: U.superAdmin, decision: 'reject' }]);
+    expectErr(await post(U.superAdmin,'/confirm-revisions/'+taken.task.rev_id+'/notify-objection'),409,'SYSBUILD_STATE','PM 不给本人发送异议知会');
     assert.deepStrictEqual(await objectionNotices(taken.pid, taken.task.rev_id), [], '自己就是 PM 时不再知会自己');
   });
 
   test(T_WORK, async () => {
     const pid = await H.newProject();
-    const devParty = await addParty(pid, '补录开发组', 'dev');
-    const lead = await addMember(pid, U.x1, { party: devParty });
-    const responsible = await addMember(pid, U.x2, { party: devParty });
-    const devDelegation = await addDelegation(devParty, responsible, await addAppointment(devParty, lead, 'active'), 'active');
-    const demand = await H.seedParty(pid, '补录原需求部门', U.own, U.del);
-    const act = (uid, id, body) => post(uid, `/opinions/${id}/actions`, body);
-    const propose = async (uid) => {
-      const created = await post(uid, `/projects/${pid}/opinions`, { title: '补录意见', body: '补录线下已经议定的意见内容。' });
-      assert.strictEqual(created.status, 201, created.text);
-      return created.body.opinion.id;
-    };
-    const detail = async (uid, id) => (await get(uid, `/opinions/${id}`)).body.opinion;
-    const todo = async (uid, id) => (await get(uid, '/my/todo')).body.items.opinion.find((item) => item.opinion_id === id);
-    const toAssessment = async () => {
-      const id = await propose(U.pm);
-      const triaged = await act(U.pm, id, { action: 'triage', category: 'requirement', decision: 'continue', text: '请开发方评估改动范围' });
-      assert.strictEqual(triaged.body.opinion.status, 'assessment', triaged.text);
-      return id;
-    };
-    const assessFlags = async (uid, id) => { const view = await detail(uid, id); return [view.actions.assess, view.actions.assess_mode]; };
+    await seedDev(pid);
+    const demand = await H.seedParty(pid,'原需求部门',U.own,U.del);
+    await addMember(pid,U.superAdmin);
+    await startDev(pid);
+    const task = await newTask(pid,U.pm,{assignee_user_id:U.x2});
+    const impact = (uid,rev,body) => post(uid,'/tasks/'+task.id+'/impact',{expected_rev:rev,work_hours:4,...body});
+    for (const [uid,allowed] of [[U.superAdmin,true],[U.pm,true],[U.x2,true],[U.admin,false]]) {
+      assert.strictEqual((await taskOf(uid,task.id)).actions.impact, allowed);
+    }
+    denied(await impact(U.admin,1), '普通管理员填报影响');
+    for (const uid of [U.pm,U.superAdmin]) {
+      expectErr(await impact(uid,1),400,'SYSBUILD_EVIDENCE_REQUIRED','代填必须附开发方截图');
+    }
+    const before = await sqlGet('SELECT rev,work_hours,impact_by FROM sysbuild_tasks WHERE id=?',[task.id]);
+    assert.deepStrictEqual([before.rev,before.work_hours,before.impact_by],[1,null,null]);
+    const evidence=await screenshot(pid,U.superAdmin);
+    const changed=await impact(U.superAdmin,1,{attachment_ids:[evidence]});
+    assert.strictEqual(changed.status,200,changed.text);
+    const ev = (await eventsOf(pid,'task_impact_reported'))[0];
+    assert.deepStrictEqual([ev.operator_id,payloadOf(ev).by_proxy,payloadOf(ev).attachment_ids],[U.superAdmin,true,[evidence]]);
+    const binding=await sqlGet('SELECT owner_type,owner_id FROM sysbuild_attachment_bindings WHERE attachment_id=?',[evidence]);
+    assert.deepStrictEqual([binding.owner_type,binding.owner_id],['task_impact',task.id]);
+    assert.strictEqual((await sqlGet('SELECT COUNT(*) AS n FROM sysbuild_send_intents WHERE project_id=?',[pid])).n,0);
+    const hasTodo=async(uid,kind,id)=>(await get(uid,'/my/todo')).body.items[kind].some(x=>x.work_task_id===id);
+    assert.strictEqual(await hasTodo(U.pm,'task_classify',task.id),true);
+    assert.strictEqual(await hasTodo(U.superAdmin,'task_classify',task.id),false,'代办能力不计入平台管理员本人待办');
+    assert.strictEqual((await taskOf(U.superAdmin,task.id)).actions.classify,true);
+    const classification={expected_rev:2,disposition:'now',kind:'bug',scope_impact:'in_scope'};
+    denied(await post(U.admin,'/tasks/'+task.id+'/classify',classification),'普通管理员定性');
+    const classified=await post(U.superAdmin,'/tasks/'+task.id+'/classify',classification);
+    assert.strictEqual(classified.status,200,classified.text);
+    denied(await post(U.admin,'/tasks/'+task.id+'/result',{expected_rev:3,status:'done'}),'普通管理员直接完成');
+    const done=await post(U.superAdmin,'/tasks/'+task.id+'/result',{expected_rev:3,status:'done'});
+    assert.strictEqual(done.status,200,done.text);
+    const stored=await sqlGet('SELECT classified_by,resolved_by,handle_status FROM sysbuild_tasks WHERE id=?',[task.id]);
+    assert.deepStrictEqual([stored.classified_by,stored.resolved_by,stored.handle_status],[U.superAdmin,U.superAdmin,'done']);
 
-    // 开发评估：平台管理员代办不要求截图，库里记为代录，读侧与事件标管理员代办，并告知 PM 去定去向
-    const op = await toAssessment();
-    assert.deepStrictEqual(await assessFlags(U.superAdmin, op), [true, 'admin']);
-    assert.deepStrictEqual(await assessFlags(U.admin, op), [false, null]);
-    assert.deepStrictEqual(await assessFlags(U.pm, op), [true, 'proxy']);
-    assert.deepStrictEqual(await assessFlags(U.x2, op), [true, 'dev']);
-    const input = { action: 'assess', text: '按线下评估结论补录', estimated_hours: 4 };
-    denied(await act(U.admin, op, input), '普通管理员代办开发评估');
-    expectErr(await act(U.pm, op, input), 400, 'SYSBUILD_EVIDENCE_REQUIRED', 'PM 代录仍须截图');
-    // 页面带回打开表单时的登记方式：与此刻不一致就拒绝且不落库（不带则不核，兼容不带这个字段的请求）
-    expectErr(await act(U.superAdmin, op, { ...input, expected_mode: 'dev' }), 409, 'SYSBUILD_STATE', '登记方式与打开表单时不一致');
-    expectErr(await act(U.superAdmin, op, { ...input, expected_mode: 'someone' }), 400, 'SYSBUILD_INVALID_INPUT', '登记方式不合法');
-    assert.deepStrictEqual(await sqlAll('SELECT status, assessment_source FROM sysbuild_opinions WHERE id = ?', [op]), [{ status: 'assessment', assessment_source: null }]);
-    const assessed = await act(U.superAdmin, op, { ...input, expected_mode: 'admin' });
-    assert.strictEqual(assessed.status, 200, assessed.text);
-    const view = assessed.body.opinion;
-    assert.deepStrictEqual(
-      [view.status, view.assessment_source, view.assessed_by, view.assessed_for_user_id, view.assessed_for_delegation_id, view.assessment_by_admin],
-      ['disposition', 'proxy', U.superAdmin, U.x2, devDelegation, true]
-    );
-    assert.deepStrictEqual((await eventsOf(pid, 'opinion_assessed')).map((event) => [event.operator_id, payloadOf(event).source, payloadOf(event).by_super_admin]), [[U.superAdmin, 'proxy', true]]);
-    assert.deepStrictEqual(
-      await sqlAll("SELECT recipient_user_id FROM sysbuild_send_intents WHERE project_id = ? AND purpose = 'opinion_ready_notice' ORDER BY id", [pid]),
-      [{ recipient_user_id: U.pm }]
-    );
-    // 对照：PM 带截图代录、开发负责人本人评估，都不标管理员代办
-    const byPm = await toAssessment();
-    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jP0sAAAAASUVORK5CYII=', 'base64');
-    const form = new FormData();
-    form.append('file', new Blob([png], { type: 'image/png' }), '开发意见截图.png');
-    const staged = await upload(U.pm, `/sysbuild/projects/${pid}/attachments/stage`, form);
-    assert.strictEqual(staged.status, 200, staged.text);
-    const pmAssessed = await act(U.pm, byPm, { ...input, attachment_ids: [staged.body.attachment.id] });
-    assert.deepStrictEqual([pmAssessed.status, pmAssessed.body.opinion.assessment_source, pmAssessed.body.opinion.assessment_by_admin], [200, 'proxy', false]);
-    const byDev = await toAssessment();
-    const devAssessed = await act(U.x2, byDev, input);
-    assert.deepStrictEqual([devAssessed.status, devAssessed.body.opinion.assessment_source, devAssessed.body.opinion.assessment_by_admin], [200, 'dev', false]);
+    // 接管后是现任 PM，开发影响仍应按实际填报人留痕。
+    const taken = await H.newProject();
+    await seedDev(taken);
+    await startDev(taken);
+    const delegated = await newTask(taken, U.pm, { assignee_user_id: U.x2 });
+    const takeover = await post(U.superAdmin, '/projects/' + taken + '/pm', {pm_user_id:U.superAdmin, reason:'核对接管后的代填资格'});
+    assert.strictEqual(takeover.status,200,takeover.text);
+    const impactPath = '/tasks/' + delegated.id + '/impact';
+    const body = {expected_rev:delegated.rev, work_hours:2};
+    expectErr(await post(U.superAdmin, impactPath, body),400,'SYSBUILD_EVIDENCE_REQUIRED');
+    const image = await screenshot(taken,U.superAdmin);
+    const recorded = await post(U.superAdmin,impactPath,{...body, attachment_ids:[image]});
+    assert.strictEqual(recorded.status,200,recorded.text);
+    assert.strictEqual(payloadOf((await eventsOf(taken,'task_impact_reported'))[0]).by_proxy,true);
+    assert.strictEqual((await sqlGet('SELECT COUNT(*) AS n FROM sysbuild_send_intents WHERE project_id=?',[taken])).n,0);
 
-    // PM 的另两个动作由平台管理员执行：定去向（生成任务）、写任务结果；普通管理员都被拒
-    const outcome = { action: 'dispose', outcome: 'now', text: '补录：线下已议定本期做' };
-    denied(await act(U.admin, op, outcome), '普通管理员定去向');
-    const adopted = await act(U.superAdmin, op, outcome);
-    assert.strictEqual(adopted.status, 200, adopted.text);
-    const taskId = adopted.body.opinion.task.id;
-    assert.deepStrictEqual(await sqlAll('SELECT resolved_by, outcome FROM sysbuild_opinions WHERE id = ?', [op]), [{ resolved_by: U.superAdmin, outcome: 'now' }]);
-    denied(await post(U.admin, `/tasks/${taskId}/result`, { status: 'done' }), '普通管理员写任务结果');
-    assert.strictEqual((await post(U.superAdmin, `/tasks/${taskId}/result`, { status: 'done' })).status, 200);
-    assert.deepStrictEqual(await sqlAll('SELECT status, resolved_by FROM sysbuild_tasks WHERE id = ?', [taskId]), [{ status: 'done', resolved_by: U.superAdmin }]);
-
-    // 平台管理员接管成为 PM 之后仍按管理员代办评估：不要求截图、标管理员代办、不给自己发待定去向的知会
-    const ownPid = await H.newProject();
-    const ownDev = await addParty(ownPid, '接管项目的开发组', 'dev');
-    const ownLead = await addMember(ownPid, U.x1, { party: ownDev });
-    await addDelegation(ownDev, await addMember(ownPid, U.x2, { party: ownDev }), await addAppointment(ownDev, ownLead, 'active'), 'active');
-    const ownOpinion = (await post(U.pm, `/projects/${ownPid}/opinions`, { title: '接管前提出的意见', body: '接管前由原 PM 提出并初判。' })).body.opinion.id;
-    assert.strictEqual((await act(U.pm, ownOpinion, { action: 'triage', category: 'requirement', decision: 'continue', text: '请开发方评估改动范围' })).body.opinion.status, 'assessment');
-    assert.strictEqual((await post(U.superAdmin, `/projects/${ownPid}/pm`, { pm_user_id: U.superAdmin, reason: '核对接管后的代办评估' })).status, 200);
-    assert.deepStrictEqual(await assessFlags(U.superAdmin, ownOpinion), [true, 'admin']);
-    const ownAssessed = await act(U.superAdmin, ownOpinion, input);
-    assert.deepStrictEqual([ownAssessed.status, ownAssessed.body.opinion.assessment_source, ownAssessed.body.opinion.assessment_by_admin], [200, 'proxy', true]);
-    assert.deepStrictEqual(await sqlAll("SELECT recipient_user_id FROM sysbuild_send_intents WHERE project_id = ? AND purpose = 'opinion_ready_notice'", [ownPid]), []);
-
-    // 「等我处理」只按本人身份：平台管理员即使是本项目普通成员，也不出现 PM 的待初判
-    const waiting = await propose(U.pm);
-    await addMember(pid, U.superAdmin);
-    assert.ok(await todo(U.pm, waiting), '待初判在 PM 本人的待办里');
-    assert.strictEqual(await todo(U.superAdmin, waiting), undefined);
-    assert.strictEqual((await detail(U.superAdmin, waiting)).actions.triage, true, '代办权限仍在，只是不算他的待办');
-    //   待开发评估同理：在现任开发负责人的待办里，不在平台管理员的待办里，而他的详情页仍给代办动作
-    const pendingAssess = await toAssessment();
-    assert.ok(await todo(U.x2, pendingAssess), '待评估在开发负责人本人的待办里');
-    assert.strictEqual(await todo(U.superAdmin, pendingAssess), undefined);
-    assert.deepStrictEqual(await assessFlags(U.superAdmin, pendingAssess), [true, 'admin']);
-
-    // 砍需求表态：平台管理员代办，表态人如实记管理员，读侧与事件标代办
-    await H.produceEffectiveOverall(pid, { party: demand });
-    const openCut = async () => {
-      const created = await post(U.x1, `/projects/${pid}/opinions`, { title: '本期移出一项范围', body: '开发方提出本期移出一项范围。' });
-      assert.strictEqual(created.status, 201, created.text);
-      const id = created.body.opinion.id;
-      const classified = await act(U.pm, id, { action: 'triage', category: 'cut', decision: 'continue', text: '初判合理，请需求方负责人表态' });
-      assert.strictEqual(classified.status, 200, classified.text);
-      assert.deepStrictEqual(classified.body.opinion.approvals.map((row) => row.party_id), [demand.party]);
-      return id;
-    };
-    const rowOf = async (uid, id) => { const row = (await detail(uid, id)).approvals[0]; return [row.can_decide, row.decide_mode, row.by_admin_proxy]; };
-    const decideCut = (uid, id) => (uid === U.superAdmin ? cutProxy(id, demand) : cutDecide(uid, id, demand));
-    const first = await openCut();
-    assert.deepStrictEqual(await rowOf(U.superAdmin, first), [true, 'admin', false]);
-    assert.deepStrictEqual(await rowOf(U.del, first), [true, 'self', false]);
-    assert.deepStrictEqual(await rowOf(U.admin, first), [false, null, false]);
-    // 代办表单用的「代谁」：只给能代办的人，写明现任负责人与他的授权编号
-    assert.deepStrictEqual((await detail(U.superAdmin, first)).approvals[0].proxy_for, { delegation_id: demand.dlg, name: await nameOf(U.del) });
-    assert.deepStrictEqual([(await detail(U.del, first)).approvals[0].proxy_for, (await detail(U.admin, first)).approvals[0].proxy_for], [null, null]);
-    // 待表态在需求部门负责人本人的待办里，不在平台管理员的待办里（此时他已是本项目普通成员）
-    assert.ok(await todo(U.del, first), '待表态在负责人本人的待办里');
-    assert.strictEqual(await todo(U.superAdmin, first), undefined);
-    denied(await decideCut(U.admin, first), '普通管理员代办表态');
-    const agreed = await decideCut(U.superAdmin, first);
-    assert.strictEqual(agreed.status, 200, agreed.text);
-    assert.deepStrictEqual([agreed.body.opinion.outcome, agreed.body.opinion.approvals.map((row) => [row.status, row.decided_by, row.delegation_id, row.by_admin_proxy])], ['cut_agreed', [['agree', U.superAdmin, demand.dlg, true]]]);
-    assert.strictEqual(agreed.body.opinion.outcome_text, '原范围各需求部门均已同意本期移出，其中含管理员代办的表态');
-    assert.deepStrictEqual(
-      (await eventsOf(pid, 'opinion_cut_decided')).map((event) => [event.operator_id, payloadOf(event).by_super_admin, payloadOf(event).on_behalf_of_user_id]),
-      [[U.superAdmin, true, U.del]]
-    );
-    // 对照：负责人本人表态
-    const second = await openCut();
-    const own = await decideCut(U.del, second);
-    assert.deepStrictEqual([own.status, own.body.opinion.approvals.map((row) => [row.decided_by, row.by_admin_proxy])], [200, [[U.del, false]]]);
-    assert.strictEqual(own.body.opinion.outcome_text, '原范围各需求部门负责人均同意本期移出');
-    const ownEvent = payloadOf((await eventsOf(pid, 'opinion_cut_decided'))[1]);
-    assert.deepStrictEqual([Object.hasOwn(ownEvent, 'by_super_admin'), Object.hasOwn(ownEvent, 'on_behalf_of_user_id')], [false, false]);
-    // 该部门没有现任负责人时不能代办，表态行保持待定
-    const third = await openCut();
-    const revoked = await post(U.pm, `/delegations/${demand.dlg}/revoke`, { reason: '核对没有现任负责人时的代办' });
-    assert.strictEqual(revoked.status, 200, revoked.text);
-    assert.deepStrictEqual(await rowOf(U.superAdmin, third), [false, null, false]);
-    const blocked = await decideCut(U.superAdmin, third);
-    expectErr(blocked, 409, 'SYSBUILD_STATE');
-    assert.strictEqual(blocked.body.message, '该需求部门当前没有负责人，请先指定人员后再代办表态');
-    assert.deepStrictEqual(await sqlAll('SELECT status, decided_by FROM sysbuild_cut_approvals WHERE opinion_id = ?', [third]), [{ status: 'pending', decided_by: null }]);
+    await H.produceEffectiveOverall(pid);
+    const pending=await openCutIn(pid,[demand]);
+    const flags=async uid=>latestRound(await taskOf(uid,pending.id)).votes[0].can_decide;
+    assert.deepStrictEqual([await flags(U.superAdmin),await flags(U.admin),await flags(U.pm),await flags(U.del)],[true,false,false,true]);
+    assert.ok(await hasTodo(U.del,'task_confirm',pending.id));
+    assert.strictEqual(await hasTodo(U.superAdmin,'task_confirm',pending.id),false);
+    denied(await vote(U.admin,pending,demand),'普通管理员代办确认');
+    const revoked=await post(U.pm,'/delegations/'+demand.dlg+'/revoke',{reason:'核对没有现任负责人的代办'});
+    assert.strictEqual(revoked.status,200,revoked.text);
+    assert.strictEqual(await flags(U.superAdmin),false);
+    expectErr(await proxy(pending,demand),409,'SYSBUILD_STATE','没有现任负责人');
+    const row=latestRound(await taskOf(U.superAdmin,pending.id)).votes[0];
+    assert.deepStrictEqual([row.status,row.decided_by],['pending',null]);
   });
 
   test(T_CUT, async () => {
     const pid = await H.newProject();
-    const devParty = await addParty(pid, '多部门场景的开发组', 'dev');
-    const lead = await addMember(pid, U.x1, { party: devParty });
-    await addDelegation(devParty, await addMember(pid, U.x2, { party: devParty }), await addAppointment(devParty, lead, 'active'), 'active');
+    await seedDev(pid);
     const first = await H.seedParty(pid, '原需求部门甲', U.own, U.del);
     const second = await H.seedParty(pid, '原需求部门乙', U.m1, U.m2);
     await H.produceEffectiveOverall(pid);
-    const openCut = () => openCutIn(pid, [first, second]);
-    const decide = (uid, id, party, decision = 'agree') => (uid === U.superAdmin ? cutProxy(id, party, decision) : cutDecide(uid, id, party, decision));
-    const stored = (id) => sqlGet('SELECT status, outcome, outcome_text FROM sysbuild_opinions WHERE id = ?', [id]);
-    const rows = (id) => sqlAll('SELECT party_id, status, decided_by FROM sysbuild_cut_approvals WHERE opinion_id = ? ORDER BY party_id', [id]);
+    const open = () => openCutIn(pid,[first,second]);
+    const waiting = await open();
+    const missing = await vote(U.superAdmin,waiting,first);
+    expectErr(missing,400,'SYSBUILD_INVALID_INPUT','代办缺少授权编号');
+    assert.strictEqual(missing.body.field,'expected_delegation_id');
+    const agreed1 = await proxy(waiting,first);
+    assert.strictEqual(agreed1.status,200,agreed1.text);
+    const afterFirst = latestRound(agreed1.body.task);
+    assert.strictEqual(afterFirst.status,'pending');
+    assert.deepStrictEqual(afterFirst.votes.map(v=>[v.party_id,v.status,v.decided_by]),[[first.party,'agree',U.superAdmin],[second.party,'pending',null]]);
+    const agreed2=await vote(U.m2,agreed1.body.task,second);
+    assert.strictEqual(agreed2.status,200,agreed2.text);
+    assert.deepStrictEqual([agreed2.body.task.close_kind,latestRound(agreed2.body.task).status],['scope_removed','agreed']);
+    const trace=(await eventsOf(pid,'task_vote_decided')).map(e=>[e.operator_id,payloadOf(e).by_proxy,payloadOf(e).responsible_user_id,payloadOf(e).delegation_id]);
+    assert.deepStrictEqual(trace,[[U.superAdmin,true,U.del,first.dlg],[U.m2,false,U.m2,second.dlg]]);
 
-    // 代办同意一个部门：只动这一行，另一部门仍待定，意见不结案；另一部门本人同意后结案，结论写明含代办
-    const mixed = await openCut();
-    assert.strictEqual((await decide(U.superAdmin, mixed, first)).status, 200);
-    assert.deepStrictEqual(await rows(mixed), [{ party_id: first.party, status: 'agree', decided_by: U.superAdmin }, { party_id: second.party, status: 'pending', decided_by: null }]);
-    assert.deepStrictEqual(await stored(mixed), { status: 'cut_approval', outcome: null, outcome_text: null });
-    assert.strictEqual((await decide(U.m2, mixed, second)).status, 200);
-    assert.deepStrictEqual(await stored(mixed), { status: 'concluded', outcome: 'cut_agreed', outcome_text: '原范围各需求部门均已同意本期移出，其中含管理员代办的表态' });
-    // 对照：两个部门都由负责人本人同意，结论不提代办
-    const plain = await openCut();
-    assert.strictEqual((await decide(U.del, plain, first)).status, 200);
-    assert.strictEqual((await decide(U.m2, plain, second)).status, 200);
-    assert.deepStrictEqual(await stored(plain), { status: 'concluded', outcome: 'cut_agreed', outcome_text: '原范围各需求部门负责人均同意本期移出' });
-    // 代办不同意且没写说明：结论写明是管理员代办的表态；负责人本人不同意时仍是原文案
-    const refusedByAdmin = await openCut();
-    assert.strictEqual((await decide(U.superAdmin, refusedByAdmin, second, 'object')).status, 200);
-    assert.deepStrictEqual(await stored(refusedByAdmin), { status: 'concluded', outcome: 'scope_kept', outcome_text: '管理员代办表态：不同意，维持原范围' });
-    assert.deepStrictEqual(await rows(refusedByAdmin), [{ party_id: first.party, status: 'pending', decided_by: null }, { party_id: second.party, status: 'object', decided_by: U.superAdmin }]);
-    const refusedByOwner = await openCut();
-    assert.strictEqual((await decide(U.m2, refusedByOwner, second, 'object')).status, 200);
-    assert.deepStrictEqual(await stored(refusedByOwner), { status: 'concluded', outcome: 'scope_kept', outcome_text: '需求方负责人不同意，维持原范围' });
-    // 写了说明的不同意：代办的结论仍带代办标识，本人的结论就是他写的说明
-    const explainedByAdmin = await openCut();
-    assert.strictEqual((await cutProxy(explainedByAdmin, first, 'object', { text: '线下会议已否决' })).status, 200);
-    assert.strictEqual((await stored(explainedByAdmin)).outcome_text, '管理员代办表态：不同意，说明：线下会议已否决');
-    const explainedByOwner = await openCut();
-    assert.strictEqual((await cutDecide(U.del, explainedByOwner, first, 'object', { text: '线下会议已否决' })).status, 200);
-    assert.strictEqual((await stored(explainedByOwner)).outcome_text, '线下会议已否决');
-
-    // 代办须带回代办对象；期间换了负责人就拒绝，重新打开看到新负责人后才能代办
-    const swapping = await openCut();
-    const missing = await cutDecide(U.superAdmin, swapping, second);
-    expectErr(missing, 400, 'SYSBUILD_INVALID_INPUT', '代办没带代办对象');
-    assert.strictEqual(missing.body.field, 'expected_delegation_id');
-    const changed = await api(U.pm, 'PUT', `/sysbuild/parties/${second.party}/people`, {
-      leader_user_id: U.m1, representative_user_id: U.cand2, expected_appointment_id: second.apt, expected_delegation_id: second.dlg, reason: '核对代办期间换负责人',
+    const reopened=await open();
+    const switched=await api(U.pm,'PUT','/sysbuild/parties/'+second.party+'/people',{
+      leader_user_id:U.m1,representative_user_id:U.cand2,expected_appointment_id:second.apt,
+      expected_delegation_id:second.dlg,reason:'核实代办期间换人',
     });
-    assert.strictEqual(changed.status, 200, changed.text);
-    const stale = await cutProxy(swapping, second);
-    expectErr(stale, 409, 'SYSBUILD_STATE', '用换人前的代办对象提交');
-    assert.strictEqual(stale.body.message, '该需求部门的负责人已变更，请重新打开后核对代办对象');
-    assert.deepStrictEqual((await rows(swapping))[1], { party_id: second.party, status: 'pending', decided_by: null });
-    const now = (await opinionOf(U.superAdmin, swapping)).approvals[1].proxy_for;
-    assert.deepStrictEqual([now.delegation_id !== second.dlg, now.name], [true, await nameOf(U.cand2)]);
-    assert.strictEqual((await cutDecide(U.superAdmin, swapping, second, 'agree', { expected_delegation_id: now.delegation_id })).status, 200);
-    assert.deepStrictEqual((await rows(swapping))[1], { party_id: second.party, status: 'agree', decided_by: U.superAdmin });
-    const lastEvent = (await eventsOf(pid, 'opinion_cut_decided')).pop();
-    assert.deepStrictEqual([payloadOf(lastEvent).by_super_admin, payloadOf(lastEvent).on_behalf_of_user_id], [true, U.cand2]);
+    assert.strictEqual(switched.status,200,switched.text);
+    expectErr(await proxy(reopened,second),409,'SYSBUILD_STATE','不能沿用已经换任的代办授权');
+    const past=latestRound(await taskOf(U.superAdmin,waiting.id)).votes;
+    assert.deepStrictEqual(past.map(v=>[v.by_proxy,v.responsible_user_id_at_decision,v.decided_by_name]),[
+      [true,U.del,await nameOf(U.superAdmin)],[false,U.m2,await nameOf(U.m2)]
+    ], '换任后仍按当时授权显示原两部门的代办和本人表态');
+    const fresh=await taskOf(U.superAdmin,reopened.id);
+    const target=latestRound(fresh).votes.find(v=>v.party_id===second.party);
+    assert.deepStrictEqual([target.status,target.decided_by,target.responsible_user_id],['pending',null,U.cand2]);
+    assert.notStrictEqual(target.responsible_delegation_id,second.dlg);
+    const deniedVote = await proxy(fresh,second,'object',{expected_delegation_id:target.responsible_delegation_id,text:'线下会议已否决'});
+    assert.strictEqual(deniedVote.status,200,deniedVote.text);
+    assert.strictEqual(deniedVote.body.task.disposition,null);
+    const rejected=latestRound(deniedVote.body.task);
+    assert.strictEqual(rejected.status,'declined');
+    assert.deepStrictEqual(rejected.votes.map(v=>[v.status,v.decided_by,v.decision_text]),[['pending',null,null],['object',U.superAdmin,'线下会议已否决']]);
+    const last=payloadOf((await eventsOf(pid,'task_vote_decided')).at(-1));
+    assert.deepStrictEqual([last.by_proxy,last.responsible_user_id,last.delegation_id,last.text],[true,U.cand2,target.responsible_delegation_id,'线下会议已否决']);
   });
 
   test(T_SELF, async () => {
-    // 平台管理员本人就是现任开发负责人：评估按本人记（不是代办），照常知会 PM
-    const devPid = await H.newProject();
-    const devDelegation = await seedDev(devPid, U.superAdmin);
-    const opinion = (await post(U.pm, `/projects/${devPid}/opinions`, { title: '本人评估的意见', body: '由开发负责人本人评估。' })).body.opinion.id;
-    assert.strictEqual((await act(U.pm, opinion, { action: 'triage', category: 'requirement', decision: 'continue', text: '请开发方评估改动范围' })).body.opinion.status, 'assessment');
-    const before = await opinionOf(U.superAdmin, opinion);
-    assert.deepStrictEqual([before.actions.assess, before.actions.assess_mode], [true, 'dev']);
-    const selfInput = { action: 'assess', text: '开发负责人本人的评估', estimated_hours: 3 };
-    // 带着「管理员代办」的旧表单提交（比如打开代办表单之后才被任命为开发负责人）：登记方式已变，拒绝
-    expectErr(await act(U.superAdmin, opinion, { ...selfInput, expected_mode: 'admin' }), 409, 'SYSBUILD_STATE', '本人已是开发负责人却按代办提交');
-    const assessed = await act(U.superAdmin, opinion, { ...selfInput, expected_mode: 'dev' });
-    assert.strictEqual(assessed.status, 200, assessed.text);
-    assert.deepStrictEqual(
-      [assessed.body.opinion.assessment_source, assessed.body.opinion.assessed_by, assessed.body.opinion.assessed_for_delegation_id, assessed.body.opinion.assessment_by_admin],
-      ['dev', U.superAdmin, devDelegation, false]
-    );
-    const assessedEvents = await eventsOf(devPid, 'opinion_assessed');
-    assert.deepStrictEqual(assessedEvents.map((item) => [item.operator_id, payloadOf(item).source, Object.hasOwn(payloadOf(item), 'by_super_admin')]), [[U.superAdmin, 'dev', false]]);
-    assert.deepStrictEqual(await sqlAll("SELECT recipient_user_id FROM sysbuild_send_intents WHERE project_id = ? AND purpose = 'opinion_ready_notice'", [devPid]), [{ recipient_user_id: U.pm }]);
-
-    // 平台管理员本人就是需求部门现任负责人：表态按本人记，不给代办对象、不标代办
     const pid = await H.newProject();
-    await seedDev(pid);
-    const mine = await H.seedParty(pid, '本人负责的需求部门', U.own, U.superAdmin);
-    await H.produceEffectiveOverall(pid);
-    const cut = await openCutIn(pid, [mine]);
-    const row = (await opinionOf(U.superAdmin, cut)).approvals[0];
-    assert.deepStrictEqual([row.can_decide, row.decide_mode, row.proxy_for], [true, 'self', null]);
-    // 带着代办对象提交（比如打开代办表单之后才被任命为负责人）：不按本人表态收下，要求重新打开
-    const staleProxy = await cutProxy(cut, mine);
-    expectErr(staleProxy, 409, 'SYSBUILD_STATE', '本人已是负责人却带着代办对象');
-    assert.deepStrictEqual(await sqlAll('SELECT status, decided_by FROM sysbuild_cut_approvals WHERE opinion_id = ?', [cut]), [{ status: 'pending', decided_by: null }]);
-    const decided = await cutDecide(U.superAdmin, cut, mine);
-    assert.strictEqual(decided.status, 200, decided.text);
-    assert.deepStrictEqual(decided.body.opinion.approvals.map((item) => [item.status, item.decided_by, item.delegation_id, item.by_admin_proxy]), [['agree', U.superAdmin, mine.dlg, false]]);
-    assert.strictEqual(decided.body.opinion.outcome_text, '原范围各需求部门负责人均同意本期移出');
-    const cutEvents = await eventsOf(pid, 'opinion_cut_decided');
-    assert.deepStrictEqual(cutEvents.map((item) => [item.operator_id, Object.hasOwn(payloadOf(item), 'by_super_admin'), Object.hasOwn(payloadOf(item), 'on_behalf_of_user_id')]), [[U.superAdmin, false, false]]);
+    await seedDev(pid,U.superAdmin);
+    await startDev(pid);
+    const item=await newTask(pid);
+    const evaluated=await post(U.superAdmin,'/tasks/'+item.id+'/impact',{expected_rev:item.rev,work_hours:3});
+    assert.strictEqual(evaluated.status,200,evaluated.text);
+    const self=payloadOf((await eventsOf(pid,'task_impact_reported'))[0]);
+    assert.deepStrictEqual([evaluated.body.task.impact_by,self.by_proxy,self.attachment_ids],[U.superAdmin,false,[]]);
+    assert.strictEqual((await sqlGet('SELECT count(*) AS n FROM sysbuild_send_intents WHERE project_id=?',[pid])).n,0);
+
+    const other=await H.newProject();
+    const mine=await H.seedParty(other,'本人负责的需求部门',U.own,U.superAdmin);
+    await H.produceEffectiveOverall(other);
+    const pending=await openCutIn(other,[mine]);
+    const view=latestRound(await taskOf(U.superAdmin,pending.id)).votes[0];
+    assert.deepStrictEqual([view.can_decide,view.responsible_user_id],[true,U.superAdmin]);
+    expectErr(await proxy(pending,mine),409,'SYSBUILD_STATE','本人不按代办表单表态');
+    const own=await vote(U.superAdmin,pending,mine);
+    assert.strictEqual(own.status,200,own.text);
+    const voted=latestRound(own.body.task).votes[0];
+    assert.deepStrictEqual([voted.status,voted.decided_by,voted.delegation_id],['agree',U.superAdmin,mine.dlg]);
+    const fact=payloadOf((await eventsOf(other,'task_vote_decided'))[0]);
+    assert.deepStrictEqual([fact.by_proxy,fact.responsible_user_id,fact.delegation_id],[false,U.superAdmin,mine.dlg]);
   });
 
   test(T_RO, async () => {
@@ -667,16 +587,22 @@ function defineSuperAdminCases(T) {
     const demand = await H.seedParty(pid, '只读场景的需求部门', U.own, U.del);
     await H.produceEffectiveOverall(pid);
     const cut = await openCutIn(pid, [demand]);
-    const assessing = (await post(U.pm, `/projects/${pid}/opinions`, { title: '只读场景的意见', body: '待开发评估。' })).body.opinion.id;
-    assert.strictEqual((await act(U.pm, assessing, { action: 'triage', category: 'requirement', decision: 'continue', text: '请开发方评估改动范围' })).body.opinion.status, 'assessment');
+    const assessing = await newTask(pid);
+
     const body = H.decideBodyOf((await H.openTask(U.pm, waiting.task.task_id)).body, 'confirm');
     const goalOf = async () => (await sqlGet('SELECT goal FROM sysbuild_projects WHERE id = ?', [waiting.pid])).goal;
     const versionCount = async () => (await sqlGet('SELECT COUNT(*) AS n FROM sysbuild_material_versions v JOIN sysbuild_materials m ON m.id = v.material_id WHERE m.node_id = ?', [nodes.p_initiation.id])).n;
     const edit = { goal: '只读场景：移出名单后才应写入' };
     const matAtt = await H.stageAtt(waiting.pid, U.superAdmin, 'c');
     const material = { body: '只读场景：移出名单后才应上传', attachment_ids: [matAtt] };
-    const assessment = { action: 'assess', text: '只读场景：移出名单后才应评估', estimated_hours: 1 };
+    const evidence=await screenshot(pid,U.superAdmin);
+    const assessment={expected_rev:assessing.rev,work_hours:1,attachment_ids:[evidence]};
+
     const [goalBefore, versionsBefore] = [await goalOf(), await versionCount()];
+    const selfPid=await H.newProject();
+    const selfParty=await H.seedParty(selfPid,'平台管理员本人所在部门',U.own,U.superAdmin);
+    await H.produceEffectiveOverall(selfPid);
+    const selfPending=await openCutIn(selfPid,[selfParty]);
     kit.add(U.superAdmin);
     try {
       const me = (await get(U.superAdmin, `/projects/${waiting.pid}`)).body;
@@ -694,11 +620,16 @@ function defineSuperAdminCases(T) {
       assert.deepStrictEqual(await viewersOf(waiting.pv), [], '只读的平台管理员打开不留浏览记录');
       denied(await H.decideRaw(U.superAdmin, waiting.task.task_id, body), '只读的平台管理员代办确认');
       assert.deepStrictEqual(await confirmationsOf(waiting.pv), []);
-      assert.deepStrictEqual([(await opinionOf(U.superAdmin, cut)).approvals[0].can_decide, (await opinionOf(U.superAdmin, assessing)).actions.assess], [false, false]);
-      denied(await cutProxy(cut, demand), '只读的平台管理员代办表态');
-      denied(await act(U.superAdmin, assessing, assessment), '只读的平台管理员代办评估');
-      assert.deepStrictEqual(await sqlAll('SELECT status FROM sysbuild_cut_approvals WHERE opinion_id = ?', [cut]), [{ status: 'pending' }]);
-      assert.strictEqual((await sqlGet('SELECT status FROM sysbuild_opinions WHERE id = ?', [assessing])).status, 'assessment');
+      assert.deepStrictEqual([latestRound(await taskOf(U.superAdmin,cut.id)).votes[0].can_decide,(await taskOf(U.superAdmin,assessing.id)).actions.impact],[false,false]);
+      denied(await proxy(cut,demand),'只读的平台管理员代办表态');
+      denied(await post(U.superAdmin,'/tasks/'+assessing.id+'/impact',assessment),'只读的平台管理员填报影响');
+      assert.deepStrictEqual(await sqlAll('SELECT status,decided_by FROM sysbuild_task_confirm_votes WHERE round_id=?',[latestRound(cut).id]),[{status:'pending',decided_by:null}]);
+      assert.strictEqual((await sqlGet('SELECT rev FROM sysbuild_tasks WHERE id=?',[assessing.id])).rev,1);
+      const own=await vote(U.superAdmin,selfPending,selfParty);
+      assert.strictEqual(own.status,200,own.text);
+      const selfVote=latestRound(own.body.task).votes[0];
+      assert.deepStrictEqual([selfVote.decided_by,selfVote.by_proxy],[U.superAdmin,false],'P2：只读账号亲自确认本部门，不作为管理员代办');
+
     } finally {
       kit.remove(U.superAdmin);
     }
@@ -710,9 +641,11 @@ function defineSuperAdminCases(T) {
     assert.strictEqual(reopened.body.actions.decide, true);
     assert.strictEqual((await H.decideRaw(U.superAdmin, waiting.task.task_id, H.decideBodyOf(reopened.body, 'confirm'))).status, 200);
     assert.deepStrictEqual(await confirmationsOf(waiting.pv), [{ actor_user_id: U.superAdmin, decision: 'confirm' }]);
-    assert.strictEqual((await cutProxy(cut, demand)).status, 200);
-    assert.strictEqual((await act(U.superAdmin, assessing, assessment)).status, 200);
-    assert.strictEqual((await sqlGet('SELECT status FROM sysbuild_opinions WHERE id = ?', [assessing])).status, 'disposition');
+    assert.strictEqual((await proxy(cut,demand)).status,200);
+    const impact=await post(U.superAdmin,'/tasks/'+assessing.id+'/impact',assessment);
+    assert.strictEqual(impact.status,200,impact.text);
+    assert.strictEqual((await sqlGet('SELECT rev FROM sysbuild_tasks WHERE id=?',[assessing.id])).rev,2);
+
   });
 
   test(T_DIRECT, async () => {
@@ -812,12 +745,13 @@ function defineSuperAdminCases(T) {
     const pid = await H.newProject();
     const nodes = await nodesOf(pid);
     const nid = nodes.p_initiation.id;
+    assert.strictEqual((await post(U.pm,'/nodes/'+nid+'/start')).status,200);
     const mkTask = async (title) => { const r = await post(U.pm, `/nodes/${nid}/tasks`, { title, assignee_user_id: U.pm, planned_on: '2026-12-31' }); assert.strictEqual(r.status, 201, r.text); return r.body.task; };
-    const mkOpinion = async (title) => { const r = await post(U.pm, `/projects/${pid}/opinions`, { title, body: '导入时登记的意见内容。' }); assert.strictEqual(r.status, 201, r.text); return r.body.opinion; };
+
     const pendingIntent = async (refType, refId) => (await sqlRun("INSERT INTO sysbuild_send_intents (project_id, purpose, ref_type, ref_id, recipient_user_id) VALUES (?, 'work_task_notify', ?, ?, ?)", [pid, refType, refId, U.pm])).lastID;
     const intentRow = (id) => sqlGet('SELECT status, last_error FROM sysbuild_send_intents WHERE id = ?', [id]);
     const timeline = async () => { const r = await get(U.superAdmin, `/projects/${pid}/events?limit=100`); assert.strictEqual(r.status, 200, r.text); return r.body.items; };
-    const remove = (uid, kind, id, title, reason = '导入时多建了一条') => post(uid, `/${kind}/${id}/remove`, { reason, expected_title: title });
+    const remove = (uid, kind, id, title, reason = '导入时多建了一条', rev = 1) => post(uid, '/' + kind + '/' + id + '/remove', {reason,expected_title:title,...(kind==='tasks' ? {expected_rev:rev} : {})});
     const todoOf = async (uid) => (await get(uid, '/my/todo')).body.items;
 
     // ── 任务 ──
@@ -831,48 +765,20 @@ function defineSuperAdminCases(T) {
     expectErr(await post(U.superAdmin, `/tasks/${t1.id}/remove`, { expected_title: t1.title }), 400, 'SYSBUILD_INVALID_INPUT', '缺原因');
     expectErr(await post(U.superAdmin, `/tasks/${t1.id}/remove`, { reason: '导入时多建了一条' }), 400, 'SYSBUILD_INVALID_INPUT', '缺页面所见的标题');
     assert.ok((await todoOf(U.pm)).work_task.some((item) => item.work_task_id === t1.id), '移除前在办理人待办里');
-    const rmTask = await remove(U.superAdmin, 'tasks', t1.id, t1.title);
+    const submission=await post(U.pm,'/tasks/'+t1.id+'/submit-review',{expected_rev:t1.rev,text:'已完成并提交真实复核。'});
+    assert.strictEqual(submission.status,200,submission.text);
+    const submitted=submission.body.task;
+    const ri=await pendingIntent('task_review_submission',submitted.review.latest_submission.event_id);
+    expectErr(await remove(U.superAdmin,'tasks',t1.id,t1.title,'旧版本',t1.rev),409,'SYSBUILD_STATE');
+    const rmTask = await remove(U.superAdmin,'tasks',t1.id,t1.title,'导入时多建了一条',submitted.rev);
     assert.strictEqual(rmTask.status, 200, rmTask.text);
     assert.strictEqual((await get(U.superAdmin, `/tasks/${t1.id}`)).status, 404, '详情按不存在');
     assert.ok(!(await get(U.pm, `/projects/${pid}/tasks`)).body.tasks.some((t) => t.id === t1.id), '列表不再出现');
     assert.ok(!(await todoOf(U.pm)).work_task.some((item) => item.work_task_id === t1.id), '待办不再出现');
     assert.strictEqual((await remove(U.superAdmin, 'tasks', t1.id, t1.title)).status, 404, '再次移除按不存在');
-    assert.strictEqual((await post(U.pm, `/tasks/${t1.id}/result`, { status: 'cancelled', text: '取消' })).status, 404, '移除后不能再办理');
+    expectErr(await post(U.pm,'/tasks/'+t1.id+'/withdraw',{expected_rev:submitted.rev,reason:'移除后不能再办理'}),404,'SYSBUILD_NOT_FOUND');
     assert.deepStrictEqual(await intentRow(ti), { status: 'sent', last_error: '无需发送：任务已被平台管理员移除' }, '在途通知记为无需发送');
     assert.strictEqual((await sqlGet('SELECT COUNT(*) AS n FROM sysbuild_tasks WHERE id = ?', [t1.id])).n, 1, '原行保留，不物理删除');
-
-    // ── 意见：作废 ──
-    const o2 = await mkOpinion('需要作废的意见');
-    const oi = await pendingIntent('opinion', o2.id);
-    const opFlags = async (uid) => { const a = (await opinionOf(uid, o2.id)).actions; return [a.admin_edit, a.void, a.admin_remove]; };
-    assert.deepStrictEqual([await opFlags(U.superAdmin), await opFlags(U.pm), await opFlags(U.admin)], [[true, true, true], [false, false, false], [false, false, false]]);
-    assert.ok((await todoOf(U.pm)).opinion.some((item) => item.opinion_id === o2.id), '作废前在 PM 待办（待初判）');
-    denied(await post(U.pm, `/opinions/${o2.id}/void`, { reason: '重复', expected_title: o2.title }), 'PM 作废意见');
-    const voided = await post(U.superAdmin, `/opinions/${o2.id}/void`, { reason: '与另一条意见重复', expected_title: o2.title });
-    assert.strictEqual(voided.status, 200, voided.text);
-    const v2 = await opinionOf(U.pm, o2.id);
-    assert.deepStrictEqual([v2.voided && v2.voided.reason, v2.actions.triage, v2.actions.void], ['与另一条意见重复', false, false], '作废后仍可见、不能再办理');
-    expectErr(await act(U.pm, o2.id, { action: 'triage', category: 'requirement', decision: 'continue', text: '请开发方评估' }), 409, 'SYSBUILD_STATE', '作废后初判');
-    const listed = (await get(U.pm, `/projects/${pid}/opinions`)).body.opinions.find((o) => o.id === o2.id);
-    assert.deepStrictEqual([listed.voided, listed.is_pending, listed.waiting_for], [true, false, null], '列表标已作废、不算未结、不等任何人');
-    assert.ok(!(await todoOf(U.pm)).opinion.some((item) => item.opinion_id === o2.id), '作废后不进待办');
-    expectErr(await post(U.superAdmin, `/opinions/${o2.id}/void`, { reason: '再作废', expected_title: o2.title }), 409, 'SYSBUILD_STATE', '重复作废');
-    assert.deepStrictEqual(await intentRow(oi), { status: 'sent', last_error: '无需发送：意见已被平台管理员作废' });
-    assert.deepStrictEqual((await eventsOf(pid, 'opinion_voided')).map(payloadOf).map((p) => [p.reason, p.status_at_void]), [['与另一条意见重复', 'triage']]);
-
-    // ── 意见：引用阻断，再移除 ──
-    const o3 = await mkOpinion('需要移除的意见');
-    const derived = (await sqlRun('INSERT INTO sysbuild_tasks (project_id, node_id, source_opinion_id, title, assignee_user_id, created_by) VALUES (?, ?, ?, ?, ?, ?)', [pid, nid, o3.id, '由意见生成的任务', U.pm, U.pm])).lastID;
-    const blocked = await remove(U.superAdmin, 'opinions', o3.id, o3.title);
-    expectErr(blocked, 409, 'SYSBUILD_STATE', '意见已生成任务');
-    assert.strictEqual(blocked.body.message, `这条意见已生成任务 #${derived}，请先移除该任务`);
-    expectErr(await post(U.superAdmin, `/opinions/${o3.id}/void`, { reason: '作废', expected_title: o3.title }), 409, 'SYSBUILD_STATE', '意见已生成任务时作废');
-    assert.strictEqual((await remove(U.superAdmin, 'tasks', derived, '由意见生成的任务')).status, 200);
-    const rmOp = await remove(U.superAdmin, 'opinions', o3.id, o3.title, '测试数据误导入');
-    assert.strictEqual(rmOp.status, 200, rmOp.text);
-    assert.strictEqual((await get(U.pm, `/opinions/${o3.id}`)).status, 404);
-    assert.ok(!(await get(U.pm, `/projects/${pid}/opinions`)).body.opinions.some((o) => o.id === o3.id));
-    assert.ok(!(await todoOf(U.pm)).opinion.some((item) => item.opinion_id === o3.id));
 
     // ── 登记 ──
     const eid = (await sqlRun("INSERT INTO sysbuild_entries (project_id, node_id, type, operator_user_id, operator_identity_snapshot, period, title, body) VALUES (?, ?, 'note', ?, '{}', 'process', '导入多出的登记', '导入多出的登记正文')", [pid, nid, U.pm])).lastID;
@@ -886,34 +792,41 @@ function defineSuperAdminCases(T) {
     assert.ok(!entryList.body.entries.some((e) => e.id === eid), '登记列表不再出现');
 
     // ── 留痕：被移除对象自己的事件不再出现在全部记录，项目上各留一条 ──
-    const removedEvents = (await eventsOf(pid, 'record_removed')).map(payloadOf).map((p) => [p.object_type, p.object_id, p.title, p.reason]);
-    assert.deepStrictEqual(removedEvents, [
-      ['work_task', t1.id, '导入时多出的一条任务', '导入时多建了一条'], ['work_task', derived, '由意见生成的任务', '导入时多建了一条'],
-      ['opinion', o3.id, '需要移除的意见', '测试数据误导入'], ['entry', eid, '导入多出的登记', '导入时多建了一条'],
+    const removedEvents = (await eventsOf(pid,'record_removed')).map(payloadOf);
+    assert.deepStrictEqual(removedEvents.map(p=>[p.object_type,p.object_id,p.title,p.reason]),[
+      ['work_task',t1.id,t1.title,'导入时多建了一条'],['entry',eid,'导入多出的登记','导入时多建了一条'],
     ]);
     const items = await timeline();
-    const gone = new Set([`work_task:${t1.id}`, `work_task:${derived}`, `opinion:${o3.id}`, `entry:${eid}`]);
-    assert.deepStrictEqual(items.filter((e) => gone.has(`${e.object_type}:${e.object_id}`)).map((e) => e.event_type), ['record_removed', 'record_removed', 'record_removed', 'record_removed'], '被移除对象只剩移除这一条痕');
-    // codex 371 M-6（用户 12-09 定保留）：移除 / 作废时记为无需发送的通知，其「已跳过」事件仍在全部记录里，说明通知为什么没发出；
-    //   它挂在通知上、不带被移除对象的标题。钉住最终返回：恰好是在途的两条（移除的任务、作废的意见各一条），都是跳过。
-    const skippedShown = items.filter((e) => e.object_type === 'send_intent' && e.event_type === 'send_intent_attempted');
-    assert.deepStrictEqual(skippedShown.map((e) => e.object_id).sort((x, y) => x - y), [ti, oi].sort((x, y) => x - y), '在途通知的跳过事件留在全部记录');
-    assert.ok(skippedShown.every((e) => !Object.hasOwn(e, 'payload_json') && !/导入时多出|需要移除/.test(e.label || '')), '跳过事件不带被移除对象的标题');
-    assert.strictEqual(items.filter((e) => e.event_type === 'record_removed').length, 4, '每次移除留一条痕');
-    assert.ok(items.some((e) => e.event_type === 'record_removed' && e.label === `移除意见「需要移除的意见」（原编号 #${o3.id}），原因：测试数据误导入`), '痕上写明类别、标题、原编号与原因');
-    assert.ok(items.some((e) => e.object_type === 'opinion' && e.object_id === o2.id && e.event_type === 'opinion_voided'), '作废的意见事件仍在');
-    assert.deepStrictEqual((await sqlAll("SELECT object_type, object_id, event_type FROM sysbuild_events WHERE project_id = ? AND event_type IN ('record_removed', 'opinion_voided') ORDER BY id", [pid])).map((r) => [r.object_type, r.object_id, r.event_type]),
-      [['work_task', t1.id, 'record_removed'], ['opinion', o2.id, 'opinion_voided'], ['work_task', derived, 'record_removed'], ['opinion', o3.id, 'record_removed'], ['entry', eid, 'record_removed']], '移除与作废都记在对象自己的事件上');
+    const gone = new Set(['work_task:'+t1.id,'entry:'+eid]);
+    assert.deepStrictEqual(items.filter(e=>gone.has(e.object_type+':'+e.object_id)).map(e=>e.event_type),['record_removed','record_removed']);
+    const skipped=items.filter(e=>e.object_type==='send_intent'&&e.event_type==='send_intent_attempted');
+    assert.deepStrictEqual(skipped.map(e=>e.object_id).sort((x,y)=>x-y),[ti,ri].sort((x,y)=>x-y));
+    assert.ok(skipped.every(e=>!Object.hasOwn(e,'payload_json')&&!/导入时多出/.test(e.label||'')));
+    assert.ok(items.some(e=>e.event_type==='record_removed'&&e.label==='移除任务「'+t1.title+'」（原编号 #'+t1.id+'），原因：导入时多建了一条'));
+    const guarded=await H.newProject();
+    const party=await H.seedParty(guarded,'待确认部门',U.own,U.del);
+    await H.produceEffectiveOverall(guarded);
+    const pending=await openCutIn(guarded,[party]);
+    const tryRemove=task=>remove(U.superAdmin,'tasks',task.id,task.title,'审批尚在核对',task.rev);
+    assert.strictEqual((await taskOf(U.superAdmin,pending.id)).actions.admin_remove,false);
+    expectErr(await tryRemove(pending),409,'SYSBUILD_STATE','确认中的事项不能隐藏');
+    const agreed=await vote(U.del,pending,party);
+    assert.strictEqual(agreed.status,200,agreed.text);
+    assert.strictEqual((await taskOf(U.superAdmin,pending.id)).actions.admin_remove,false);
+    expectErr(await tryRemove(agreed.body.task),409,'SYSBUILD_STATE','已计入范围账的事项不能隐藏');
+    assert.strictEqual((await eventsOf(guarded,'record_removed')).length,0);
+
   });
 
   test(T_EDIT, async () => {
     const pid = await H.newProject();
     const nodes = await nodesOf(pid);
+    assert.strictEqual((await post(U.pm,'/nodes/'+nodes.p_initiation.id+'/start')).status,200);
     const created = await post(U.pm, `/nodes/${nodes.p_initiation.id}/tasks`, { title: '导入时标题写错的任务', assignee_user_id: U.pm, planned_on: '2026-12-31' });
     assert.strictEqual(created.status, 201, created.text);
     const task = created.body.task;
     const expected = { title: task.title, assignee_user_id: task.assignee_user_id, planned_on: task.planned_on };
-    const edit = (uid, body) => post(uid, `/tasks/${task.id}/admin-edit`, body);
+    const edit = (uid, body, rev = task.rev) => post(uid, `/tasks/${task.id}/admin-edit`, { ...body,expected_rev:rev });
     denied(await edit(U.pm, { title: '新标题', reason: '改标题', expected }), 'PM 编辑任务');
     denied(await edit(U.admin, { title: '新标题', reason: '改标题', expected }), '普通管理员编辑任务');
     expectErr(await edit(U.superAdmin, { title: '新标题', reason: '改标题', expected: { ...expected, planned_on: null } }), 409, 'SYSBUILD_STATE', '页面所见的原值不符');
@@ -923,13 +836,13 @@ function defineSuperAdminCases(T) {
     expectErr(await edit(U.superAdmin, { assignee_user_id: U.x1, reason: '换人', expected }), 400, 'SYSBUILD_INVALID_INPUT', '负责人不是本项目成员');
     const assignees = (await get(U.superAdmin, `/tasks/${task.id}`)).body.assignees.map((a) => a.id);
     assert.ok(assignees.includes(U.pm), '详情给平台管理员负责人候选');
-    assert.deepStrictEqual((await get(U.pm, `/tasks/${task.id}`)).body.assignees, [], '没有编辑权的人不给候选');
+    assert.deepStrictEqual((await get(U.admin, `/tasks/${task.id}`)).body.assignees, [], '普通管理员没有指派权也没有编辑权');
     const ok = await edit(U.superAdmin, { title: '按线下排期补录的任务', planned_on: '2027-01-15', reason: '导入时标题与日期写错', expected });
     assert.strictEqual(ok.status, 200, ok.text);
     assert.deepStrictEqual([ok.body.task.title, ok.body.task.planned_on, ok.body.task.assignee_user_id], ['按线下排期补录的任务', '2027-01-15', U.pm]);
     const [ev] = (await eventsOf(pid, 'work_task_admin_edited')).map(payloadOf);
     assert.deepStrictEqual(ev, { changes: { title: { from: '导入时标题写错的任务', to: '按线下排期补录的任务' }, planned_on: { from: '2026-12-31', to: '2027-01-15' } }, reason: '导入时标题与日期写错', by_super_admin: true });
-    expectErr(await edit(U.superAdmin, { title: '再改', reason: '再改', expected }), 409, 'SYSBUILD_STATE', '用旧原值再改');
+    expectErr(await edit(U.superAdmin, { title: '再改', reason: '再改', expected },ok.body.task.rev), 409, 'SYSBUILD_STATE', '用旧原值再改');
     // 换办理人成功（codex 371 M-7）：待办转到新办理人；原办理人待发的任务通知记为无需发送，发给别人的不动；不自动给新办理人生成通知
     await addMember(pid, U.x2, { party: await addParty(pid, '补录开发组', 'dev') });
     const other = U.x2;
@@ -945,7 +858,7 @@ function defineSuperAdminCases(T) {
     const countBefore = await intentCount();
     const todoHas = async (uid) => (await get(uid, '/my/todo')).body.items.work_task.some((item) => item.work_task_id === t2.id);
     assert.deepStrictEqual([await todoHas(U.pm), await todoHas(other)], [true, false], '换人前在原办理人待办');
-    const swap2 = await post(U.superAdmin, `/tasks/${t2.id}/admin-edit`, { assignee_user_id: other, reason: '实际由另一位同事办理', expected: { title: t2.title, assignee_user_id: U.pm, planned_on: t2.planned_on } });
+    const swap2 = await post(U.superAdmin, `/tasks/${t2.id}/admin-edit`, { expected_rev:t2.rev, assignee_user_id: other, reason: '实际由另一位同事办理', expected: { title: t2.title, assignee_user_id: U.pm, planned_on: t2.planned_on } });
     assert.strictEqual(swap2.status, 200, swap2.text);
     assert.strictEqual(swap2.body.task.assignee_user_id, other);
     assert.deepStrictEqual([await todoHas(U.pm), await todoHas(other)], [false, true], '待办转到新办理人');
@@ -959,32 +872,15 @@ function defineSuperAdminCases(T) {
     assert.deepStrictEqual([swapEv.changes.assignee_user_id.from, swapEv.changes.assignee_user_id.to, swapEv.changes.assignee_user_id.skipped_intents], [U.pm, other, 2]);
     // 已提交复核的任务不能换人
     const t3 = (await post(U.pm, `/nodes/${nodes.p_initiation.id}/tasks`, { title: '已提交复核的任务', assignee_user_id: U.pm, planned_on: '2026-12-31' })).body.task;
-    const sub = await post(U.pm, `/tasks/${t3.id}/submit-review`, { text: '已按线下记录核对完毕，请复核导入结果。' });
+    const sub = await post(U.pm, `/tasks/${t3.id}/submit-review`, { expected_rev:t3.rev,text: '已按线下记录核对完毕，请复核导入结果。' });
     assert.strictEqual(sub.status, 200, sub.text);
-    expectErr(await post(U.superAdmin, `/tasks/${t3.id}/admin-edit`, { assignee_user_id: other, reason: '换人', expected: { title: t3.title, assignee_user_id: U.pm, planned_on: t3.planned_on } }), 409, 'SYSBUILD_STATE', '复核已提交时换人');
+    expectErr(await post(U.superAdmin, `/tasks/${t3.id}/admin-edit`, { expected_rev:sub.body.task.rev,assignee_user_id: other, reason: '换人', expected: { title: t3.title, assignee_user_id: U.pm, planned_on: t3.planned_on } }), 409, 'SYSBUILD_STATE', '复核已提交时换人');
     // 已有结果的任务不能换负责人
-    const done = await post(U.pm, `/tasks/${task.id}/result`, { status: 'done', text: '已完成' });
+    const done = await post(U.pm, `/tasks/${task.id}/result`, { status:'done',expected_rev:ok.body.task.rev,text:'已完成' });
     assert.strictEqual(done.status, 200, done.text);
     const after = { title: '按线下排期补录的任务', assignee_user_id: U.pm, planned_on: '2027-01-15' };
-    expectErr(await edit(U.superAdmin, { assignee_user_id: U.superAdmin, reason: '换人', expected: after }), 409, 'SYSBUILD_STATE', '已完成的任务换负责人');
+    expectErr(await edit(U.superAdmin, { assignee_user_id: U.superAdmin, reason: '换人', expected: after },done.body.task.rev), 409, 'SYSBUILD_STATE', '已完成的任务换负责人');
 
-    // 意见：标题与内容
-    const op = await post(U.pm, `/projects/${pid}/opinions`, { title: '导入的意见', body: '原来的内容。' });
-    assert.strictEqual(op.status, 201, op.text);
-    const oid = op.body.opinion.id;
-    const oexp = { title: '导入的意见', body: '原来的内容。' };
-    denied(await post(U.pm, `/opinions/${oid}/admin-edit`, { body: '新内容。', reason: '改内容', expected: oexp }), 'PM 编辑意见');
-    expectErr(await post(U.superAdmin, `/opinions/${oid}/admin-edit`, { body: '新内容。', reason: '改内容', expected: { ...oexp, body: '别的' } }), 409, 'SYSBUILD_STATE', '意见原值不符');
-    const oe = await post(U.superAdmin, `/opinions/${oid}/admin-edit`, { title: '导入的意见（已更正）', body: '按群内记录更正后的内容。', reason: '导入时内容不全', expected: oexp });
-    assert.strictEqual(oe.status, 200, oe.text);
-    assert.deepStrictEqual([oe.body.opinion.title, oe.body.opinion.body, oe.body.opinion.status], ['导入的意见（已更正）', '按群内记录更正后的内容。', 'triage']);
-    assert.deepStrictEqual((await eventsOf(pid, 'opinion_admin_edited')).map(payloadOf), [{ changes: { title: { from: '导入的意见', to: '导入的意见（已更正）' }, body: { from: '原来的内容。', to: '按群内记录更正后的内容。' } }, reason: '导入时内容不全', by_super_admin: true }]);
-    // 删减审批中、已计入范围调整的意见不能改（codex 371 M-4）：审批与调整记录读意见现行文字
-    const oexp2 = { title: '导入的意见（已更正）', body: '按群内记录更正后的内容。' };
-    await sqlRun("UPDATE sysbuild_opinions SET status = 'cut_approval', category = 'cut', triage_text = '按删减处理', triaged_by = 1, triaged_at = datetime('now','localtime'), cut_scope_version_id = 1 WHERE id = ?", [oid]);
-    expectErr(await post(U.superAdmin, `/opinions/${oid}/admin-edit`, { title: '审批中改标题', reason: '改', expected: oexp2 }), 409, 'SYSBUILD_STATE', '删减审批中改意见');
-    await sqlRun("UPDATE sysbuild_opinions SET status = 'concluded', outcome = 'cut_agreed', outcome_text = '各方同意删减', resolved_by = 1, resolved_at = datetime('now','localtime'), adjustment_version_id = 1 WHERE id = ?", [oid]);
-    expectErr(await post(U.superAdmin, `/opinions/${oid}/admin-edit`, { title: '调整后改标题', reason: '改', expected: oexp2 }), 409, 'SYSBUILD_STATE', '已计入范围调整改意见');
   });
 }
 
@@ -1031,8 +927,7 @@ const SUPER_ADMIN_MUTATIONS = [
   mutation('不能代办时打开也写浏览记录', T_CONFIRM, 'confirm.js', "c.latest.status === 'pending' : rules.opAllowed('confirm_decide', c.access, c.access.project, target);", "c.latest.status === 'pending' : rules.canProxyAsSuperAdmin(c.access) && c.latest.status === 'pending';"),
   mutation('浏览记录不核对操作人', T_CONFIRM, 'confirm.js', "'SELECT id, frozen_attachment_set FROM sysbuild_views WHERE user_id = ? AND object_type = ? AND object_version_id = ? AND opened_at >= ? ORDER BY id DESC LIMIT 1',\n        [uid, c.task.object_type,", "'SELECT id, frozen_attachment_set FROM sysbuild_views WHERE object_type = ? AND object_version_id = ? AND opened_at >= ? ORDER BY id DESC LIMIT 1',\n        [c.task.object_type,"),
   mutation('代办的浏览记录不设时间下限', T_CONFIRM, 'confirm.js', "'SELECT id, frozen_attachment_set FROM sysbuild_views WHERE user_id = ? AND object_type = ? AND object_version_id = ? AND opened_at >= ? ORDER BY id DESC LIMIT 1',\n        [uid, c.task.object_type, c.task.object_version_id, c.latest.created_at]", "'SELECT id, frozen_attachment_set FROM sysbuild_views WHERE user_id = ? AND object_type = ? AND object_version_id = ? ORDER BY id DESC LIMIT 1',\n        [uid, c.task.object_type, c.task.object_version_id]"),
-  mutation('知会去重按被代办的人', T_CONFIRM, 'confirm.js', 'refId: c.latest.id, actorUserId: Number(user.id) });', 'refId: c.latest.id, actorUserId: c.requiredUserId });'),
-  mutation('代办的异议不知会 PM', T_CONFIRM, 'confirm.js', "if (decision !== 'confirm') {\n      await notifyCore.enqueuePmIntent(", "if (decision !== 'confirm' && c.requiredUserId === Number(user.id)) {\n      await notifyCore.enqueuePmIntent("),
+
   mutation('代办确认的事件不记代办', T_CONFIRM, 'confirm.js', "...(proxied ? { by_super_admin: true, on_behalf_of_user_id: c.requiredUserId } : {}),", ''),
   mutation('本人确认也记成代办', T_CONFIRM, 'confirm.js', 'const proxied = c.requiredUserId !== uid;', 'const proxied = true;'),
   mutation('读侧代办标识恒假', T_CONFIRM, 'confirm-core.js', 'return Number(row.actor_user_id) !== Number(row.required_user_id);', 'return false;'),
@@ -1042,79 +937,50 @@ const SUPER_ADMIN_MUTATIONS = [
   mutation('确认单全部标代办', T_CONFIRM, 'confirmation-sheet.js', "c.by_admin_proxy === true ? '（管理员代办）' : ''", "'（管理员代办）'"),
   mutation('身份卡不报平台管理员', T_PM, 'projects.js', 'is_super_admin: identity.isSuper === true,', 'is_super_admin: false,'),
   mutation('来源方第一项不按身份写', T_PM, 'entries.js', "label: identity.isPm === true ? 'PM 本人登记' : '管理员本人登记'", "label: 'PM 本人登记'"),
-  mutation('代办评估仍要截图', T_WORK, 'work.js', "if (mode === 'proxy') await verifyScreenshot(q, bound);", "if (mode !== 'dev') await verifyScreenshot(q, bound);"),
-  mutation('代办评估记成开发本人', T_WORK, 'work.js', "  if (rules.canProxyAsSuperAdmin(identity) && !target.isDevResponsible) return 'admin';\n", ''),
-  mutation('兼任 PM 时按 PM 代录', T_WORK, 'work.js', "  if (rules.canProxyAsSuperAdmin(identity) && !target.isDevResponsible) return 'admin';\n  if (identity.isPm) return 'proxy';", "  if (identity.isPm) return 'proxy';\n  if (rules.canProxyAsSuperAdmin(identity) && !target.isDevResponsible) return 'admin';"),
-  mutation('兼任 PM 时评估后知会自己', T_WORK, 'work.js', 'if (!identity.isPm) await workNotify.afterDeveloperAssessment', "if (mode !== 'proxy') await workNotify.afterDeveloperAssessment"),
-  mutation('评估不核对打开表单时的登记方式', [T_WORK, T_SELF], 'work.js', 'if (input.expectedMode !== null && input.expectedMode !== mode) throw invalidState(', 'if (false) throw invalidState('),
-  mutation('评估的登记方式不校验取值', T_WORK, 'work.js', "if (expectedMode !== null && !['dev', 'proxy', 'admin'].includes(expectedMode)) throw invalid('评估的登记方式不合法', 'expected_mode');", ''),
-  mutation('代办评估事件不记代办', T_WORK, 'work.js', "...(mode === 'admin' ? { by_super_admin: true } : {}),", ''),
-  mutation('代办评估后不告知 PM', T_WORK, 'work.js', 'if (!identity.isPm) await workNotify.afterDeveloperAssessment', "if (mode === 'dev') await workNotify.afterDeveloperAssessment"),
-  mutation('代办不同意的结论写成负责人', T_CUT, 'work.js', "proxied ? proxyText : (input.text || '需求方负责人不同意，维持原范围')", "(input.text || '需求方负责人不同意，维持原范围')"),
-  mutation('本人不同意的结论写成代办', T_CUT, 'work.js', "proxied ? proxyText : (input.text || '需求方负责人不同意，维持原范围')", 'proxyText'),
-  mutation('代办写了说明的不同意不带标识', T_CUT, 'work.js', "proxied ? proxyText : (input.text || '需求方负责人不同意，维持原范围')", "proxied && !input.text ? proxyText : (input.text || '需求方负责人不同意，维持原范围')"),
-  mutation('代办表态不核对代办对象', T_CUT, 'work.js', 'if (input.expectedDelegationId !== approval.responsible.delegationId) throw invalidState(', 'if (false) throw invalidState('),
-  mutation('缺少代办对象误报为负责人变更', T_CUT, 'work.js', "if (input.expectedDelegationId === null) throw invalid('代办表态须带代办对象', 'expected_delegation_id');", ''),
-  { id: '平台管理员 缺少代办对象被放行', expect: [T_CUT], edits: [
-    { file: 'work.js', from: "if (input.expectedDelegationId === null) throw invalid('代办表态须带代办对象', 'expected_delegation_id');", to: '' },
-    { file: 'work.js', from: 'if (input.expectedDelegationId !== approval.responsible.delegationId) throw invalidState(', to: 'if (input.expectedDelegationId !== null && input.expectedDelegationId !== approval.responsible.delegationId) throw invalidState(' },
-  ] },
-  mutation('本人带着代办对象也按本人表态收下', T_SELF, 'work.js', "} else if (input.expectedDelegationId !== null) {\n      throw invalidState('该需求部门的负责人已变更，请重新打开后核对代办对象');\n    }", '}'),
-  mutation('本人表态也给代办对象', T_SELF, 'work.js', "row.proxy_for = row.decide_mode === 'admin'", 'row.proxy_for = row.decide_mode !== null'),
-  // 替换值取「正确编号 + 1」：必然与正确值不同（用部门编号之类的别的列，在夹具里可能恰好同值，2026-11-27 自检实测）。
-  mutation('代办对象的授权编号给错', [T_WORK, T_CUT], 'work.js', '? { delegation_id: responsible.delegationId, name:', '? { delegation_id: responsible.delegationId + 1, name:'),
+  mutation('事项代填未记录实际提交身份', T_WORK, 'work.js', 'by_proxy:proxy,attachment_ids:ids', 'by_proxy:false,attachment_ids:ids'),
+  mutation('本人是开发负责人仍算代办影响', T_SELF, 'work.js', 'const proxy = uid !== task.assignee_user_id && !developer;', 'const proxy = uid !== task.assignee_user_id;'),
+  mutation('代办对象换任仍接受旧授权', T_CUT, 'task-confirm-api.js', 'delegation !== owner.delegationId', 'false'),
+  mutation('只读管理员代办也允许', T_GATE, 'rules.js', 't.ownVote === true || canProxyAsSuperAdmin(identity),', 't.ownVote === true || identity.isSuper,'),
+  mutation('本人确认错误地要求非只读', T_RO, 'rules.js', 't.ownVote === true || canProxyAsSuperAdmin(identity),', '(t.ownVote === true && !identity.isReadonly) || canProxyAsSuperAdmin(identity),'),
+  mutation('本人表态错误接受代办对象', T_SELF, 'task-confirm-api.js', 'if (ownVote ? delegation !== null : delegation !== owner.delegationId)', 'if (!ownVote && delegation !== owner.delegationId)'),
+  mutation('表态历史丢失代办标记', T_CUT, 'task-rounds.js', 'vote.by_proxy = decision.by_proxy === 1;', 'vote.by_proxy = false;'),
+  mutation('用现任负责人覆盖历史确认人', T_CUT, 'task-rounds.js', 'vote.responsible_user_id_at_decision = decision.original_user;', 'vote.responsible_user_id_at_decision = vote.responsible_user_id;'),
+  mutation('任务管理员改派绕过待复核和终态限制', T_EDIT, 'work.js', "rules.assertOp('task_assign', identity, identity.project, taskTarget(task));", ''),
+  mutation('移除任务忽略待确认轮次', T_RECORD, 'task-facts.js', "if (pending) return '任务正在等待需求部门确认，不能移除';", ''),
+
   mutation('只读 PM 不给发送失败条数', T_PM, 'projects.js', 'if (identity.isPm === true || rules.canActAsPm(identity)) detail.notify =', 'if (rules.canActAsPm(identity)) detail.notify ='),
   mutation('只读 PM 不给来源选项', T_PM, 'entries.js', 'const sources = identity.isPm === true || rules.canActAsPm(identity) ?', 'const sources = rules.canActAsPm(identity) ?'),
   mutation('平台管理员不能带来源方代登', T_PM, 'entries.js', "if (!rules.canActAsPm(identity)) throw invalid('只有项目经理代登时可以填写来源方', 'source_party_id');", "if (identity.isPm !== true) throw invalid('只有项目经理代登时可以填写来源方', 'source_party_id');"),
-  mutation('本人是开发负责人也记成管理员代办', T_SELF, 'work.js', 'if (rules.canProxyAsSuperAdmin(identity) && !target.isDevResponsible) return', 'if (rules.canProxyAsSuperAdmin(identity)) return'),
-  mutation('含代办的全部同意写成负责人均同意', [T_CUT, T_WORK], 'work.js', "anyProxy ? '原范围各需求部门均已同意本期移出，其中含管理员代办的表态' : ", ''),
-  mutation('只看最后一行是否代办', T_CUT, 'work.js', 'anyProxy = (await cutDecidedByProxy(q, row)) || anyProxy;', 'anyProxy = await cutDecidedByProxy(q, row);'),
-  mutation('代办同意一个部门就结案', T_CUT, 'work.js', "if (approvals.length === 0 || !approvals.every((row) => row.status === 'agree')) return;", "if (approvals.length === 0 || (!proxied && !approvals.every((row) => row.status === 'agree'))) return;"),
-  mutation('PM 代录也标管理员代办', T_WORK, 'work.js', "assessmentByAdmin = !!event && JSON.parse(event.payload_json)?.by_super_admin === true;", 'assessmentByAdmin = !!event;'),
-  mutation('代办权限算进本人待办', T_WORK, 'work-notify.js', 'const identity = { ...access, isSuper: false, userId: uid };', 'const identity = { ...access, userId: uid };'),
-  mutation('普通管理员也能代办表态', [T_WORK, T_GATE], 'rules.js', 't.isCutResponsible === true || canProxyAsSuperAdmin(identity),', 't.isCutResponsible === true || canProxyAsSuperAdmin(identity) || (identity.isAdmin && !identity.isReadonly),'),
-  mutation('代办表态不查现任负责人', T_GATE, 'rules.js', "if (t.isCutResponsible !== true && t.hasCutResponsible !== true) return '该需求部门当前没有负责人，请先指定人员后再代办表态';", ''),
-  mutation('现任负责人事实恒真', T_WORK, 'work.js', 'hasCutResponsible: !!approval?.responsible,', 'hasCutResponsible: true,'),
-  mutation('代办表态的事件不记代办', T_WORK, 'work.js', '...(proxied ? { by_super_admin: true, on_behalf_of_user_id: approval.responsible.userId } : {}),', ''),
-  mutation('表态读侧代办标识恒假', T_WORK, 'work.js', 'return !!holder && holder.user_id !== null && Number(holder.user_id) !== Number(row.decided_by);', 'return false;'),
-  mutation('表态方式标志不区分代办', T_WORK, 'work.js', "(responsible?.userId === context.identity.userId ? 'self' : 'admin')", "'self'"),
+
   mutation('移除不限平台管理员', T_RECORD, 'rules.js', "  record_remove: Object.freeze({\n    can: canProxyAsSuperAdmin,", "  record_remove: Object.freeze({\n    can: canActAsPm,"),
   mutation('任务读取不排除已移除', T_RECORD, 'work.js', "const loadTask = (q, id) => q.get(taskColumnQuery + ' WHERE t.id = ?' + removals.notRemovedSql('t', 'work_task'), [id]);", "const loadTask = (q, id) => q.get(taskColumnQuery + ' WHERE t.id = ?', [id]);"),
   mutation('任务列表不排除已移除', T_RECORD, 'work.js', "' WHERE t.project_id = ? AND (? IS NULL OR t.node_id = ?)' + removals.notRemovedSql('t', 'work_task') + ' ORDER BY t.id DESC'", "' WHERE t.project_id = ? AND (? IS NULL OR t.node_id = ?) ORDER BY t.id DESC'"),
-  mutation('待办任务不排除已移除', T_RECORD, 'work-notify.js', "AND status = 'pending'${removals.notRemovedSql('sysbuild_tasks', 'work_task')} ORDER BY id DESC`", "AND status = 'pending' ORDER BY id DESC`"),
-  mutation('待办意见不排除作废', T_RECORD, 'work-notify.js', "('triage','assessment','disposition','cut_approval')${removals.opinionLiveSql('sysbuild_opinions')} ORDER BY id DESC`", "('triage','assessment','disposition','cut_approval') ORDER BY id DESC`"),
-  mutation('意见读取不排除已移除', T_RECORD, 'work.js', "FROM sysbuild_opinions o WHERE o.id = ?${removals.notRemovedSql('o', 'opinion')}`", "FROM sysbuild_opinions o WHERE o.id = ?`"),
-  mutation('意见列表不排除已移除', T_RECORD, 'work.js', "FROM sysbuild_opinions WHERE project_id = ?${removals.notRemovedSql('sysbuild_opinions', 'opinion')} ORDER BY id DESC`", "FROM sysbuild_opinions WHERE project_id = ? ORDER BY id DESC`"),
-  mutation('作废的意见仍能办理', [T_RECORD, T_GATE], 'rules.js', "if (OPINION_VOID_GATED.has(op) && t.opinionVoided !== false) return", "if (OPINION_VOID_GATED.has(op) && t.opinionVoided === 'x') return"),
-  mutation('作废的意见仍算未结', T_RECORD, 'work-core.js', `const OPINION_PENDING_SQL = "status <> 'concluded' AND NOT EXISTS (SELECT 1 FROM sysbuild_events rr_op WHERE rr_op.object_type = 'opinion' AND rr_op.object_id = sysbuild_opinions.id AND rr_op.event_type IN ('record_removed', 'opinion_voided'))";`, `const OPINION_PENDING_SQL = "status <> 'concluded'";`),
-  mutation('作废的意见仍在等人', T_RECORD, 'work.js', 'waiting_for: opinion.void_event_id !== null ? null : waitFor(opinion),', 'waiting_for: waitFor(opinion),'),
+
   mutation('移除不跳过在途通知', T_RECORD, 'record-admin.js', "const skipped = await skipOpenIntents(q, user, row.project_id, type, id, `${TYPE_LABEL[type]}已被平台管理员移除`);", 'const skipped = 0;'),
-  mutation('作废不跳过在途通知', T_RECORD, 'record-admin.js', "const skipped = await skipOpenIntents(q, user, row.project_id, 'opinion', id, '意见已被平台管理员作废');", 'const skipped = 0;'),
+
   mutation('移除不核页面所见的标题', T_RECORD, 'record-admin.js', "if ((row.title ?? null) !== input.expectedTitle) throw invalidState(`这条${TYPE_LABEL[type]}已被修改，请刷新后再操作`, 'expected_title');", ''),
-  mutation('意见生成任务后仍可移除', T_RECORD, 'record-admin.js', 'if (task) return `这条意见已生成任务 #${task.id}，请先移除该任务`;', ''),
+
   mutation('全部记录仍列被移除对象的事件', T_RECORD, 'projects.js', "AND (sysbuild_events.event_type = 'record_removed' OR NOT EXISTS (SELECT 1 FROM sysbuild_events rr WHERE rr.event_type = 'record_removed' AND rr.object_type = sysbuild_events.object_type AND rr.object_id = sysbuild_events.object_id))", "AND 1 = 1"),
   mutation('移除痕不记在对象上', T_RECORD, 'record-admin.js', "projectId: row.project_id, objectType: type, objectId: id, eventType: removals.REMOVED,", "projectId: row.project_id, objectType: 'project', objectId: row.project_id, eventType: removals.REMOVED,"),
   mutation('登记读取不排除已移除', T_RECORD, 'entries.js', "FROM sysbuild_entries WHERE id = ?${removals.notRemovedSql('sysbuild_entries', 'entry')}`, [eid]);", "FROM sysbuild_entries WHERE id = ?`, [eid]);"),
   mutation('登记列表不排除已移除', T_RECORD, 'entries.js', "WHERE ${conds.join(' AND ')}${removals.notRemovedSql('sysbuild_entries', 'entry')} ORDER BY id DESC`", "WHERE ${conds.join(' AND ')} ORDER BY id DESC`"),
-  mutation('作废事实缺失时放行', T_GATE, 'rules.js', "if (OPINION_VOID_GATED.has(op) && t.opinionVoided !== false) return", "if (OPINION_VOID_GATED.has(op) && t.opinionVoided === true) return"),
+
   mutation('移除痕不写明对象', T_RECORD, 'projects.js', "if (event.event_type === 'record_removed') {", "if (false) {"),
   mutation('编辑任务不限平台管理员', T_EDIT, 'rules.js', "  work_task_admin_edit: Object.freeze({\n    can: canProxyAsSuperAdmin,", "  work_task_admin_edit: Object.freeze({\n    can: canActAsPm,"),
   mutation('编辑任务不核原值', T_EDIT, 'work.js', "if (fields.some((f) => !sameValue(expected[f], task[f]))) throw invalidState('这条任务已被修改，请刷新后再改', 'expected');", ''),
-  mutation('已完成的任务也能换负责人', T_EDIT, 'work.js', "if (task.status !== 'pending') throw invalidState('任务已有结果，不能更换负责人', 'assignee_user_id');", ''),
+
   mutation('换负责人不核项目成员', T_EDIT, 'work.js', "if (!candidate.length) throw invalid('任务负责人须是本项目可办理的成员或项目经理', 'assignee_user_id');", "if (!candidate.length) candidate.push({ name: null });"),
   mutation('编辑任务不留改前改后', T_EDIT, 'work.js', "'work_task_admin_edited', { changes, reason, by_super_admin: true }", "'work_task_admin_edited', { reason, by_super_admin: true }"),
-  mutation('编辑意见不核原值', T_EDIT, 'work.js', "if (fields.some((f) => !sameValue(expected[f], opinion[f]))) throw invalidState('这条意见已被修改，请刷新后再改', 'expected');", ''),
+
   // codex 371 修复批（12-09）
   mutation('普通阶段可省略完成日期', T_DIRECT, 'plan.js', "if (endGiven === null && !sameDayOnly) throw invalid('须填写完成日期', 'actual_end');", ''),
   mutation('结项省略日期时不取当天', T_DIRECT, 'plan.js', 'const endDay = endGiven === null ? businessDay : endGiven;', "const endDay = endGiven === null ? '2026-01-01' : endGiven;"),
-  mutation('删减审批中仍可编辑意见', T_EDIT, 'work.js', "const blocker = opinion.status === 'cut_approval' ? '这条意见的删减审批进行中，请先撤回删减再修改'", "const blocker = false ? '这条意见的删减审批进行中，请先撤回删减再修改'"),
-  mutation('已计入范围调整仍可编辑意见', T_EDIT, 'work.js', ": opinion.adjustment_version_id !== null ? '这条意见已计入范围调整记录，不能再修改标题或正文' : null;", ': null;'),
-  mutation('编辑意见不看阻断', T_EDIT, 'rules.js', "state: (t) => t.removed ? '这条意见已被移除，请刷新后查看' : (t.blocker || null), // blocker：删减审批中", "state: (t) => t.removed ? '这条意见已被移除，请刷新后查看' : null, // blocker：删减审批中"),
+
   mutation('换人不清原办理人的通知', T_EDIT, 'work.js', "changes.assignee_user_id.skipped_intents = await intentSkip.skipIntents(q, user, task.project_id, stale, '任务已改由他人办理');", 'changes.assignee_user_id.skipped_intents = 1;'),
   mutation('换人清掉发给别人的通知', T_EDIT, 'work.js', '.filter((it) => it.recipient_user_id === task.assignee_user_id);', '.filter(() => true);'),
-  mutation('换人不核复核是否已提交', T_EDIT, 'work.js', "if (review.status === 'submitted') throw invalidState('任务正在等待复核，不能更换负责人，请先处理复核', 'assignee_user_id');", ''),
+
   mutation('全部记录藏起跳过的通知事件', T_RECORD, 'projects.js', "AND (sysbuild_events.event_type = 'record_removed' OR NOT EXISTS", "AND sysbuild_events.object_type <> 'send_intent' AND (sysbuild_events.event_type = 'record_removed' OR NOT EXISTS"),
-  mutation('编辑意见不限平台管理员', T_EDIT, 'rules.js', "  opinion_admin_edit: Object.freeze({\n    can: canProxyAsSuperAdmin,", "  opinion_admin_edit: Object.freeze({\n    can: canActAsPm,"),
+
 ];
 
 module.exports = { defineSuperAdminCases, SUPER_ADMIN_MUTATIONS };

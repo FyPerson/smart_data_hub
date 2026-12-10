@@ -1354,6 +1354,9 @@ require('./sysbuild-api-suite-fb1').defineFb1Cases({
 });
 require('./sysbuild-api-suite-cards').defineCardCases({ test, U, api, apiUnbound, upload: (uid, tail, formData) => H.call(uid, 'POST', tail, { formData }), sqlGet, sqlAll, sqlRun, expectErr, getModuleDir: () => MODULE_DIR, getKit: () => (H && H.notifyKit) || null, confirm: confirmHelpers });
 require('./sysbuild-api-suite-step4').defineStep4Cases({ test, U, api, sqlGet, sqlAll, sqlRun, expectErr, addParty, confirm: confirmHelpers });
+require('./sysbuild-api-suite-items').defineItemCases({ test, U, api, sqlGet, sqlRun, confirm: confirmHelpers, getModuleDir: () => MODULE_DIR });
+require('./sysbuild-api-suite-task-rounds').defineTaskRoundCases({test,U,api,sqlGet,confirm:confirmHelpers});
+require('./sysbuild-api-suite-manual-notify').defineManualNotifyCases({test,U,api,sqlGet,sqlAll,sqlRun,confirm:confirmHelpers,getKit:()=>H?.notifyKit || null});
 require('./sysbuild-api-suite-work').defineWorkCases({
   test, U, api, upload: (uid, tail, formData) => H.call(uid, 'POST', tail, { formData }),
   sqlGet, sqlAll, sqlRun, expectErr, addParty, addMember, addAppointment, addDelegation, confirm: confirmHelpers,
@@ -1482,6 +1485,7 @@ const MUTATIONS = [
   ...require('./sysbuild-api-suite-fb1').FB1_MUTATIONS,
   ...require('./sysbuild-api-suite-step4').step4Mutations,
   ...require('./sysbuild-api-suite-work').workMutations,
+  ...require('./sysbuild-api-suite-task-rounds').mutations,
   ...require('./sysbuild-api-suite-dashboard').dashboardMutations,
   ...require('./sysbuild-api-suite-superadmin').SUPER_ADMIN_MUTATIONS,
 ];
@@ -1537,7 +1541,7 @@ function runChild(args) {
   });
 }
 // 变异副本复制的模块文件清单（#212 C1b 把原来内联在 copyModuleDir 里的数组原样提成常量，供 sysbuild-step1/mutation-check.js 核「每个 edit 的 file 都在清单内」；清单内容与顺序未变）。
-const COPIED_MODULE_FILES = ['db.js', 'schema.js', 'rules.js', 'events.js', 'membership.js', 'membership-people.js', 'membership-visibility.js', 'projects.js', 'templates.js', 'plan.js', 'packages.js', 'materials.js', 'materials-core.js', 'confirm-core.js', 'confirm.js', 'confirmation-sheet.js', 'entries-core.js', 'entries.js', 'entry-forms.js', 'submission-scope.js', 'scope-plans.js', 'stage-cards.js', 'report-core.js', 'report-recipients.js', 'golive-core.js', 'golive.js', 'node-completion.js', 'notify-core.js', 'notify-schedule.js', 'notify.js', 'initiation-notify.js', 'attachments.js', 'work-core.js', 'work.js', 'work-notify.js', 'dashboard.js', 'removals.js', 'record-admin.js', 'intent-skip.js'];
+const COPIED_MODULE_FILES = ['db.js', 'schema.js', 'rules.js', 'events.js', 'membership.js', 'membership-people.js', 'membership-visibility.js', 'projects.js', 'templates.js', 'plan.js', 'packages.js', 'materials.js', 'materials-core.js', 'confirm-core.js', 'confirm.js', 'confirmation-sheet.js', 'entries-core.js', 'entries.js', 'entry-forms.js', 'submission-scope.js', 'scope-plans.js', 'stage-cards.js', 'report-core.js', 'report-recipients.js', 'golive-core.js', 'golive.js', 'node-completion.js', 'notify-core.js', 'notify-schedule.js', 'notify.js', 'initiation-notify.js', 'attachments.js', 'work-core.js', 'task-facts.js', 'task-rounds.js', 'task-confirm-api.js', 'task-summary.js', 'manual-notify.js', 'item-notify.js', 'work.js', 'work-notify.js', 'dashboard.js', 'removals.js', 'record-admin.js', 'intent-skip.js'];
 function copyModuleDir(dstDir, transform) {
   const requires = {
     "require('sqlite3')": `require(${JSON.stringify(require.resolve('sqlite3'))})`,

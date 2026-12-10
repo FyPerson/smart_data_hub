@@ -123,7 +123,6 @@
         state.detail = null;
         state.plan = null;
         state.materials = null;
-        state.opinions = null;
         state.testEnv = null; // F20：测试环境缓存随视图清理；缓存形态是 A.state.testEnv = { projectId, data }（写入见 sysbuild-plan.js:389，任务页 sysbuild-work.js:532 按当前项目编号取用）
         const dlg = $('sbuiDialog');
         if (dlg && dlg.open) dlg.close();

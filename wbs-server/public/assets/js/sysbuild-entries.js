@@ -108,22 +108,22 @@
             if (doneWrap && doneWrap.parentNode) doneWrap.parentNode.insertBefore(picker, doneWrap);
             // F21（303 M1）→ FB-2r Q11：带入的文本只属于当时选的节点；切换节点时不动正文，只提示用户自行核对（hasImported = 自上次切换以来是否带入过）。
             let hasImported = false;
-            const taskTime = (t) => (t.status === 'done' ? (t.resolved_at || '') : (t.review?.latest_submission?.created_at || ''));
+            const taskTime = (t) => (t.handle_status === 'done' ? (t.resolved_at || '') : (t.review?.latest_submission?.created_at || ''));
             const syncTaskPicker = () => {
                 picker.replaceChildren();
                 const selNode = nodeControl.value ? Number(nodeControl.value) : null;
                 const scoped = allTasks.filter((t) => selNode === null || Number(t.node_id) === selNode);
                 // 按近期排序（已完成看办结时间，待复核看提交时间），最近的在前
-                const reportable = scoped.filter((t) => t.status === 'done' || (t.status === 'pending' && t.review?.status === 'submitted'))
+                const reportable = scoped.filter((t) => t.handle_status === 'done' || t.handle_status === 'in_review')
                     .sort((a, b) => String(taskTime(b)).localeCompare(String(taskTime(a))));
-                const openCount = scoped.filter((t) => t.status === 'pending' && t.review?.status !== 'submitted').length;
+                const openCount = scoped.filter((t) => ['unassigned','todo','returned','rework'].includes(t.handle_status)).length;
                 if (!reportable.length) {
                     picker.hidden = true;
                     return;
                 }
                 picker.hidden = false;
                 const head = A.el('div', 'sbui-report-picker-head');
-                head.appendChild(A.el('strong', '', '近期阶段任务（已完成 / 待复核 ' + reportable.length + ' 项' + (openCount ? ' · 另有待办 ' + openCount + ' 项' : '') + '）'));
+                head.appendChild(A.el('strong', '', '近期阶段任务（已完成 / 待验收 ' + reportable.length + ' 项' + (openCount ? ' · 另有待办 ' + openCount + ' 项' : '') + '）'));
                 const list = A.el('div', 'sbui-report-picker-list');
                 const checks = [];
                 reportable.slice(0, 12).forEach((t, idx) => {
@@ -131,14 +131,14 @@
                     const cb = A.el('input');
                     cb.type = 'checkbox';
                     cb.checked = selNode !== null && idx < 6; // 未选节点不默认勾选
-                    const tagText = t.status === 'done' ? '已完成' : '待复核';
-                    const summary = t.status === 'done'
+                    const tagText = t.handle_status === 'done' ? '已完成' : '待验收';
+                    const summary = t.handle_status === 'done'
                         ? (t.result_text || '')
                         : (t.review?.latest_submission?.text || '');
                     const snippet = summary ? '：' + summary.replace(/\s+/g, ' ').slice(0, 50) + (summary.length > 50 ? '…' : '') : '';
                     const line = '- [' + tagText + '] ' + t.title + snippet;
                     checks.push({ cb, line });
-                    A.append(row, [cb, A.badge(tagText, t.status === 'done' ? 'green' : 'blue'), A.el('span', '', t.title + snippet)]);
+                    A.append(row, [cb, A.badge(tagText, t.handle_status === 'done' ? 'green' : 'blue'), A.el('span', '', t.title + snippet)]);
                     list.appendChild(row);
                 });
                 const importBtn = A.button('一键带入「本期进展」', () => {

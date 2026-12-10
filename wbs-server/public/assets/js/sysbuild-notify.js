@@ -4,9 +4,9 @@
     const A = window.SysBuildUI;
     const purposes = {
         confirm_request: '发起确认', confirm_reissue: '改发确认', decision_objected: '异议 / 不认可告知 PM',
-        schedule_notice: '改期知会', leader_confirmation_notice: '确认发起知悉', opinion_assess_notice: '意见评估知悉',
-        opinion_ready_notice: '开发意见知悉', opinion_result_notice: '意见结论知悉', opinion_cut_notice: '砍需求待同意知悉',
-        opinion_triage_notice: '新意见待初判', work_task_notify: '阶段任务通知', work_task_review_notify: '任务已完成待复核', initiation_notice: '立项通知',
+        schedule_notice: '改期知会', leader_confirmation_notice: '确认发起知悉', task_triage_notice: '任务待定性',
+        task_impact_request: '请填报任务影响', task_impact_ready: '任务影响已填报', task_confirm_request: '请确认任务变化',
+        task_result_notice: '任务结论', work_task_notify: '阶段任务通知', work_task_review_notify: '任务待验收', task_confirm_result_notice: '确认结果', initiation_notice: '立项通知',
     };
     const statuses = { pending: '待发送', sent: '已发送', failed: '发送失败' };
     function intentLink(detail, row) {
@@ -14,14 +14,90 @@
         if (row.purpose === 'leader_confirmation_notice') return A.link('打开项目', { project: detail.project.id });
         if (row.ref_type === 'confirm_revision') return A.link('核对对应修订', { rev: row.ref_id });
         if (row.ref_type === 'notice') return A.link('核对知会', { notice: row.ref_id });
-        if (row.ref_type === 'opinion') return A.link('查看意见', { project: detail.project.id, tab: 'opinions', opinion: row.ref_id });
-        if (row.ref_type === 'cut_approval') return A.link('查看意见列表', { project: detail.project.id, tab: 'opinions' });
         if (row.ref_type === 'work_task') {
+            if (row.ref_round_id && row.ref_node_id) return A.link('查看本轮确认', { project: detail.project.id, tab: 'plan', node: row.ref_node_id, work_task: row.ref_id, section:'confirm', round:row.ref_round_id });
             return row.ref_node_id
                 ? A.link('查看任务', { project: detail.project.id, tab: 'plan', node: row.ref_node_id, work_task: row.ref_id })
                 : A.link('查看阶段计划', { project: detail.project.id, tab: 'plan' });
         }
         return A.link('打开项目', { project: detail.project.id });
+    }
+    const manualKinds = {
+        notify: ['通知确认人','notify'],
+        notify_leader: ['知会需求方领导','notify-leader'],
+        notify_objection: ['告知 PM 有异议','notify-objection'],
+        schedule: ['通知需求部门负责人','notify'],
+    };
+    function deliveryText(row) {
+        if (row.stale) return row.stale;
+        if (row.in_flight) return '发送中';
+        if (row.status === 'failed') return '发送失败' + (row.last_error ? ' · ' + row.last_error : '');
+        if (row.status === 'skipped') return row.last_error || '已跳过';
+        if (row.last_sent_at) return '已发送 ' + row.sent_count + ' 次 · ' + row.last_sent_at;
+        return '未发送';
+    }
+    async function manualNotificationPanel(base, c) {
+        const host = A.el('div', 'sbui-stack');
+        const result = A.el('div', 'sbui-muted');
+        result.setAttribute('role', 'status');
+        let sending = false;
+        let generation = 0;
+        async function send(kind, userId, force, source) {
+            if (sending || source !== generation) return;
+            sending = true;
+            try {
+                A.assertCurrent(c);
+                const body = {};
+                if (userId !== null) body.user_id = userId;
+                if (force) body.force_resend = true;
+                const sent = await A.request(base + '/' + manualKinds[kind][1], {method:'POST',body}, c);
+                const counts = sent.summary;
+                const labels = {sent:'已发送',failed:'失败',already_sent:'已发送过',in_flight:'发送中',recipient_changed:'收件人已变更',skipped:'跳过',conflict:'状态已变更',gone:'引用已失效',error:'处理异常'};
+                result.textContent = Object.entries(labels).filter(([key]) => counts[key] > 0).map(([key,label]) => label + ' ' + counts[key] + ' 人').join('，');
+                try { await refresh(); }
+                catch (err) {
+                    A.assertCurrent(c);
+                    result.textContent += '。收件状态刷新失败，请重新打开核对。';
+                }
+            } catch (err) {
+                A.assertCurrent(c);
+                if (!force && err.status === 409 && err.body?.code === 'SYSBUILD_ALREADY_NOTIFIED') {
+                    const confirm = A.command('确认再次发送', () => send(kind, userId, true, source), '', c);
+                    const cancel = A.button('取消', () => result.replaceChildren());
+                    result.replaceChildren(A.text('已通知过本次收件人。'), A.row(confirm,cancel));
+                } else {
+                    result.textContent = A.errorText(err);
+                }
+            } finally { sending = false; }
+        }
+        async function refresh() {
+            const data = await A.request(base + '/notifications', null, c);
+            A.assertCurrent(c);
+            const blocks = [];
+            const source = ++generation;
+            for (const [kind, [label]] of Object.entries(manualKinds)) {
+                const people = data.notifications?.[kind] || [];
+                if (!people.length) continue;
+                const controls = A.row();
+                if (data.actions?.[kind]) controls.appendChild(A.command(label, () => send(kind,null,false,source), '', c));
+                const list = A.table(['收件人','最近状态','操作'], people.map(person => [
+                    person.name || '收件人', deliveryText(person),
+                    data.actions?.[kind] && !person.stale && !person.in_flight && person.user_id
+                        ? A.command('单独发送', () => send(kind,person.user_id,false,source), '', c) : '—',
+                ]));
+                blocks.push(A.append(A.el('div','sbui-stack'),[controls, A.disclosure(label + ' · 收件人（' + people.length + '）',list)]));
+            }
+            host.replaceChildren(...blocks, result);
+            return blocks.length > 0;
+        }
+        try {
+            if (!await refresh()) return null;
+            return A.panel('手动通知', [host]);
+        } catch (err) {
+            A.assertCurrent(c);
+            if ([403,404].includes(err.status)) return null;
+            return A.hint('通知状态暂时无法读取');
+        }
     }
     async function notificationsTab(detail, params, c) {
         const status = params.get('send_status') || '';
@@ -80,6 +156,7 @@
         }, 'danger'));
         form.appendChild(ops);
     }
+    A.manualNotificationPanel = manualNotificationPanel;
     A.manageAttachment = manageAttachment;
     A.registerTab('notifications', '通知处理', notificationsTab, (detail) => detail.actions.view_send_intents === true);
 }());

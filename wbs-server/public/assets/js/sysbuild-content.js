@@ -592,7 +592,7 @@
                     },
                 }, c);
                 await A.renderThenNotice(c, res.effective === true ? '已完成确认，各方均已通过，本项确认已生效。'
-                    : decision === 'confirm' ? '已提交确认认可，等待其余确认方表态。' : '已提交意见，已通知 PM 调整处理。');
+                    : decision === 'confirm' ? '已提交确认认可，等待其余确认方表态。' : '已记录确认结果，可在该修订详情手动告知 PM。');
             } catch (err) {
                 if (err && (err.stale || err.name === 'AbortError') || !A.valid(c)) return;
                 if (err && err.status === 409) {
@@ -673,6 +673,7 @@
                     reBtn.classList.add('sbui-btn-xs');
                     row.appendChild(A.append(A.el('div', 'sbui-ug-signer-actions'), [reBtn]));
                 }
+                if (t.task_id && t.revision_id) row.appendChild(A.link('查看本次确认及通知', {task:t.task_id,revision_id:t.revision_id}));
                 list.appendChild(row);
             }
         } else {
@@ -1153,7 +1154,10 @@
                 A.assertCurrent(c);
                 // FB-2e F10（308 M7）：确认内容渲染返回空值时报错，不生成没有内容的决定表单（用户会在没看到内容的情况下签字）
                 if (!contentNode) throw new Error('确认内容未能显示，请刷新页面后重试');
+                const manual = await A.manualNotificationPanel('/confirm-revisions/' + td.revision.id, c);
+                A.assertCurrent(c);
                 body.replaceChildren(inlineConfirmBody(td, detail, c, contentNode));
+                if (manual) body.appendChild(manual);
                 open.hidden = true;
                 hintLine.hidden = true;
             } catch (e) {
@@ -2178,7 +2182,7 @@
         const signerBuilt = renderSignersList(tasks, detail, { dual: true, signerField: 'delegate', signerRoleLabel: '需求方负责人', canReissue: canWithdraw }, pending, c);
         signerBox.appendChild(signerBuilt.list);
         if (demandLeaders.length) {
-            signerBox.appendChild(A.el('div', 'sbui-req-cc', '自动知悉：发起双确认时同步知悉需求方领导（' + demandLeaders.join('、') + '），领导无需签字。'));
+            signerBox.appendChild(A.el('div', 'sbui-req-cc', 'PM 可在确认详情手动知会需求方领导（' + demandLeaders.join('、') + '）。'));
         }
 
         // PM 操作按钮放在计划区底部

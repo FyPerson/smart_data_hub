@@ -17,6 +17,9 @@ function homeAndDrawerCases({ people, api, project, pageFor, visit, env, sql, su
             [username, 'private-fixture', '首页走查成员', 'user', 'active']);
         const [reader] = await sql(env.dbPath, 'SELECT id,username,display_name,role FROM users WHERE username=?', [username]);
         await api(people.pm, 'POST', '/projects/' + pid + '/members', { user_id: reader.id, party_id: null }, 201);
+        const idleName='待办筛选空闲对照_'+suffix;
+        const idlePid=await project(idleName);
+        await api(people.pm,'POST','/projects/'+idlePid+'/members',{user_id:reader.id,party_id:null},201);
         const holder = await pageFor(reader, options.mutation);
         try {
             const seen = [];
@@ -33,6 +36,7 @@ function homeAndDrawerCases({ people, api, project, pageFor, visit, env, sql, su
             await card.waitFor();
             assert.strictEqual(await card.locator('.sbui-action-strip').count(), 0);
             const plan = await api(people.pm, 'GET', '/projects/' + pid + '/plan');
+            await api(people.pm, 'POST', '/nodes/' + plan.nodes[0].id + '/start', {});
             await api(people.pm, 'POST', '/nodes/' + plan.nodes[0].id + '/tasks', { title: '本人待处理实测', assignee_user_id: reader.id }, 201);
             await target('step6-default-view', async () => {
                 await visit(holder.page, '');
@@ -40,6 +44,16 @@ function homeAndDrawerCases({ people, api, project, pageFor, visit, env, sql, su
                 await holder.page.locator('.sbui-guide-banner').getByText('本人待处理实测').waitFor();
                 await card.locator('.sbui-action-strip').getByText('本人待处理实测').waitFor();
             });
+            const filter=holder.page.getByRole('button',{name:/有待办的项目/});
+            const idle=holder.page.locator('article.sbui-project-card').filter({hasText:idleName});
+            await idle.waitFor();
+            assert.strictEqual(await filter.count(),1);
+            assert.strictEqual(await holder.page.getByRole('button',{name:'仅看需我处理',exact:true}).count(),0);
+            await filter.click();
+            await idle.waitFor({state:'hidden'});
+            await card.waitFor();
+            await filter.click();
+            await idle.waitFor();
             await target('step6-explicit-home', async () => {
                 await card.locator('.sbui-action-strip a').click();
                 await holder.page.locator('.sbui-drawer').getByRole('heading', { name: '本人待处理实测', exact: true }).waitFor();
@@ -152,7 +166,7 @@ function homeAndDrawerCases({ people, api, project, pageFor, visit, env, sql, su
             ]);
             await basisDialog.locator('form[data-submitting="true"]').waitFor();
             const rail = page.locator('.sbui-project-rail');
-            await rail.locator('a[href*="tab=opinions"]').evaluate((link) => link.click());
+            await rail.locator('a[href*="tab=members"]').evaluate((link) => link.click());
             assert.strictEqual(new URL(page.url()).hash, currentHash);
             await target('step6-drawer-kept', async () => {
                 await page.evaluate(() => new Promise((resolve) => {
@@ -409,11 +423,12 @@ function handoffCases({ people, api, project, assignParty, pageFor, visit, suffi
         assert.strictEqual(await rail(page).locator('a[href*="node=' + dev.id + '"]').count(), 0);
         const other = await project('旧地址项目边界_' + suffix);
         const otherPlan = await pmCall('GET', '/projects/' + other + '/plan');
+        const activeNode = plan.nodes.find(n=>n.template_key==='p_closing');
+        await pmCall('POST', '/nodes/' + activeNode.id + '/start', {});
         const task = (await pmCall('POST', '/nodes/' + node.id + '/tasks', { title: '地址测试项目内任务', assignee_user_id: people.pm.id }, 201)).task;
-        const opinion = (await pmCall('POST', '/projects/' + pid + '/opinions', { title: '旧地址项目内意见', body: '用来确认外项目抽屉不会读取本项目原文。' }, 201)).opinion;
         await rejectedAddress(page, projectHref(pid, 'tab=plan&node=' + otherPlan.nodes[0].id + '&card=initiation-basis'), '该节点不属于当前项目');
         await rejectedAddress(page, projectHref(pid, 'tab=plan&node=' + dev.id + '&card=initiation-basis'), '该卡片不属于当前阶段');
-        await rejectedAddress(page, projectHref(other, 'tab=plan&work_task=' + task.id), '该任务不属于当前项目阶段');
+        await rejectedAddress(page, projectHref(other, 'tab=plan&work_task=' + task.id), '这条任务不属于当前项目阶段');
         assert.strictEqual(await page.getByText(task.title, { exact: true }).count(), 0);
         await rejectedAddress(page, projectHref(other, 'entry=' + record.id), '该登记不属于当前项目');
         assert.strictEqual(await page.getByText('地址测试的历史登记原文', { exact: true }).count(), 0);
@@ -421,14 +436,25 @@ function handoffCases({ people, api, project, assignParty, pageFor, visit, suffi
         assert.strictEqual(await page.getByText(packageText, { exact: true }).count(), 0);
         await rejectedAddress(page, projectHref(other, 'material_version=' + material.id), '该材料版本不属于当前项目');
         assert.strictEqual(await page.getByText('地址测试保留的材料原文', { exact: true }).count(), 0);
-        await rejectedAddress(page, projectHref(other, 'tab=opinions&opinion=' + opinion.id), '该意见不属于当前项目');
-        assert.strictEqual(await page.getByText(opinion.title, { exact: true }).count(), 0);
-        assert.strictEqual(await page.getByText(opinion.body, { exact: true }).count(), 0);
+        // 退役的意见 ID 与真实任务可以同号，旧地址只能进入本项目概览。
+        for (const destination of [pid,other]) {
+            const fetched=[];
+            const track=req=>{ const p=new URL(req.url()).pathname; if (/\/(?:tasks|opinions)\/\d+$/.test(p)) fetched.push(p); };
+            page.on('request',track);
+            try {
+                await visit(page,projectHref(destination,'tab=opinions&opinion='+task.id));
+                await page.getByRole('heading',{name:'节点推进',exact:true}).waitFor();
+                assert.strictEqual(await drawer(page).count(),0);
+                assert.deepStrictEqual(fetched,[],'已下线意见编号不能触发任务或意见详情读取');
+                assert.strictEqual(await page.getByText(task.title,{exact:true}).count(),0);
+            } finally {page.off('request',track);}
+        }
         const member = (await pmCall('POST', '/projects/' + pid + '/members', { user_id: people.outsider.id, party_id: null }, 201)).member;
-        const reads = ['', '/plan', '/materials', '/opinions'].map((tail) => '/projects/' + pid + tail);
-        for (const route of reads) await api(people.outsider, 'GET', route);
+        const reads = ['', '/plan', '/materials'].map(tail => '/projects/' + pid + tail);
+        const protectedReads = [...reads, '/projects/' + pid + '/tasks', '/tasks/' + task.id];
+        for (const route of protectedReads) await api(people.outsider, 'GET', route);
         await pmCall('POST', '/members/' + member.id + '/remove', { reason: '核实项目资料不会继续显示给已移出成员' });
-        for (const route of reads) {
+        for (const route of protectedReads) {
             const denied = await api(people.outsider, 'GET', route, undefined, 404);
             assert.strictEqual(denied.code, 'SYSBUILD_NOT_FOUND', route);
         }
@@ -455,16 +481,11 @@ function handoffCases({ people, api, project, assignParty, pageFor, visit, suffi
         await confirmVersion(await prepareInitiation(active, start), people.owner);
         await planRange(active, activePlan);
         await pmCall('POST', '/nodes/' + development.id + '/start', {});
-        const doneTitle = '已经有结论的库存核对意见';
         const pendingTitle = '请负责人核对库存短信调整';
-        const dismissed = (await pmCall('POST', '/projects/' + active + '/opinions',
-            { title: doneTitle, body: '库存核对的旧流程已经覆盖本事项。' }, 201)).opinion.id;
-        await pmCall('POST', '/opinions/' + dismissed + '/actions',
-            { action: 'triage', category: 'problem', decision: 'no', text: '继续沿用已有的库存记录' });
-        const pending = (await api(people.outsider, 'POST', '/projects/' + active + '/opinions',
-            { title: pendingTitle, body: '保留站内提醒，短信接口建议从本期范围移出。', estimated_hours: 0 }, 201)).opinion.id;
-        await pmCall('POST', '/opinions/' + pending + '/actions',
-            { action: 'triage', category: 'cut', decision: 'continue', text: '请原范围需求部门核对替代方案。' });
+        const pendingItem = (await api(people.outsider,'POST','/nodes/'+development.id+'/tasks',{title:pendingTitle,body:'保留站内提醒，短信配套按后续范围决定。'},201)).task;
+        const pending = pendingItem.id;
+        const classified=await pmCall('POST','/tasks/'+pending+'/classify',{expected_rev:pendingItem.rev,kind:'improvement',scope_impact:'decrease',disposition:'now'});
+        assert.ok(classified.task.confirm_rounds.some(r=>r.status==='pending'));
         const pausedPlan = await pmCall('GET', '/projects/' + paused + '/plan');
         await pmCall('POST', '/nodes/' + pausedPlan.nodes.find((n) => n.template_key === 'b_dev').id + '/start', {});
         await api(people.admin, 'POST', '/projects/' + paused + '/status', { to: 'paused', reason: '演示暂缓后恢复前的阶段状态' });
@@ -520,16 +541,12 @@ function handoffCases({ people, api, project, assignParty, pageFor, visit, suffi
                 await developer.page.locator('.sbui-head-estimate .sbui-countdown.warning').waitFor();
                 await snap(developer.page, width, '阶段-开发负责人');
 
-                await visit(responsible.page, projectHref(active, 'tab=opinions'));
-                const row = responsible.page.getByRole('row').filter({ hasText: pendingTitle });
-                await target('step6-pending-opinion', async () => {
-                    await row.getByText('待需求方负责人同意', { exact: true }).waitFor();
-                    await row.getByText(development.name + ' #' + development.id, { exact: true }).waitFor();
-                    await row.getByText('库存管理需求部门 · ' + people.delegate.display_name, { exact: true }).waitFor();
-                    assert.strictEqual(await responsible.page.getByRole('link', { name: doneTitle, exact: true }).count(), 0);
-                    assert.strictEqual(await rail(responsible.page).getByRole('link', { name: /^意见/ }).locator('.sbui-rail-count').innerText(), '1');
-                });
-                await snap(responsible.page, width, '意见-需求负责人');
+                await visit(responsible.page,projectHref(active,'tab=plan&node='+development.id));
+                const row=responsible.page.locator('.sbui-item-list').getByRole('row').filter({hasText:pendingTitle});
+                await row.locator('.sbui-item-title').waitFor();
+                await row.getByText(/待需求部门确认/).waitFor();
+                assert.strictEqual(await rail(responsible.page).locator('a[href*="tab=opinions"]').count(),0);
+                await snap(responsible.page,width,'任务-需求负责人');
 
                 await visit(page, projectHref(active, 'tab=plan&node=' + start.id + '&card=initiation-basis'));
                 // R2：立项依据与确认合并为一个抽屉，已生效的项目这里没有上传按钮，改核对抽屉标题与状态条。
@@ -540,17 +557,15 @@ function handoffCases({ people, api, project, assignParty, pageFor, visit, suffi
                 assert.ok(Math.abs(box.width - 680) <= 1 && Math.abs(box.y - 64) <= 1, JSON.stringify(box));
                 await snap(page, width, '立项依据抽屉-PM');
             }
-            await responsible.page.getByRole('link', { name: '全部意见', exact: true }).click();
-            await responsible.page.getByRole('link', { name: doneTitle, exact: true }).waitFor();
-            await responsible.page.getByRole('row').filter({ hasText: pendingTitle }).getByRole('link', { name: pendingTitle, exact: true }).click();
-            await drawer(responsible.page).getByRole('button', { name: '本人表态', exact: true }).waitFor();
-            await drawer(responsible.page).getByRole('button', { name: '关闭抽屉', exact: true }).click();
-            await responsible.page.getByRole('link', { name: doneTitle, exact: true }).waitFor();
-            await visit(leader.page, projectHref(active, 'tab=opinions&opinion=' + pending));
-            await drawer(leader.page).getByRole('heading', { name: '需求部门表态', exact: true }).waitFor();
-            assert.strictEqual(await leader.page.getByRole('button', { name: '本人表态', exact: true }).count(), 0);
-            assert.strictEqual(await rail(leader.page).locator('a[href*="tab=notifications"]').count(), 0);
-            await snap(leader.page, 1024, '意见抽屉-需求领导');
+            await responsible.page.locator('.sbui-item-list').getByRole('link',{name:pendingTitle,exact:true}).click();
+            await drawer(responsible.page).locator('[data-party-id]').getByRole('button',{name:'同意',exact:true}).waitFor();
+            await drawer(responsible.page).getByRole('button',{name:'关闭抽屉',exact:true}).click();
+            await responsible.page.locator('.sbui-item-list').getByRole('link',{name:pendingTitle,exact:true}).waitFor();
+            await visit(leader.page,projectHref(active,'tab=plan&node='+development.id+'&work_task='+pending));
+            await drawer(leader.page).locator('.sbui-item-detail').waitFor();
+            assert.strictEqual(await drawer(leader.page).getByRole('button',{name:'同意',exact:true}).count(),0);
+            assert.strictEqual(await rail(leader.page).locator('a[href*="tab=notifications"]').count(),0);
+            await snap(leader.page,1024,'任务抽屉-需求领导');
         } finally {
             await developer.context.close();
             await responsible.context.close();
@@ -587,7 +602,6 @@ const MUTATIONS = [
     { id: 'step6-direct-unauthorized-tab-is-opened', file: 'sysbuild-page.js', from: "const tab = tabIsVisible(requestedTab, detail) ? requestedTab : 'overview';", to: "const tab = requestedTab;", expect: LEGACY, expectFailure: '[step6-direct-disallowed-tab]' },
     { id: 'step6-legacy-rev-loses-to-project', file: 'sysbuild-ui.js', from: "params.has('rev') ? 'revision'", to: "params.has('rev') && !params.has('project') ? 'revision'", expect: LEGACY, expectFailure: '[step6-revision-first]' },
     { id: 'step6-legacy-task-loses-to-project', file: 'sysbuild-ui.js', from: "params.has('task') ? 'task'", to: "params.has('task') && !params.has('project') ? 'task'", expect: LEGACY, expectFailure: '[step6-task-first]' },
-    { id: 'step6-opinion-list-includes-concluded-by-default', file: 'sysbuild-work.js', from: 'filter((item) => all || item.is_pending)', to: 'filter(() => true)', expect: VISUAL, expectFailure: '[step6-pending-opinion]' },
 ];
 
 module.exports = { defineCases, MUTATIONS };

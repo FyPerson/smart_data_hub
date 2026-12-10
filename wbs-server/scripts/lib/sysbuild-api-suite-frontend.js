@@ -49,13 +49,20 @@ function defineFrontendCases(T) {
             const detail = (await call(uid, 'GET', '/notices/' + notice.id)).notice;
             assert.ok(!('objection' in detail), '详情没有 objection 键（C6-RC54）');
             assert.strictEqual(detail.kind, 'schedule_change');
+            const panel = await call(uid, 'GET', '/notices/' + notice.id + '/notifications');
+            assert.strictEqual(panel.actions.schedule, uid === U.pm, '查看自己的知会或以普通管理员查看，不提升为 PM 发送权限');
+            if (uid !== U.pm) assert.deepStrictEqual(panel.notifications.schedule, [], '只给发送者查看逐人发送状态');
             assert.strictEqual((await api(uid, 'GET', '/sysbuild/my/notices')).status, 200, '读 /my/notices 列表');
         }
         const absent = await api(U.ro, 'GET', '/sysbuild/notices/999999999');
+        const panelAbsent = await api(U.ro, 'GET', '/sysbuild/notices/999999999/notifications');
         for (const uid of [U.ro, U.m1, U.x1, U.out]) {
             const denied = await api(uid, 'GET', '/sysbuild/notices/' + notice.id);
             expectErr(denied, 404, 'SYSBUILD_NOT_FOUND');
             assert.deepStrictEqual(denied.body, absent.body, '其他可见者不能枚举知会详情');
+            const panelDenied = await api(uid, 'GET', '/sysbuild/notices/' + notice.id + '/notifications');
+            expectErr(panelDenied, 404, 'SYSBUILD_NOT_FOUND');
+            assert.deepStrictEqual(panelDenied.body,panelAbsent.body,'手动通知面板与知会详情使用相同的对象可见性');
         }
         assert.deepStrictEqual((await call(U.out, 'GET', '/my/notices')).items, [], '非成员读 /my/notices 为空（接替 entries.js:733）');
         assert.strictEqual(await viewCount(), viewsBefore, '读知会详情与 /my/notices 列表（含非成员 404 读）不写浏览记录');

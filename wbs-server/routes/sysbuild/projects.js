@@ -146,7 +146,8 @@ function createProjectRoutes(ctx) {
   }
 
   // ── 读库小助手 ──────────────────────────────────────────────────────────────────────────
-  const PROJECT_COLS = 'p.id AS id, p.system_name AS system_name, p.phase_name AS phase_name, p.build_type AS build_type, p.goal AS goal, p.oa_number AS oa_number, p.initiated_on AS initiated_on, p.pm_user_id AS pm_user_id, p.status AS status, p.created_by AS created_by, p.created_at AS created_at, p.updated_at AS updated_at, COALESCE(u.display_name, u.username) AS pm_name';
+  const PROJECT_COLS = 'p.id AS id, p.system_name AS system_name, p.phase_name AS phase_name, p.build_type AS build_type, p.goal AS goal, p.oa_number AS oa_number, p.initiated_on AS initiated_on, p.pm_user_id AS pm_user_id, p.status AS status, p.created_by AS created_by, p.created_at AS created_at, p.updated_at AS updated_at, COALESCE(u.display_name, u.username) AS pm_name' +
+    ", EXISTS (SELECT 1 FROM sysbuild_nodes n LEFT JOIN sysbuild_batches b ON b.id = n.batch_id AND b.project_id = n.project_id WHERE n.project_id = p.id AND n.status = 'in_progress' AND (n.batch_id IS NULL OR b.id IS NOT NULL)) AS has_active_stage";
   const PROJECT_FROM = 'FROM sysbuild_projects p LEFT JOIN users u ON u.id = p.pm_user_id';
   async function loadProjectRow(q, pid) {
     return q.get(`SELECT ${PROJECT_COLS} ${PROJECT_FROM} WHERE p.id = ?`, [pid]);

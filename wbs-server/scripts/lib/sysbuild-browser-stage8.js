@@ -491,6 +491,15 @@ function defineCases(T) {
             assert.strictEqual(recipients.length, 1, '[前提] 推后后项目内改期知会恰 1 条（单个需求部门，发给现任负责人）');
             assert.strictEqual(recipients[0].member, s.role.ownerMember, '[前提] 该知会的接收人是现任负责人');
             const noticeId = recipients[0].id;
+            assert.deepStrictEqual(await sql(env.dbPath,"SELECT id FROM sysbuild_send_intents WHERE project_id=? AND ref_type='notice' AND ref_id=?",[pid,noticeId]),[],'改期仅先创建站内知会');
+            await visit(page,'#project='+pid+'&tab=plan&node='+milestone.id);
+            await page.locator('.sbui-stage-header-ops details summary').click();
+            await page.getByRole('button',{name:'查看排期记录',exact:true}).click();
+            const [scheduleSend]=await Promise.all([
+                page.waitForResponse(r=>r.request().method()==='POST' && r.url().endsWith('/notices/'+noticeId+'/notify')),
+                page.getByRole('button',{name:'通知需求部门负责人',exact:true}).click(),
+            ]);
+            assert.strictEqual(scheduleSend.status(),200,await scheduleSend.text());
             // 3 补发前提：没有其他符合补发条件的记录（先等本项目没有 pending 意图，再邀请，口径同 notify-core.js intentFailedWhere）
             await sql(env.dbPath, 'UPDATE users SET dingtalk_user_id = ? WHERE id = ?', ['browser-stub-recipient-' + suffix, people.member.id]);
             const waitNoPending = async () => {
@@ -505,6 +514,13 @@ function defineCases(T) {
             const next = (await api(people.pm, 'POST', '/packages/' + init.id + '/versions', {}, 201)).version;
             await api(people.pm, 'POST', '/package-versions/' + next.id + '/submit', {});
             const pending = (await api(people.pm, 'GET', '/package-versions/' + next.id + '/confirm-tasks')).tasks[0].current_revision;
+            assert.deepStrictEqual(await sql(env.dbPath,"SELECT id FROM sysbuild_send_intents WHERE project_id=? AND ref_type='confirm_revision' AND ref_id=?",[pid,pending.id]),[],'确认修订提交不自动发送');
+            await visit(page,'#project='+pid+'&rev='+pending.id);
+            const [confirmSend]=await Promise.all([
+                page.waitForResponse(r=>r.request().method()==='POST' && r.url().endsWith('/confirm-revisions/'+pending.id+'/notify')),
+                page.getByRole('button',{name:'通知确认人',exact:true}).click(),
+            ]);
+            assert.strictEqual(confirmSend.status(),200,await confirmSend.text());
             await waitNoPending();
             const intent = (await sql(env.dbPath, "SELECT id, attempts FROM sysbuild_send_intents WHERE project_id = ? AND ref_type = 'confirm_revision' AND ref_id = ?", [pid, pending.id]))[0];
             const stray = await sql(env.dbPath, "SELECT id, purpose, ref_type, ref_id, recipient_user_id, status, last_error FROM sysbuild_send_intents WHERE project_id = ? AND status IN ('failed', 'pending') ORDER BY id", [pid]);

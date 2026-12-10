@@ -529,7 +529,7 @@ function createAttachmentRoutes(ctx) {
       const frozen = await isAttachmentFrozen(q, aid);
       // 历史归档留痕的附件只有平台管理员可遮蔽 / 删除（用户 12-02 Q1：「管理员」只指平台管理员，普通 admin 角色账号不算）；与写端点同一判定。
       const archivedLocked = await isHistoricalArchiveAttachment(q, aid) && !rules.canProxyAsSuperAdmin(access);
-      const evidence = await q.get("SELECT id FROM sysbuild_attachment_bindings WHERE attachment_id = ? AND owner_type IN ('schedule_record', 'golive_event', 'opinion_assessment') LIMIT 1", [aid]);
+      const evidence = await q.get("SELECT id FROM sysbuild_attachment_bindings WHERE attachment_id = ? AND owner_type IN ('schedule_record', 'golive_event', 'task_impact') LIMIT 1", [aid]);
       const permitted = (can) => {
         try { rules.assertCan(access, can, { writeKind: 'attachment' }); return true; }
         catch (err) { if (err.status === 403 || err.status === 409) return false; throw err; }
@@ -607,11 +607,11 @@ function createAttachmentRoutes(ctx) {
       //   与已冻结的一样不能普通软删除（凭据一删，改期的依据就没了），受控遮蔽仍可用。
       //   上线及开发评估截图同样保留凭据绑定，仍可受控遮蔽。
       const evidenceBound = await q.get(
-        "SELECT owner_type FROM sysbuild_attachment_bindings WHERE attachment_id = ? AND owner_type IN ('schedule_record', 'golive_event', 'opinion_assessment') LIMIT 1",
+        "SELECT owner_type FROM sysbuild_attachment_bindings WHERE attachment_id = ? AND owner_type IN ('schedule_record', 'golive_event', 'task_impact') LIMIT 1",
         [aid]
       );
       if (evidenceBound) {
-        const kind = evidenceBound.owner_type === 'opinion_assessment' ? '开发评估' : '确认 / 改期';
+        const kind = evidenceBound.owner_type === 'task_impact' ? '事项影响评估' : '确认 / 改期';
         throw makeError(409, 'SYSBUILD_STATE', `附件已作为${kind}凭据，不能删除；如需隐藏请由项目经理遮蔽`);
       }
       const r = await q.run("UPDATE sysbuild_attachments SET deleted_at = datetime('now','localtime'), deleted_by = ? WHERE id = ? AND deleted_at IS NULL", [uid, aid]);

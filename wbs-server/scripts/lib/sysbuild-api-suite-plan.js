@@ -156,8 +156,6 @@ function definePlanCases(T) {
       node_admin_complete: 'close',
       record_remove: 'resolve',
       work_task_admin_edit: 'resolve',
-      opinion_admin_edit: 'resolve',
-      opinion_void: 'resolve',
       node_rename: 'maintain', node_add: 'maintain', node_reorder: 'maintain', schedule_plan: 'maintain', schedule_correct: 'maintain',
       // C3b 新动作（本测试断言键集合全等，随 OBJECT_OPS 同步；C3b 围栏外的一处改动，见 C3b 报告「偏离」；#212 C7 起模块 / 条目 / 条目集合修订的七个键删除）
       package_create: 'maintain', package_version_create: 'maintain', package_version_edit: 'maintain',
@@ -168,9 +166,10 @@ function definePlanCases(T) {
       // C5 S-S1a 登记与办理（同上：随 OBJECT_OPS 同步；类别手写：写登记按时段分 register_process / register_supplement，其余办理 = resolve 行）；#212 C6 起办理动作只剩更正与作废，
       //   办理规则键（结论 / 仅供参考 / 标记 / 交裁定 / 知会异议 / 结论确认 / 拆分 / 归属 / 记单号 / 对已有结论提异议 / 改期知会异议，共 15 个）随 S4 / S7 删除
       entry_create_process: 'register_process', entry_create_supplement: 'register_supplement',
-      opinion_create: 'maintain', opinion_triage: 'maintain', opinion_assess: 'maintain',
-      opinion_dispose: 'maintain', opinion_cut_decide: 'accept', opinion_cut_withdraw: 'maintain',
-      opinion_notify_triage: 'maintain',
+      task_assign:'maintain', task_classify:'maintain', task_return:'maintain', task_withdraw:'maintain', task_impact:'maintain',
+      task_confirm_decide:'accept', task_confirm_restart:'maintain', task_notify_triage:'maintain', task_notify_impact:'maintain',
+      task_notify_impact_ready:'maintain', task_notify_confirm:'maintain', task_notify_result:'maintain', task_notify_confirm_result:'maintain', task_notify_review:'maintain',
+      confirm_manual_notify:'resolve', schedule_manual_notify:'resolve', notify_objection_pm:'accept',
       work_task_create: 'maintain', work_task_notify: 'maintain', work_task_result: 'maintain',
       // FB-1（用户 12-02 Q1–Q5）：直接完成 / 复核 / 固定测试地址维护 = maintain；历史归档登记（Q4）与归档上锁 = resolve（与更正 / 作废同类，四态都按各自 can 判）
       work_task_complete: 'maintain', work_task_review: 'maintain', test_env_update: 'maintain',

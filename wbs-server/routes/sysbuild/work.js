@@ -8,10 +8,14 @@ const { operatorNameOf } = require('./confirm-core');
 const { readId, readText } = require('./membership-people');
 const { effectiveOverallVersionId } = require('./packages');
 const work = require('./work-core');
-const workNotify = require('./work-notify');
 const notifyCore = require('./notify-core');
 const removals = require('./removals');
 const intentSkip = require('./intent-skip');
+const { taskRemovalBlocker } = require('./task-facts');
+const taskRounds = require('./task-rounds');
+const { registerTaskConfirm } = require('./task-confirm-api');
+const { registerTaskSummary } = require('./task-summary');
+const { registerItemNotify, notices: itemNotices, ROUND_KINDS: itemRoundKinds, lastRound: itemLastRound, recipientsFor: itemRecipientsFor, intentFloor: itemIntentFloor } = require('./item-notify');
 
 const TITLE_MAX = 100;
 const BODY_MAX = 4000;
@@ -27,7 +31,7 @@ const has = (body, field) => Object.hasOwn(body, field);
 const { invalid, invalidState } = work;
 
 function hoursOf(value) {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) throw invalid('工时须为非负数字', 'estimated_hours');
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 100000) throw invalid('工时须为 0 至 100000 的数字', 'work_hours');
   return value;
 }
 
@@ -83,69 +87,38 @@ function emptyTaskReview(notifySummary = null) {
   };
 }
 
-function opinionTarget(context, opinion, approval) {
-  const pmUserId = context.identity.project?.pm_user_id;
-  const hasPm = pmUserId !== null && pmUserId !== undefined;
-  return {
-    opinionStatus: opinion?.status,
-    authorUserId: opinion?.author_user_id,
-    hasPm,
-    pmIsSelf: hasPm && Number(pmUserId) === Number(context.identity.userId),
-    isDevResponsible: context.developer?.userId === context.identity.userId,
-    isCutResponsible: approval?.responsible?.userId === context.identity.userId,
-    hasCutResponsible: !!approval?.responsible, // 平台管理员代办表态的前置：该部门有现任负责人
-    cutStatus: approval?.row?.status,
-    // 作废闸门（rules OPINION_VOID_GATED）：意见行须带 void_event_id 列（removals.opinionVoidColumn）；没带 = undefined = 事实未知，闸门拒绝。
-    opinionVoided: opinion && Object.hasOwn(opinion, 'void_event_id') ? opinion.void_event_id !== null : undefined,
-  };
-}
-// 开发评估的登记方式：平台管理员代办（不要求截图，2026-11-27 用户定）、PM 代录（须带截图）、开发负责人本人。
-//   平台管理员先判：他兼任本项目 PM（比如接管之后）时仍按管理员代办，不因为成了 PM 反而要补截图（codex 290 号 HIGH）；
-//   他本人就是现任开发负责人时算本人评估。其余人的判定与原来相同：PM 与参与方身份互斥，是 PM 即代录，否则只可能是开发负责人本人。
-function assessModeOf(identity, target) {
-  if (rules.canProxyAsSuperAdmin(identity) && !target.isDevResponsible) return 'admin';
-  if (identity.isPm) return 'proxy';
-  return 'dev';
+const isSkippedIntent = (row) => row.status === 'sent' && typeof row.last_error === 'string' && row.last_error.startsWith('无需发送：');
+const isDeliveredIntent = (row) => row.status === 'sent' && !isSkippedIntent(row);
+// 380 M-3：「最近一次送达」只有这一个选法——已送达（status = sent 且不是「无需发送」的跳过）的意图里送达时刻最晚的那条（updated_at，缺则 created_at；同一时刻取编号大的）。
+//   摘要（summarizeIntents：last_sent_at / last_sent_intent_id / 已读标记按这条查）与查已读端点（notify-read-status）都调用本函数，时间、意图编号与已读标记取自同一条意图；
+//   旧意图后补发时编号小的反而是最近送达的那条，不能再取编号最大的。没有已送达的意图返回 null。
+function pickLatestDelivered(rows) {
+  let best = null;
+  for (const row of rows) {
+    if (!isDeliveredIntent(row)) continue;
+    if (best === null) { best = row; continue; }
+    const at = row.updated_at || row.created_at || '';
+    const bestAt = best.updated_at || best.created_at || '';
+    if (at > bestAt || (at === bestAt && Number(row.id) > Number(best.id))) best = row;
+  }
+  return best;
 }
 
-function opinionActions(context, opinion) {
-  const { identity } = context;
-  const target = opinionTarget(context, opinion);
-  const assess = rules.opAllowed('opinion_assess', identity, identity.project, target);
-  return {
-    triage: rules.opAllowed('opinion_triage', identity, identity.project, target),
-    assess,
-    assess_mode: assess ? assessModeOf(identity, target) : null,
-    dispose: rules.opAllowed('opinion_dispose', identity, identity.project, target),
-    cut_withdraw: rules.opAllowed('opinion_cut_withdraw', identity, identity.project, target),
-    notify_triage: rules.opAllowed('opinion_notify_triage', identity, identity.project, target),
-    // 平台管理员整理记录（12-08）：编辑、作废、移除。作废与移除另有引用阻断（派生了任务、删减审批中、已计入范围调整），读接口只给是否有权，阻断原因在写端点返回。
-    admin_edit: rules.opAllowed('opinion_admin_edit', identity, identity.project, { removed: false }),
-    void: rules.opAllowed('opinion_void', identity, identity.project, { removed: false, voided: target.opinionVoided !== false, blocker: null }),
-    admin_remove: rules.opAllowed('record_remove', identity, identity.project, { removed: false, blocker: null }),
-  };
-}
-
-// FB-1e L1（306）/ L-1：时间字段按「时刻取最大值」，不按意图编号取遇到的第一条——旧意图可以在新意图之后才补发 / 重试，编号次序与处理时刻会相反。
-//   时刻都是 datetime('now','localtime') 写的同一格式文本（YYYY-MM-DD HH:MM:SS），可直接比字典序。status 仍按「最新创建（编号最大）的意图」判（rows 按编号新到旧，rows[0]），口径与时间字段分开。
-//   skippedAttemptAt = { 意图编号: 该意图最后一次非跳过尝试的时刻 }（调用方从 send_intent_attempted 事件取，见 skippedAttemptTimes）：已被跳过的意图，updated_at 已被跳过那次覆盖，
-//   此前真实发生过的尝试时刻只存在于事件里；事件里取不到（旧数据没有事件、事件载荷损坏）就记为不可得——该意图不参与 last_attempt_at，不拿被覆盖的 updated_at 充数。
 function summarizeIntents(rows, skippedAttemptAt) {
   if (!Array.isArray(rows) || rows.length === 0) {
-    return { status: 'none', sent_count: 0, attempt_count: 0, last_sent_at: null, last_attempt_at: null, last_error: null };
+    return { status: 'none', sent_count: 0, attempt_count: 0, last_sent_at: null, last_attempt_at: null, last_error: null, last_sent_intent_id: null, read: false, read_at: null };
   }
-  const isSkipped = (row) => row.status === 'sent' && typeof row.last_error === 'string' && row.last_error.startsWith('无需发送：');
-  const isDelivered = (row) => row.status === 'sent' && !isSkipped(row);
+  const isSkipped = isSkippedIntent;
+  const isDelivered = isDeliveredIntent;
   const later = (a, b) => (a === null || (b !== null && b > a) ? b : a);
   let sentCount = 0;
   let attemptCount = 0;
-  let lastSentAt = null;
   let lastAttemptAt = null;
+  const latestDelivered = pickLatestDelivered(rows);
+  const lastSentAt = latestDelivered ? (latestDelivered.updated_at || latestDelivered.created_at || null) : null;
+  const lastSentIntentId = latestDelivered ? Number(latestDelivered.id) : null;
   for (const row of rows) {
-    if (isDelivered(row)) {
-      sentCount += 1;
-      lastSentAt = later(lastSentAt, row.updated_at || row.created_at || null);
-    }
+    if (isDelivered(row)) sentCount += 1;
     // B8（298 L1）/ FB-1c L1（304）：attempt_count 的口径 = 意图处理次数——各意图 attempts 之和，不是意图条数。attempts 在意图每次走到「发送成功 / 发送失败」结果时加 1
     //   （含收件人账号停用记 failed 的那次：它没有真的调用钉钉，但仍是一次被处理的尝试，按此口径接受）；还没试过的 pending 是 0。
     //   后来被跳过（「无需发送」）的意图保留它此前已发生的尝试次数（跳过本身不改 attempts，也不清零）。
@@ -166,6 +139,10 @@ function summarizeIntents(rows, skippedAttemptAt) {
     last_sent_at: lastSentAt,
     last_attempt_at: lastAttemptAt,
     last_error: latestStatus === 'sent' ? null : (latest.last_error || null),
+    // 补充方案 F5：最近一次真正送达的意图编号（查已读按它查）；read / read_at 由加载函数按已固化的已读事件补上（attachReadState）
+    last_sent_intent_id: lastSentIntentId,
+    read: false,
+    read_at: null,
   };
 }
 
@@ -200,7 +177,7 @@ function readExpectedReviewEvent(body) {
 //   任务提醒（notify）不收这个字段。返回里 expectedSubmission：undefined = 没带（沿用现状）；null / 正整数 = 带了，写事务内与当前轮比对。
 function readNotifyBody(body, allowExpectedSubmission) {
   if (body === undefined || body === null) return { forceResend: false, expectedSubmission: undefined };
-  work.onlyFields(body, allowExpectedSubmission ? ['force_resend', 'expected_submission_event_id'] : ['force_resend']);
+  work.onlyFields(body, allowExpectedSubmission ? ['force_resend', 'expected_submission_event_id', 'expected_rev'] : ['force_resend','expected_rev']);
   if (has(body, 'force_resend') && typeof body.force_resend !== 'boolean') throw invalid('force_resend 必须是布尔值', 'force_resend');
   return { forceResend: body.force_resend === true, expectedSubmission: allowExpectedSubmission ? readExpectedSubmission(body, false) : undefined };
 }
@@ -234,65 +211,18 @@ function createWorkRoutes({ db, logger, readonlyIds, writeRoles, attachmentHelpe
     return { identity, developer, memberSide: party?.side || null };
   }
 
-  // 被平台管理员移除的意见按不存在处理（详情与所有写端点 404）；作废的仍可读，带 void_event_id 供作废闸门判定。
-  const loadOpinion = (q, id) => q.get(`SELECT o.*, ${removals.opinionVoidColumn('o')} FROM sysbuild_opinions o WHERE o.id = ?${removals.notRemovedSql('o', 'opinion')}`, [id]);
-  async function opinionContext(q, id, user) {
-    const opinion = await loadOpinion(q, id);
-    if (!opinion) throw rules.notFound();
-    const context = await projectContext(q, opinion.project_id, user);
-    return { opinion, context };
-  }
-
-  async function opinionDetail(q, context, opinion) {
-    const attachments = await work.attachmentsOf(q, opinion.project_id, 'opinion', opinion.id);
-    const assessmentAttachments = await work.attachmentsOf(q, opinion.project_id, 'opinion_assessment', opinion.id);
-    const approvals = opinion.cut_scope_version_id === null ? [] : await cutRowsOf(q, opinion);
-    for (const row of approvals) {
-      const responsible = opinion.status === 'cut_approval' ? await work.responsibleUser(q, opinion.project_id, row.party_id) : null;
-      row.can_decide = rules.opAllowed('opinion_cut_decide', context.identity, context.identity.project, opinionTarget(context, opinion, { row, responsible }));
-      row.decide_mode = row.can_decide ? (responsible?.userId === context.identity.userId ? 'self' : 'admin') : null; // admin = 平台管理员代办
-      row.by_admin_proxy = await cutDecidedByProxy(q, row);
-      // 代办表单要写明代的是谁，并把这位负责人的授权编号带回来由写端复核（期间换了负责人就拒绝，codex 290 / 292 号）。只在可代办时给。
-      row.proxy_for = row.decide_mode === 'admin'
-        ? { delegation_id: responsible.delegationId, name: (await q.get('SELECT COALESCE(display_name, username) AS name FROM users WHERE id = ?', [responsible.userId]))?.name ?? null }
-        : null;
-    }
-    // 开发意见是不是平台管理员代办的：库里与 PM 代录同记为 proxy，区别只在评估事件里（by_super_admin）。
-    let assessmentByAdmin = false;
-    if (opinion.assessment_source === 'proxy') {
-      const event = await q.get(
-        "SELECT payload_json FROM sysbuild_events WHERE project_id = ? AND object_type = 'opinion' AND object_id = ? AND event_type = 'opinion_assessed' ORDER BY id DESC LIMIT 1",
-        [opinion.project_id, opinion.id]
-      );
-      try { assessmentByAdmin = !!event && JSON.parse(event.payload_json)?.by_super_admin === true; } catch (_) { assessmentByAdmin = false; }
-    }
-    const task = opinion.outcome === 'now'
-      ? await q.get(`SELECT id, node_id FROM sysbuild_tasks WHERE project_id = ? AND source_opinion_id = ?${removals.notRemovedSql('sysbuild_tasks', 'work_task')}`, [opinion.project_id, opinion.id]) : null;
-    const notifyMap = await loadIntentSummaries(q, opinion.project_id, notifyCore.PURPOSES.OPINION_TRIAGE, notifyCore.REF_TYPES.OPINION, opinion.id, Number(context.identity.project.pm_user_id));
-    const triageNotifySummary = notifyMap[opinion.id] || summarizeIntents([]);
-    const voidRow = opinion.void_event_id === null || opinion.void_event_id === undefined ? null : await removals.voidOf(q, opinion.id);
-    return {
-      ...opinion,
-      // 平台管理员作废（12-08）：原因、时间、操作人；未作废为 null
-      voided: voidRow ? { reason: voidRow.reason, at: voidRow.at, by: voidRow.by_name } : null,
-      assessment_by_admin: assessmentByAdmin,
-      attachments,
-      assessment_attachments: assessmentAttachments,
-      approvals,
-      task: task || null,
-      triage_notify_summary: triageNotifySummary,
-      actions: opinionActions(context, opinion),
-    };
-  }
-  // recipientUserId：只汇总发给这个人的意图（意见初判提醒按现任 PM 判，换 PM 后旧收件人的记录不挡新 PM，B3）；
-  async function loadIntentSummaries(q, projectId, purpose, refType, refId = null, recipientUserId = null) {
-    const rows = await q.all(
+  //   opts.since：只汇总最近一次动作（updated_at，重试沿用旧意图编号时会刷新）不早于该时刻的意图（事项通知按环节切换时刻划界，用法见 item-notify.js intentFloor）；
+  //   opts.recipientOfRef = { 引用编号: 收件人 }：每个引用只汇总发给它指定的那个人的意图（任务通知按现任办理人汇总，换办理人后旧办理人的记录不再显示）。
+  async function loadIntentSummaries(q, projectId, purpose, refType, refId = null, recipientUserId = null, opts = {}) {
+    const since = opts.since ?? null;
+    const found = await q.all(
       `SELECT id, ref_id, recipient_user_id, status, attempts, last_error, created_at, updated_at
          FROM sysbuild_send_intents
-        WHERE project_id = ? AND purpose = ? AND ref_type = ? AND (? IS NULL OR ref_id = ?) AND (? IS NULL OR recipient_user_id = ?)
+        WHERE project_id = ? AND purpose = ? AND ref_type = ? AND (? IS NULL OR ref_id = ?) AND (? IS NULL OR recipient_user_id = ?) AND (? IS NULL OR updated_at >= ?)
         ORDER BY id DESC`,
-      [projectId, purpose, refType, refId, refId, recipientUserId, recipientUserId]
+      [projectId, purpose, refType, refId, refId, recipientUserId, recipientUserId, since, since]
     );
+    const rows = opts.recipientOfRef ? found.filter((r) => r.recipient_user_id === opts.recipientOfRef[r.ref_id]) : found;
     const grouped = Object.create(null);
     for (const row of rows) (grouped[row.ref_id] ??= []).push(row);
     const skippedAt = await skippedAttemptTimes(q, projectId, rows);
@@ -300,7 +230,24 @@ function createWorkRoutes({ db, logger, readonlyIds, writeRoles, attachmentHelpe
     for (const key of Object.keys(grouped)) {
       out[key] = summarizeIntents(grouped[key], skippedAt);
     }
+    await attachReadState(q, projectId, Object.values(out));
     return out;
+  }
+  // 补充方案 F5：最近一次送达的那条通知是否已查到已读（读 send_intent_read_confirmed 事件，与立项通知查已读同一份固化记录）。read_at 只放钉钉给的阅读时间，没给为 null。
+  async function attachReadState(q, projectId, summaries) {
+    for (const summary of summaries) {
+      if (!summary || !summary.last_sent_intent_id) continue;
+      const ev = await q.get(
+        "SELECT payload_json FROM sysbuild_events WHERE project_id = ? AND object_type = 'send_intent' AND object_id = ? AND event_type = 'send_intent_read_confirmed' ORDER BY id DESC LIMIT 1",
+        [projectId, summary.last_sent_intent_id]
+      );
+      if (!ev) continue;
+      let payload = null;
+      try { payload = JSON.parse(ev.payload_json); } catch (_) { payload = null; }
+      summary.read = true;
+      summary.read_at = payload && typeof payload.read_at === 'string' ? payload.read_at : null;
+    }
+    return summaries;
   }
   // FB-1e L1（306）：已被跳过（「无需发送」）却有过尝试的意图，最后一次非跳过尝试的时刻——取自 send_intent_attempted 事件（跳过那次已覆盖意图自己的 updated_at）。
   //   返回 { 意图编号: 时刻 }；没有对应事件（旧数据）或载荷读不出来的意图不在结果里，读侧按「不可得」处理（summarizeIntents）。事件 created_at 与意图 updated_at 同为 localtime 文本。
@@ -354,16 +301,19 @@ function createWorkRoutes({ db, logger, readonlyIds, writeRoles, attachmentHelpe
     const skippedAt = await skippedAttemptTimes(q, projectId, rows);
     const out = Object.create(null);
     for (const key of Object.keys(grouped)) out[key] = summarizeIntents(grouped[key], skippedAt);
+    await attachReadState(q, projectId, Object.values(out));
     return out;
   }
   // FB-1c M1（304）：这个收件人在这个对象上有没有收到过任何一条真正送达的通知（status = sent 且不是「无需发送」的跳过）。
   //   「需确认重发」按它判，不看最新一条意图的状态——确认重发后那次失败了，下一次未确认的请求仍然要求确认；列表仍用 summarizeIntents 显示最近一次尝试的结果。
-  async function deliveredBefore(q, projectId, purpose, refType, refId, recipientUserId) {
+  //   opts.since：与 loadIntentSummaries 同一界线，只认最近一次动作不早于该时刻的送达（事项通知的环节切换界线）。
+  async function deliveredBefore(q, projectId, purpose, refType, refId, recipientUserId, opts = {}) {
+    const since = opts.since ?? null;
     return !!(await q.get(
       `SELECT id FROM sysbuild_send_intents
         WHERE project_id = ? AND purpose = ? AND ref_type = ? AND ref_id = ? AND recipient_user_id = ?
-          AND status = 'sent' AND (last_error IS NULL OR last_error NOT LIKE '无需发送：%') LIMIT 1`,
-      [projectId, purpose, refType, refId, recipientUserId]
+          AND status = 'sent' AND (last_error IS NULL OR last_error NOT LIKE '无需发送：%') AND (? IS NULL OR updated_at >= ?) LIMIT 1`,
+      [projectId, purpose, refType, refId, recipientUserId, since, since]
     ));
   }
   async function loadIntentRow(q, intentId) {
@@ -375,21 +325,19 @@ function createWorkRoutes({ db, logger, readonlyIds, writeRoles, attachmentHelpe
   // 在途发送（B3，预筛 MED-2）：同一对象、同一收件人有创建不超过 RESEND_PENDING_MINUTES 分钟、还没出结果的 pending 意图，视为正在发送。
   //   手动发通知的三个端点在入队前都核这一条（force_resend 也不绕过：重发是「已发过再发」，不是「正在发再发」）；
   //   超过这个时长的 pending 属「待发送超时」，由补发处理，不挡新发。
-  async function inFlightIntent(q, projectId, purpose, refType, refId, recipientUserId) {
+  //   380 H-1：opts.since 与 loadIntentSummaries / deliveredBefore 同一界线（事项通知的环节切换时刻，item-notify.js intentFloor；意图按 updated_at 比）——给了就只认最近一次动作不早于它的在途意图，
+  //   上一环节遗留的在途 pending 不挡交回之后的新发送。只有事项类通知传；任务通知（work_task_notify）与验收提醒两处调用不传，行为照旧。同一秒内的先后不处理（已裁定为残余）。
+  async function inFlightIntent(q, projectId, purpose, refType, refId, recipientUserId, opts = {}) {
+    const floor = opts.since ?? null;
     return q.get(
       `SELECT id FROM sysbuild_send_intents
         WHERE project_id = ? AND purpose = ? AND ref_type = ? AND ref_id = ? AND recipient_user_id = ?
-          AND status = 'pending' AND created_at > datetime('now','localtime', ?) LIMIT 1`,
-      [projectId, purpose, refType, refId, recipientUserId, `-${notifyCore.RESEND_PENDING_MINUTES} minutes`]
+          AND status = 'pending' AND created_at > datetime('now','localtime', ?) AND (? IS NULL OR updated_at >= ?) LIMIT 1`,
+      [projectId, purpose, refType, refId, recipientUserId, `-${notifyCore.RESEND_PENDING_MINUTES} minutes`, floor, floor]
     );
   }
   const IN_FLIGHT_MESSAGE = '上一条通知还在发送中，请稍后刷新再看结果';
   // 这条砍需求表态是不是平台管理员代办的：表态人不是所依据授权的那位负责人。
-  async function cutDecidedByProxy(q, row) {
-    if (row.decided_by === null || row.decided_by === undefined || row.delegation_id === null || row.delegation_id === undefined) return false;
-    const holder = await q.get('SELECT m.user_id AS user_id FROM sysbuild_delegations d JOIN sysbuild_members m ON m.id = d.member_id WHERE d.id = ?', [row.delegation_id]);
-    return !!holder && holder.user_id !== null && Number(holder.user_id) !== Number(row.decided_by);
-  }
   async function bind(q, user, projectId, ownerType, ownerId, attachmentIds) {
     if (!attachmentIds.length) return [];
     return attachmentHelpers.bindStagedAttachments(q, {
@@ -404,357 +352,6 @@ function createWorkRoutes({ db, logger, readonlyIds, writeRoles, attachmentHelpe
     throw makeError(400, 'SYSBUILD_EVIDENCE_REQUIRED', '请上传开发方意见截图');
   }
 
-  async function opinionWaiters(q, context, rows) {
-    const project = context.identity.project;
-    const nameOf = async (id) => {
-      if (!id) return null;
-      const person = await q.get("SELECT COALESCE(display_name, username) AS name FROM users WHERE id = ? AND status = 'active'", [id]);
-      return person?.name ?? null;
-    };
-    const pm = rows.some((row) => row.status === 'triage' || row.status === 'disposition')
-      ? { role: 'pm', name: await nameOf(project.pm_user_id) } : null;
-    const developer = rows.some((row) => row.status === 'assessment')
-      ? { role: 'developer', name: await nameOf(context.developer?.userId) } : null;
-    const demand = Object.create(null);
-    const names = Object.create(null);
-    if (rows.some((row) => row.status === 'cut_approval')) {
-      const approvals = await q.all(
-        "SELECT opinion_id, party_id, party_name FROM sysbuild_cut_approvals WHERE project_id = ? AND status = 'pending' ORDER BY party_id",
-        [project.id]
-      );
-      for (const row of approvals) {
-        if (!Object.hasOwn(names, row.party_id)) {
-          const delegate = await work.responsibleUser(q, project.id, row.party_id);
-          names[row.party_id] = await nameOf(delegate?.userId);
-        }
-        (demand[row.opinion_id] ??= []).push({ party_name: row.party_name, name: names[row.party_id] });
-      }
-    }
-    return (row) => {
-      if (row.status === 'triage' || row.status === 'disposition') return pm;
-      if (row.status === 'assessment') return developer;
-      if (row.status === 'cut_approval') return { role: 'demand', parties: demand[row.id] || [] };
-      return null;
-    };
-  }
-
-  router.get('/sysbuild/projects/:id/opinions', handle(async (req, res) => {
-    const projectId = readId(req.params.id, 'id', '项目');
-    res.json(await db.withRead(async (q) => {
-      const context = await projectContext(q, projectId, req.user);
-      const rows = await q.all(`SELECT id, node_id, title, author_user_id, author_name, category, status, outcome, updated_at, ${work.OPINION_PENDING_SQL} AS is_pending,
-        ${removals.opinionVoidColumn('sysbuild_opinions')}
-        FROM sysbuild_opinions WHERE project_id = ?${removals.notRemovedSql('sysbuild_opinions', 'opinion')} ORDER BY id DESC`, [projectId]);
-      const waitFor = await opinionWaiters(q, context, rows);
-      const notifyMap = await loadIntentSummaries(q, projectId, notifyCore.PURPOSES.OPINION_TRIAGE, notifyCore.REF_TYPES.OPINION, null, Number(context.identity.project.pm_user_id));
-      const emptyNotify = summarizeIntents([]);
-      const canCreate = rules.opAllowed('opinion_create', context.identity, context.identity.project);
-      return {
-        opinions: rows.map((opinion) => ({
-          ...opinion,
-          is_pending: opinion.is_pending === 1,
-          voided: opinion.void_event_id !== null, // 平台管理员已作废（12-08）：不再等任何人
-          waiting_for: opinion.void_event_id !== null ? null : waitFor(opinion),
-          triage_notify_summary: notifyMap[opinion.id] || emptyNotify,
-          actions: opinionActions(context, opinion),
-        })),
-        actions: { create: canCreate, self_assess: canCreate && opinionTarget(context).isDevResponsible },
-      };
-    }));
-  }));
-
-  router.get('/sysbuild/opinions/:id', handle(async (req, res) => {
-    const id = readId(req.params.id, 'id', '意见');
-    res.json(await db.withRead(async (q) => {
-      const { opinion, context } = await opinionContext(q, id, req.user);
-      return { opinion: await opinionDetail(q, context, opinion) };
-    }));
-  }));
-
-  router.post('/sysbuild/opinions/:id/notify-triage', parseJson, handle(async (req, res) => {
-    const id = readId(req.params.id, 'id', '意见');
-    const { forceResend } = readNotifyBody(req.body);
-    const user = req.user;
-    const intentId = await db.withWriteTxn(async (q) => {
-      const { opinion, context } = await opinionContext(q, id, user);
-      rules.assertOp('opinion_notify_triage', context.identity, context.identity.project, opinionTarget(context, opinion));
-      // B3：按现任 PM 判重——换过 PM 后，旧 PM 收到过的记录不挡新 PM；有在途发送一律 409。
-      const pmUserId = Number(context.identity.project.pm_user_id);
-      if (await inFlightIntent(q, opinion.project_id, notifyCore.PURPOSES.OPINION_TRIAGE, notifyCore.REF_TYPES.OPINION, opinion.id, pmUserId)) {
-        throw makeError(409, 'SYSBUILD_ALREADY_NOTIFIED', IN_FLIGHT_MESSAGE);
-      }
-      // FB-1c M1（304）：「是否需要确认重发」按现任 PM 有没有收到过任何一条真正送达的通知判，不看最新一条意图的状态（确认重发后那次失败了，下一次未确认的请求仍要求确认）。
-      if (await deliveredBefore(q, opinion.project_id, notifyCore.PURPOSES.OPINION_TRIAGE, notifyCore.REF_TYPES.OPINION, opinion.id, pmUserId) && !forceResend) {
-        throw makeError(409, 'SYSBUILD_ALREADY_NOTIFIED', '已通知过项目 PM，如需再次提醒请确认重发');
-      }
-      return notifyCore.enqueueSendIntent(q, {
-        projectId: opinion.project_id,
-        purpose: notifyCore.PURPOSES.OPINION_TRIAGE,
-        refType: notifyCore.REF_TYPES.OPINION,
-        refId: opinion.id,
-        recipientUserId: pmUserId,
-        manual: true,
-      });
-    });
-    const delivery = notifier
-      ? await notifier.deliverIntent(intentId, { operator: user, via: 'manual' })
-      : { id: intentId, outcome: 'pending', reason: 'no_notifier', attempts: 0 };
-    const out = await db.withRead(async (q) => {
-      const { opinion, context } = await opinionContext(q, id, user);
-      const intent = await loadIntentRow(q, intentId);
-      return {
-        ok: delivery.outcome === 'sent',
-        delivery,
-        intent,
-        opinion: await opinionDetail(q, context, opinion),
-      };
-    });
-    res.json(out);
-  }));
-
-  router.post('/sysbuild/projects/:id/opinions', parseJson, handle(async (req, res) => {
-    const projectId = readId(req.params.id, 'id', '项目');
-    const body = req.body;
-    work.onlyFields(body, ['title', 'body', 'attachment_ids', 'estimated_hours']);
-    const title = readText(body.title, 'title', '标题', TITLE_MAX);
-    const text = readText(body.body, 'body', '内容', BODY_MAX);
-    const attachmentIds = work.readAttachmentIds(body.attachment_ids);
-    const hours = has(body, 'estimated_hours') ? hoursOf(body.estimated_hours) : null;
-    const user = req.user;
-    const out = await db.withWriteTxn(async (q) => {
-      const context = await projectContext(q, projectId, user);
-      const { identity, developer } = context;
-      rules.assertOp('opinion_create', identity, identity.project);
-      const selfAssess = opinionTarget(context).isDevResponsible;
-      if (selfAssess && hours === null) throw invalid('开发负责人提出意见时请填写工时', 'estimated_hours');
-      if (!selfAssess && hours !== null) throw invalid('只有当前开发负责人可在提议时填写工时', 'estimated_hours');
-      const party = identity.partyId === null ? null
-        : await q.get('SELECT side FROM sysbuild_parties WHERE id = ? AND project_id = ?', [identity.partyId, projectId]);
-      const nodeId = await work.lastInProgressNode(q, projectId);
-      const row = await q.run(
-        `INSERT INTO sysbuild_opinions (project_id, node_id, author_user_id, author_name, author_side, title, body,
-           assessment_text, assessment_hours, assessment_source, assessed_by, assessed_at, assessed_for_user_id, assessed_for_delegation_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? THEN datetime('now','localtime') END, ?, ?)`,
-        [projectId, nodeId, identity.userId, operatorNameOf(user), party?.side || 'internal', title, text,
-          selfAssess ? text : null, hours, selfAssess ? 'self' : null, selfAssess ? identity.userId : null, selfAssess ? 1 : 0,
-          selfAssess ? developer.userId : null, selfAssess ? developer.delegationId : null]
-      );
-      const bound = await bind(q, user, projectId, 'opinion', row.lastID, attachmentIds);
-      await work.emit(q, user, projectId, 'opinion', row.lastID, 'opinion_created', {
-        node_id: nodeId, author_side: party?.side || 'internal', title, estimated_hours: hours, attachment_ids: bound,
-      });
-      return { opinion: await opinionDetail(q, context, await loadOpinion(q, row.lastID)) };
-    });
-    res.status(201).json(out);
-  }));
-
-  function readTriage(body) {
-    work.onlyFields(body, ['action', 'category', 'text', 'decision', 'needs_assessment', 'skip_reason']);
-    if (!ENUMS.opinionCategory.includes(body.category)) throw invalid('请选择意见分类', 'category');
-    if (body.decision !== 'continue' && body.decision !== 'no') throw invalid('请选择初判结果', 'decision');
-    if (has(body, 'needs_assessment') && typeof body.needs_assessment !== 'boolean') throw invalid('是否需要评估必须是布尔值', 'needs_assessment');
-    return {
-      category: body.category, text: readText(body.text, 'text', '初判意见', BODY_MAX), decision: body.decision,
-      needsAssessment: body.needs_assessment, skipReason: optionalReason(body, 'skip_reason', '跳过评估原因'),
-    };
-  }
-  function readAssessment(body) {
-    work.onlyFields(body, ['action', 'text', 'estimated_hours', 'attachment_ids', 'expected_mode']);
-    // expected_mode（可选）：打开表单时页面显示的登记方式（本人 dev / PM 代录 proxy / 管理员代办 admin）。带了就由写端核对此刻仍是这种方式。
-    const expectedMode = has(body, 'expected_mode') && body.expected_mode !== null ? body.expected_mode : null;
-    if (expectedMode !== null && !['dev', 'proxy', 'admin'].includes(expectedMode)) throw invalid('评估的登记方式不合法', 'expected_mode');
-    return { text: readText(body.text, 'text', '开发意见', BODY_MAX), hours: hoursOf(body.estimated_hours), attachmentIds: work.readAttachmentIds(body.attachment_ids), expectedMode };
-  }
-
-  async function triage(q, user, context, opinion, input) {
-    const { identity } = context;
-    const rejected = input.decision === 'no';
-    const cut = input.category === 'cut';
-    const needsAssessment = rejected || cut ? null : input.needsAssessment !== false;
-    if (rejected && input.needsAssessment !== undefined) throw invalid('直接答复时无需填写是否评估', 'needs_assessment');
-    if (cut && input.needsAssessment !== undefined) throw invalid('砍需求初判合理后由需求方负责人表态', 'needs_assessment');
-    if (needsAssessment === false && !input.skipReason) throw invalid('请填写跳过开发评估的原因', 'skip_reason');
-    if (needsAssessment !== false && input.skipReason) throw invalid('只有跳过评估时可以填写原因', 'skip_reason');
-    let status = 'disposition';
-    let cutScope = null;
-    if (cut) {
-      if (opinion.author_side !== 'dev') throw invalidState('只有开发方提出的意见可归为砍需求', 'category');
-      const versionId = await effectiveOverallVersionId(q, opinion.project_id);
-      if (versionId === null) throw invalidState('范围尚未确认，可先按需求调整归类', 'category');
-      if (!rejected) {
-        const roster = await work.originalDemandRoster(q, opinion.project_id, versionId);
-        if (!roster.length) throw invalidState('无法核对原范围的需求部门，请核实后再发起同意', 'category');
-        for (const party of roster) {
-          await q.run('INSERT INTO sysbuild_cut_approvals (project_id, opinion_id, party_id, party_name) VALUES (?, ?, ?, ?)',
-            [opinion.project_id, opinion.id, party.party_id, party.name]);
-        }
-        cutScope = versionId;
-        status = 'cut_approval';
-      }
-    } else if (needsAssessment && opinion.assessment_source !== 'self') {
-      status = 'assessment';
-    }
-    if (rejected) status = 'concluded';
-    const updated = await q.run(
-      `UPDATE sysbuild_opinions SET category = ?, status = ?, triage_text = ?, triaged_by = ?, triaged_at = datetime('now','localtime'),
-         needs_assessment = ?, skip_reason = ?, outcome = ?, outcome_text = ?, resolved_by = ?,
-         resolved_at = CASE WHEN ? THEN datetime('now','localtime') END, cut_scope_version_id = ?,
-         updated_at = datetime('now','localtime') WHERE id = ? AND status = ?`,
-      [input.category, status, input.text, identity.userId, needsAssessment === null ? null : Number(needsAssessment),
-        input.skipReason, rejected ? 'no' : null, rejected ? input.text : null, rejected ? identity.userId : null, rejected ? 1 : 0, cutScope, opinion.id, 'triage']
-    );
-    if (updated.changes !== 1) throw invalidState('这条意见已经处理，请刷新后查看');
-    await work.emit(q, user, opinion.project_id, 'opinion', opinion.id, 'opinion_triaged', {
-      category: input.category, status, text: input.text, needs_assessment: needsAssessment, skip_reason: input.skipReason,
-      outcome: rejected ? 'no' : null, cut_scope_version_id: cutScope,
-    });
-    await workNotify.afterTriage(q, opinion, status);
-  }
-
-  async function assess(q, user, context, opinion, input) {
-    const { identity, developer } = context;
-    // 项目经理与参与方身份互斥。负责人本人可评估，项目经理代录时保留截图；平台管理员代办不要求截图，库里同记为代录（proxy），事件里另记 by_super_admin。
-    const mode = assessModeOf(identity, opinionTarget(context, opinion));
-    // 打开表单之后登记方式变了（比如本人不再是开发负责人，此刻只能算管理员代办）：不按新方式悄悄收下，要求重新打开（codex 296 号）。
-    if (input.expectedMode !== null && input.expectedMode !== mode) throw invalidState('评估的登记方式已变化，请重新打开后核对');
-    const source = mode === 'dev' ? 'dev' : 'proxy';
-    const bound = await bind(q, user, opinion.project_id, 'opinion_assessment', opinion.id, input.attachmentIds);
-    if (mode === 'proxy') await verifyScreenshot(q, bound);
-    const updated = await q.run(
-      `UPDATE sysbuild_opinions SET status = ?, assessment_text = ?, assessment_hours = ?, assessment_source = ?,
-         assessed_by = ?, assessed_at = datetime('now','localtime'), assessed_for_user_id = ?, assessed_for_delegation_id = ?,
-         updated_at = datetime('now','localtime') WHERE id = ? AND status = ?`,
-      ['disposition', input.text, input.hours, source, identity.userId, developer?.userId ?? null, developer?.delegationId ?? null, opinion.id, 'assessment']
-    );
-    if (updated.changes !== 1) throw invalidState('这条意见已经处理，请刷新后查看');
-    await work.emit(q, user, opinion.project_id, 'opinion', opinion.id, 'opinion_assessed', {
-      text: input.text, estimated_hours: input.hours, source, developer_user_id: developer?.userId ?? null,
-      developer_delegation_id: developer?.delegationId ?? null, attachment_ids: bound,
-      ...(mode === 'admin' ? { by_super_admin: true } : {}),
-    });
-    // 开发负责人本人评估、或平台管理员代办之后，都告知 PM 去定去向；评估的人自己就是 PM 时不必告知自己（PM 代录、平台管理员兼任 PM）。
-    if (!identity.isPm) await workNotify.afterDeveloperAssessment(q, opinion, context.identity.project);
-  }
-
-  const cutRowsOf = (q, opinion) => q.all('SELECT * FROM sysbuild_cut_approvals WHERE project_id = ? AND opinion_id = ? ORDER BY party_id', [opinion.project_id, opinion.id]);
-
-  function readDisposition(body) {
-    work.onlyFields(body, ['action', 'outcome', 'text']);
-    if (!['now', 'next', 'no'].includes(body.outcome)) throw invalid('请选择意见去向', 'outcome');
-    return { outcome: body.outcome, text: readText(body.text, 'text', '去向说明', BODY_MAX) };
-  }
-  function readCutDecision(body) {
-    work.onlyFields(body, ['action', 'party_id', 'decision', 'text', 'expected_delegation_id']);
-    if (body.decision !== 'agree' && body.decision !== 'object') throw invalid('请选择是否同意砍需求', 'decision');
-    // expected_delegation_id：平台管理员代办时必带（打开表单时看到的那位负责人的授权编号）；负责人本人表态不带。
-    const expected = has(body, 'expected_delegation_id') && body.expected_delegation_id !== null ? readId(body.expected_delegation_id, 'expected_delegation_id', '代办对象') : null;
-    return { partyId: readId(body.party_id, 'party_id', '需求部门'), decision: body.decision, text: optionalReason(body, 'text', '表态说明'), expectedDelegationId: expected };
-  }
-  function readCutWithdrawal(body) {
-    work.onlyFields(body, ['action', 'text']);
-    return { text: readText(body.text, 'text', '撤回原因', REASON_MAX) };
-  }
-  async function conclude(q, user, opinion, outcome, text, adjustmentId) {
-    const result = await q.run(
-      `UPDATE sysbuild_opinions SET status = 'concluded', outcome = ?, outcome_text = ?, resolved_by = ?,
-         resolved_at = datetime('now','localtime'), updated_at = datetime('now','localtime'), adjustment_version_id = ?
-       WHERE id = ? AND status = ?`,
-      [outcome, text, Number(user.id), adjustmentId, opinion.id, opinion.status]
-    );
-    if (result.changes !== 1) throw invalidState('这条意见已经处理，请刷新后查看');
-    await work.emit(q, user, opinion.project_id, 'opinion', opinion.id, 'opinion_concluded', { outcome, text, adjustment_version_id: adjustmentId });
-    await workNotify.afterConclusion(q, opinion);
-  }
-  async function dispose(q, user, context, opinion, input) {
-    let adjustment = null;
-    if (input.outcome === 'now') {
-      const pid = opinion.project_id;
-      let nodeId = await work.lastInProgressNode(q, pid);
-      if (nodeId === null && opinion.node_id !== null) {
-        const original = await q.get('SELECT id FROM sysbuild_nodes WHERE project_id = ? AND id = ?', [pid, opinion.node_id]);
-        nodeId = original?.id ?? null;
-      }
-      if (nodeId === null) {
-        const closing = await q.get("SELECT id FROM sysbuild_nodes WHERE project_id = ? AND batch_id IS NULL AND template_key = 'p_closing'", [pid]);
-        nodeId = closing?.id ?? null;
-      }
-      if (nodeId === null) throw invalidState('找不到可挂靠任务的阶段，请刷新后重试');
-      const developerId = context.developer?.userId;
-      const [assignee] = developerId ? await assigneesOf(q, context.identity.project, developerId) : [];
-      await createTask(q, user, pid, nodeId, { title: opinion.title, assigneeId: assignee?.id ?? context.identity.project.pm_user_id, plannedOn: null, opinionId: opinion.id });
-      if (opinion.category === 'requirement') adjustment = await effectiveOverallVersionId(q, pid);
-    }
-    await conclude(q, user, opinion, input.outcome, input.text, adjustment);
-  }
-  async function cutDecision(q, user, context, opinion, input, approval) {
-    // 平台管理员代办：必须带回打开表单时看到的授权编号，且与此刻的现任负责人一致；期间换了负责人就拒绝，不把表态记到他没看见的人名下。
-    //   反过来，带着代办对象提交、而此刻本人已是这个部门的负责人（打开代办表单之后被任命）：表单写的是「代某人表态」，不按本人表态收下，同样拒绝。
-    if (approval.responsible.userId !== context.identity.userId) {
-      if (input.expectedDelegationId === null) throw invalid('代办表态须带代办对象', 'expected_delegation_id');
-      if (input.expectedDelegationId !== approval.responsible.delegationId) throw invalidState('该需求部门的负责人已变更，请重新打开后核对代办对象');
-    } else if (input.expectedDelegationId !== null) {
-      throw invalidState('该需求部门的负责人已变更，请重新打开后核对代办对象');
-    }
-    const updated = await q.run(
-      `UPDATE sysbuild_cut_approvals SET status = ?, decided_by = ?, delegation_id = ?, decision_text = ?, decided_at = datetime('now','localtime')
-        WHERE id = ? AND status = 'pending'`,
-      [input.decision, context.identity.userId, approval.responsible.delegationId, input.text, approval.row.id]
-    );
-    if (updated.changes !== 1) throw invalidState('该部门已作出表态，请刷新后查看');
-    // 平台管理员代办：decided_by 如实记管理员，事件里另记代的是哪位负责人。
-    const proxied = approval.responsible.userId !== context.identity.userId;
-    await work.emit(q, user, opinion.project_id, 'opinion', opinion.id, 'opinion_cut_decided', {
-      party_id: input.partyId, decision: input.decision, text: input.text,
-      ...(proxied ? { by_super_admin: true, on_behalf_of_user_id: approval.responsible.userId } : {}),
-    });
-    // 结论文案不把代办写成负责人本人作出的（codex 290 号 HIGH）：代办不同意、或全部同意里含代办时，文案里写明。
-    if (input.decision === 'object') {
-      // 代办的不同意，结论里始终带代办标识：没写说明用默认句，写了说明就把说明接在标识后面。
-      const proxyText = '管理员代办表态：不同意，' + (input.text ? '说明：' + input.text : '维持原范围');
-      await conclude(q, user, opinion, 'scope_kept', proxied ? proxyText : (input.text || '需求方负责人不同意，维持原范围'), null);
-      return;
-    }
-    const approvals = await cutRowsOf(q, opinion);
-    if (approvals.length === 0 || !approvals.every((row) => row.status === 'agree')) return;
-    const current = await effectiveOverallVersionId(q, opinion.project_id);
-    if (current === null || current !== opinion.cut_scope_version_id) throw invalidState('生效范围已变化，请项目经理撤回此事项');
-    let anyProxy = false;
-    for (const row of approvals) anyProxy = (await cutDecidedByProxy(q, row)) || anyProxy;
-    await conclude(q, user, opinion, 'cut_agreed', anyProxy ? '原范围各需求部门均已同意本期移出，其中含管理员代办的表态' : '原范围各需求部门负责人均同意本期移出', current);
-  }
-  async function cutWithdrawal(q, user, context, opinion, input) {
-    await work.emit(q, user, opinion.project_id, 'opinion', opinion.id, 'opinion_cut_withdrawn', { text: input.text });
-    await conclude(q, user, opinion, 'scope_kept', input.text, null);
-  }
-
-  const actions = {
-    triage: { read: readTriage, write: triage }, assess: { read: readAssessment, write: assess },
-    dispose: { read: readDisposition, write: dispose },
-    cut_decide: { read: readCutDecision, write: cutDecision },
-    cut_withdraw: { read: readCutWithdrawal, write: cutWithdrawal },
-  };
-  router.post('/sysbuild/opinions/:id/actions', parseJson, handle(async (req, res) => {
-    const id = readId(req.params.id, 'id', '意见');
-    const body = req.body;
-    if (!body || typeof body !== 'object' || Array.isArray(body)) throw invalid('请求体必须是 JSON 对象', 'body');
-    const action = body.action;
-    if (!has(actions, action)) throw invalid('请选择有效的意见操作', 'action');
-    const { read, write } = actions[action];
-    const input = read(body);
-    const out = await db.withWriteTxn(async (q) => {
-      const { opinion, context } = await opinionContext(q, id, req.user);
-      let approval = null;
-      if (action === 'cut_decide') {
-        const row = (await cutRowsOf(q, opinion)).find((item) => item.party_id === input.partyId);
-        const responsible = row ? await work.responsibleUser(q, opinion.project_id, row.party_id) : null;
-        approval = { row, responsible };
-      }
-      rules.assertOp('opinion_' + action, context.identity, context.identity.project, opinionTarget(context, opinion, approval));
-      await write(q, req.user, context, opinion, input, approval);
-      return { opinion: await opinionDetail(q, context, await loadOpinion(q, id)) };
-    });
-    res.json(out);
-  }));
 
   async function assigneesOf(q, project, userId = null) {
     const rows = await q.all(
@@ -845,9 +442,9 @@ function createWorkRoutes({ db, logger, readonlyIds, writeRoles, attachmentHelpe
         ORDER BY id ASC`,
       [projectId, taskId, taskId]
     );
-    const taskRows = await q.all(`SELECT id, status FROM sysbuild_tasks WHERE project_id = ? AND (? IS NULL OR id = ?)${removals.notRemovedSql('sysbuild_tasks', 'work_task')}`, [projectId, taskId, taskId]);
+    const taskRows = await q.all(`SELECT id, handle_status FROM sysbuild_tasks WHERE project_id = ? AND (? IS NULL OR id = ?)${removals.notRemovedSql('sysbuild_tasks', 'work_task')}`, [projectId, taskId, taskId]);
     const taskStatusOf = Object.create(null);
-    for (const t of taskRows) taskStatusOf[t.id] = t.status;
+    for (const t of taskRows) taskStatusOf[t.id] = t.handle_status;
     const grouped = Object.create(null);
     for (const row of rows) {
       let payload = null;
@@ -909,46 +506,33 @@ function createWorkRoutes({ db, logger, readonlyIds, writeRoles, attachmentHelpe
     return out;
   }
 
-  // 复核提醒收件人（B5，298 M4 / 预筛 LOW-1）：候选 = 任务发起人 + 每个需求方参与方的授权负责人（没有或不合格时回落到任命负责人）；
-  //   每个候选人都按复核动作同一条 work_task_review 逐个核（isQualifiedReviewer，含「本人不是办理人、不是本轮提交人」），不合格的剔除；
-  //   一个都没有才回落到任命的 PM（同样要过这条核）。review = 本轮复核状态（loadTaskReviewMap 的单任务项）。
+  // 验收提醒收件人：补充方案 F12（用户 12-10）只有提出人验收，收件人就是提出人；提出人此刻不具备验收资格（是办理人或本轮提交人、已不在项目、只读）时没有收件人，
+  //   由 PM「直接标为完成」收尾。资格按验收动作同一条 work_task_review 核（isQualifiedReviewer）。review = 本轮验收状态（loadTaskReviewMap 的单任务项）。
   async function resolveReviewRecipients(q, project, task, review, senderUserId) {
-    const exclude = new Set([Number(task.assignee_user_id), Number(senderUserId)]);
-    const qualified = async (uid) => {
-      if (!Number.isSafeInteger(uid) || uid <= 0 || exclude.has(uid)) return false;
-      const u = await q.get("SELECT id, role FROM users WHERE id = ? AND status = 'active'", [uid]);
-      if (!u) return false;
-      return work.isQualifiedReviewer(q, accessOptions, project.id, task, review, u);
-    };
-    const eligible = [];
-    const add = (uid) => { if (!eligible.includes(uid)) eligible.push(uid); };
-    if (task.created_by && await qualified(Number(task.created_by))) add(Number(task.created_by));
-    const demandParties = await q.all(
-      "SELECT id FROM sysbuild_parties WHERE project_id = ? AND side = 'demand' ORDER BY id",
-      [project.id]
-    );
-    for (const party of demandParties) {
-      const delegate = await work.responsibleUser(q, project.id, party.id);
-      if (delegate?.userId && await qualified(Number(delegate.userId))) { add(Number(delegate.userId)); continue; }
-      const owner = await q.get(
-        `SELECT m.user_id FROM sysbuild_appointments a
-           JOIN sysbuild_members m ON m.id = a.member_id
-          WHERE a.party_id = ? AND a.status = 'active' AND ${rules.MEMBER_ACTIVE_SQL}
-          ORDER BY a.id DESC LIMIT 1`,
-        [party.id]
-      );
-      if (owner?.user_id && await qualified(Number(owner.user_id))) add(Number(owner.user_id));
-    }
-    if (!eligible.length && project.pm_user_id && await qualified(Number(project.pm_user_id))) add(Number(project.pm_user_id));
-    return eligible;
+    const uid = Number(task.created_by);
+    if (uid === Number(senderUserId)) return [];
+    return (await creatorIsQualifiedReviewer(q, project, task, review)) ? [uid] : [];
+  }
+  // 380 M-4：提出人此刻有没有验收资格（不是办理人、不是本轮提交人、仍在项目、非只读；账号须启用）。不看发送人是谁——发送人就是提出人时，reviewReminderPlan 也靠它分流。
+  async function creatorIsQualifiedReviewer(q, project, task, review) {
+    const uid = Number(task.created_by);
+    if (!Number.isSafeInteger(uid) || uid <= 0 || uid === Number(task.assignee_user_id)) return false;
+    const u = await q.get("SELECT id, role FROM users WHERE id = ? AND status = 'active'", [uid]);
+    return !!u && (await work.isQualifiedReviewer(q, accessOptions, project.id, task, review, u));
   }
   // FB-1c M2 / H1：复核提醒此刻能发给谁、被什么挡住——读接口（actions.notify_review / notify_review_block）与写端点 notify-review 共用这一份。review 须是待复核（有 latest_submission）。
   //   逐人判：本轮提交（提醒意图绑定的提交事件编号）已有未超时的在途发送 → 不发（force_resend 也不绕过）；已送达过且没传 forceResend → 不重复发。
   //   block：NO_QUALIFIED_RECIPIENT = 没有合格收件人；ALL_IN_FLIGHT = 合格收件人都有在途发送；CONFIRM_RESEND = 本轮提交已向余下的合格收件人送达过，须 force_resend 确认；null = 有人可发。
   async function reviewReminderPlan(q, project, task, review, senderUserId, forceResend) {
-    const candidates = await resolveReviewRecipients(q, project, task, review, senderUserId);
-    if (!candidates.length) return { candidates, recipients: [], submissionEventId: review.latest_submission.event_id, block: 'NO_QUALIFIED_RECIPIENT' };
     const submissionEventId = review.latest_submission.event_id;
+    // 发送人就是提出人：先看提出人此刻有没有验收资格（380 M-4）。有 → 不用提醒自己，直接去验收（单独的阻塞码，不与「提出人无法验收」混用）；
+    //   没有（提出人同时是办理人 / 本轮提交人、已不在项目、只读）→ 叫他「直接验收」是错的，与别人点时同码 NO_QUALIFIED_RECIPIENT：请由项目经理直接标为完成。
+    if (Number(task.created_by) === Number(senderUserId)) {
+      const block = (await creatorIsQualifiedReviewer(q, project, task, review)) ? 'SENDER_IS_CREATOR' : 'NO_QUALIFIED_RECIPIENT';
+      return { candidates: [], recipients: [], submissionEventId, block };
+    }
+    const candidates = await resolveReviewRecipients(q, project, task, review, senderUserId);
+    if (!candidates.length) return { candidates, recipients: [], submissionEventId, block: 'NO_QUALIFIED_RECIPIENT' };
     const recipients = [];
     let inFlightCount = 0;
     let alreadyCount = 0;
@@ -963,9 +547,10 @@ function createWorkRoutes({ db, logger, readonlyIds, writeRoles, attachmentHelpe
     return { candidates, recipients, submissionEventId, block };
   }
   const REVIEW_REMINDER_BLOCKS = Object.freeze({
-    NO_QUALIFIED_RECIPIENT: { status: 409, code: 'SYSBUILD_STATE', message: '未找到可通知的复核人，请先配置需求方负责人或由项目经理协助复核' },
+    NO_QUALIFIED_RECIPIENT: { status: 409, code: 'SYSBUILD_STATE', message: '提出人当前无法验收（是办理人本人、本轮提交人、已不在项目或为只读），请由项目经理直接标为完成' },
+    SENDER_IS_CREATOR: { status: 409, code: 'SYSBUILD_STATE', message: '你就是提出人，请直接验收' },
     ALL_IN_FLIGHT: { status: 409, code: 'SYSBUILD_ALREADY_NOTIFIED', message: IN_FLIGHT_MESSAGE },
-    CONFIRM_RESEND: { status: 409, code: 'SYSBUILD_ALREADY_NOTIFIED', message: '本轮提交已向复核人发送过复核提醒，如需再次提醒请确认重发' },
+    CONFIRM_RESEND: { status: 409, code: 'SYSBUILD_ALREADY_NOTIFIED', message: '本轮提交已提醒过提出人验收，如需再次提醒请确认重发' },
   });
 
   // 任务动作标志（读接口给前端的，与各写端点同一条 rules 动作）：
@@ -975,26 +560,37 @@ function createWorkRoutes({ db, logger, readonlyIds, writeRoles, attachmentHelpe
   //   notify_review_block = 被挡住的稳定原因码（NO_QUALIFIED_RECIPIENT / ALL_IN_FLIGHT / CONFIRM_RESEND），可发送或没有办理资格 / 不在待复核时为 null；写端点对同一情形返回同一 block_code。
   async function taskActions(q, context, task, review = emptyTaskReview()) {
     const { identity, memberSide } = context;
-    const target = taskTarget(task);
+    const target = { ...taskTarget(task), isDeveloper: context.developer?.userId === identity.userId };
     const writeResult = rules.opAllowed('work_task_result', identity, identity.project, target);
-    const reminderBlock = writeResult && review.status === 'submitted' && review.latest_submission
+    const canRemove = rules.opAllowed('record_remove',identity,identity.project,{removed:false,blocker:null});
+    const removeBlock = canRemove ? await taskRemovalBlocker(q,task) : null;
+    const canRemind = rules.opAllowed('task_notify_review', identity, identity.project, target);
+    const reminderBlock = canRemind && review.status === 'submitted' && review.latest_submission
       ? (await reviewReminderPlan(q, identity.project, task, review, identity.userId, false)).block
       : null;
     return {
       write_result: writeResult,
+      assign: rules.opAllowed('task_assign', identity, identity.project, target),
+      classify: rules.opAllowed('task_classify', identity, identity.project, target),
+      impact: rules.opAllowed('task_impact', identity, identity.project, target),
+      impact_proxy: rules.opAllowed('task_impact',identity,identity.project,target) && !target.isDeveloper && identity.userId !== task.assignee_user_id,
+      return: rules.opAllowed('task_return', identity, identity.project, target),
+      withdraw: rules.opAllowed('task_withdraw', identity, identity.project, target),
       complete: rules.opAllowed('work_task_complete', identity, identity.project, target),
-      cancel: writeResult,
       notify: rules.opAllowed('work_task_notify', identity, identity.project, target),
       submit_review: writeResult,
       review: rules.opAllowed('work_task_review', identity, identity.project, work.reviewTarget(task, memberSide, review)),
-      notify_review: writeResult && review.status === 'submitted' && reminderBlock === null,
+      notify_review: canRemind && review.status === 'submitted' && reminderBlock === null,
       notify_review_block: reminderBlock,
       // 平台管理员整理记录（12-08）：编辑与移除；与写端点同一条判定（rules work_task_admin_edit / record_remove）
       admin_edit: rules.opAllowed('work_task_admin_edit', identity, identity.project, { removed: false }),
-      admin_remove: rules.opAllowed('record_remove', identity, identity.project, { removed: false, blocker: null }),
+      admin_remove: canRemove && !removeBlock, admin_remove_block: removeBlock,
     };
   }
-  const taskTarget = (task) => ({ taskStatus: task.status, assigneeUserId: task.assignee_user_id, creatorUserId: task.created_by });
+  const taskTarget = (task) => ({
+    taskStatus: task.handle_status, closeKind: task.close_kind, scopeImpact: task.scope_impact, disposition: task.disposition,
+    assigneeUserId: task.assignee_user_id, creatorUserId: task.created_by,
+  });
   const taskColumnQuery = `SELECT t.*, COALESCE(u.display_name, u.username) AS assignee_name,
       COALESCE(uc.display_name, uc.username) AS creator_name FROM sysbuild_tasks t
      LEFT JOIN users u ON u.id = t.assignee_user_id
@@ -1007,11 +603,27 @@ function createWorkRoutes({ db, logger, readonlyIds, writeRoles, attachmentHelpe
     return { task, context: await projectContext(q, task.project_id, user) };
   }
   async function taskDetail(q, context, task) {
-    const notifyMap = await loadIntentSummaries(q, task.project_id, notifyCore.PURPOSES.WORK_TASK_NOTIFY, notifyCore.REF_TYPES.WORK_TASK, task.id);
+    // 汇总按现任办理人过滤（与 deliveredBefore 按现任办理人判重同一口径）
+    const notifyMap = await loadIntentSummaries(q, task.project_id, notifyCore.PURPOSES.WORK_TASK_NOTIFY, notifyCore.REF_TYPES.WORK_TASK, task.id, null, { recipientOfRef: { [task.id]: task.assignee_user_id } });
     const reviewMap = await loadTaskReviewMap(q, task.project_id, task.id);
     const review = reviewMap[task.id] || emptyTaskReview();
+    const rounds = await taskRounds.detail(q,task,context.identity);
+    const events = await q.all(`SELECT id,event_type,operator_name,created_at,payload_json FROM sysbuild_events
+      WHERE project_id=? AND object_type='work_task' AND object_id=? ORDER BY id DESC`,[task.project_id,task.id]);
+    const history = events.map(({payload_json,...event}) => {
+      const payload = JSON.parse(payload_json || '{}');
+      const allowed = ['reason','text','result_text','close_kind','disposition','disposition_text','kind','scope_impact',
+        'work_hours','delay_days','delay_node_id','round_id','round_no','decision','by_proxy','status'];
+      const details = Object.fromEntries(allowed.filter(k=>Object.hasOwn(payload,k)).map(k=>[k,payload[k]]));
+      return {...event,details};
+    });
     return {
       ...task,
+      classification_state: taskRounds.classificationState(task,rounds),
+      confirm_rounds: rounds,
+      history,
+      impact_attachments: await work.attachmentsOf(q,task.project_id,'task_impact',task.id),
+      item_notifications: await itemNotificationState(q,context,task),
       attachments: await work.attachmentsOf(q, task.project_id, 'work_task', task.id),
       notify_summary: notifyMap[task.id] || summarizeIntents([]),
       review,
@@ -1020,10 +632,11 @@ function createWorkRoutes({ db, logger, readonlyIds, writeRoles, attachmentHelpe
   }
   async function createTask(q, user, projectId, nodeId, input) {
     const result = await q.run(
-      'INSERT INTO sysbuild_tasks (project_id, node_id, source_opinion_id, title, assignee_user_id, planned_on, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)',
-      [projectId, nodeId, input.opinionId ?? null, input.title, input.assigneeId, input.plannedOn, Number(user.id)]
+      'INSERT INTO sysbuild_tasks (project_id, node_id, title, body, handle_status, assignee_user_id, planned_on, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      [projectId, nodeId, input.title, input.body, input.assigneeId === null ? 'unassigned' : 'todo', input.assigneeId, input.plannedOn, Number(user.id)]
     );
-    await work.emit(q, user, projectId, 'work_task', result.lastID, 'work_task_created', { title: input.title, node_id: nodeId, opinion_id: input.opinionId ?? null, assignee_user_id: input.assigneeId, planned_on: input.plannedOn });
+    await bind(q, user, projectId, 'work_task', result.lastID, input.attachmentIds);
+    await work.emit(q, user, projectId, 'work_task', result.lastID, 'work_task_created', { title: input.title, node_id: nodeId, assignee_user_id: input.assigneeId, planned_on: input.plannedOn, attachment_ids: input.attachmentIds });
     return result.lastID;
   }
 
@@ -1033,17 +646,22 @@ function createWorkRoutes({ db, logger, readonlyIds, writeRoles, attachmentHelpe
     res.json(await db.withRead(async (q) => {
       const context = await projectContext(q, projectId, req.user);
       const { identity } = context;
-      if (nodeId !== null && !await q.get('SELECT id FROM sysbuild_nodes WHERE id = ? AND project_id = ?', [nodeId, projectId])) throw rules.notFound();
+      const node = nodeId === null ? null : await q.get('SELECT status FROM sysbuild_nodes WHERE id = ? AND project_id = ?', [nodeId, projectId]);
+      if (nodeId !== null && !node) throw rules.notFound();
       const tasks = await q.all(taskColumnQuery + ' WHERE t.project_id = ? AND (? IS NULL OR t.node_id = ?)' + removals.notRemovedSql('t', 'work_task') + ' ORDER BY t.id DESC', [projectId, nodeId, nodeId]);
-      const notifyMap = await loadIntentSummaries(q, projectId, notifyCore.PURPOSES.WORK_TASK_NOTIFY, notifyCore.REF_TYPES.WORK_TASK);
+      const notifyMap = await loadIntentSummaries(q, projectId, notifyCore.PURPOSES.WORK_TASK_NOTIFY, notifyCore.REF_TYPES.WORK_TASK, null, null,
+        { recipientOfRef: Object.fromEntries(tasks.map((t) => [t.id, t.assignee_user_id])) });
       const reviewMap = await loadTaskReviewMap(q, projectId);
       const emptyNotify = summarizeIntents([]);
-      const canCreate = rules.opAllowed('work_task_create', identity, identity.project);
+      const rounds = await q.all('SELECT task_id, round_no, status, scope_impact, delay_node_id, delay_days FROM sysbuild_task_confirm_rounds WHERE project_id=? ORDER BY task_id,round_no DESC',[projectId]);
+      const currentNodeId = await work.lastInProgressNode(q, projectId);
+      const canCreate = node?.status !== 'cancelled' && rules.opAllowed('work_task_create', identity, identity.project, { hasActiveStage: currentNodeId !== null });
       const items = [];
       for (const t of tasks) {
         const review = reviewMap[t.id] || emptyTaskReview();
         items.push({
           ...t,
+          classification_state: taskRounds.classificationState(t,rounds.filter(r=>r.task_id===t.id)),
           notify_summary: notifyMap[t.id] || emptyNotify,
           review,
           actions: await taskActions(q, context, t, review),
@@ -1052,6 +670,7 @@ function createWorkRoutes({ db, logger, readonlyIds, writeRoles, attachmentHelpe
       return {
         tasks: items,
         assignees: canCreate ? await assigneesOf(q, identity.project) : [],
+        default_node_id: canCreate ? currentNodeId : null,
         actions: { create: canCreate },
       };
     }));
@@ -1062,10 +681,10 @@ function createWorkRoutes({ db, logger, readonlyIds, writeRoles, attachmentHelpe
       const { task, context } = await taskContext(q, id, req.user);
       const detail = await taskDetail(q, context, task);
       // 平台管理员编辑任务时的负责人候选（与新建任务同一口径 assigneesOf）
-      return { task: detail, assignees: detail.actions.admin_edit ? await assigneesOf(q, context.identity.project) : [] };
+      return { task: detail, assignees: detail.actions.assign || detail.actions.admin_edit ? await assigneesOf(q, context.identity.project) : [] };
     }));
   }));
-  router.post('/sysbuild/tasks/:id/notify', parseJson, handle(async (req, res) => {
+  router.post('/sysbuild/tasks/:id/notify', parseJson, handle(async function notifyTaskAssignee(req, res) {
     const id = readId(req.params.id, 'id', '任务');
     const { forceResend } = readNotifyBody(req.body);
     const user = req.user;
@@ -1073,6 +692,7 @@ function createWorkRoutes({ db, logger, readonlyIds, writeRoles, attachmentHelpe
       const { task, context } = await taskContext(q, id, user);
       const { identity } = context;
       rules.assertOp('work_task_notify', identity, identity.project, taskTarget(task));
+      requireRevision(req.body,task);
       if (await inFlightIntent(q, task.project_id, notifyCore.PURPOSES.WORK_TASK_NOTIFY, notifyCore.REF_TYPES.WORK_TASK, task.id, Number(task.assignee_user_id))) {
         throw makeError(409, 'SYSBUILD_ALREADY_NOTIFIED', IN_FLIGHT_MESSAGE); // B3：在途发送不放行，force_resend 也一样
       }
@@ -1107,10 +727,10 @@ function createWorkRoutes({ db, logger, readonlyIds, writeRoles, attachmentHelpe
   router.post('/sysbuild/tasks/:id/submit-review', parseJson, handle(async (req, res) => {
     const id = readId(req.params.id, 'id', '任务');
     const body = req.body;
-    work.onlyFields(body, ['text', 'attachment_ids', 'expected_review_event_id']);
-    const text = readText(body.text, 'text', '完成情况说明', REVIEW_TEXT_MAX);
+    work.onlyFields(body, ['text', 'attachment_ids', 'expected_review_event_id', 'expected_rev', 'impact']);
+    const text = readText(body.text, 'text', '自测说明', REVIEW_TEXT_MAX);
     if (text.length < REVIEW_TEXT_MIN) {
-      throw invalid(`完成情况说明至少填写 ${REVIEW_TEXT_MIN} 个字，请写明改动内容与核对路径`, 'text');
+      throw invalid(`自测说明至少填写 ${REVIEW_TEXT_MIN} 个字，请写明改了什么、怎么自测的、提出人去哪里验收`, 'text');
     }
     const attachmentIds = work.readAttachmentIds(body.attachment_ids);
     // B2（预筛 MED-1 / 298 M5）/ FB-1c H2（304）：expected_review_event_id = 提交者打开表单时看到的「最新复核状态事件编号」（review.latest_review_event_id：提交、到位、退回三种事件都会推进它）。
@@ -1122,16 +742,19 @@ function createWorkRoutes({ db, logger, readonlyIds, writeRoles, attachmentHelpe
       const { task, context } = await taskContext(q, id, user);
       const { identity } = context;
       rules.assertOp('work_task_result', identity, identity.project, taskTarget(task));
+      requireRevision(body, task);
       const reviewMap = await loadTaskReviewMap(q, task.project_id, task.id);
       const current = reviewMap[task.id] || emptyTaskReview();
       const latestReviewId = current.latest_review_event_id;
       if (latestReviewId !== null && expectedReview === undefined) {
-        throw invalid('任务已有复核记录，再次提交须带 expected_review_event_id（最新复核状态事件的编号，见任务的 review.latest_review_event_id）', 'expected_review_event_id');
+        throw invalid('任务已有验收记录，再次提交须带 expected_review_event_id（最新验收状态事件的编号，见任务的 review.latest_review_event_id）', 'expected_review_event_id');
       }
       if (expectedReview !== undefined && expectedReview !== latestReviewId) {
-        throw invalidState('这条任务的复核状态已变化（可能已被提交、退回或处理），请刷新后再提交', 'expected_review_event_id');
+        throw invalidState('这条任务的验收状态已变化（可能已被提交、退回或处理），请刷新后再提交', 'expected_review_event_id');
       }
       const round = current.rounds + 1;
+      if (has(body,'impact')) await saveImpact(q,user,task,context,body.impact,true);
+      else await saveHandling(q, task, { handle_status: 'in_review' });
       const bound = await bind(q, user, task.project_id, 'work_task', id, attachmentIds);
       await work.emit(q, user, task.project_id, 'work_task', id, 'work_task_review_submitted', {
         round, text, attachment_ids: bound,
@@ -1143,13 +766,13 @@ function createWorkRoutes({ db, logger, readonlyIds, writeRoles, attachmentHelpe
   router.post('/sysbuild/tasks/:id/review', parseJson, handle(async (req, res) => {
     const id = readId(req.params.id, 'id', '任务');
     const body = req.body;
-    work.onlyFields(body, ['decision', 'text', 'attachment_ids', 'expected_submission_event_id']);
+    work.onlyFields(body, ['decision', 'text', 'attachment_ids', 'expected_submission_event_id', 'expected_rev']);
     if (body.decision !== 'approve' && body.decision !== 'reject') {
-      throw invalid('请选择复核结论（确认到位或退回重改）', 'decision');
+      throw invalid('请选择验收结论（验收通过或退回重改）', 'decision');
     }
     const note = body.decision === 'reject'
       ? readText(body.text, 'text', '退回修改说明', REASON_MAX)
-      : optionalReason(body, 'text', '复核备注', REASON_MAX);
+      : optionalReason(body, 'text', '验收备注', REASON_MAX);
     const attachmentIds = work.readAttachmentIds(body.attachment_ids);
     const expectedSubmission = readExpectedSubmission(body, true); // B2：复核必带您看到的那次提交的事件编号
     const user = req.user;
@@ -1160,13 +783,15 @@ function createWorkRoutes({ db, logger, readonlyIds, writeRoles, attachmentHelpe
       const current = reviewMap[task.id] || emptyTaskReview();
       // Q3：复核资格 = rules.work_task_review（403 先于项目状态 409 先于任务 / 复核状态 409，次序由 assertOp 固定）。
       rules.assertOp('work_task_review', identity, identity.project, work.reviewTarget(task, memberSide, current));
+      requireRevision(body, task);
       // B2：复核绑定本轮——提交者在复核期间再次提交（或已被别人处理）后，旧页面上的批准 / 退回不能落到新一轮上。
       if (current.latest_submission === null || expectedSubmission !== current.latest_submission.event_id) {
-        throw invalidState('这条任务的提交已更新，请刷新后按最新提交复核', 'expected_submission_event_id');
+        throw invalidState('这条任务的提交已更新，请刷新后按最新提交验收', 'expected_submission_event_id');
       }
       const bound = await bind(q, user, task.project_id, 'work_task', id, attachmentIds);
       const round = current.rounds || 1;
       if (body.decision === 'reject') {
+        await saveHandling(q, task, { handle_status: 'rework' });
         await work.emit(q, user, task.project_id, 'work_task', id, 'work_task_review_rejected', {
           round, text: note, attachment_ids: bound,
         });
@@ -1174,17 +799,12 @@ function createWorkRoutes({ db, logger, readonlyIds, writeRoles, attachmentHelpe
       }
       const subText = current.latest_submission?.text || '';
       const combined = note
-        ? (subText ? `${subText}（复核确认：${note}）` : `复核确认：${note}`)
-        : (subText || '需求方已复核确认到位');
+        ? (subText ? `${subText}（验收意见：${note}）` : `验收意见：${note}`)
+        : (subText || '提出人已验收通过');
       // B9（预筛 LOW-6）：按码点截断（含 emoji 等代理对的字符不能被切成半个）。
       const combinedChars = Array.from(combined);
       const finalText = combinedChars.length > REASON_MAX ? combinedChars.slice(0, REASON_MAX - 1).join('') + '…' : combined;
-      const updated = await q.run(
-        `UPDATE sysbuild_tasks SET status = ?, result_text = ?, resolved_by = ?, resolved_at = datetime('now','localtime')
-          WHERE id = ? AND status = 'pending'`,
-        ['done', finalText, identity.userId, id]
-      );
-      if (updated.changes !== 1) throw invalidState('这条任务已有结果，请刷新后查看');
+      await markDone(q, task, finalText, identity.userId);
       await work.emit(q, user, task.project_id, 'work_task', id, 'work_task_review_approved', {
         round, text: note, attachment_ids: bound,
       });
@@ -1195,18 +815,65 @@ function createWorkRoutes({ db, logger, readonlyIds, writeRoles, attachmentHelpe
     });
     res.json(result);
   }));
-  router.post('/sysbuild/tasks/:id/notify-review', parseJson, handle(async (req, res) => {
+  // 补充方案 F5：查询任务通知的钉钉已读。kind = assignee（通知办理人）| review（提醒提出人验收）| 事项通知种类（triage / impact_request / impact_ready / confirm / result / confirm_result）；
+  //   user_id 指定收件人。不传时：assignee / review 取任务当前的办理人 / 提出人；事项通知种类只有唯一收件人才取它，否则 400「请指定收件人」（字段 user_id）。
+  //   查的是该收件人最近一次送达的那条（triage / result 只看环节切换之后的）；能看到这条任务的人都可以查（与系统迭代一致）。
+  router.post('/sysbuild/tasks/:id/notify-read-status', parseJson, handle(async function queryTaskNotifyRead(req, res) {
+    const id = readId(req.params.id, 'id', '任务');
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    work.onlyFields(body, ['kind', 'user_id']);
+    const itemKinds = Object.keys(itemNotices);
+    if (!['assignee', 'review', ...itemKinds].includes(body.kind)) throw invalid('请选择要查询的通知', 'kind');
+    const userId = body.user_id === undefined || body.user_id === null ? null : readId(body.user_id, 'user_id', '人员');
+    const intentId = await db.withRead(async (q) => {
+      const { task, context } = await taskContext(q, id, req.user);
+      let purpose, refType, refId, recipient = userId, since = null;
+      if (body.kind === 'assignee') {
+        purpose = notifyCore.PURPOSES.WORK_TASK_NOTIFY; refType = notifyCore.REF_TYPES.WORK_TASK; refId = task.id;
+        recipient = recipient ?? task.assignee_user_id;
+      } else if (body.kind === 'review') {
+        const review = (await loadTaskReviewMap(q, task.project_id, task.id))[task.id] || emptyTaskReview();
+        purpose = notifyCore.PURPOSES.WORK_TASK_REVIEW_NOTIFY; refType = notifyCore.REF_TYPES.TASK_REVIEW_SUBMISSION;
+        refId = review.latest_submission ? review.latest_submission.event_id : null;
+        recipient = recipient ?? task.created_by;
+      } else {
+        const byRound = itemRoundKinds.includes(body.kind);
+        // 380 M-2：result 的收件人解析也要最近一轮确认（任务未办结、靠轮次结论发的 result 才解析得出提出人）；意图引用仍是任务本身（result 不属于 byRound）
+        const round = byRound || body.kind === 'result' ? await itemLastRound(q, task) : null;
+        purpose = notifyCore.PURPOSES[itemNotices[body.kind].purpose];
+        refType = byRound ? notifyCore.REF_TYPES.TASK_CONFIRM_ROUND : notifyCore.REF_TYPES.WORK_TASK;
+        refId = byRound ? (round ? round.id : null) : task.id;
+        since = await itemIntentFloor(q, body.kind, task);
+        if (recipient === null) {
+          const only = await itemRecipientsFor(q, body.kind, context.identity.project, task, round, accessOptions);
+          if (only.length !== 1 || !only[0].user_id) throw invalid('请指定收件人', 'user_id');
+          recipient = only[0].user_id;
+        }
+      }
+      if (!refId || !recipient) return null;
+      // 380 M-3：与摘要共用 pickLatestDelivered——取送达时刻最晚的那条已送达意图（不是编号最大的），摘要显示的「最近送达」与这里查的是同一条
+      const found = await q.all("SELECT id, status, last_error, created_at, updated_at FROM sysbuild_send_intents WHERE project_id=? AND purpose=? AND ref_type=? AND ref_id=? AND recipient_user_id=? AND (? IS NULL OR updated_at >= ?)",
+        [task.project_id, purpose, refType, refId, recipient, since, since]);
+      const latest = pickLatestDelivered(found);
+      return latest ? latest.id : null;
+    });
+    if (!intentId) throw invalidState('这条通知还没有成功发送，无法查询已读');
+    const map = notifier ? await notifier.queryIntentsReadStatus([intentId], req.user) : Object.create(null);
+    res.json(map[intentId] || { intent_id: intentId, read: false, read_status: 'unqueryable', read_at: null, cached: false, unqueryable_reason: 'no_notifier' });
+  }));
+  router.post('/sysbuild/tasks/:id/notify-review', parseJson, handle(async function notifyTaskReviewer(req, res) {
     const id = readId(req.params.id, 'id', '任务');
     const { forceResend, expectedSubmission } = readNotifyBody(req.body, true);
     const user = req.user;
     const intentIds = await db.withWriteTxn(async (q) => {
       const { task, context } = await taskContext(q, id, user);
       const { identity } = context;
-      rules.assertOp('work_task_result', identity, identity.project, taskTarget(task));
+      rules.assertOp('task_notify_review', identity, identity.project, taskTarget(task));
+      requireRevision(req.body,task);
       const reviewMap = await loadTaskReviewMap(q, task.project_id, task.id);
       const current = reviewMap[task.id] || emptyTaskReview();
       if (current.status !== 'submitted') {
-        throw invalidState('请先提交完成情况说明，再发送复核提醒');
+        throw invalidState('请先提交自测说明，再发送验收提醒');
       }
       // FB-2e B2（310 H1）：带了页面所见的那一轮提交事件编号就必须与当前轮一致——弹窗打开后任务进入下一轮并已提醒，旧弹窗再确认不能对新一轮重发（含 force_resend）。
       //   放在 reviewReminderPlan 与建意图之前；不带 = 沿用现状。
@@ -1252,65 +919,241 @@ function createWorkRoutes({ db, logger, readonlyIds, writeRoles, attachmentHelpe
     });
     res.json(out);
   }));
-  router.post('/sysbuild/nodes/:id/tasks', parseJson, handle(async (req, res) => {
-    const nodeId = readId(req.params.id, 'id', '阶段');
-    const body = req.body;
-    work.onlyFields(body, ['title', 'assignee_user_id', 'planned_on']);
-    const input = {
-      title: readText(body.title, 'title', '任务标题', TITLE_MAX),
-      assigneeId: readId(body.assignee_user_id, 'assignee_user_id', '任务负责人'),
-      plannedOn: planDay(body.planned_on),
-    };
-    const user = req.user;
-    const result = await db.withWriteTxn(async (q) => {
-      const node = await q.get('SELECT id, project_id FROM sysbuild_nodes WHERE id = ?', [nodeId]);
-      if (!node) throw rules.notFound();
-      const context = await projectContext(q, node.project_id, user);
-      const { identity } = context;
-      rules.assertOp('work_task_create', identity, identity.project);
-      if (!(await assigneesOf(q, identity.project, input.assigneeId)).length) throw invalid('任务负责人须是本项目可办理的成员或项目经理', 'assignee_user_id');
-      const id = await createTask(q, user, node.project_id, nodeId, input);
-      return { task: await taskDetail(q, context, await loadTask(q, id)) };
+  function createTaskHandler(fromNode) {
+    return handle(async (req, res) => {
+      const id = readId(req.params.id, 'id', fromNode ? '阶段' : '项目');
+      const body = req.body;
+      work.onlyFields(body, ['title', 'body', 'attachment_ids', 'assignee_user_id', 'planned_on']);
+      const input = {
+        title: readText(body.title, 'title', '任务标题', TITLE_MAX),
+        body: optionalReason(body, 'body', '任务内容', BODY_MAX),
+        assigneeId: readId(body.assignee_user_id, 'assignee_user_id', '任务负责人', true),
+        plannedOn: planDay(body.planned_on),
+        attachmentIds: work.readAttachmentIds(body.attachment_ids),
+      };
+      const user = req.user;
+      const result = await db.withWriteTxn(async (q) => {
+        const node = fromNode ? await q.get('SELECT id, project_id, status FROM sysbuild_nodes WHERE id = ?', [id]) : null;
+        if (fromNode && !node) throw rules.notFound();
+        const pid = node ? node.project_id : id;
+        const context = await projectContext(q, pid, user);
+        const currentNodeId = await work.lastInProgressNode(q, pid);
+        rules.assertOp('work_task_create', context.identity, context.identity.project, { hasActiveStage: currentNodeId !== null });
+        // 只能加在进行中或未开始的阶段（用户 12-10）：已完成、已取消的阶段不再新增任务
+        if (node && !['in_progress', 'not_started'].includes(node.status)) throw invalidState('该阶段已结束，不能新增任务', 'node_id');
+        if (input.assigneeId !== null && !(await assigneesOf(q, context.identity.project, input.assigneeId)).length) {
+          throw invalid('任务负责人须是本项目可办理的成员或项目经理', 'assignee_user_id');
+        }
+        const taskId = await createTask(q, user, pid, node ? node.id : currentNodeId, input);
+        return { task: await taskDetail(q, context, await loadTask(q, taskId)) };
+      });
+      res.status(201).json(result);
     });
-    res.status(201).json(result);
-  }));
-  router.post('/sysbuild/tasks/:id/result', parseJson, handle(async (req, res) => {
+  }
+  router.post('/sysbuild/projects/:id/tasks', parseJson, createTaskHandler(false));
+  router.post('/sysbuild/nodes/:id/tasks', parseJson, createTaskHandler(true));
+  function requireRevision(body, task) {
+    if (!Number.isSafeInteger(body?.expected_rev) || body.expected_rev < 1) throw invalid('须带上页面所见的任务版本', 'expected_rev');
+    if (body.expected_rev !== task.rev) throw invalidState('任务已变化，请刷新后再操作', 'expected_rev');
+  }
+  function classification(body) {
+    const disposition = body.disposition === undefined ? 'now' : body.disposition;
+    if (!ENUMS.taskDisposition.includes(disposition)) throw invalid('请选择任务去向', 'disposition');
+    const kind = body.kind ?? null;
+    if (!ENUMS.taskKind.includes(kind) && !(disposition === 'answered' && kind === null)) throw invalid('请选择任务类型', 'kind');
+    const defaults = { bug:'in_scope', config:'in_scope', feature:'increase' };
+    const scope = body.scope_impact === undefined ? defaults[kind] ?? null : body.scope_impact;
+    if (!ENUMS.taskScopeImpact.includes(scope) && !(disposition === 'answered' && scope === null)) throw invalid('请选择范围影响', 'scope_impact');
+    const text = optionalReason(body, 'disposition_text', '去向说明');
+    if (['no','answered'].includes(disposition) && !text) throw invalid('请填写不做原因或答复内容', 'disposition_text');
+    return {kind, scope_impact:scope, disposition, disposition_text:text};
+  }
+  router.post('/sysbuild/tasks/:id/classify', parseJson, handle(async (req,res) => {
     const id = readId(req.params.id, 'id', '任务');
     const body = req.body;
-    work.onlyFields(body, ['status', 'text', 'attachment_ids', 'expected_review_event_id']);
-    if (body.status !== 'done' && body.status !== 'cancelled') throw invalid('请选择完成或取消', 'status');
-    const note = optionalReason(body, 'text', body.status === 'done' ? '完成说明' : '取消原因');
-    const attachmentIds = work.readAttachmentIds(body.attachment_ids);
-    // FB-2g G10（314 H4）：直接完成 / 取消绑定页面所见的复核轮次——读取与校验复用提交复核端点的 readExpectedReviewEvent（任务已有复核记录必带；带了须与当前最新复核事件编号一致）。
-    const expectedReview = readExpectedReviewEvent(body);
-    const user = req.user;
-    const result = await db.withWriteTxn(async (q) => {
-      const { task, context } = await taskContext(q, id, user);
-      const { identity } = context;
-      // Q2：直接标完成只有 PM / 平台管理员（work_task_complete）；办理人只能取消（work_task_result）或提交复核。读接口 actions.complete / cancel 同源。
-      rules.assertOp(body.status === 'done' ? 'work_task_complete' : 'work_task_result', identity, identity.project, taskTarget(task));
-      if (body.status === 'cancelled' && !note) throw invalid('取消任务须填写原因', 'text');
-      const latestReviewId = ((await loadTaskReviewMap(q, task.project_id, task.id))[task.id] || emptyTaskReview()).latest_review_event_id;
-      if (latestReviewId !== null && expectedReview === undefined) {
-        throw invalid('任务已有复核记录，直接完成或取消须带 expected_review_event_id（最新复核状态事件的编号，见任务的 review.latest_review_event_id）', 'expected_review_event_id');
+    work.onlyFields(body,['expected_rev','kind','scope_impact','disposition','disposition_text']);
+    const result = await db.withWriteTxn(async q => {
+      const {task,context} = await taskContext(q,id,req.user);
+      const uid = context.identity.userId;
+      rules.assertOp('task_classify',context.identity,context.identity.project,taskTarget(task));
+      requireRevision(body,task);
+      if (task.close_kind === 'disposition' && body.disposition === undefined) {
+        throw invalid('已按去向关闭的任务改判时须明确选择去向','disposition');
       }
-      if (expectedReview !== undefined && expectedReview !== latestReviewId) {
-        throw invalidState('这条任务的复核状态已变化（可能已被提交、退回或处理），请刷新后再' + (body.status === 'done' ? '标记完成' : '取消'), 'expected_review_event_id');
+      const input = classification(body);
+      const decrease = input.scope_impact === 'decrease';
+      if (task.handle_status === 'done' && (input.disposition !== 'now' || decrease)) throw invalidState('已完成任务只能定为本期做，不能移出范围');
+      if (task.handle_status === 'in_review' && decrease && input.disposition === 'now') throw invalidState('请先处理本轮验收或选择其他去向');
+      const last = await q.get("SELECT status FROM sysbuild_task_confirm_rounds WHERE task_id=? AND status IN ('agreed','declined','recorded') ORDER BY round_no DESC LIMIT 1",[id]);
+      if (last?.status === 'agreed' && input.scope_impact !== task.scope_impact) throw invalidState('范围影响已确认，如需纠正请另提一条任务');
+      const {stamp} = await q.get("SELECT datetime('now','localtime') AS stamp");
+      const next = {...task,...input, classified_at:stamp,classified_by:uid};
+      if (decrease) {
+        next.prior_assignee_user_id = task.assignee_user_id ?? task.prior_assignee_user_id;
+        next.assignee_user_id = null;
+        next.delay_node_id = null;
+        next.delay_days = null;
+      } else if (task.scope_impact === 'decrease') {
+        next.assignee_user_id = task.prior_assignee_user_id;
+        next.prior_assignee_user_id = null;
       }
-      const updated = await q.run(
-        `UPDATE sysbuild_tasks SET status = ?, result_text = ?, resolved_by = ?, resolved_at = datetime('now','localtime')
-          WHERE id = ? AND status = 'pending'`, [body.status, note, identity.userId, id]
-      );
-      if (updated.changes !== 1) throw invalidState('这条任务已有结果，请刷新后查看');
-      const bound = await bind(q, user, task.project_id, 'work_task', id, attachmentIds);
-      await work.emit(q, user, task.project_id, 'work_task', id, 'work_task_resolved', { status: body.status, text: note, attachment_ids: bound });
-      return { task: await taskDetail(q, context, await loadTask(q, id)) };
+      if (input.disposition !== 'now') {
+        Object.assign(next,{handle_status:'closed',close_kind:'disposition',result_text:input.disposition_text || '留到下一期',resolved_by:uid,resolved_at:stamp});
+      } else if (decrease || ['closed','na','returned'].includes(task.handle_status)) {
+        Object.assign(next,{handle_status:decrease ? 'na' : next.assignee_user_id ? 'todo' : 'unassigned',close_kind:null,result_text:null,resolved_by:null,resolved_at:null});
+      }
+      const round = await taskRounds.sync(q, req.user, next);
+      if (decrease && round?.status === 'recorded' && input.disposition === 'now') {
+        Object.assign(next,{handle_status:'closed',close_kind:'scope_removed',result_text:'本期移出范围（范围确认前记录）',resolved_by:uid,resolved_at:stamp});
+      }
+      const change = await q.run(`UPDATE sysbuild_tasks SET kind = ?, scope_impact = ?, disposition = ?, disposition_text = ?,
+        classified_at = ?, classified_by = ?, handle_status = ?, assignee_user_id = ?, prior_assignee_user_id = ?,
+        close_kind = ?, result_text = ?, resolved_by = ?, resolved_at = ?, delay_node_id = ?, delay_days = ?,
+        updated_at = ?, rev = rev + 1 WHERE id = ? AND rev = ? AND handle_status = ?`, [
+        next.kind,next.scope_impact,next.disposition,next.disposition_text,stamp,uid,next.handle_status,next.assignee_user_id,next.prior_assignee_user_id,
+        next.close_kind,next.result_text,next.resolved_by,next.resolved_at,next.delay_node_id,next.delay_days,stamp,id,task.rev,task.handle_status
+      ]);
+      const stored = await loadTask(q,id);
+      const check = ['disposition','kind','scope_impact','handle_status','close_kind','result_text','resolved_by','resolved_at','assignee_user_id','prior_assignee_user_id'];
+      if (change.changes !== 1 || stored?.rev !== task.rev+1 || check.some(k=>stored[k] !== next[k])) throw invalidState('任务已变化，请刷新');
+      await work.emit(q,req.user,task.project_id,'work_task',id,'task_classified',{before:task.disposition, ...input});
+      if (next.handle_status === 'closed') await work.emit(q,req.user,task.project_id,'work_task',id,'task_closed',{close_kind:next.close_kind,result_text:next.result_text});
+      else if (task.handle_status === 'closed') await work.emit(q,req.user,task.project_id,'work_task',id,'task_reopened',{close_kind:task.close_kind,result_text:task.result_text});
+      return {task:await taskDetail(q,context,stored)};
     });
     res.json(result);
   }));
-
-  // ── 平台管理员整理记录（2026-12-08 用户定：「管理员可以有删除、编辑、作废的操作功能」；只有平台管理员，四种项目状态都可以）──
-  //   编辑须带页面所见的原值（expected，全部可编辑字段），与当前不一致 409（签字绑定看过的版本）；改前改后与原因写进事件。
+  async function saveImpact(q, user, task, context, body, submit = false) {
+    const id = task.id;
+    const uid = context.identity.userId;
+    const developer = context.developer?.userId === uid;
+    rules.assertOp('task_impact',context.identity,context.identity.project,{...taskTarget(task),isDeveloper:developer});
+    if (!submit) requireRevision(body,task);
+    const done = task.handle_status === 'done';
+    const proxy = uid !== task.assignee_user_id && !developer;
+    const fields = ['work_hours'];
+    if (!submit) fields.push('expected_rev');
+    if (!done) fields.push('delay_node_id','delay_days');
+    if (proxy) fields.push('attachment_ids');
+    work.onlyFields(body,fields);
+    const hasDate = has(body,'delay_days');
+    if (hasDate !== has(body,'delay_node_id')) throw invalid('顺延须同时指定阶段和天数','delay_days');
+    if (!has(body,'work_hours') && !hasDate) throw invalid('请填写工时或日期影响','work_hours');
+    const hours = has(body,'work_hours') ? hoursOf(body.work_hours) : task.work_hours;
+    const delayNode = hasDate ? readId(body.delay_node_id,'delay_node_id','受影响阶段',true) : task.delay_node_id;
+    const days = hasDate ? body.delay_days : task.delay_days;
+    if ((days === null) !== (delayNode === null) || (days !== null && (!Number.isSafeInteger(days) || days < 1 || days > 3650))) {
+      throw invalid('不影响日期时两项都留空，顺延天数须为 1 至 3650 的整数','delay_days');
+    }
+    if (delayNode !== null && !await q.get('SELECT id FROM sysbuild_nodes WHERE id=? AND project_id=?',[delayNode,task.project_id])) throw invalid('请选择本项目受影响的阶段','delay_node_id');
+    const ids = work.readAttachmentIds(body.attachment_ids);
+    if (proxy) {
+      await verifyScreenshot(q,ids);
+      await bind(q,user,task.project_id,'task_impact',id,ids);
+    }
+    if (!done && (task.delay_days !== days || task.delay_node_id !== delayNode)) {
+      await taskRounds.sync(q,user,{...task,delay_days:days,delay_node_id:delayNode});
+    }
+    const changed = done
+      ? await q.run(`UPDATE sysbuild_tasks SET work_hours = ?, updated_at = datetime('now','localtime'),
+          rev = rev + 1 WHERE id = ? AND rev = ? AND handle_status = 'done'`,[hours,id,task.rev])
+      : await q.run(`UPDATE sysbuild_tasks SET handle_status = ?, work_hours = ?, delay_node_id = ?, delay_days = ?, impact_by = ?, impact_at = datetime('now','localtime'),
+          updated_at = datetime('now','localtime'), rev = rev + 1 WHERE id = ? AND rev = ? AND handle_status = ?`,[submit?'in_review':task.handle_status,hours,delayNode,days,uid,id,task.rev,task.handle_status]);
+    const stored = await loadTask(q,id);
+    if (changed.changes !== 1 || stored?.rev !== task.rev+1 || stored.handle_status !== (submit?'in_review':task.handle_status) || stored.work_hours !== hours || stored.delay_node_id !== delayNode || stored.delay_days !== days) throw invalidState('任务已变化，请刷新');
+    await work.emit(q,user,task.project_id,'work_task',id,'task_impact_reported',{work_hours:hours,delay_node_id:delayNode,delay_days:days,by_proxy:proxy,attachment_ids:ids});
+    return stored;
+  }
+  router.post('/sysbuild/tasks/:id/impact', parseJson, handle(async (req,res) => {
+    const id = readId(req.params.id,'id','任务');
+    const result = await db.withWriteTxn(async q => {
+      const {task,context} = await taskContext(q,id,req.user);
+      const stored = await saveImpact(q,req.user,task,context,req.body);
+      return {task:await taskDetail(q,context,stored)};
+    });
+    res.json(result);
+  }));
+  async function saveHandling(q, task, next) {
+    const row = { ...task, ...next };
+    const updated = await q.run(
+      `UPDATE sysbuild_tasks SET handle_status = ?, assignee_user_id = ?, close_kind = ?, result_text = ?,
+        resolved_by = ?, resolved_at = ?, updated_at = datetime('now','localtime'), rev = rev + 1
+        WHERE id = ? AND rev = ? AND handle_status = ?`,
+      [row.handle_status, row.assignee_user_id, row.close_kind, row.result_text, row.resolved_by, row.resolved_at,
+        task.id, task.rev, task.handle_status]
+    );
+    const stored = await loadTask(q, task.id);
+    if (updated.changes !== 1 || !stored || stored.rev !== task.rev + 1 || Object.keys(next).some(k => stored[k] !== row[k])) {
+      throw invalidState('任务已变化，请刷新后再操作', 'expected_rev');
+    }
+    return stored;
+  }
+  const handlingFields = {
+    assign: ['assignee_user_id'], return: ['reason'], withdraw: ['reason'],
+  };
+  for (const action of Object.keys(handlingFields)) {
+    router.post('/sysbuild/tasks/:id/' + action, parseJson, handle(async (req, res) => {
+      const id = readId(req.params.id, 'id', '任务');
+      work.onlyFields(req.body, ['expected_rev', ...handlingFields[action]]);
+      const user = req.user;
+      const result = await db.withWriteTxn(async q => {
+        const { task, context } = await taskContext(q, id, user);
+        const identity = context.identity;
+        rules.assertOp('task_' + action, identity, identity.project, taskTarget(task));
+        requireRevision(req.body, task);
+        let stored;
+        if (action === 'assign') {
+          const assignee = readId(req.body.assignee_user_id, 'assignee_user_id', '任务负责人');
+          if (!(await assigneesOf(q, identity.project, assignee)).length) throw invalid('请选择本项目可办理的成员', 'assignee_user_id');
+          stored = await saveHandling(q, task, { assignee_user_id: assignee, handle_status: task.handle_status === 'rework' ? 'rework' : 'todo' });
+          if (task.assignee_user_id !== assignee) {
+            const stale = (await intentSkip.openIntentsOf(q, task.project_id, 'work_task', id)).filter(i => i.recipient_user_id === task.assignee_user_id);
+            await intentSkip.skipIntents(q, user, task.project_id, stale, '任务已改派');
+          }
+          await work.emit(q, user, task.project_id, 'work_task', id, 'work_task_assigned', { before: task.assignee_user_id, after: assignee });
+        } else if (action === 'return') {
+          const reason = req.body.reason;
+          if (!['needs_classification', 'suggest_no', 'wrong_assignee'].includes(reason)) throw invalid('请选择交回原因', 'reason');
+          stored = await saveHandling(q, task, { handle_status: 'returned' });
+          await work.emit(q, user, task.project_id, 'work_task', id, 'work_task_returned', { reason });
+        } else {
+          const reason = readText(req.body.reason, 'reason', '撤销原因', REASON_MAX);
+          const { stamp } = await q.get("SELECT datetime('now','localtime') AS stamp");
+          stored = await saveHandling(q, task, { handle_status:'closed', close_kind:'withdrawn', result_text:reason, resolved_by:identity.userId, resolved_at:stamp });
+          await taskRounds.sync(q,user,stored);
+          await work.emit(q, user, task.project_id, 'work_task', id, 'work_task_withdrawn', { reason });
+        }
+        return { task: await taskDetail(q, context, stored) };
+      });
+      res.json(result);
+    }));
+  }
+  async function markDone(q, task, resultText, uid) {
+    const { stamp } = await q.get("SELECT datetime('now','localtime') AS stamp");
+    return saveHandling(q, task, { handle_status: 'done', result_text: resultText, resolved_by: uid, resolved_at: stamp });
+  }
+  router.post('/sysbuild/tasks/:id/result', parseJson, handle(async (req, res) => {
+    const id = readId(req.params.id, 'id', '任务');
+    const body = req.body;
+    work.onlyFields(body, ['status', 'text', 'attachment_ids', 'expected_rev', 'expected_review_event_id']);
+    if (body.status !== 'done') throw invalid('请使用交回或撤销对应的操作', 'status');
+    const note = optionalReason(body, 'text', '完成说明');
+    const attachments = work.readAttachmentIds(body.attachment_ids);
+    const expected = readExpectedReviewEvent(body);
+    const data = await db.withWriteTxn(async q => {
+      const {task,context} = await taskContext(q,id,req.user);
+      rules.assertOp('work_task_complete', context.identity, context.identity.project, taskTarget(task));
+      requireRevision(body, task);
+      const review = await work.latestReviewState(q,task.project_id,task);
+      if (review.latest_review_event_id !== null && expected === undefined) throw invalid('请带上所见的验收事件', 'expected_review_event_id');
+      if (expected !== undefined && expected !== review.latest_review_event_id) throw invalidState('验收提交已变化，请刷新');
+      const bound = await bind(q, req.user, task.project_id, 'work_task', id, attachments);
+      const stored = await markDone(q,task,note,context.identity.userId);
+      await work.emit(q,req.user,task.project_id,'work_task',id,'work_task_resolved',{status:'done',text:note,attachment_ids:bound,via:'direct'});
+      return {task:await taskDetail(q,context,stored)};
+    });
+    res.json(data);
+  }));
   function readExpected(body, fields) {
     const expected = body.expected;
     if (!expected || typeof expected !== 'object' || Array.isArray(expected)) throw invalid('须带页面所见的原值（expected）', 'expected');
@@ -1323,7 +1166,7 @@ function createWorkRoutes({ db, logger, readonlyIds, writeRoles, attachmentHelpe
     const id = readId(req.params.id, 'id', '任务');
     const body = req.body;
     const fields = ['title', 'assignee_user_id', 'planned_on'];
-    work.onlyFields(body, [...fields, 'reason', 'expected']);
+    work.onlyFields(body, [...fields, 'reason', 'expected', 'expected_rev']);
     const reason = readText(body.reason, 'reason', '修改原因', REASON_MAX);
     const expected = readExpected(body, fields);
     const patch = {};
@@ -1335,14 +1178,13 @@ function createWorkRoutes({ db, logger, readonlyIds, writeRoles, attachmentHelpe
       const { task, context } = await taskContext(q, id, user);
       const { identity } = context;
       rules.assertOp('work_task_admin_edit', identity, identity.project, { removed: false });
+      requireRevision(body, task);
       if (fields.some((f) => !sameValue(expected[f], task[f]))) throw invalidState('这条任务已被修改，请刷新后再改', 'expected');
       const changes = {};
       for (const f of Object.keys(patch)) if (!sameValue(patch[f], task[f])) changes[f] = { from: task[f] ?? null, to: patch[f] };
       if (Object.keys(changes).length === 0) throw invalid('没有要修改的内容', 'title');
       if (changes.assignee_user_id) {
-        if (task.status !== 'pending') throw invalidState('任务已有结果，不能更换负责人', 'assignee_user_id');
-        const review = (await loadTaskReviewMap(q, task.project_id, task.id))[task.id] || emptyTaskReview();
-        if (review.status === 'submitted') throw invalidState('任务正在等待复核，不能更换负责人，请先处理复核', 'assignee_user_id');
+        rules.assertOp('task_assign', identity, identity.project, taskTarget(task));
         const candidate = await assigneesOf(q, identity.project, patch.assignee_user_id);
         if (!candidate.length) throw invalid('任务负责人须是本项目可办理的成员或项目经理', 'assignee_user_id');
         changes.assignee_user_id.from_name = task.assignee_name ?? null;
@@ -1350,8 +1192,12 @@ function createWorkRoutes({ db, logger, readonlyIds, writeRoles, attachmentHelpe
       }
       const next = { title: task.title, assignee_user_id: task.assignee_user_id, planned_on: task.planned_on };
       for (const f of Object.keys(changes)) next[f] = patch[f];
-      const up = await q.run('UPDATE sysbuild_tasks SET title = ?, assignee_user_id = ?, planned_on = ? WHERE id = ?', [next.title, next.assignee_user_id, next.planned_on, id]);
-      if (up.changes !== 1) throw invalidState('这条任务已被修改，请刷新后再改');
+      const status = changes.assignee_user_id && ['unassigned','returned'].includes(task.handle_status) ? 'todo' : task.handle_status;
+      const up = await q.run(`UPDATE sysbuild_tasks SET title = ?, assignee_user_id = ?, planned_on = ?, handle_status = ?,
+        updated_at = datetime('now','localtime'), rev = rev + 1 WHERE id = ? AND rev = ? AND handle_status = ?`,
+        [next.title,next.assignee_user_id,next.planned_on,status,id,task.rev,task.handle_status]);
+      const stored = await loadTask(q,id);
+      if (up.changes !== 1 || stored?.rev !== task.rev+1 || stored.handle_status !== status || fields.some(f => stored[f] !== next[f])) throw invalidState('这条任务已被修改，请刷新后再改');
       if (changes.assignee_user_id) {
         // 换办理人：原办理人待发的任务通知记为无需发送（codex 371 M-7）；不自动通知新办理人，沿用手动提醒
         const stale = (await intentSkip.openIntentsOf(q, task.project_id, 'work_task', id)).filter((it) => it.recipient_user_id === task.assignee_user_id);
@@ -1362,37 +1208,11 @@ function createWorkRoutes({ db, logger, readonlyIds, writeRoles, attachmentHelpe
     });
     res.json(out);
   }));
-  router.post('/sysbuild/opinions/:id/admin-edit', parseJson, handle(async (req, res) => {
-    const id = readId(req.params.id, 'id', '意见');
-    const body = req.body;
-    const fields = ['title', 'body'];
-    work.onlyFields(body, [...fields, 'reason', 'expected']);
-    const reason = readText(body.reason, 'reason', '修改原因', REASON_MAX);
-    const expected = readExpected(body, fields);
-    const patch = {};
-    if (has(body, 'title')) patch.title = readText(body.title, 'title', '标题', TITLE_MAX);
-    if (has(body, 'body')) patch.body = readText(body.body, 'body', '内容', BODY_MAX);
-    const user = req.user;
-    const out = await db.withWriteTxn(async (q) => {
-      const { opinion, context } = await opinionContext(q, id, user);
-      // 删减审批中、已计入范围调整的意见不能改：审批与调整记录读的是意见现行的标题与正文，改了会让既有结论配上新文字（codex 371 M-4）
-      const blocker = opinion.status === 'cut_approval' ? '这条意见的删减审批进行中，请先撤回删减再修改'
-        : opinion.adjustment_version_id !== null ? '这条意见已计入范围调整记录，不能再修改标题或正文' : null;
-      rules.assertOp('opinion_admin_edit', context.identity, context.identity.project, { removed: false, blocker });
-      if (fields.some((f) => !sameValue(expected[f], opinion[f]))) throw invalidState('这条意见已被修改，请刷新后再改', 'expected');
-      const changes = {};
-      for (const f of Object.keys(patch)) if (!sameValue(patch[f], opinion[f])) changes[f] = { from: opinion[f], to: patch[f] };
-      if (Object.keys(changes).length === 0) throw invalid('没有要修改的内容', 'title');
-      const next = { title: opinion.title, body: opinion.body };
-      for (const f of Object.keys(changes)) next[f] = patch[f];
-      const up = await q.run("UPDATE sysbuild_opinions SET title = ?, body = ?, updated_at = datetime('now','localtime') WHERE id = ?", [next.title, next.body, id]);
-      if (up.changes !== 1) throw invalidState('这条意见已被修改，请刷新后再改');
-      await work.emit(q, user, opinion.project_id, 'opinion', id, 'opinion_admin_edited', { changes, reason, by_super_admin: true });
-      return { opinion: await opinionDetail(q, context, await loadOpinion(q, id)) };
-    });
-    res.json(out);
-  }));
 
+  registerTaskConfirm({ router, parseJson, handle, db, taskContext, requireRevision, loadTask, taskDetail });
+  registerTaskSummary({ router, handle, db, projectContext, loadIntentSummaries, summarizeIntents });
+  const itemNotificationState = registerItemNotify({router,parseJson,handle,db,notifier,taskContext,requireRevision,accessOptions,
+    loadIntentSummaries,summarizeIntents,deliveredBefore,inFlightIntent,loadIntentRow});
   return { router };
 }
 

@@ -25,6 +25,7 @@ const goliveCore = require('./golive-core'); // C6a：批次视图的上线信�
 const notifySchedule = require('./notify-schedule'); // C6b：改期知会的生成（只依赖 events / confirm-core / notify-core，不成环）
 const completion = require('./node-completion');
 const { pendingClosingWork, pendingWorkMessage } = require('./work-core');
+const removals = require('./removals');
 const reports = require('./report-core');
 const { goliveEventView } = require('./golive');
 
@@ -316,7 +317,7 @@ function createPlanRoutes(ctx) {
     return out;
   }
   // 整个项目的批次 / 节点 / 排期记录（读接口与收口前置共用）。
-  async function loadPlanData(q, projectId) {
+  async function loadPlanData(q, projectId, directCompletionNodeId = null) {
     const batches = await q.all('SELECT id, project_id, seq, name, is_default, status, dev_assignee_member_id FROM sysbuild_batches WHERE project_id = ? ORDER BY seq, id', [projectId]);
     const nodes = await q.all(
       `SELECT ${NODE_COLS} FROM sysbuild_nodes WHERE project_id = ? ORDER BY CASE WHEN batch_id IS NULL THEN 0 ELSE 1 END, batch_id, sort_order, id`,
@@ -353,7 +354,8 @@ function createPlanRoutes(ctx) {
         if (!hasKey(facts.missingCardsByNode, card.node_id)) facts.missingCardsByNode[card.node_id] = [];
         facts.missingCardsByNode[card.node_id].push(card);
       }
-      const closing = nodes.find((node) => node.template_key === 'p_closing' && node.batch_id === null && node.status === 'in_progress');
+      const closing = nodes.find((node) => node.template_key === 'p_closing' && node.batch_id === null &&
+        (node.status === 'in_progress' || node.id === directCompletionNodeId));
       if (closing) {
         facts.closingCards = stageCards.missingCards(allCards, true);
         facts.pendingWork = await pendingClosingWork(q, projectId);
@@ -505,6 +507,15 @@ function createPlanRoutes(ctx) {
     const out = await db.withRead(async (q) => {
       const { node, recs } = await loadNodeCtx(q, nid, req.user);
       const records = [];
+      const notices = await q.all(`SELECT MIN(n.id) AS notice_id,n.ref_id FROM sysbuild_notices n
+        JOIN sysbuild_node_schedule_records s ON s.id=n.ref_id
+        WHERE s.node_id=? AND n.project_id=? AND n.kind='schedule_change' AND n.ref_type='schedule_record' GROUP BY n.ref_id`,[nid,node.project_id]);
+      const noticeIds = Object.fromEntries(notices.map(n=>[n.ref_id,n.notice_id]));
+      const associated = await q.all(`SELECT json_extract(payload_json,'$.record_id') AS record_id,
+        json_extract(payload_json,'$.related_task_ids') AS ids FROM sysbuild_events
+        WHERE project_id=? AND object_type='node' AND object_id=? AND event_type='node_rescheduled'
+          AND json_type(payload_json,'$.related_task_ids')='array'`, [node.project_id,nid]);
+      const related = Object.fromEntries(associated.map(r => [r.record_id, JSON.parse(r.ids)]));
       // 预筛 D6：is_draft_plan = 该记录写入时节点尚无 baseline（plan_change 且 id 小于 baseline 的 id，或节点至今没有 baseline）。
       //   修订批三 H-1 之后这个标志只回答「写入时有没有基线」，不再等于「草稿期」：总体规划生效后给尚无基线的节点写的改期式计划（带原因与证据）也是 true，
       //   它们的基线在下一次总体规划版本生效时形成；要区分草稿期用 reason / 证据字段或节点视图的 has_baseline。
@@ -519,6 +530,8 @@ function createPlanRoutes(ctx) {
           is_draft_plan: r.kind === 'plan_change' && (!baseline || r.id < baseline.id),
           attachment_ids: binds.map((b) => b.attachment_id), created_by: r.created_by, created_at: r.created_at,
           attachments: await confirmCore.attachmentView(q, binds), created_by_name: actor ? actor.name : null,
+          ...(related[r.id] ? {related_task_ids:related[r.id]} : {}),
+          ...(noticeIds[r.id] ? {notice_id:noticeIds[r.id]} : {}),
         });
       }
       return { node: { id: node.id, name: node.name, status: node.status }, records };
@@ -680,7 +693,7 @@ function createPlanRoutes(ctx) {
   async function adminCompleteSkipped(q, node, batch) {
     const pick = (source) => (b) => Object.assign({ source, code: b.code, message: b.message },
       Array.isArray(b.node_ids) ? { node_ids: b.node_ids } : {}, Array.isArray(b.batch_ids) ? { batch_ids: b.batch_ids } : {});
-    const skipped = closeBlockers(node, (await loadPlanData(q, node.project_id)).facts).map(pick('close'));
+    const skipped = closeBlockers(node, (await loadPlanData(q, node.project_id, node.id)).facts).map(pick('close'));
     if (node.is_golive_milestone === 1 && batch) for (const b of await goliveCore.goliveBlockersOf(q, batch)) skipped.push(pick('golive')(b));
     return skipped;
   }
@@ -917,7 +930,7 @@ function createPlanRoutes(ctx) {
     const kind = body.kind;
     if (kind !== 'plan' && kind !== 'actual_correct') throw invalid('kind 必须是 plan 或 actual_correct', 'kind');
     // 严格键白名单（预筛 L8）：多余的键 400，不静默忽略。
-    if (kind === 'plan') onlyKeys(body, ['kind', 'planned_start', 'planned_end', 'reason', 'source_party_id', 'attachment_ids', 'no_written_evidence', 'no_evidence_reason']);
+    if (kind === 'plan') onlyKeys(body, ['kind', 'planned_start', 'planned_end', 'reason', 'source_party_id', 'attachment_ids', 'no_written_evidence', 'no_evidence_reason', 'related_task_ids']);
     else onlyKeys(body, ['kind', 'corrects', 'actual_date', 'reason']);
     const user = req.user;
     const uid = Number(user.id);
@@ -960,6 +973,12 @@ function createPlanRoutes(ctx) {
       attachmentIds = body.attachment_ids.map((v) => readIdParam(v, 'attachment_ids', '附件编号'));
       if (new Set(attachmentIds).size !== attachmentIds.length) throw invalid('附件编号重复', 'attachment_ids');
     }
+    let relatedTaskIds = [];
+    if (body.related_task_ids !== undefined) {
+      if (!Array.isArray(body.related_task_ids)) throw invalid('关联任务须为编号列表','related_task_ids');
+      relatedTaskIds = body.related_task_ids.map(id => readIdParam(id,'related_task_ids','任务编号'));
+      if (new Set(relatedTaskIds).size !== relatedTaskIds.length) throw invalid('关联任务重复','related_task_ids');
+    }
     if (body.no_written_evidence !== undefined && typeof body.no_written_evidence !== 'boolean') throw invalid('no_written_evidence 必须是布尔值', 'no_written_evidence');
     const noEvidence = body.no_written_evidence === true;
     const noEvidenceReason = readText(body.no_evidence_reason, 'no_evidence_reason', '无书面证据原因', REASON_MAX, false);
@@ -971,6 +990,7 @@ function createPlanRoutes(ctx) {
       const hasEffectiveOverall = (await effectiveOverallVersionId(q, node.project_id)) !== null;
       const mode = planWriteMode(recs, hasEffectiveOverall);
       if (mode === 'draft') {
+        if (relatedTaskIds.length) throw invalid('只有改期时可以关联任务','related_task_ids');
         // 草稿期或首排只收计划与原因；改期字段返回 400。
         if (sourcePartyId !== null || attachmentIds.length > 0 || body.no_written_evidence !== undefined || noEvidenceReason !== null) {
           const message = hasEffectiveOverall
@@ -996,6 +1016,11 @@ function createPlanRoutes(ctx) {
         if (!party) throw invalid('提出方不是本项目的参与方', 'source_party_id');
       }
       if (same) throw invalid('新计划与当前计划相同', 'planned_start');
+      if (relatedTaskIds.length) {
+        const linked = await q.get(`SELECT COUNT(*) AS n FROM sysbuild_tasks t WHERE t.project_id=?
+          AND t.id IN (SELECT value FROM json_each(?))${removals.notRemovedSql('t','work_task')}`,[node.project_id,JSON.stringify(relatedTaskIds)]);
+        if (linked.n !== relatedTaskIds.length) throw invalid('请选择本项目可见的任务','related_task_ids');
+      }
       if (noEvidence && attachmentIds.length > 0) throw invalid('已附证据附件，不应再声明无书面证据', 'no_written_evidence');
       if (!noEvidence && noEvidenceReason !== null) throw invalid('未声明无书面证据时不应填写无书面证据原因', 'no_evidence_reason');
       const evidenceRequired = node.batch_id === null && node.template_key === 'p_closing' && cur && plannedEnd > cur.end;
@@ -1014,6 +1039,7 @@ function createPlanRoutes(ctx) {
         : [];
       await emit(q, user, node.project_id, 'node', nid, 'node_rescheduled', {
         record_id: ins.lastID, before: cur, after: { start: plannedStart, end: plannedEnd }, reason, source_party_id: sourcePartyId,
+        ...(relatedTaskIds.length ? { related_task_ids:relatedTaskIds } : {}),
         no_written_evidence: noEvidence, no_evidence_reason: noEvidence ? noEvidenceReason : null, attachment_ids: bound,
       });
       // C6b（§4.4 知会）：正式上线里程碑的计划结束日期推后 → 同一事务给每个需求部门现任负责人生成改期知会与发送意图（提前 / 同日 / 非里程碑不生成）；草稿期分支不走到这里

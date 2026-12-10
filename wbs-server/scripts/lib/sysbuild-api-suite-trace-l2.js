@@ -440,8 +440,8 @@ function defineTraceL2Cases(T) {
     assert.strictEqual((await sqlGet('SELECT COUNT(*) AS n FROM sysbuild_send_intents WHERE project_id=?', [s.pid])).n, before, '节奏临时要求不新增发送意图');
     const nc = mod('notify-core.js');
     assert.deepStrictEqual(nc.PURPOSE_LIST, ['confirm_request', 'confirm_reissue', 'decision_objected', 'schedule_notice', 'leader_confirmation_notice',
-      'opinion_assess_notice', 'opinion_ready_notice', 'opinion_result_notice', 'opinion_cut_notice', 'opinion_triage_notice', 'work_task_notify', 'work_task_review_notify', 'initiation_notice']);
-    assert.deepStrictEqual(nc.REF_TYPE_LIST, ['confirm_revision', 'notice', 'opinion', 'cut_approval', 'work_task', 'task_review_submission', 'package_version']);
+      'task_triage_notice', 'task_impact_request', 'task_impact_ready', 'task_confirm_request', 'task_result_notice', 'task_confirm_result_notice', 'work_task_notify', 'work_task_review_notify', 'initiation_notice']);
+    assert.deepStrictEqual(nc.REF_TYPE_LIST, ['confirm_revision', 'notice', 'task_confirm_round', 'work_task', 'task_review_submission', 'package_version']);
   });
 
   async function initiation() {
@@ -977,8 +977,8 @@ const TRACE_L2_MUTATIONS = [
   mu('上线附件上限放宽', '上线附件校验与原子性', 'golive.js', 'raw.length > 10', 'raw.length > 20'),
   mu('上线事件漏附件绑定', '上线撤销附件', 'golive.js', "// L2 golive: binding failure rolls back the event and the existing state transitions together.\n      await attachmentHelpers.bindStagedAttachments(q, { projectId: batch.project_id, userId: Number(user.id), attachmentIds, ownerType: 'golive_event', ownerId: rec.goliveEventId, operatorName: core.operatorNameOf(user) });", ''),
   mu('撤销事件漏附件绑定', '上线撤销附件', 'golive.js', "// L2 revoke: evidence is appended in the same transaction as the revoke event.\n      await attachmentHelpers.bindStagedAttachments(q, { projectId: batch.project_id, userId: Number(user.id), attachmentIds, ownerType: 'golive_event', ownerId: rec.goliveEventId, operatorName: core.operatorNameOf(user) });", ''),
-  mu('上线凭据删除读标志放开', '上线撤销附件', 'attachments.js', "const evidence = await q.get(\"SELECT id FROM sysbuild_attachment_bindings WHERE attachment_id = ? AND owner_type IN ('schedule_record', 'golive_event', 'opinion_assessment') LIMIT 1\", [aid]);", "const evidence = await q.get(\"SELECT id FROM sysbuild_attachment_bindings WHERE attachment_id = ? AND owner_type IN ('schedule_record', 'opinion_assessment') LIMIT 1\", [aid]);"),
-  mu('上线凭据删除写守卫遗漏', '上线撤销附件', 'attachments.js', "const evidenceBound = await q.get(\n        \"SELECT owner_type FROM sysbuild_attachment_bindings WHERE attachment_id = ? AND owner_type IN ('schedule_record', 'golive_event', 'opinion_assessment') LIMIT 1\",", "const evidenceBound = await q.get(\n        \"SELECT owner_type FROM sysbuild_attachment_bindings WHERE attachment_id = ? AND owner_type IN ('schedule_record', 'opinion_assessment') LIMIT 1\","),
+  mu('上线凭据删除读标志放开', '上线撤销附件', 'attachments.js', "const evidence = await q.get(\"SELECT id FROM sysbuild_attachment_bindings WHERE attachment_id = ? AND owner_type IN ('schedule_record', 'golive_event', 'task_impact') LIMIT 1\", [aid]);", "const evidence = await q.get(\"SELECT id FROM sysbuild_attachment_bindings WHERE attachment_id = ? AND owner_type IN ('schedule_record', 'task_impact') LIMIT 1\", [aid]);"),
+  mu('上线凭据删除写守卫遗漏', '上线撤销附件', 'attachments.js', "const evidenceBound = await q.get(\n        \"SELECT owner_type FROM sysbuild_attachment_bindings WHERE attachment_id = ? AND owner_type IN ('schedule_record', 'golive_event', 'task_impact') LIMIT 1\",", "const evidenceBound = await q.get(\n        \"SELECT owner_type FROM sysbuild_attachment_bindings WHERE attachment_id = ? AND owner_type IN ('schedule_record', 'task_impact') LIMIT 1\","),
   mu('未知kind错误识别为已知', '不可读未知kind', 'entry-forms.js', "typeof payload.form.kind === 'string' && hasKey(DEFINITIONS, payload.form.kind) ? payload.form.kind : null", "typeof payload.form.kind === 'string' ? payload.form.kind : null"),
   mu('节奏元数据向所有人开放', '表单元数据权限', 'entry-forms.js', "['report_cycle', 'report_request'].includes(kind) ? isPm === true : true", "['report_cycle', 'report_request'].includes(kind) ? true : true"),
   mu('进度元数据向所有人开放', '表单元数据权限', 'entry-forms.js', "kind === 'progress_report' ? devAllowed === true", "kind === 'progress_report' ? true"),

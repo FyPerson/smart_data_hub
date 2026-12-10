@@ -40,13 +40,14 @@ const EVENT_TYPES = Object.freeze([
   // C8：候选材料及其只追加版本（不包含正文或附件原名）。
   'material_created', 'material_version_created', 'material_not_applicable', 'material_applicable_restored', 'material_card_removed',
   'raw_requirements_acked', 'raw_requirements_returned',
-  'opinion_created', 'opinion_triaged', 'opinion_assessed',
-  'opinion_concluded', 'opinion_cut_decided', 'opinion_cut_withdrawn',
   'work_task_created', 'work_task_resolved',
+  'work_task_assigned', 'work_task_returned', 'work_task_withdrawn',
+  'task_classified', 'task_closed', 'task_reopened', 'task_impact_reported',
+  'task_round_created', 'task_round_voided', 'task_vote_decided', 'task_round_concluded',
   'work_task_review_submitted', 'work_task_review_approved', 'work_task_review_rejected',
   'test_env_updated',
   // 平台管理员整理记录（12-08）：移除（挂在项目上，被移除对象自身的事件随之隐藏，只留这一条痕）、意见作废、任务 / 意见编辑（payload 带改前改后）
-  'record_removed', 'opinion_voided', 'work_task_admin_edited', 'opinion_admin_edited',
+  'record_removed', 'work_task_admin_edited',
 ]);
 
 // 必须在调用方的 withWriteTxn 回调里用回调给的 q 调用：事件与业务写入同一事务，要么都落库要么都不落。

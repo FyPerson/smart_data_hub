@@ -87,7 +87,20 @@ function defineCases(T) {
         assert.strictEqual((await api(people.pm, 'GET', '/package-versions/' + vid)).version.status, 'effective');
     }
 
-    async function notice(pm, lead, pid, title, count) {
+    async function notice(pm, lead, pid, title, count, vid) {
+        const tasks=(await api(people.pm,'GET','/package-versions/'+vid+'/confirm-tasks')).tasks;
+        const rid=tasks[0].current_revision.id;
+        const revisions=tasks.map(t=>t.current_revision.id);
+        const created=await T.sql(T.env.dbPath,`SELECT id FROM sysbuild_send_intents WHERE project_id=? AND ref_type='confirm_revision' AND ref_id IN (${revisions.map(()=>'?').join(',')})`,[pid,...revisions]);
+        assert.deepStrictEqual(created,[],title+'：提交业务版本后不生成发送意图');
+        const existing=await T.sql(T.env.dbPath,"SELECT id FROM sysbuild_send_intents WHERE project_id=? AND purpose='leader_confirmation_notice' ORDER BY id",[pid]);
+        assert.strictEqual(existing.length,count-1,title+'：尚未手动通知前没有新增领导知悉');
+        await visit(pm,'#project='+pid+'&rev='+rid);
+        const [sent]=await Promise.all([
+            pm.waitForResponse(r=>r.request().method()==='POST' && r.url().endsWith('/confirm-revisions/'+rid+'/notify-leader')),
+            pm.getByRole('button',{name:'知会需求方领导',exact:true}).click(),
+        ]);
+        assert.strictEqual(sent.status(),200,await sent.text());
         await visit(pm, '#project=' + pid + '&tab=notifications');
         const keyed = pm.getByRole('row').filter({ has: pm.getByText('确认发起知悉', { exact: true }) })
             .filter({ has: pm.getByText(people.owner.display_name, { exact: true }) });
@@ -237,7 +250,7 @@ function defineCases(T) {
             await contains(pm, T.PENDING_HINT);
             assert.strictEqual((await api(people.pm, 'GET', '/package-versions/' + overall)).version.status, 'pending');
             await shot(pm, '需求与计划确认-PM');
-            await notice(pm, leader.page, pid, '范围确认', 1);
+            await notice(pm, leader.page, pid, '范围确认', 1, overall);
             const devTask = (await api(people.pm, 'GET', '/package-versions/' + overall + '/confirm-tasks')).tasks.find((t) => t.current_revision.required_member_id === devParty.owner.member_id);
             assert.ok(devTask, '开发方负责人有确认任务');
             const devOpened = await api(people.admin, 'GET', '/confirm-tasks/' + devTask.task_id);
@@ -248,7 +261,7 @@ function defineCases(T) {
             const acceptance = await upload(pm, pid, nodes.b_golive, '验收记录', '验收原始记录和结论', '验收记录.txt');
             const acceptanceText = '验收确认的测试结果与交付记录';
             const accepted = await submitAcceptance(pm, pid, nodes.b_golive, acceptanceText, acceptance);
-            await notice(pm, leader.page, pid, '验收确认', 2);
+            await notice(pm, leader.page, pid, '验收确认', 2, accepted);
             await decide(owner.page, pid, accepted, acceptanceText, '验收-负责人');
             await assertReissueInDrawer(pm, owner.page, pid, nodes.b_golive, '验收记录与确认', accepted, '重新发起新一版确认');
             await demonstrateMaskedCards(pm, pid, nodes.b_golive, accepted, acceptance, leader.page);

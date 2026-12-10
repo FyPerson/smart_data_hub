@@ -7,7 +7,7 @@ const safe = require('./archive-fs.cjs');
 const helpText = () => `sysbuild 部署前准备工具（默认不写源数据）
 
 schema-inspect --db <绝对路径> [--report <新JSON文件>]
-schema-apply --db <绝对路径> --backup-dir <既有目录> --expected-version <0..${require('./schema-migration-core.cjs').VERSION}> --maintenance-confirmed [--report <新JSON文件>]
+schema-apply --db <绝对路径> --backup-dir <既有目录> --expected-version <0..${require('./schema-migration-core.cjs').VERSION}> --maintenance-confirmed [--discard-counts-sha256 <预览摘要>] [--report <新JSON文件>]
 archive --source <既有3002数据目录> --out <新存档目录> --phase <prearchive|final> [--read-only-proof <JSON文件> --service-port <实际待切换端口>]
 verify --archive <存档目录> [--manifest <指定最终清单>] [--report <新JSON文件>]
 diff --before <预存档清单> --after <最终清单> --report <新差异JSON>
@@ -20,7 +20,7 @@ capture-proof 同时核对URL端口、响应的实际监听端口与显式预期
 本工具没有业务库、源目录、端口或凭证的默认值。`;
 const SPECS = {
     'schema-inspect': { allowed: ['db', 'report'], required: ['db'] },
-    'schema-apply': { allowed: ['db', 'backup-dir', 'expected-version', 'maintenance-confirmed', 'report'], required: ['db', 'backup-dir', 'expected-version', 'maintenance-confirmed'] },
+    'schema-apply': { allowed: ['db', 'backup-dir', 'expected-version', 'maintenance-confirmed', 'discard-counts-sha256', 'report'], required: ['db', 'backup-dir', 'expected-version', 'maintenance-confirmed'] },
     archive: { allowed: ['source', 'out', 'phase', 'read-only-proof', 'service-port'], required: ['source', 'out', 'phase'] },
     verify: { allowed: ['archive', 'manifest', 'report'], required: ['archive'] },
     diff: { allowed: ['before', 'after', 'report'], required: ['before', 'after', 'report'] },
@@ -69,7 +69,7 @@ async function main(args) {
             if (!/^(?:0|[1-9]\d*)$/.test(o['expected-version']) || Number(o['expected-version']) > core.VERSION) {
                 throw safe.fail('INVALID_VERSION', `来源版本必须是0到${core.VERSION}的整数`);
             }
-            result = await migrator.apply({ dbPath: o.db, backupDir: o['backup-dir'], expectedVersion: Number(o['expected-version']), maintenanceConfirmed: o['maintenance-confirmed'] });
+            result = await migrator.apply({ dbPath: o.db, backupDir: o['backup-dir'], expectedVersion: Number(o['expected-version']), maintenanceConfirmed: o['maintenance-confirmed'], discardCountsSha256: o['discard-counts-sha256'] });
         }
     } else if (command === 'archive') result = await archive.exportArchive({ sourceDir: o.source, outputDir: o.out, phase: o.phase, servicePort: o['service-port'] === undefined ? undefined : portNumber(o['service-port']), readOnlyProof: o['read-only-proof'] ? safe.json(safe.existing(o['read-only-proof'], 'file')) : undefined });
     else if (command === 'verify') result = await archive.verifyArchive({ directory: o.archive, manifestFile: o.manifest });

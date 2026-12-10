@@ -7,15 +7,15 @@ const { effectiveOverallVersionId } = require('./packages');
 const { deriveSchedule, projectCompletion, rangeUnconfirmedStarted, displayStages } = require('./plan');
 const { todayOf } = require('./report-core');
 
-const DEFAULT_TODO_KINDS = ['confirm', 'handle', 'report_due', 'opinion', 'work_task'];
+const ITEM_TODO_KINDS = ['task_confirm', 'task_classify', 'task_confirm_unnotified', 'work_task', 'task_review'];
+const DEFAULT_TODO_KINDS = ['confirm', 'handle', 'report_due', ...ITEM_TODO_KINDS];
 const CARD_TODO_KINDS = [...DEFAULT_TODO_KINDS, 'send_failed'];
 
 function todoObjectKey(kind, row) {
   if ((kind === 'confirm' || kind === 'handle') && row.revision_id) return 'confirmation_revision:' + row.revision_id;
   if (kind === 'handle' && row.entry_id) return 'entry:' + row.entry_id;
   if (kind === 'report_due' && row.node_id && row.due_on) return 'report_due:' + row.node_id + ':' + row.due_on;
-  if (kind === 'opinion' && row.opinion_id) return 'opinion:' + row.opinion_id;
-  if (kind === 'work_task' && row.work_task_id) return 'work_task:' + row.work_task_id;
+  if (ITEM_TODO_KINDS.includes(kind) && row.work_task_id) return 'work_task:' + row.work_task_id;
   if (kind === 'send_failed' && row.intent_id) return 'send_intent:' + row.intent_id;
   return null;
 }
@@ -37,14 +37,14 @@ function actionForTodoItem(kind, row) {
     if (row.entry_id) route.entry = row.entry_id;
     return { kind, label: row.message || row.title || '待办理事项', route };
   }
-  if (kind === 'opinion' && row.opinion_id) {
-    return { kind, label: '意见待办：' + (row.title || ('#' + row.opinion_id)), route: { project: pid, tab: 'opinions', opinion: row.opinion_id } };
-  }
   if (kind === 'report_due' && row.node_id) {
     return { kind, label: (row.overdue ? '逾期进度汇报：' : '应交进度汇报：') + (row.due_on || ''), route: { project: pid, tab: 'plan', node: row.node_id } };
   }
-  if (kind === 'work_task' && row.work_task_id) {
-    return { kind, label: '待完成任务：' + (row.title || ('#' + row.work_task_id)), route: { project: pid, tab: 'plan', node: row.node_id, work_task: row.work_task_id } };
+  if (ITEM_TODO_KINDS.includes(kind) && row.work_task_id) {
+    const route = { project: pid, tab: 'plan', node: row.node_id, work_task: row.work_task_id };
+    if (row.section) route.section = row.section;
+    if (row.round_id) route.round = row.round_id;
+    return { kind, label: row.message || row.title || ('任务 #' + row.work_task_id), route };
   }
   if (kind === 'send_failed') {
     return { kind, label: '通知发送失败，待核对补发', route: { project: pid, tab: 'notifications' } };
@@ -101,7 +101,7 @@ async function cardFor(q, project, today, roles, waiting) {
     estimated_completion: projectCompletion(project.status, closingSchedule, today),
     range_unconfirmed_started: nodes.some((node) => rangeUnconfirmedStarted(node, perNode[node.id] || [], overall)),
     required: { done: required.filter((card) => card.complete).length, total: required.length },
-    pending_opinions: pending.filter((item) => item.kind === 'opinion').length,
+    unclassified: pending.filter(item => item.kind === 'unclassified').length,
     waiting: waiting || { count: 0, send_failed: false, top_action: null },
   };
 }

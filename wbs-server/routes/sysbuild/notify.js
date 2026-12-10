@@ -1,19 +1,19 @@
-// routes/sysbuild/notify.js — 项目管理（系统建设记录）模块：钉钉通知（事务外发送、结果回写、补发、模块就绪时扫描）与 PM 补发 / 我的待办端点（C6b）
+// 项目管理钉钉通知：手动发送、结果回写、补发、已读查询及本人待办。
 //   方案 SSOT = docs/local/系统建设记录/系统建设记录_平台集成_方案_20261107_v1.5.md §9.1（站内待办）、§9.2（钉钉通知 / 发送意图）、§4.4（改期知会）、§7（GET /my/todo）。
 //   派单 = docs/local/系统建设记录/送审准备/C6_C6b_通知待办改期知会_派单_20261107.md §1–§5。
 //
 // 两个工厂：
-//   createNotifier(opts)      发送侧。opts：{ db, logger, dingtalkNotify（utils/dingtalk-notify.js 模块对象或同形替身）, getSystemConfig（key → 解密后的值或 null，server.js 注入 readSystemConfig）, readonlyIds（只读账号集合，发送前复核收件人资格用）, backgroundJobs? }。
+//   createNotifier(opts)：发送、确认已读、PM 补发及提交后派发。钉钉渠道与配置由调用方注入。
 //                             · wrapDb(db)：返回包装后的 db——withWriteTxn 给回调的 q 挂上本事务的意图清单（q.sendIntentIds），**事务提交成功后**在事务外（setImmediate）逐条发送；回调抛错 / 回滚不发。其余成员原样透传。
 //                             · deliverIntent(id, o)：发送一条意图（读收件人 → 配置 → 钉钉 → 条件更新回写 + 事件）。**发送失败不回滚、不影响任何业务状态**；同一进程内用内存集合标记「发送中」的意图编号，已在发送中的直接跳过（P156）。
-//                             · resendProject(projectId, user)：PM 补发（本项目 failed 的全部 + pending 且创建超过 5 分钟的）；scan()：模块就绪时扫描（pending 与 failed 且 attempts < 3），只在后台任务开关为 on 时由 onReady 触发（P157）。
+//                             · resendProject(projectId, user)：PM 手动补发本项目失败或超时的意图。
 //                             · whenIdle()：当前没有排队 / 在途发送时 resolve（测试等待发送完成的信号，不用固定 sleep）。
 //   createNotifyRoutes(ctx)   GET /projects/:id/send-intents（PM）、POST /projects/:id/send-intents/resend（PM）、GET /my/todo。
 // 状态机（sysbuild_send_intents.status，条件更新 WHERE 带旧状态，影响行数 0 = 别处已处理，本次不再写）：
 //   pending → sent（发送成功，attempts + 1） / failed（发送失败，attempts + 1，last_error 写原因）；
-//   failed → sent / failed（补发或扫描重试，attempts + 1）；
+//   failed → sent / failed（补发重试，attempts + 1）；
 //   pending / failed → sent（跳过：引用对象已不需要这条通知——修订已不是待确认、邀请已处理等；attempts 不变，last_error 写「无需发送：原因」）；sent 是终态。
-//   外发前复核的顺序（修订批 3）：先按与账号状态无关的条件判永久失格（→ 跳过），全部满足才看可恢复的条件（收件人账号停用 / 项目已终止的邀请与授权 → failed，attempts + 1，账号恢复 / 项目重开后补发 / 扫描能送出）；
+//   外发前复核的顺序（修订批 3）：先按与账号状态无关的条件判永久失格（→ 跳过），全部满足才看可恢复的条件（收件人账号停用 / 项目已终止的邀请与授权 → failed，attempts + 1，账号恢复 / 项目重开后补发能送出）；
 //   首次加载意图时复核一次，**每次实际调用钉钉发送前**（取令牌、手机号反查之后，以及令牌刷新后的重试之前）再复核一次，结论不变才发。
 //   修订批 4：外发前复核还核**最新账号行**——账号行不在了跳过（收件人账号已不存在）；钉钉号 / 反查用的手机号与解析地址时不同，就按最新账号行重新解析地址并再复核，用最新地址外发（O1）。
 //   发送调用 / 刷新令牌 / 手机号反查抛出的异常，系统性判定与渠道返回的错误同一个出口（isSystemicReason：网络类 + 限流 / 无权限，O3）。
@@ -31,12 +31,12 @@ const notifySchedule = require('./notify-schedule');
 const reports = require('./report-core');
 const { reportRecipientsOf } = require('./report-recipients');
 const workNotify = require('./work-notify');
+const { registerManualNotifications } = require('./manual-notify');
 
 const { PURPOSES, REF_TYPES, ROUTES } = notifyCore;
 const SYSTEM_OPERATOR = Object.freeze({ id: 0, display_name: '系统' }); // schema.js 约定②：系统操作人名一律「系统」
 const TODO_ITEM_CAP = 50; // GET /my/todo 每类最多返回的条数（counts 仍是全量）
 const RESEND_BATCH_CAP = 100; // 一次补发最多处理的条数（其余下次再补，响应带 remaining）
-const SCAN_BATCH_CAP = 200;
 const INTENT_STATUSES = Object.freeze(['pending', 'sent', 'failed']);
 
 // 消息标题 / 路由文案（集中定义）
@@ -60,7 +60,7 @@ const NOTICE_LINK_LABEL = '打开查看';
 const SYSTEMIC_NET_REASONS = Object.freeze(['network', 'server_5xx', 'invalid_response']);
 const SYSTEMIC_APP_REASONS = Object.freeze(['rate_limit', 'no_scope']); // errcode 90018 限流、60011 应用未开通权限（LOW-b）
 // 修订批 4（codex 28-R2 O3）：「系统性失败」的判定只有这一个出口——渠道返回的错误（judgeChannelResponse）与调用抛出的异常（sendOneInner 各 catch 分支）都用它，
-//   不再各写各的（原先抛异常分支只看网络类，限流 / 无权限被抛出时判成非系统性，补发 / 扫描不中止）。
+//   不再各写各的（原先抛异常分支只看网络类，限流 / 无权限被抛出时判成非系统性，补发不中止）。
 const isSystemicReason = (reason) => SYSTEMIC_NET_REASONS.includes(reason) || SYSTEMIC_APP_REASONS.includes(reason);
 
 const NO_ACCOUNT_STATE = Object.freeze({ ignoreAccountStatus: true }); // 修订批 3：发送前复核先不看账号状态（confirm-core.eligibleSqlOf / notify-schedule.scheduleNoticeObjectorFacts 的 o）
@@ -93,7 +93,7 @@ function judgeChannelResponse(res, ctx) {
   if (res && res.errcode && res.errcode !== 0) {
     const c = ctx.classify(res);
     const reason = c.reason || 'errcode';
-    // LOW-b（修订批 2）：限流（90018）、应用未开通权限（60011）是整个应用 / 凭证层面的问题，换哪个收件人都一样——系统性失败（补发 / 扫描中止本批）
+    // LOW-b（修订批 2）：限流（90018）、应用未开通权限（60011）是整个应用 / 凭证层面的问题，换哪个收件人都一样——系统性失败（补发中止本批）
     return bad(reason, `send_${reason}`, ctx.errorText(c), { errcode: res.errcode, systemic: isSystemicReason(c.reason), tokenExpired: c.reason === 'token_expired' });
   }
   // LOW-b：机器人编码无效 / 未启用（新版 batchSend 不返回 errcode，而是 { code, message }）也是应用层面的系统性失败
@@ -129,14 +129,11 @@ function createNotifier(opts) {
   if (typeof opts.getSystemConfig !== 'function') throw new Error('routes/sysbuild/notify 参数 getSystemConfig 必须是函数');
   const { db, logger, dingtalkNotify, getSystemConfig } = opts;
   const accessOpts = () => ({ readonlyIds: opts.readonlyIds });
-  const backgroundJobs = opts.backgroundJobs === true;
-  // 修订批 2（M1 / M3）：扫描每批条数、补发单次上限可注入（用例里设小值造出「积压超过一批」）；缺省取常量
-  const scanBatchCap = Number.isSafeInteger(opts.scanBatchCap) && opts.scanBatchCap > 0 ? opts.scanBatchCap : SCAN_BATCH_CAP;
+  // 补发的单次上限可在测试中注入。
   const resendBatchCap = Number.isSafeInteger(opts.resendBatchCap) && opts.resendBatchCap > 0 ? opts.resendBatchCap : RESEND_BATCH_CAP;
   const inFlight = {}; // 意图编号 → true：同一进程内正在发送的意图（防重，P156）
-  let active = 0; // 已排队 / 在途的发送工作数（dispatch 批次、就绪扫描，以及直接调用的 deliverIntent / resendProject / scan，L1）
+  let active = 0; // 已排队的派发批次与直接调用的手动发送、补发。
   const idleWaiters = [];
-  let readyScanned = false;
 
   function settleIdle() {
     if (active > 0) return;
@@ -147,7 +144,7 @@ function createNotifier(opts) {
       if (active === 0) resolve(); else idleWaiters.push(resolve);
     });
   }
-  // L1（修订批 2）：统一跟踪在途的发送工作——deliverIntent / resendProject / scan 被直接调用（补发端点、测试、运维脚本）也计入，whenIdle 等到它们结束。
+  // L1（修订批 2）：统一跟踪在途的发送工作——deliverIntent / resendProject 被直接调用（补发端点、测试、运维脚本）也计入，whenIdle 等到它们结束。
   async function track(fn) {
     active += 1;
     try {
@@ -188,7 +185,7 @@ function createNotifier(opts) {
     return '有一项确认任务待处理';
   }
   // 意图引用的业务对象：返回 { skip（无需发送的原因，空 = 要发）, summary, route }。
-  //   修订批 1（K1）：**发送前复核收件人此刻仍然有资格收这条通知**（首次发送、补发、就绪扫描都走这里）——意图是业务事务里按「当时」的人写下的，
+  //   修订批 1（K1）：**发送前复核收件人此刻仍然有资格收这条通知**（手动发送和补发都走这里）——意图是业务事务里按「当时」的人写下的，
   //   之后成员被移出、PM 更换、代表人更换、账号停用都会让「当时的收件人」不再适用，这时不外发（跳过：status sent、attempts 不变、last_error「无需发送：…」）。
   //   各用途的复核口径：确认类 = 与站内「待我确认」同一个函数（confirm-core.confirmAvailabilityBlock）+ 必需确认人就是收件人 + 修订仍待确认且是该任务最新修订；
   //   decision_objected = 收件人仍是项目现任 PM + 该修订仍是任务最新修订且异议 / 不认可仍待处理（declinedStillOpen）；schedule_notice = 接收人成员未移出、账号与收件人一致、仍是该参与方现任负责人；
@@ -255,7 +252,7 @@ function createNotifier(opts) {
     // FB-1 B10（297 H1）：通知宣称「已登记书面立项依据」，所指就是这一版立项包冻结的依据——它引用的立项依据版本里至少要有一个仍合格（附件未删除 / 未遮蔽 / 未缺失），
     //   否则不发（覆盖意图入库之后附件才被遮蔽 / 删除、以及后台补发的情况）。
     //   FB-1c M3（304）：核验出错分两类——① 业务判定（核验函数自己抛的 invalid / internal：快照引用的材料不存在、附件与冻结清单不一致等，带 status）= 依据确认不可用，记跳过；
-    //   ② 其余异常（数据库读取等临时故障，没有 status）不吞：原样抛出，deliverIntent 外层记「处理异常」（outcome error），意图仍是 pending / failed，不标 sent / 跳过，补发 / 扫描能再试；两类都不外发。
+    //   ② 其余异常（数据库读取等临时故障，没有 status）不吞：原样抛出，deliverIntent 外层记「处理异常」（outcome error），意图仍是 pending / failed，不标 sent / 跳过，补发能再试；两类都不外发。
     let basisOk = false;
     try {
       basisOk = (await materialsCore.initiationBasisOfSnapshot(q, pid, ver.snapshot_json)).qualifiedIds.length > 0;
@@ -325,7 +322,7 @@ function createNotifier(opts) {
     if (!intent) return null;
     const user = await q.get('SELECT id, role, status, phone, dingtalk_user_id FROM users WHERE id = ?', [intent.recipient_user_id]);
     const project = await q.get('SELECT id, system_name FROM sysbuild_projects WHERE id = ?', [intent.project_id]);
-    // K1 通用：收件人账号已停用（status 不是 active）→ 不外发。P186（修订批 2）：账号停用是可恢复的条件，记 failed（可被补发 / 扫描在账号恢复后重试），不记「无需发送」终态。
+    // K1 通用：收件人账号已停用（status 不是 active）→ 不外发。P186（修订批 2）：账号停用是可恢复的条件，记 failed（可被补发在账号恢复后重试），不记「无需发送」终态。
     //   修订批 3（预筛 MED-B）：先按与账号状态无关的条件复核（describeRef，永久失格 → skip），全部满足、**只是**账号停用才记 failed：
     //   否则「停用 + 已移出 / 已确认 / 已改发 / 前任 PM / 知会接收人移出」会被记成可恢复的失败，账号一恢复就外发过期通知（探针 probe_disabled_combo X1–X5）。
     // 账号停用且仍具备其他接收资格时记可恢复失败，账号恢复后可补发。
@@ -333,7 +330,7 @@ function createNotifier(opts) {
     const ref = notifyCore.PURPOSE_LIST.includes(intent.purpose) ? await describeRef(q, intent, user || null) : { skip: '该通知用途已停用', summary: '', route: ROUTES.project(intent.project_id) };
     let failWith = null;
     if (!ref.skip) {
-      if (disabled) failWith = { reason: 'user_disabled', error: '收件人账号已停用，暂时无法发送（账号恢复后补发 / 扫描会再试）' };
+      if (disabled) failWith = { reason: 'user_disabled', error: '收件人账号已停用，暂时无法发送（账号恢复后补发会再试）' };
     }
     return {
       intent, user: user || null, systemName: project ? project.system_name : '',
@@ -355,11 +352,7 @@ function createNotifier(opts) {
     }
     if (workNotify.isWorkPurpose(data.intent.purpose)) {
       const title = `【系统建设记录】${KIND_TITLES[data.intent.purpose]}`;
-      const isTask = data.intent.purpose === PURPOSES.WORK_TASK_NOTIFY || data.intent.purpose === PURPOSES.WORK_TASK_REVIEW_NOTIFY;
-      const includeProject = isTask || data.intent.purpose === PURPOSES.OPINION_TRIAGE;
-      const projectLine = includeProject ? `**项目**：${escapeMd(data.systemName)}\n\n` : '';
-      const actionLabel = isTask ? '查看任务' : '查看意见';
-      return { title, text: `### ${title}\n\n${projectLine}${escapeMd(data.summary)}\n\n[${actionLabel}](${link})`, link };
+      return { title, text: `### ${title}\n\n**项目**：${escapeMd(data.systemName)}\n\n${escapeMd(data.summary)}\n\n[查看任务](${link})`, link };
     }
     if (data.ownerRecipient && data.intent.purpose === PURPOSES.SCHEDULE_NOTICE) {
       // L7：改期知会的收件人是需求部门现任负责人，只给固定文案 + 链接；用知会口吻，与「有事项需要您处理」的确认类固定文案区分
@@ -457,7 +450,7 @@ function createNotifier(opts) {
         dingUserId = re.dingUserId;
         usedAddrKey = key;
       }
-      return fail('recipient_changing', '收件人的钉钉账号信息在发送前持续变化，本次未发送（稍后补发 / 扫描会再试）');
+      return fail('recipient_changing', '收件人的钉钉账号信息在发送前持续变化，本次未发送（稍后补发会再试）');
     };
     const verdict1 = await settle(token);
     if (verdict1) return verdict1;
@@ -613,12 +606,12 @@ function createNotifier(opts) {
     return track(async () => {
       // M3（修订批 2）：同一读快照里取候选条数（rows）与候选总数（total），remaining = 总数 - 本次已处理；中止时同样按总数算（不再用 rows.length 低报）
       const snap = await db.withRead(async (q) => {
-        const where = `project_id = ? AND (status = 'failed' OR (status = 'pending' AND created_at <= datetime('now','localtime', ?)))`;
+        const where = `i.project_id = ? AND ${notifyCore.retryableIntentWhere}`;
         const args = [projectId, `-${notifyCore.RESEND_PENDING_MINUTES} minutes`];
         // N1（修订批 3 / codex N1）：候选按「最近尝试时间升序」取——从未尝试的（attempts = 0）最先，其余按 updated_at（每次尝试都会刷新）从旧到新，刚失败的自然排后；
         //   updated_at 只到秒，同一秒内的再按 attempts 少的在前、最后按 id。这样上限小于候选数、前几条又持续因个人原因失败时，尾部有效意图也会在后续几次补发里轮到（不再永远卡在前 N 条）。remaining 口径不变。
-        const rows = await q.all(`SELECT id FROM sysbuild_send_intents WHERE ${where} ORDER BY (attempts > 0), updated_at, attempts, id LIMIT ?`, args.concat([resendBatchCap]));
-        const tot = await q.get(`SELECT COUNT(*) AS n FROM sysbuild_send_intents WHERE ${where}`, args);
+        const rows = await q.all(`SELECT id FROM sysbuild_send_intents i WHERE ${where} ORDER BY (attempts > 0), updated_at, attempts, id LIMIT ?`, args.concat([resendBatchCap]));
+        const tot = await q.get(`SELECT COUNT(*) AS n FROM sysbuild_send_intents i WHERE ${where}`, args);
         return { rows, total: tot ? Number(tot.n) : rows.length };
       });
       const results = [];
@@ -633,46 +626,6 @@ function createNotifier(opts) {
       counts.remaining = snap.total - results.length;
       return { counts, results, aborted };
     });
-  }
-  // 模块就绪时扫描：pending 与 failed 且 attempts < 3 的意图（所有项目）。返回各条结果计数。
-  //   M1（修订批 2）：按 id 游标分批（每批 ≤ scanBatchCap），直到本轮候选处理完；批间 setImmediate 让出事件循环；游标只前进，所以本轮内失败的意图不会被重复重试（下一轮扫描 / 补发再处理）。
-  //   修订批 3（预筛 LOW-1）：与补发同一规则——遇到第一个系统性失败（取令牌 / 配置缺失 / 网络类 / 限流 / 应用无权限 / 机器人编码无效）就停止本轮，返回 aborted；后面的收件人会遇到同样的问题，继续扫只会白白多记一轮失败和 attempts（下一轮扫描 / PM 补发再处理）。
-  function scan() {
-    return track(async () => {
-      const results = [];
-      let cursor = 0;
-      let aborted = null;
-      for (;;) {
-        const rows = await db.withRead((q) => q.all(
-          "SELECT id FROM sysbuild_send_intents WHERE id > ? AND (status = 'pending' OR (status = 'failed' AND attempts < ?)) ORDER BY id LIMIT ?",
-          [cursor, notifyCore.SCAN_MAX_ATTEMPTS, scanBatchCap]
-        ));
-        if (rows.length === 0) break;
-        for (const r of rows) {
-          const x = await deliverIntent(r.id, { via: 'scan' });
-          results.push(x);
-          if (x.outcome === 'failed' && x.systemic === true) { aborted = { intent_id: x.id, reason: x.reason }; break; }
-        }
-        if (aborted !== null) break;
-        cursor = rows[rows.length - 1].id;
-        if (rows.length < scanBatchCap) break;
-        await new Promise((resolve) => setImmediate(resolve));
-      }
-      return Object.assign(tally(results), { results, aborted });
-    });
-  }
-  // 模块就绪（initSchema 成功）后调用一次：后台任务开关为 on 才扫描；隔离实例默认 off，不扫（P157）。
-  function onReady() {
-    if (!backgroundJobs || readyScanned) return false;
-    readyScanned = true;
-    active += 1;
-    setImmediate(async () => {
-      try {
-        const done = await scan();
-        if (done.aborted) logger.warn(`[sysbuild] 就绪扫描发送意图遇到系统性失败，本轮中止（意图 #${done.aborted.intent_id}：${scrub(done.aborted.reason)}）`);
-      } catch (e) { logger.error(`[sysbuild] 就绪扫描发送意图失败: ${scrub(e && e.message)}`); } finally { active -= 1; settleIdle(); }
-    });
-    return true;
   }
 
   function formatLocalTimestamp(ms) {
@@ -878,7 +831,7 @@ function createNotifier(opts) {
     return out;
   }
 
-  return { wrapDb, dispatch, deliverIntent, resendProject, scan, onReady, whenIdle, queryIntentsReadStatus, _internals: { buildMessage, normalizeBaseUrl, scrub, inFlightCount: () => Object.keys(inFlight).length } };
+  return { wrapDb, dispatch, deliverIntent, resendProject, describeRef, whenIdle, queryIntentsReadStatus, _internals: { buildMessage, normalizeBaseUrl, scrub, inFlightCount: () => Object.keys(inFlight).length } };
 }
 
 // ── 端点：PM 补发 / 发送意图列表 / 我的待办 ─────────────────────────────────────────────────────────────────────
@@ -937,13 +890,13 @@ function createNotifyRoutes(ctx) {
       await loadPmAccess(q, pid, req.user);
       const rows = await q.all(
         `SELECT i.id AS id, i.purpose AS purpose, ${notifyCore.DISPLAY_REF_TYPE_SQL} AS ref_type, ${notifyCore.DISPLAY_REF_ID_SQL} AS ref_id,
-                CASE WHEN i.ref_type IN ('work_task', 'task_review_submission') THEN wt.node_id ELSE NULL END AS ref_node_id,
+                CASE WHEN i.ref_type IN ('work_task', 'task_review_submission', 'task_confirm_round') THEN wt.node_id ELSE NULL END AS ref_node_id, rnd.id AS ref_round_id,
                 i.recipient_user_id AS recipient_user_id, COALESCE(u.display_name, u.username) AS recipient_name,
                 i.channel AS channel, i.status AS status, i.attempts AS attempts, i.last_error AS last_error, i.created_at AS created_at, i.updated_at AS updated_at
            FROM sysbuild_send_intents i
            LEFT JOIN users u ON u.id = i.recipient_user_id
            ${notifyCore.DISPLAY_REF_JOIN}
-           LEFT JOIN sysbuild_tasks wt ON i.ref_type IN ('work_task', 'task_review_submission') AND wt.id = ${notifyCore.DISPLAY_REF_ID_SQL} AND wt.project_id = i.project_id
+           LEFT JOIN sysbuild_tasks wt ON i.ref_type IN ('work_task', 'task_review_submission', 'task_confirm_round') AND wt.id = ${notifyCore.DISPLAY_REF_ID_SQL} AND wt.project_id = i.project_id
           WHERE i.project_id = ? AND (? IS NULL OR i.status = ?) ORDER BY i.id DESC`,
         [pid, status, status]
       );
@@ -1075,6 +1028,7 @@ function createNotifyRoutes(ctx) {
     res.json(await db.withRead((q) => todoFor(q, req.user)));
   }));
 
+  registerManualNotifications({ router, db, notifier, accessOpts, parseJsonBody, handle });
   return { router, todoFor };
 }
 

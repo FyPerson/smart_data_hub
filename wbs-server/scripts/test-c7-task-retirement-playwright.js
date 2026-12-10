@@ -2,6 +2,9 @@
 
 // C7: surviving pages make no retired calls and old bookmarks use the login landing.
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
 const { chromium } = require('playwright');
 const testEnv = require('./lib/test-env');
 
@@ -16,6 +19,26 @@ const LOGIN = '/login.html';
 // 2026-12-04：非只读账号的登录落点由「我的工作台」改为系统迭代，工作台已拆除
 const ITERATION = '/Sys_Iteration.html';
 const STATISTICS = '/Statistics.html';
+const CHART_URL = 'https://cdn.jsdelivr.net/npm/echarts@5.4.3/dist/echarts.min.js';
+
+function serveStatisticsChart(route) {
+    const script = fs.readFileSync(path.join(__dirname, 'fixtures', 'c7-echarts-5.4.3', 'echarts.min.js'));
+    assert.equal(crypto.createHash('sha256').update(script).digest('hex'),
+        '1156429a16a38cb8604dcc6518c19406d4226142d908f8edd2e3531443c54d19', 'ECharts 5.4.3 发行文件校验');
+    return route.fulfill({ contentType: 'application/javascript', body: script });
+}
+
+async function waitForStatisticsChart(page) {
+    await page.waitForFunction(() => {
+        const container = document.getElementById('trendLineChart');
+        if (!container || window.echarts?.version !== '5.4.3') return false;
+        const chart = window.echarts.getInstanceByDom(container);
+        if (!chart) return false;
+        const option = chart.getOption();
+        return !!container.querySelector('canvas') && chart.getWidth() > 0 &&
+            (!!option?.series?.length || !!option?.title?.some(t => t.text === '暂无数据'));
+    }, null, { timeout: 12000 });
+}
 
 async function visit(browser, base, token, pathname, returnLink) {
     const context = await browser.newContext();
@@ -24,6 +47,7 @@ async function visit(browser, base, token, pathname, returnLink) {
         if (token) await context.addInitScript(value => localStorage.setItem('token', value), token);
         await context.route('**/*', route => {
             const url = new URL(route.request().url());
+            if (pathname === STATISTICS && url.href === CHART_URL) return serveStatisticsChart(route);
             if (pathname === '/Doc_Viewer.html' && url.href === 'https://cdn.jsdelivr.net/npm/marked/marked.min.js') {
                 // 只替代返回按钮场景不会使用的 Markdown 渲染依赖。会话和落点仍用真实代码。
                 return route.fulfill({ contentType: 'application/javascript', body: 'window.marked = { setOptions() {} };' });
@@ -44,6 +68,7 @@ async function visit(browser, base, token, pathname, returnLink) {
             // 真实 /auth/me 驱动头像渲染。
             await page.locator('#userProfileArea .profile-name').waitFor({ timeout: 12000 });
         }
+        if (pathname === STATISTICS) await waitForStatisticsChart(page);
         assert.equal(new URL(page.url()).pathname, pathname.split('?')[0]);
         assert.deepEqual(errors, []);
         assert.deepEqual(requests, [], '保留页面无退役请求：' + pathname);
@@ -61,6 +86,7 @@ async function visitOldBookmark(browser, base, token, expected, mutate) {
         let mutationHits = 0;
         await context.route('**/*', async route => {
             const url = new URL(route.request().url());
+            if (expected === STATISTICS && url.href === CHART_URL) return serveStatisticsChart(route);
             if (url.origin !== base) return route.abort();
             if (!mutate || url.pathname !== SHIM) return route.continue();
             const response = await route.fetch();
@@ -87,6 +113,7 @@ async function visitOldBookmark(browser, base, token, expected, mutate) {
             ? [ITERATION, STATISTICS].includes(url.pathname)
             : url.pathname === LOGIN, { waitUntil: 'domcontentloaded' });
         if (token) await page.locator('#userProfileArea .profile-name').waitFor({ timeout: 12000 });
+        if (expected === STATISTICS) await waitForStatisticsChart(page);
         if (mutate) assert.equal(mutationHits, 1, '变异命中一次');
         assert.equal(new URL(page.url()).pathname, expected, '旧任务书签按身份落到正确页面');
         assert.equal(new URL(page.url()).search, '', '旧任务参数未传入落点');

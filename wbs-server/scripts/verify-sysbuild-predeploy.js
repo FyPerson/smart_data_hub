@@ -30,7 +30,8 @@ const testEnv = require('./lib/test-env');
             const log = path.join(out, name + '.log'); const fd = fs.openSync(log, 'wx'); const started = new Date().toISOString();
             // The private migration mutation run measured about ten minutes; it is phase-only,
             // while FAMILY uses normal mode. This never changes the API suite's 420-second limit.
-            const timeout = self && name === 'migration' ? 30 * 60000 : 300000;
+            // 两组自检都要为每条变异顺序复跑完整正反例；普通主跑仍使用五分钟上限。
+            const timeout = self && (name === 'migration' || name === 'deploy-guard') ? 30 * 60000 : 300000;
             const result = spawnSync(process.execPath, [path.join(toolDir, file), ...args], { cwd: root, windowsHide: true, env: { ...process.env, ...testEnv.childEnv() }, stdio: ['ignore', fd, fd], timeout });
             fs.closeSync(fd); const ended = new Date().toISOString(); const body = fs.readFileSync(log, 'utf8'); const match = pattern.exec(body);
             const passed = result.status === 0 && !result.signal && !result.error && match && Number(match[1]) > 0 && match[1] === match[2];

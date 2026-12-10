@@ -795,8 +795,8 @@ function createPackageRoutes(ctx) {
           revision: ver.status === 'draft' ? draftRevision(ver.snapshot_json) : null, // B31：草稿修订标识
         },
         snapshot_json: parseSnapshot(ver.snapshot_json),
-        ...(pkg.type === 'overall' && (ver.status === 'effective' || ver.effective_at !== null)
-          ? { scope_adjustments: await scopeAdjustments(q, pkg.project_id, vid) } : {}),
+        ...(pkg.type === 'overall' && ver.status === 'effective' && vid === await effectiveOverallVersionId(q,pkg.project_id)
+          ? { scope_adjustments: await scopeAdjustments(q, pkg.project_id) } : {}),
         ...(pkg.type === 'initiation' && ver.status === 'draft' ? { basis_declaration: facts.basisDeclaration?.reason ?? null } : {}),
         materials: await materialsCore.selectedMaterials(q, pkg.project_id, ver.snapshot_json, { usable: false }),
         actions: versionActions(access, ver, pkg, versions, batchStatus, facts),

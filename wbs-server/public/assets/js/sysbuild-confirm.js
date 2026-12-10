@@ -175,6 +175,9 @@
         }
         host.appendChild(objectContent(data, c, initiationNodeIds));
         host.appendChild(A.panel('各次修订与确认记录', [confirmationHistory(data, c)]));
+        const manual = await A.manualNotificationPanel('/confirm-revisions/' + data.revision.id, c);
+        A.assertCurrent(c);
+        if (manual) host.appendChild(manual);
         if (data.actions.decide === true && data.actions.decide_mode === 'admin') host.appendChild(A.panel('管理员代办确认', [
             A.el('div', 'sbui-proxy-banner', '管理员代办模式：你不是这项确认的必需确认人（' + (data.revision.required_name || '成员 #' + data.revision.required_member_id) + '）。提交后记录的操作人是你，并永久标为「管理员代办」。'),
             decisionForm(data, c),

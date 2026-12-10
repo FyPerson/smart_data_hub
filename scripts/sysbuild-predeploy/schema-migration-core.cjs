@@ -3,7 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const VERSION = 9;
+const VERSION = 10;
 const LEDGER = 'sysbuild_schema_migrations';
 const KNOWN = Object.freeze([
     { version: 1, commit: '204bb3e6', digest: 'f38f94bc8bb9c6b82105b5b2fe87b64580c4a1c22df9bc287b8fe53ee681b598' },
@@ -17,10 +17,15 @@ const KNOWN = Object.freeze([
     { version: 7, commit: 'sysbuild-v7', schemaBlobSha1: '81a3d8e4bb35efbae45300495587628602db6be8', digest: '7555d514878c6927f184bd4c1f602f3c4c42a9ec1a677bcbde8988998854e2ba' },
     { version: 8, commit: 'sysbuild-v8', schemaBlobSha1: '333824024e6f4f85b484d4ca420bca71ed3bfd37', digest: 'c1476cedae71fbc20188afb705bed4d5412fc4b903897a86b3190c9720d09acd' },
     { version: 9, commit: 'sysbuild-v9', schemaBlobSha1: '068a026de2b589c65aece4241465a5b4334d64ef', digest: '91f6f61bf27fcac6734939a1d28912306b7dcf35f8981d525d5a34121f4c5fcf' },
+    { version: 10, commit: 'sysbuild-v10', schemaBlobSha1: 'b486900d1e8f5d7807bbee04d7f1cd3ecb50b727', digest: 'b12e602a52f7d2f7ec142a75ef28b57c429ff055bf79615482d0fddb340ceb9d' },
 ]);
-const { LEDGER_SQL, LEDGER_SQL_V1, LEDGER_SQL_V2, LEDGER_SQL_V3 } = require(path.resolve(__dirname, '../../wbs-server/routes/sysbuild/migration-schema.js'));
-const LEDGER_DEFINITIONS = Object.freeze([null, LEDGER_SQL_V1, LEDGER_SQL_V2, LEDGER_SQL_V3, LEDGER_SQL]);
-const LEDGER_DEFINITION_BY_SCHEMA = Object.freeze([null, 1, 1, 1, 1, 1, 1, 2, 3, 4]);
+const { LEDGER_SQL, LEDGER_SQL_V1, LEDGER_SQL_V2, LEDGER_SQL_V3, LEDGER_SQL_V4 } = require(path.resolve(__dirname, '../../wbs-server/routes/sysbuild/migration-schema.js'));
+const LEDGER_DEFINITIONS = Object.freeze([null, LEDGER_SQL_V1, LEDGER_SQL_V2, LEDGER_SQL_V3, LEDGER_SQL_V4, LEDGER_SQL]);
+const LEDGER_DEFINITION_BY_SCHEMA = Object.freeze([null, 1, 1, 1, 1, 1, 1, 2, 3, 4, 5]);
+function countsDigest(counts) {
+    const lines = Object.keys(counts).sort().map(name => name + '=' + counts[name]);
+    return crypto.createHash('sha256').update(lines.join('\n'), 'utf8').digest('hex');
+}
 function failure(code, message) { return Object.assign(new Error(message), { code }); }
 function plainPath(value, directory) {
     if (typeof value !== 'string' || !value || !path.isAbsolute(value)) throw failure('EXPLICIT_ABSOLUTE_PATH_REQUIRED', '须显式指定绝对路径');
@@ -98,7 +103,8 @@ function createMigrator({ sqlite3, schemaObjects, normalizeSql, materialReader }
             blocked.push('LEDGER_DEFINITION_VERSION_MISMATCH');
         }
         const totalRows = Object.values(counts).reduce((sum, n) => sum + n, 0);
-        if (known && known.version > 0 && known.version < VERSION && totalRows > 0) blocked.push('NONEMPTY_LEGACY_REQUIRES_MAPPING');
+        const discard = VERSION === 10 && known?.version === 9 && totalRows > 0;
+        if (known && known.version > 0 && known.version < VERSION && totalRows > 0 && !discard) blocked.push('NONEMPTY_LEGACY_REQUIRES_MAPPING');
         const records = ledger ? await all(db, 'SELECT id, from_version, to_version, contract_sha256, backup_sha256, applied_at FROM sysbuild_schema_migrations ORDER BY id') : [];
         const sequence = ledger ? (await all(db, 'SELECT seq FROM sqlite_sequence WHERE name = ?', [LEDGER]))[0] : null;
         const ledgerSequence = sequence ? sequence.seq : null;
@@ -112,10 +118,11 @@ function createMigrator({ sqlite3, schemaObjects, normalizeSql, materialReader }
         if (ledger && owned.length && records.length === 0) blocked.push('LEDGER_CHAIN_EMPTY');
         if (records.length && (!Number.isSafeInteger(ledgerSequence) || ledgerSequence < previous.id)) blocked.push('LEDGER_SEQUENCE_MISMATCH');
         if (!owned.length && ledger) blocked.push('LEDGER_WITHOUT_BUSINESS_SCHEMA');
-        const compatibility = known && known.version === VERSION && !blocked.length ? await compatibilityOf(db) : { checkedVersions: 0, issues: [] };
+        const compatibility = (known?.version === VERSION || discard) && !blocked.length ? await compatibilityOf(db) : { checkedVersions: 0, issues: [] };
         if (compatibility.issues.length) blocked.push('C8_SNAPSHOT_COMPATIBILITY');
-        const action = blocked.length ? 'blocked' : known.version === VERSION ? records.length ? 'none' : 'register_current' : known.version === 0 ? 'initialize' : 'rebuild_empty_legacy';
-        return { sourceVersion: known ? known.version : null, targetVersion: VERSION, digest, action, blocked, counts, totalRows, objects: owned.length, tables, ledgerDefinition, ledgerSequence, ledger: records, compatibility };
+        const action = blocked.length ? 'blocked' : known.version === VERSION ? records.length ? 'none' : 'register_current' : known.version === 0 ? 'initialize' : discard ? 'rebuild_discard_legacy' : 'rebuild_empty_legacy';
+        const consent = action === 'rebuild_discard_legacy' ? { discardCountsSha256: countsDigest(counts) } : {};
+        return { sourceVersion: known ? known.version : null, targetVersion: VERSION, digest, action, blocked, counts, totalRows, objects: owned.length, tables, ledgerDefinition, ledgerSequence, ledger: records, compatibility, ...consent };
     }
     async function inspect({ dbPath }) {
         const file = plainPath(dbPath, false); noJournal(file);
@@ -123,7 +130,7 @@ function createMigrator({ sqlite3, schemaObjects, normalizeSql, materialReader }
         try { await run(db, 'PRAGMA query_only = ON'); await run(db, 'BEGIN'); const report = await inspectOn(db); await run(db, 'ROLLBACK'); return report; }
         finally { await close(db); }
     }
-    async function apply({ dbPath, backupDir, expectedVersion, maintenanceConfirmed }) {
+    async function apply({ dbPath, backupDir, expectedVersion, maintenanceConfirmed, discardCountsSha256 }) {
         if (maintenanceConfirmed !== true) throw failure('MAINTENANCE_CONFIRMATION_REQUIRED', '仅在已停服的维护窗口显式执行迁移');
         if (!Number.isInteger(expectedVersion) || expectedVersion < 0 || expectedVersion > VERSION) throw failure('EXPECTED_VERSION_REQUIRED', '须显式指定预期来源版本');
         const file = plainPath(dbPath, false); const backupRoot = plainPath(backupDir, true); noJournal(file);
@@ -136,6 +143,11 @@ function createMigrator({ sqlite3, schemaObjects, normalizeSql, materialReader }
             const before = await inspectOn(db);
             if (before.blocked.length) throw failure('MIGRATION_BLOCKED', before.blocked.join(', '));
             if (before.sourceVersion !== expectedVersion) throw failure('SOURCE_VERSION_MISMATCH', '来源结构版本与显式预期不符');
+            if (before.action === 'rebuild_discard_legacy') {
+                if (discardCountsSha256 !== before.discardCountsSha256) throw failure('DISCARD_COUNTS_MISMATCH', '须提供本次预览中相符的行数摘要');
+            } else if (discardCountsSha256 !== undefined) {
+                throw failure('UNEXPECTED_DISCARD_CONFIRMATION', '此来源库不适用清空确认');
+            }
             if (before.action === 'none') return { applied: false, report: before };
             const version = await dataVersion(db);
             const dir = fs.mkdtempSync(path.join(backupRoot, 'sysbuild-migrate-'));
@@ -151,6 +163,9 @@ function createMigrator({ sqlite3, schemaObjects, normalizeSql, materialReader }
             backup = { path: backupPath, sha256: backupSha, verified: true };
             await run(db, 'BEGIN EXCLUSIVE'); transaction = true; outcome = 'in_transaction';
             const locked = await inspectOn(db);
+            if (before.action === 'rebuild_discard_legacy' && (locked.action !== before.action || locked.discardCountsSha256 !== discardCountsSha256)) {
+                throw failure('DISCARD_COUNTS_MISMATCH', '取得排他锁后行数摘要已变化');
+            }
             if (await dataVersion(db) !== version || JSON.stringify(locked) !== JSON.stringify(before)) throw failure('SOURCE_CHANGED_AFTER_BACKUP', '备份期间来源发生变化，本次不迁移');
             if (locked.ledgerDefinition !== null && locked.ledgerDefinition !== LEDGER_DEFINITION_BY_SCHEMA[VERSION]) {
                 await run(db, 'DROP TABLE sysbuild_schema_migrations');
@@ -161,11 +176,12 @@ function createMigrator({ sqlite3, schemaObjects, normalizeSql, materialReader }
                 }
                 await run(db, 'UPDATE sqlite_sequence SET seq = ? WHERE name = ?', [locked.ledgerSequence, LEDGER]);
             }
-            if (before.action === 'rebuild_empty_legacy') {
-                if (locked.totalRows !== 0) throw failure('NONEMPTY_LEGACY', '旧结构已有业务记录，不允许空库重建');
+            const rebuilding = before.action === 'rebuild_empty_legacy' || before.action === 'rebuild_discard_legacy';
+            if (rebuilding) {
+                if (before.action === 'rebuild_empty_legacy' && locked.totalRows !== 0) throw failure('NONEMPTY_LEGACY', '旧结构已有业务记录，不允许空库重建');
                 for (const name of before.tables) await run(db, 'DROP TABLE ' + identifier(name));
             }
-            if (before.action === 'initialize' || before.action === 'rebuild_empty_legacy') for (const object of schemaObjects) await run(db, object.sql);
+            if (before.action === 'initialize' || rebuilding) for (const object of schemaObjects) await run(db, object.sql);
             await run(db, LEDGER_SQL);
             const recordedVersion = locked.ledger.length ? locked.ledger[locked.ledger.length - 1].to_version : 0;
             await run(db, 'INSERT INTO sysbuild_schema_migrations (from_version, to_version, contract_sha256, backup_sha256) VALUES (?, ?, ?, ?)', [recordedVersion, VERSION, KNOWN[VERSION - 1].digest, backupSha]);

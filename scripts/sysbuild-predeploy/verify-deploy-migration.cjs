@@ -17,14 +17,14 @@ if (!settings['--script'] || !path.isAbsolute(settings['--script'])) throw new E
 const scriptFile = settings['--script']; const source = fs.readFileSync(scriptFile, 'utf8');
 const out = fs.mkdtempSync(path.join(os.tmpdir(), 'sysbuild-deploy-guard-'));
 const reportPath = 'E:\\Task_Pool_deploy_tmp\\sysbuild_migration_unit.json';
-const digest = '91f6f61bf27fcac6734939a1d28912306b7dcf35f8981d525d5a34121f4c5fcf';
-const payload = (extra) => ({ fromVersion: 1, toVersion: 9, applied: true, outcome: 'committed', compatibilityIssues: 0, contractSha256: digest, report: reportPath, reportSha256: 'b'.repeat(64), backup: { verified: true, path: 'E:\\Task_Pool_deploy_tmp\\sysbuild-migrate-unit\\before.sqlite', sha256: 'a'.repeat(64) }, ...extra });
+const digest = 'b12e602a52f7d2f7ec142a75ef28b57c429ff055bf79615482d0fddb340ceb9d';
+const payload = (extra) => ({ fromVersion: 1, toVersion: 10, applied: true, outcome: 'committed', compatibilityIssues: 0, contractSha256: digest, report: reportPath, reportSha256: 'b'.repeat(64), backup: { verified: true, path: 'E:\\Task_Pool_deploy_tmp\\sysbuild-migrate-unit\\before.sqlite', sha256: 'a'.repeat(64) }, ...extra });
 const proc = (data, tag, extra) => ({ ExitCode: tag === 'SYSBUILD_MIGRATION_FAIL' || tag === 'SYSBUILD_MIGRATION_UNKNOWN' ? 1 : 0, Stdout: (tag || 'SYSBUILD_MIGRATION_OK') + ' ' + JSON.stringify(data) + '\n', Stderr: '', StartError: null, TimedOut: false, ...extra });
 const protocolCases = [
     ['source-zero', payload({ fromVersion: 0 }), null, null, 'OK', 0],
     ['source-one', payload(), null, null, 'OK', 1],
-    ['current-register', payload({ fromVersion: 9 }), null, null, 'OK', 9],
-    ['current-noop', payload({ fromVersion: 9, applied: false, outcome: 'noop', backup: null }), null, null, 'OK', 9],
+    ['current-register', payload({ fromVersion: 10 }), null, null, 'OK', 10],
+    ['current-noop', payload({ fromVersion: 10, applied: false, outcome: 'noop', backup: null }), null, null, 'OK', 10],
     ['legacy-cannot-noop', payload({ fromVersion: 6, applied: false, outcome: 'noop', backup: null }), null, null, 'UNKNOWN', 6],
     ['known-fail', payload({ applied: false, outcome: 'rolled_back' }), 'SYSBUILD_MIGRATION_FAIL', null, 'FAIL', 1],
     ['committed-report-fail', payload(), 'SYSBUILD_MIGRATION_FAIL', null, 'FAIL', 1],
@@ -35,7 +35,7 @@ const protocolCases = [
     ['array-json', null, null, { Stdout: 'SYSBUILD_MIGRATION_OK []\n' }, 'UNKNOWN', 1],
     ['ok-exit-one', payload(), null, { ExitCode: 1 }, 'UNKNOWN', 1],
     ['wrong-source', payload({ fromVersion: 2 }), null, null, 'UNKNOWN', 1],
-    ['wrong-target', payload({ toVersion: 10 }), null, null, 'UNKNOWN', 1],
+    ['wrong-target', payload({ toVersion: 9 }), null, null, 'UNKNOWN', 1],
     ['wrong-report', payload({ report: reportPath + '.old' }), null, null, 'UNKNOWN', 1],
     ['wrong-contract', payload({ contractSha256: '0'.repeat(64) }), null, null, 'UNKNOWN', 1],
     ['bad-snapshot', payload({ compatibilityIssues: 1 }), null, null, 'UNKNOWN', 1],
@@ -56,10 +56,11 @@ fs.writeFileSync(unitFile, '\uFEFF' + unitProgram.replace(/\r?\n/g, '\r\n'));
 const casesFile = path.join(out, 'cases.json'); fs.writeFileSync(casesFile, JSON.stringify(protocolCases));
 const moduleListingPattern = String.raw`\A100(?:644|755) blob [0-9a-f]{40}\twbs-server/routes/sysbuild/schema[.]js\r?\n\z`;
 const mutations = [
+    { id:'discard-ignores-archive-receipt', from:'if ($ExpectedArchive) {', to:'if ($false -and $ExpectedArchive) {', expect:'flow:real_discard_absent' },
     { id: 'success-nonzero-exit', from: 'if (-not (Test-Ok $Res)) { return $unknown }', to: 'if ($false) { return $unknown }' },
     { id: 'wrong-source-scope', from: '$j.fromVersion -ne $ExpectedFromVersion -or ', to: '' },
-    { id: 'wrong-target-scope', from: '$j.toVersion -ne 9 -or ', to: '' },
-    { id: 'c8-noop-still-uses-v6', from: "$j.outcome -ne 'noop' -or $ExpectedFromVersion -ne 9", to: "$j.outcome -ne 'noop' -or $ExpectedFromVersion -ne 6" },
+    { id: 'wrong-target-scope', from: '$j.toVersion -ne 10 -or ', to: '' },
+    { id: 'c8-noop-still-uses-v6', from: "$j.outcome -ne 'noop' -or $ExpectedFromVersion -ne 10", to: "$j.outcome -ne 'noop' -or $ExpectedFromVersion -ne 6" },
     { id: 'compatibility-not-zero', from: '-or $j.compatibilityIssues -ne 0)', to: ')' },
     { id: 'backup-unverified', from: '-or -not $j.backup.verified -or ', to: '-or ' },
     { id: 'failure-continues-start', from: "if ($migrationOutcome.Outcome -ne 'OK') {", to: 'if ($false) {' },
@@ -104,13 +105,19 @@ function executeCandidate(file, label) {
     }
     for (const row of data.protocols) if (row.actual !== row.expected) failures.push('protocol:' + row.name);
     const getFlow = (name) => data.flows.find((row) => row.name === name);
+    const approved = getFlow('real_discard');
+    const approvedCommand = 'COMMAND cd /d "E:\\fixture repo" && node scripts\\sysbuild-predeploy\\deploy-prestart.cjs --db "E:\\fixture db\\module.sqlite" --backup-dir "E:\\fixture tmp" --from-version 9 --to-version 10 --report "E:\\fixture tmp\\sysbuild_migration_unit.json" --maintenance-confirmed --uploads-root "E:\\fixture repo\\wbs-server\\uploads" --archive-dir "E:\\fixture tmp\\sysbuild_reset_unit" --discard-counts-sha256 ' + 'a'.repeat(64);
+    if (approved.exitCode !== null || !approved.tape.includes(approvedCommand) || !approved.tape.includes('STAGE code_updated')) failures.push('flow:real_discard');
     if (getFlow('off').tape.length !== 0 || getFlow('off').exitCode !== null) failures.push('flow:off');
     for (const name of ['ok','real_ok','real_noop']) {
-        const from=name==='real_noop'?9:0;
-        const expected='COMMAND cd /d "E:\\fixture repo" && node scripts\\sysbuild-predeploy\\deploy-prestart.cjs --db "E:\\fixture db\\module.sqlite" --backup-dir "E:\\fixture tmp" --from-version '+from+' --to-version 9 --report "E:\\fixture tmp\\sysbuild_migration_unit.json" --maintenance-confirmed';
+        const from=name==='real_noop'?10:0;
+        const expected='COMMAND cd /d "E:\\fixture repo" && node scripts\\sysbuild-predeploy\\deploy-prestart.cjs --db "E:\\fixture db\\module.sqlite" --backup-dir "E:\\fixture tmp" --from-version '+from+' --to-version 10 --report "E:\\fixture tmp\\sysbuild_migration_unit.json" --maintenance-confirmed';
         if (getFlow(name).exitCode !== null || !getFlow(name).tape.includes(expected) || !getFlow(name).tape.includes('STAGE code_updated')) failures.push('flow:'+name);
     }
-    for (const name of ['sysbuild_migration_fail', 'sysbuild_migration_unknown','real_fail','real_unknown','real_missing','real_committed_failure']) if (getFlow(name).exitCode !== 1 || !getFlow(name).tape.includes('MANUAL_RECOVERY') || getFlow(name).tape.includes('STAGE code_updated')) failures.push('flow:' + name);
+    const stoppedFlows = ['sysbuild_migration_fail','sysbuild_migration_unknown','real_fail','real_unknown','real_missing','real_committed_failure',
+        'real_discard_absent','real_discard_wrong_target','real_discard_wrong_files','real_discard_wrong_bytes','real_discard_not_empty',
+        'real_discard_unverified','real_discard_wrong_type','real_discard_committed_failure'];
+    for (const name of stoppedFlows) if (getFlow(name).exitCode !== 1 || !getFlow(name).tape.includes('MANUAL_RECOVERY') || getFlow(name).tape.includes('STAGE code_updated')) failures.push('flow:' + name);
     for (const row of data.ledger) {
         if (row.exitCode !== row.expectedExit) failures.push('ledger:'+row.name);
         if (row.tape[0] !== expectedModuleCommand) failures.push('ledger:module-command:' + row.name);
@@ -121,8 +128,11 @@ function executeCandidate(file, label) {
     if (!data.probe.includes('Get-CimInstance') || !data.probe.includes('deploy-prestart[.]cjs') || !data.probe.includes('SYSBUILD_MIGRATION_PROCESS_SCAN_OK count=') || !data.probe.includes('-ErrorAction Stop')) failures.push('recovery:process-probe');
     const guards = [
         ['off', [], 0, false], ['zero', ['-SysbuildMigrationFromVersion', '0'], 0, true], ['six', ['-SysbuildMigrationFromVersion', '6'], 0, true],
-        ['seven', ['-SysbuildMigrationFromVersion', '7'], 0, true], ['eight', ['-SysbuildMigrationFromVersion', '8'], 0, true], ['nine', ['-SysbuildMigrationFromVersion', '9'], 0, true], ['out-of-range', ['-SysbuildMigrationFromVersion', '10'], 2], ['fraction', ['-SysbuildMigrationFromVersion', '1.5'], 2], ['spaces', ['-SysbuildMigrationFromVersion', ' 1'], 2],
+        ['seven', ['-SysbuildMigrationFromVersion', '7'], 0, true], ['eight', ['-SysbuildMigrationFromVersion', '8'], 0, true], ['nine', ['-SysbuildMigrationFromVersion', '9'], 0, true], ['ten', ['-SysbuildMigrationFromVersion', '10'], 0, true], ['out-of-range', ['-SysbuildMigrationFromVersion', '11'], 2], ['fraction', ['-SysbuildMigrationFromVersion', '1.5'], 2], ['spaces', ['-SysbuildMigrationFromVersion', ' 1'], 2],
         ['simulation-without-scope', ['-DryRun', '-DryRunFailAt', 'sysbuild_migration_fail'], 2],
+        ['discard-v9', ['-SysbuildMigrationFromVersion','9','-SysbuildDiscardCountsSha256','a'.repeat(64)], 0, true],
+        ['discard-invalid-digest', ['-SysbuildMigrationFromVersion','9','-SysbuildDiscardCountsSha256','A'.repeat(64)], 2],
+        ['discard-invalid-source', ['-SysbuildMigrationFromVersion','8','-SysbuildDiscardCountsSha256','a'.repeat(64)], 2],
     ];
     for (const [name, args, status, requested] of guards) {
         const child = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-File', guard, ...args], { windowsHide: true, encoding: 'utf8', timeout: 10000 });

@@ -139,7 +139,7 @@
                     link.setAttribute('aria-label', '查看阶段：' + label);
                     return link;
                 })));
-                if (r.pending_work?.length) item.appendChild(A.row(...r.pending_work.map((workItem) => A.work.itemLink(projectId, workItem))));
+                if (r.pending_work?.length) item.appendChild(A.row(...A.work.closingItemLinks(projectId,r.pending_work)));
             }
             return item;
         }));
@@ -214,7 +214,7 @@
         form.prepend(A.hint('仅平台管理员可用，用于补录已经过去的阶段。操作人记为管理员，不发送通知。'
             + (preview.same_day_only ? (node.is_golive_milestone ? '试运行阶段直接完成即记本批正式上线，完成日期记为今天。' : '结项直接完成即关闭项目，完成日期记为今天。') : '')));
     }
-    async function planChange(detail, node, c) {
+    async function planChange(detail, node, c, tasks) {
         const lease = A.reserveDialog(c);
         const mode = node.plan_write_mode;
         if (!['draft', 'reschedule'].includes(mode)) throw new Error('计划写入方式未就绪，请刷新后重试');
@@ -230,9 +230,14 @@
             { name: 'no_written_evidence', label: '确无书面证据', type: 'checkbox' },
             { name: 'no_evidence_reason', label: '无书面证据原因', type: 'textarea', max: 500, full: true, hint: '与证据附件二选一，原因至少10个字。' },
         );
+        if (mode === 'reschedule' && tasks.length) defs.push({
+            name:'related_task_ids',label:'关联任务（可选）',type:'checklist',full:true,
+            options:tasks.map(t => [t.id,'#' + t.id + ' ' + t.title]),
+        });
         const form = A.dialog((mode === 'draft' ? '草稿期计划 · ' : '改期 · ') + node.name, defs, async (v, cc) => {
             const body = { kind: 'plan', planned_start: v.planned_start, planned_end: v.planned_end, reason: v.reason || null };
             if (mode === 'reschedule') {
+                if (v.related_task_ids?.length) body.related_task_ids = v.related_task_ids.map(Number);
                 body.source_party_id = v.source_party_id === 'self' ? null : A.id(v.source_party_id);
                 if (v.no_written_evidence && v.files.length) throw new Error('证据附件与无书面证据声明应二选一');
                 body.attachment_ids = await A.stageFiles(detail.project.id, v.files, cc);
@@ -240,6 +245,15 @@
             }
             await A.request('/nodes/' + node.id + '/schedule', { method: 'POST', body }, cc); await A.render();
         }, mode === 'draft' ? '保存草稿期计划' : '追加改期记录', lease);
+        const choices = form.querySelector('input[name="related_task_ids[]"]')?.closest('fieldset');
+        if (choices) {
+            const wrap = A.disclosure('关联任务（可选）', []);
+            choices.before(wrap);
+            wrap.classList.add('sbui-full');
+            choices.setAttribute('aria-label','关联任务');
+            choices.querySelector('legend').hidden = true;
+            wrap.lastElementChild.appendChild(choices);
+        }
         form.prepend(A.hint(mode === 'draft' ? '保存此次计划。范围确认通过后将锁定为原定计划。' : '填写改期原因后追加计划记录。'));
         if (mode === 'reschedule') {
             const evidenceHint = A.el('p', 'sbui-hint');
@@ -266,17 +280,27 @@
         const form = A.dialog(title + ' · ' + node.name, [{ name: 'reason', label: '原因', type: 'textarea', max: 500, required: true, full: true }], async (v, cc) => { await A.request('/nodes/' + node.id + '/' + action, { method: 'POST', body: { reason: v.reason } }, cc); await A.render(); }, title);
         if (action === 'reopen') form.prepend(A.hint('本次只重开当前阶段，已有登记的过程与补充时段保留。'));
     }
-    async function scheduleHistory(node, c) {
+    async function scheduleHistory(detail, node, c, tasks) {
         const lease = A.reserveDialog(c);
         const data = await A.request('/nodes/' + node.id + '/schedule', null, lease);
         A.assertCurrent(lease);
         const form = A.dialog('排期与实际记录 · ' + node.name, [], async () => {}, '查看完毕', lease);
         form.querySelector('button[type="submit"]').remove();
-        data.records.forEach((r) => form.appendChild(A.panel((recordKinds[r.kind] || r.kind) + ' · ' + r.created_at, [
-            A.facts([['计划', r.planned_start ? r.planned_start + ' → ' + r.planned_end : '—'], ['实际日期', r.actual_date], ['操作人', r.created_by_name || '#' + r.created_by], ['原因', r.reason]]),
-            r.no_written_evidence ? A.hint('无书面证据：' + r.no_evidence_reason) : null,
-            A.attachmentList(r.attachments, lease),
-        ])));
+        const byId = new Map(tasks.map(t => [t.id,t]));
+        for (const r of data.records) {
+            const linked = (r.related_task_ids || []).map(id => {
+                const task = byId.get(id);
+                return task ? A.work.itemLink(detail.project.id, task) : A.text('任务 #' + id);
+            });
+            const noticePanel = r.notice_id ? await A.manualNotificationPanel('/notices/' + r.notice_id, lease) : null;
+            A.assertCurrent(lease);
+            form.appendChild(A.panel((recordKinds[r.kind] || r.kind) + ' · ' + r.created_at, [
+                A.facts([['计划', r.planned_start ? r.planned_start + ' → ' + r.planned_end : '—'], ['实际日期', r.actual_date], ['操作人', r.created_by_name || '#' + r.created_by], ['原因', r.reason]]),
+                linked.length ? A.facts([['关联任务',A.row(...linked)]]) : null,
+                r.no_written_evidence ? A.hint('无书面证据：' + r.no_evidence_reason) : null,
+                A.attachmentList(r.attachments, lease), noticePanel,
+            ]));
+        }
     }
     async function startNode(detail, node, c) {
         const start = async (body, cc) => {
@@ -296,7 +320,7 @@
         }, '确认开始', lease);
         form.prepend(A.hint('范围尚未确认。可补充开工说明及沟通记录。'));
     }
-    function nodeOperations(detail, node, c) {
+    function nodeOperations(detail, node, c, tasks) {
         const isInitiationGate = node.batch_id === null && node.template_key === 'p_initiation' && !node.current_plan && !node.baseline;
         const ops = A.el('div', 'sbui-stage-header-ops');
         if (node.actions.start === true) ops.appendChild(A.command('开始阶段', (cc) => startNode(detail, node, cc), '', c));
@@ -304,9 +328,9 @@
         if (node.actions.admin_complete === true) ops.appendChild(A.command('管理员直接完成', () => adminCompleteNode(detail, node, c), node.actions.close === true ? '' : 'primary', c));
         if (node.actions.reopen === true) ops.appendChild(A.button('重开阶段', () => reasonNode(node, 'reopen', c)));
         // F12（303 M3）：排期入口只看服务端 schedule_plan，不再因「立项闸门」前端额外隐藏。
-        if (node.actions.schedule_plan === true) ops.appendChild(A.command(node.plan_write_mode === 'draft' ? '设置草稿计划' : '改期', () => planChange(detail, node, c), '', c));
+        if (node.actions.schedule_plan === true) ops.appendChild(A.command(node.plan_write_mode === 'draft' ? '设置草稿计划' : '改期', () => planChange(detail, node, c, tasks), '', c));
         const secondary = A.el('div', 'sbui-project-menu');
-        secondary.appendChild(A.command('查看排期记录', () => scheduleHistory(node, c), '', c));
+        secondary.appendChild(A.command('查看排期记录', () => scheduleHistory(detail, node, c, tasks), '', c));
         if (node.actions.correct_actual_start === true) secondary.appendChild(A.button('更正实际开始', () => correctActual(node, 'actual_start', c)));
         if (node.actions.correct_actual_end === true) secondary.appendChild(A.button('更正实际结束', () => correctActual(node, 'actual_end', c)));
         if (node.actions.rename === true) secondary.appendChild(A.button('修改阶段名', () => { A.assertCurrent(c); A.dialog('修改阶段名', [{ name: 'name', label: '名称', value: node.name, max: 60, required: true }], async (v, cc) => { await A.request('/nodes/' + node.id, { method: 'PATCH', body: v }, cc); await A.render(); }, '确认修改'); }));
@@ -435,6 +459,74 @@
         const entry = A.link('查看本阶段全部记录', { project: pid, tab: 'entries', entry_node: node.id });
         return A.panel('本阶段记录', [A.table(['记录', '来源', '时间'], rows)], entry);
     }
+    async function readTaskSummary(pid, c) {
+        try { return await A.request('/projects/' + pid + '/task-summary', null, c); }
+        catch (err) {
+            A.assertCurrent(c);
+            if (err.status === 403 || err.status === 404) return null;
+            throw err;
+        }
+    }
+    async function beforeBaselineHint(pid, c) {
+        try {
+            const data = await readTaskSummary(pid, c);
+            const count = data?.counts?.before_baseline || 0;
+            return count ? A.hint('范围确认前记录了 ' + count + ' 项顺延或范围缩减，请核对需求文档和计划是否已体现。') : null;
+        } catch (err) {
+            A.assertCurrent(c);
+            return A.hint('范围确认前的记录数量暂时无法读取，请核对需求文档和计划。');
+        }
+    }
+    async function taskSummaryPanel(detail, nodes, tasks, c) {
+        let data;
+        try { data = await readTaskSummary(detail.project.id,c); }
+        catch (err) {
+            A.assertCurrent(c);
+            return A.panel('任务汇总',[A.hint('汇总暂时无法读取，请刷新后重试。')]);
+        }
+        if (!data?.counts) return null;
+        const n = data.counts;
+        const facts = [['范围增加',n.increase + ' 项'], ['范围缩减',n.decrease + ' 项']];
+        if (!data.counts_only) {
+            const days = data.delays_by_node.reduce((sum,stage) => sum + stage.days,0);
+            facts.push(['已确认顺延',days + ' 天']);
+        }
+        if (n.missing_work_hours) facts.push(['新增范围待报工时',n.missing_work_hours + ' 项']);
+        const panel = A.panel('任务汇总',[A.facts(facts)]);
+        panel.setAttribute('aria-label','任务汇总');
+        const body = panel.querySelector('.sbui-panel-body');
+        const extra = [
+            ['待定性',n.unclassified + ' 项'], ['待确认',n.pending_confirmation + ' 项'], ['已交回',n.returned + ' 项'],
+            ['已确认顺延、尚未改期',n.confirmed_delay_not_rescheduled + ' 项'], ['范围确认前记录',n.before_baseline + ' 项'],
+        ];
+        if (data.counts_only) {
+            body.appendChild(A.disclosure('查看汇总明细',A.facts(extra)));
+            return panel;
+        }
+        const pid = detail.project.id;
+        const byNode = new Map(nodes.map(node => [String(node.id),node.name]));
+        const kindNames = { bug:'缺陷',feature:'新功能',improvement:'优化',config:'配置变更',unclassified:'未定类型' };
+        extra.push(['增加范围工时',data.added_hours + ' 小时'],
+            ['增加范围且不影响日期',n.increase_without_delay + ' 项 · ' + data.increase_without_delay_hours + ' 小时']);
+        const stack = A.append(A.el('div','sbui-stack'),[A.facts(extra)]);
+        if (data.delays_by_node.length) stack.appendChild(A.table(['受影响阶段','已确认顺延'],
+            data.delays_by_node.map(item => [byNode.get(String(item.node_id)) || '阶段 #' + item.node_id, item.days + ' 天'])));
+        if (data.scope.length) stack.appendChild(A.table(['任务','范围影响','工时'],data.scope.map(item => [
+            A.work.itemLink(pid,item),item.scope_impact === 'increase' ? '增加' : '缩减',item.work_hours == null ? '—' : item.work_hours + ' 小时',
+        ])));
+        if (n.missing_work_hours) {
+            const missing = tasks.filter(t => t.scope_impact === 'increase' && t.disposition === 'now' && t.work_hours === null && t.close_kind !== 'withdrawn');
+            stack.appendChild(A.facts([['待补工时任务',A.row(...missing.map(t => A.work.itemLink(pid,t)))]]));
+        }
+        if (data.before_baseline.length) stack.appendChild(A.table(['范围确认前记录','影响'],data.before_baseline.map(item => [
+            A.work.itemLink(pid,item),item.scope_impact === 'decrease' ? '范围缩减' : (byNode.get(String(item.delay_node_id)) || '阶段') + '顺延 ' + item.delay_days + ' 天',
+        ])));
+        const byKind = Object.entries(data.by_kind || {}), byStage = Object.entries(data.by_node || {});
+        if (byKind.length) stack.appendChild(A.table(['任务类型','数量'],byKind.map(([kind,count]) => [kindNames[kind] || kind,count + ' 项'])));
+        if (byStage.length) stack.appendChild(A.table(['任务所属阶段','数量'],byStage.map(([id,count]) => [byNode.get(id) || '阶段 #' + id,count + ' 项'])));
+        body.appendChild(A.disclosure('查看汇总明细',stack));
+        return panel;
+    }
     async function planTab(detail, params, c) {
         const plan = A.state.plan;
         // 未附筛选的 entries 接口返回本项目全部登记及勘误；与角色元数据共用本次读取。
@@ -466,6 +558,9 @@
         const initiationDraft = draft ? await A.request('/package-versions/' + draft.id, null, c) : null;
         const host = A.el('div');
         if (!selected) {
+            const summary = await taskSummaryPanel(detail,plan.nodes,workData.tasks,c);
+            A.assertCurrent(c);
+            if (summary) host.appendChild(summary);
             host.appendChild(A.panel('全部阶段', [A.hint('可在阶段中查计划或更正实际日期。')]));
             if (testEnvData?.test_env) host.appendChild(testEnvBar(detail, testEnvData, c));
         }
@@ -538,7 +633,7 @@
                         A.el('h2', '', n.name + ' · ' + (stageStates[n.status] || n.status)),
                         n.overdue_days > 0 ? A.badge('已逾期 ' + n.overdue_days + ' 天', 'red') : null,
                     ]),
-                    nodeOperations(detail, n, c),
+                    nodeOperations(detail, n, c, workData.tasks),
                 ]);
                 const stageMeta = metaItems.length ? A.append(A.el('div', 'sbui-stage-meta-strip'), metaItems) : null;
                 const stage = A.append(A.el('section', 'sbui-stage-header is-' + (n.status || 'not_started')), [
@@ -623,6 +718,7 @@
         const st = testEnvStatuses[env && env.data_status] || testEnvStatuses.pending_desensitize;
         return A.badge(st.label, st.tone);
     };
+    A.beforeBaselineHint = beforeBaselineHint;
     A.registerTab('plan', '排期与节点', planTab);
     A.registerTab('handover', '上线与交接', handoverTab);
 }());

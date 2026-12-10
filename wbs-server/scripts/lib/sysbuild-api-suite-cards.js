@@ -9,6 +9,8 @@ const T_CLOSING = 'B3.2 结项两处卡片检查';
 const T_CANCEL = 'B3.2 验收阶段不可取消';
 const T_CLOSING_FALLBACK = 'B3.2 结项保留未被卡片覆盖的批次阻塞';
 const T_GATE_AUTO_CLOSE = 'B3.2 门禁阶段确认生效后自动完结（口径 1）';
+const T_INITIATION_TASK_GATE = 'U2 立项确认生效：已交回的事项阻止阶段自动完结，办完后新版生效可完结';
+const T_CONTRACT_TASK_GATE = 'U2 合同卡标为不适用：待复核的本期事项阻止阶段自动完结，办完后可完结';
 const T_RAW_REQ_DUAL_CONFIRM = 'B3.3 需求阶段原始需求交接与需求开发双确认';
 const T_R5_INITIATION_DEV = 'B3.4 立项强制书面依据、开发方负责人与多开发人员、立项通知与钉钉已读查询';
 
@@ -390,6 +392,84 @@ function defineCardCases(T) {
     assert.strictEqual(nbEff?.no_written_basis, false);
   });
 
+  async function startGateStageWithTask(pid, node) {
+    const start = await post(`/sysbuild/nodes/${node.id}/start`);
+    assert.strictEqual(start.status, 200, start.text);
+    const created = await post(`/sysbuild/projects/${pid}/tasks`, {
+      title: '核对阶段交付内容', assignee_user_id: U.pm,
+    });
+    assert.strictEqual(created.status, 201, created.text);
+    assert.strictEqual(created.body.task.node_id, node.id, '项目入口将事项挂在刚开始的阶段');
+    return created.body.task;
+  }
+
+  async function checkGateNode(nodeId, expectedStatus, expectedVia) {
+    const node = await sqlGet('SELECT status FROM sysbuild_nodes WHERE id = ?', [nodeId]);
+    const ends = await sqlAll("SELECT id FROM sysbuild_node_schedule_records WHERE node_id = ? AND kind = 'actual_end'", [nodeId]);
+    const closes = await sqlAll("SELECT payload_json FROM sysbuild_events WHERE object_type = 'node' AND object_id = ? AND event_type = 'node_closed'", [nodeId]);
+    assert.strictEqual(node.status, expectedStatus);
+    const expectedWrites = expectedStatus === 'closed' ? 1 : 0;
+    assert.strictEqual(ends.length, expectedWrites, '实际完成日期应与阶段是否收口一致');
+    assert.strictEqual(closes.length, expectedWrites, '只在真正收口时写一次收口事件');
+    if (expectedWrites) assert.strictEqual(JSON.parse(closes[0].payload_json).via, expectedVia);
+  }
+
+  test(T_INITIATION_TASK_GATE, async () => {
+    const { pid, nodes } = await create('outsource');
+    const node = nodes.p_initiation;
+    const task = await startGateStageWithTask(pid, node);
+    const taskUrl = `/sysbuild/tasks/${task.id}`;
+    const returned = await post(taskUrl + '/return', { reason: 'needs_classification', expected_rev: task.rev });
+    assert.strictEqual(returned.status, 200, returned.text);
+    assert.strictEqual(returned.body.task.handle_status, 'returned');
+    assert.strictEqual(returned.body.task.disposition, null);
+
+    // 办理人交回 PM，立项确认照常生效，但该阶段还有待接手的工作。
+    await H.produceEffectiveInitiation(pid);
+    await checkGateNode(node.id, 'in_progress');
+    const done = await post(taskUrl + '/result', { status: 'done', expected_rev: returned.body.task.rev });
+    assert.strictEqual(done.status, 200, done.text);
+    assert.strictEqual(done.body.task.handle_status, 'done');
+    await checkGateNode(node.id, 'in_progress');
+    await H.produceEffectiveInitiation(pid);
+    await checkGateNode(node.id, 'closed', 'package_effective');
+  });
+
+  test(T_CONTRACT_TASK_GATE, async () => {
+    const { pid, nodes } = await create('outsource');
+    const node = nodes.p_contract;
+    const task = await startGateStageWithTask(pid, node);
+    const taskUrl = `/sysbuild/tasks/${task.id}`;
+    const classified = await post(taskUrl + '/classify', {
+      expected_rev: task.rev, disposition: 'now', kind: 'config', scope_impact: 'in_scope',
+    });
+    assert.strictEqual(classified.status, 200, classified.text);
+    const submitted = await post(taskUrl + '/submit-review', {
+      text: '合同核对事项已提交复核', expected_rev: classified.body.task.rev,
+    });
+    assert.strictEqual(submitted.status, 200, submitted.text);
+    assert.strictEqual(submitted.body.task.handle_status, 'in_review');
+
+    const firstMark = await mark(node, 'contract-order');
+    assert.strictEqual(firstMark.status, 201, firstMark.text);
+    assert.strictEqual(firstMark.body.auto_closed_node, false);
+    await checkGateNode(node.id, 'in_progress');
+    const restored = await post(end(node, 'contract-order') + '/restore-applicable', { reason: '重新核对合同是否需要' });
+    assert.strictEqual(restored.status, 201, restored.text);
+    // F12：PM 自建自提的任务无人可验收，由 PM 直接标为完成
+    const reviewed = await post(taskUrl + '/result', {
+      status: 'done', text: '合同核对已完成', expected_rev: submitted.body.task.rev,
+      expected_review_event_id: submitted.body.task.review.latest_review_event_id,
+    });
+    assert.strictEqual(reviewed.status, 200, reviewed.text);
+    assert.strictEqual(reviewed.body.task.handle_status, 'done');
+    await checkGateNode(node.id, 'in_progress');
+    const secondMark = await mark(node, 'contract-order');
+    assert.strictEqual(secondMark.status, 201, secondMark.text);
+    assert.strictEqual(secondMark.body.auto_closed_node, true);
+    await checkGateNode(node.id, 'closed', 'material_not_applicable');
+  });
+
   test(T_RAW_REQ_DUAL_CONFIRM, async () => {
     const pid = await H.newProject('outsource');
     const demand = await H.seedParty(pid, '业务需求部', U.own, U.del);
@@ -492,6 +572,12 @@ function defineCardCases(T) {
     assert.strictEqual(devTaskSummary.can_decide, true, '开发方负责人视角其任务 can_decide 为 true');
     assert.strictEqual(pkgAfterSub.tasks.find((t) => t.party_side === 'demand').can_decide, false);
 
+    const demandRevision = await sqlGet(`SELECT r.id FROM sysbuild_confirm_task_revisions r
+      JOIN sysbuild_confirm_tasks t ON t.id=r.task_id JOIN sysbuild_parties p ON p.id=t.party_id
+      WHERE t.project_id=? AND t.object_version_id=? AND p.side='demand' ORDER BY r.rev_no DESC LIMIT 1`,[pid,overallVer]);
+    assert.equal((await sqlGet("SELECT count(*) AS n FROM sysbuild_send_intents WHERE project_id=? AND purpose='leader_confirmation_notice'",[pid])).n,0);
+    const manualLeader = await post('/sysbuild/confirm-revisions/'+demandRevision.id+'/notify-leader',{});
+    assert.equal(manualLeader.status,200,manualLeader.text);
     const leaderNoticeRecipients = (await sqlAll(
       "SELECT recipient_user_id FROM sysbuild_send_intents WHERE project_id = ? AND purpose = 'leader_confirmation_notice' ORDER BY id",
       [pid]
@@ -823,6 +909,10 @@ function defineCardCases(T) {
 
 const mutation = (id, test, file, from, to) => ({ id: 'B3.2 ' + id, expect: [test], edits: [{ file, from, to }] });
 const CARD_MUTATIONS = [
+  mutation('立项确认生效漏核未办完事项', T_INITIATION_TASK_GATE, 'confirm-core.js',
+    'const pendingTask = await unfinishedStageTask(q, projectId, node.id);', 'const pendingTask = null;'),
+  mutation('合同卡标为不适用漏核未办完事项', T_CONTRACT_TASK_GATE, 'materials.js',
+    'const pendingTask = await unfinishedStageTask(q, c.node.project_id, c.node.id);', 'const pendingTask = null;'),
   mutation('禁止已收口材料补传', T_CLOSING, 'rules.js', "material_version_create: Object.freeze({\n    can: canActAsPm,\n    state: (t) => {\n      if (!['not_started', 'in_progress', 'closed'].includes(t.nodeStatus))", "material_version_create: Object.freeze({\n    can: canActAsPm,\n    state: (t) => {\n      if (!['not_started', 'in_progress'].includes(t.nodeStatus))"), // 锚点带上函数名：同一判定在 raw_requirements_create 里还有一份，裸字面量命中 2 次
   mutation('任一附件可用就算合格', T_MATERIAL, 'materials-core.js', 'version.attachments.every((att)', 'version.attachments.some((att)'),
   mutation('说明无视随后上传', T_MATERIAL, 'stage-cards.js', '(!versions.length || (upload && latest.id > upload.id))', 'true'),

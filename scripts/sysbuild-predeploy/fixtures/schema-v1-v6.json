@@ -687,6 +687,61 @@
       "type": "table",
       "name": "sysbuild_delegations",
       "sql": "CREATE TABLE IF NOT EXISTS sysbuild_delegations (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    party_id INTEGER NOT NULL,\n    member_id INTEGER NOT NULL,\n    appointment_id INTEGER NOT NULL,\n    status TEXT NOT NULL CHECK (status IN ('active','revoked')),\n    proposed_by INTEGER NOT NULL,\n    effective_at DATETIME NOT NULL,\n    revoked_at DATETIME,\n    revoke_reason TEXT,\n    created_at DATETIME NOT NULL DEFAULT (datetime('now','localtime')),\n    CHECK ((status = 'revoked') = (revoked_at IS NOT NULL)),\n    CHECK (revoked_at IS NULL OR (revoke_reason IS NOT NULL AND length(trim(revoke_reason)) > 0))\n  )"
+    },
+    {
+      "type": "table",
+      "name": "sysbuild_attachment_bindings",
+      "sql": "CREATE TABLE IF NOT EXISTS sysbuild_attachment_bindings (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    attachment_id INTEGER NOT NULL UNIQUE,\n    owner_type TEXT NOT NULL CHECK (owner_type IN ('entry','material_version','golive_event','schedule_record','package_version','opinion','opinion_assessment','work_task')),\n    owner_id INTEGER NOT NULL,\n    bound_by INTEGER NOT NULL,\n    bound_at DATETIME NOT NULL DEFAULT (datetime('now','localtime'))\n  )"
+    },
+    {
+      "type": "table",
+      "name": "sysbuild_attachment_refs",
+      "sql": "CREATE TABLE IF NOT EXISTS sysbuild_attachment_refs (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    project_id INTEGER NOT NULL,\n    attachment_id INTEGER NOT NULL,\n    owner_type TEXT NOT NULL CHECK (owner_type IN ('entry','material_version','golive_event','schedule_record','package_version','opinion','opinion_assessment','work_task')),\n    owner_id INTEGER NOT NULL,\n    ref_by INTEGER NOT NULL,\n    created_at DATETIME NOT NULL DEFAULT (datetime('now','localtime'))\n  )"
+    },
+    {
+      "type": "table",
+      "name": "sysbuild_opinions",
+      "sql": "CREATE TABLE IF NOT EXISTS sysbuild_opinions (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    project_id INTEGER NOT NULL,\n    node_id INTEGER,\n    author_user_id INTEGER NOT NULL,\n    author_name TEXT NOT NULL CHECK (length(trim(author_name)) > 0),\n    author_side TEXT NOT NULL CHECK (author_side IN ('demand','dev','internal')),\n    title TEXT NOT NULL CHECK (length(trim(title)) > 0),\n    body TEXT NOT NULL CHECK (length(trim(body)) > 0),\n    category TEXT CHECK (category IS NULL OR category IN ('requirement','problem','improvement','cut')),\n    status TEXT NOT NULL DEFAULT 'triage' CHECK (status IN ('triage','assessment','disposition','cut_approval','concluded')),\n    triage_text TEXT,\n    triaged_by INTEGER,\n    triaged_at DATETIME,\n    needs_assessment INTEGER CHECK (needs_assessment IN (0,1)),\n    skip_reason TEXT,\n    assessment_text TEXT,\n    assessment_hours REAL CHECK (assessment_hours IS NULL OR (typeof(assessment_hours) = 'real' AND assessment_hours BETWEEN 0 AND 1.7976931348623157e308)),\n    assessment_source TEXT CHECK (assessment_source IS NULL OR assessment_source IN ('self','dev','proxy')),\n    assessed_by INTEGER,\n    assessed_at DATETIME,\n    assessed_for_user_id INTEGER,\n    assessed_for_delegation_id INTEGER,\n    outcome TEXT CHECK (outcome IS NULL OR outcome IN ('now','next','no','cut_agreed','scope_kept')),\n    outcome_text TEXT,\n    resolved_by INTEGER,\n    resolved_at DATETIME,\n    cut_scope_version_id INTEGER,\n    adjustment_version_id INTEGER,\n    created_at DATETIME NOT NULL DEFAULT (datetime('now','localtime')),\n    updated_at DATETIME NOT NULL DEFAULT (datetime('now','localtime')),\n    CHECK ((status = 'triage' AND category IS NULL AND triaged_by IS NULL AND triaged_at IS NULL)\n      OR (status <> 'triage' AND category IS NOT NULL AND triage_text IS NOT NULL AND triaged_by IS NOT NULL AND triaged_at IS NOT NULL)),\n    CHECK ((assessment_source IS NULL AND assessment_text IS NULL AND assessment_hours IS NULL AND assessed_by IS NULL AND assessed_at IS NULL)\n      OR (assessment_source IS NOT NULL AND assessment_text IS NOT NULL AND assessment_hours IS NOT NULL AND assessed_by IS NOT NULL AND assessed_at IS NOT NULL)),\n    CHECK ((assessed_for_user_id IS NULL AND assessed_for_delegation_id IS NULL)\n      OR (assessment_source IS NOT NULL AND assessed_for_user_id IS NOT NULL AND assessed_for_delegation_id IS NOT NULL)),\n    CHECK ((status = 'concluded' AND outcome IS NOT NULL AND outcome_text IS NOT NULL AND resolved_by IS NOT NULL AND resolved_at IS NOT NULL)\n      OR (status <> 'concluded' AND outcome IS NULL AND outcome_text IS NULL AND resolved_by IS NULL AND resolved_at IS NULL)),\n    CHECK (status <> 'cut_approval' OR (category = 'cut' AND cut_scope_version_id IS NOT NULL)),\n    CHECK (adjustment_version_id IS NULL OR (status = 'concluded' AND ((outcome = 'now' AND category = 'requirement')\n      OR (outcome = 'cut_agreed' AND category = 'cut' AND cut_scope_version_id IS NOT NULL AND adjustment_version_id = cut_scope_version_id))))\n  )"
+    },
+    {
+      "type": "table",
+      "name": "sysbuild_tasks",
+      "sql": "CREATE TABLE IF NOT EXISTS sysbuild_tasks (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    project_id INTEGER NOT NULL,\n    node_id INTEGER NOT NULL,\n    source_opinion_id INTEGER,\n    title TEXT NOT NULL CHECK (length(trim(title)) > 0),\n    assignee_user_id INTEGER NOT NULL,\n    planned_on TEXT CHECK (planned_on IS NULL OR (planned_on GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND date(planned_on,'+0 days') IS NOT NULL AND date(planned_on,'+0 days') = planned_on AND planned_on BETWEEN '2000-01-01' AND '2099-12-31')),\n    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','done','cancelled')),\n    result_text TEXT,\n    resolved_by INTEGER,\n    resolved_at DATETIME,\n    created_by INTEGER NOT NULL,\n    created_at DATETIME NOT NULL DEFAULT (datetime('now','localtime')),\n    CHECK ((status = 'pending' AND result_text IS NULL AND resolved_by IS NULL AND resolved_at IS NULL)\n      OR (status <> 'pending' AND resolved_by IS NOT NULL AND resolved_at IS NOT NULL)),\n    CHECK (status <> 'cancelled' OR (result_text IS NOT NULL AND length(trim(result_text)) > 0))\n  )"
+    },
+    {
+      "type": "table",
+      "name": "sysbuild_cut_approvals",
+      "sql": "CREATE TABLE IF NOT EXISTS sysbuild_cut_approvals (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    project_id INTEGER NOT NULL,\n    opinion_id INTEGER NOT NULL,\n    party_id INTEGER NOT NULL,\n    party_name TEXT NOT NULL CHECK (length(trim(party_name)) > 0),\n    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','agree','object')),\n    decided_by INTEGER,\n    delegation_id INTEGER,\n    decision_text TEXT,\n    decided_at DATETIME,\n    created_at DATETIME NOT NULL DEFAULT (datetime('now','localtime')),\n    CHECK ((status = 'pending' AND decided_by IS NULL AND delegation_id IS NULL AND decision_text IS NULL AND decided_at IS NULL)\n      OR (status <> 'pending' AND decided_by IS NOT NULL AND delegation_id IS NOT NULL AND decided_at IS NOT NULL))\n  )"
+    },
+    {
+      "type": "index",
+      "name": "idx_sysbuild_opinions_project_status",
+      "sql": "CREATE INDEX IF NOT EXISTS idx_sysbuild_opinions_project_status ON sysbuild_opinions(project_id, status, id)"
+    },
+    {
+      "type": "index",
+      "name": "idx_sysbuild_opinions_adjustment",
+      "sql": "CREATE INDEX IF NOT EXISTS idx_sysbuild_opinions_adjustment ON sysbuild_opinions(project_id, adjustment_version_id, id) WHERE adjustment_version_id IS NOT NULL"
+    },
+    {
+      "type": "index",
+      "name": "idx_sysbuild_tasks_project_status",
+      "sql": "CREATE INDEX IF NOT EXISTS idx_sysbuild_tasks_project_status ON sysbuild_tasks(project_id, status, id)"
+    },
+    {
+      "type": "index",
+      "name": "idx_sysbuild_tasks_node",
+      "sql": "CREATE INDEX IF NOT EXISTS idx_sysbuild_tasks_node ON sysbuild_tasks(project_id, node_id, id)"
+    },
+    {
+      "type": "index",
+      "name": "uq_sysbuild_tasks_source_opinion",
+      "sql": "CREATE UNIQUE INDEX IF NOT EXISTS uq_sysbuild_tasks_source_opinion ON sysbuild_tasks(source_opinion_id) WHERE source_opinion_id IS NOT NULL"
+    },
+    {
+      "type": "index",
+      "name": "uq_sysbuild_cut_approvals_party",
+      "sql": "CREATE UNIQUE INDEX IF NOT EXISTS uq_sysbuild_cut_approvals_party ON sysbuild_cut_approvals(opinion_id, party_id)"
     }
   ],
   "versions": [
@@ -1577,6 +1632,105 @@
         95,
         96,
         97
+      ]
+    },
+    {
+      "version": 9,
+      "knownCommit": "sysbuild-v9",
+      "commit": "3329217f148f12fb96c126d7e9b1d2a7822cc3b1",
+      "schemaBlobSha1": "068a026de2b589c65aece4241465a5b4334d64ef",
+      "schemaSourceSha256": "9ff8a7beb0ea03d82c25ccdc6b2349862aba8febc6d7c4d77ede366d41b51b72",
+      "digest": "91f6f61bf27fcac6734939a1d28912306b7dcf35f8981d525d5a34121f4c5fcf",
+      "objectCount": 87,
+      "tableCount": 32,
+      "objectRefs": [
+        117,
+        1,
+        134,
+        135,
+        136,
+        119,
+        7,
+        120,
+        121,
+        99,
+        15,
+        16,
+        122,
+        123,
+        124,
+        22,
+        125,
+        126,
+        127,
+        128,
+        27,
+        30,
+        137,
+        138,
+        131,
+        36,
+        37,
+        38,
+        39,
+        139,
+        140,
+        141,
+        40,
+        41,
+        42,
+        43,
+        44,
+        45,
+        46,
+        47,
+        48,
+        49,
+        51,
+        52,
+        53,
+        54,
+        55,
+        56,
+        60,
+        102,
+        132,
+        61,
+        62,
+        63,
+        104,
+        65,
+        66,
+        67,
+        68,
+        71,
+        73,
+        74,
+        75,
+        76,
+        77,
+        133,
+        78,
+        79,
+        80,
+        81,
+        82,
+        85,
+        86,
+        105,
+        106,
+        87,
+        88,
+        94,
+        95,
+        96,
+        97,
+        142,
+        143,
+        144,
+        145,
+        146,
+        147
       ]
     }
   ]

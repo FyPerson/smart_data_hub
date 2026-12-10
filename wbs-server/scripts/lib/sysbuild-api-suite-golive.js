@@ -244,8 +244,11 @@ function defineGoliveCases(T) {
     await sqlRun('UPDATE sysbuild_package_versions SET parent_overall_version_id = ? WHERE id = ?', [staleOv, pv]);
     assert.strictEqual((await get(U.pm, `/sysbuild/package-versions/${pv}`)).body.actions.submit, true, '提交标志为真（parent 过期不拒绝）');
     const baselinesBefore = await countOf("SELECT COUNT(*) AS n FROM sysbuild_node_schedule_records r JOIN sysbuild_nodes n ON n.id = r.node_id WHERE n.project_id = ? AND r.kind = 'baseline'", [s.pid]);
+    const intentIds = () => sqlAll('SELECT id FROM sysbuild_send_intents WHERE project_id = ? ORDER BY id', [s.pid]);
+    const beforeSubmit = await intentIds();
     const sub = await post(U.pm, `/sysbuild/package-versions/${pv}/submit`);
     assert.strictEqual(sub.status, 200, sub.text);
+    assert.deepStrictEqual(await intentIds(), beforeSubmit, '提交批次验收包只生成确认任务，发送意图无新增');
     // 需求确认单导出对验收包不报错（标题 / 类型用中文名「批次验收包」，没有计划快照段）
     const sheet = await get(U.pm, `/sysbuild/package-versions/${pv}/confirmation-sheet`);
     assert.strictEqual(sheet.status, 200, String(sheet.text).slice(0, 200));
@@ -254,6 +257,8 @@ function defineGoliveCases(T) {
     assert.deepStrictEqual(tasks.map((t) => t.user_id).sort((a, b) => a - b), [U.del, U.x2].sort((a, b) => a - b), '必需确认人：每个需求部门的负责人');
     assert.ok(tasks.every((t) => t.purpose === 'package_confirm'));
     assert.deepStrictEqual(tasks.map((t) => t.party_id).sort((a, b) => a - b), [s.A, s.B].sort((a, b) => a - b));
+    const sent = await post(U.pm, `/sysbuild/confirm-revisions/${tasks[0].rev_id}/notify-leader`, {});
+    assert.strictEqual(sent.status, 200, sent.text);
     const noticeRows = await sqlAll("SELECT ref_id, recipient_user_id FROM sysbuild_send_intents WHERE purpose = 'leader_confirmation_notice' AND ref_id IN (?, ?) ORDER BY id", tasks.map((t) => t.rev_id));
     assert.deepStrictEqual(noticeRows.map((row) => [row.ref_id, row.recipient_user_id]), [[tasks[0].rev_id, U.own], [tasks[1].rev_id, U.x1]]);
     assert.strictEqual((await sqlGet('SELECT parent_overall_version_id AS p FROM sysbuild_package_versions WHERE id = ?', [pv])).p, s.eff.pv, '提交时 parent 按现行版本重写');

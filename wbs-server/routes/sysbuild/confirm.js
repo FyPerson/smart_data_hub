@@ -17,7 +17,6 @@ const { versionTarget, versionFactsOf, rewriteFormAndParent, draftRevision } = r
 const { planDigest } = require('./scope-plans');
 const core = require('./confirm-core');
 const entriesCore = require('./entries-core');
-const notifyCore = require('./notify-core'); // C6b：改发 / 有异议 · 不认可 时写发送意图
 
 const REASON_MAX = 500;
 const DECISIONS = Object.freeze({ confirm: 'confirmed', object: 'objected', reject: 'rejected' });
@@ -238,21 +237,8 @@ function createConfirmRoutes(ctx) {
         const t = await core.createTaskWithRevision(q, user, {
           projectId: pid, objectType: 'package_version', objectId: pkg.id, objectVersionId: vid, purpose: 'package_confirm', partyId: e.partyId,
           requiredMemberId: e.memberId, basisAppointmentId: e.appointmentId, basisDelegationId: e.delegationId,
-          skipAutoIntent: !!(opts && opts.skipAutoIntent === true),
         });
         tasks.push({ task_id: t.taskId, revision_id: t.revisionId, party_id: e.partyId, kind: e.kind, required_member_id: e.memberId });
-      }
-      if (Object.hasOwn(notifyCore.LEADER_CONFIRMATION_SUBJECTS, pkg.type)) {
-        const confirmerUsers = new Set();
-        for (const task of tasks) confirmerUsers.add(await notifyCore.userOfMember(q, task.required_member_id));
-        for (const task of tasks) {
-          const leader = await core.currentDemandLeaderUser(q, pid, task.party_id);
-          if (leader === null || confirmerUsers.has(leader)) continue;
-          await notifyCore.enqueueSendIntent(q, {
-            projectId: pid, purpose: notifyCore.PURPOSES.LEADER_CONFIRMATION_NOTICE, refType: notifyCore.REF_TYPES.REVISION,
-            refId: task.revision_id, recipientUserId: leader,
-          });
-        }
       }
       // 使用通过本次校验的三个职责计划和立项声明。
       const payload = Object.assign({
@@ -355,7 +341,6 @@ function createConfirmRoutes(ctx) {
         revision_id: ins.lastID, previous_revision_id: c.latest.id, rev_no: revNo, required_member_id: cur.memberId,
         basis_appointment_id: isDelegate ? null : cur.appointmentId, basis_delegation_id: isDelegate ? cur.delegationId : null, reason,
       });
-      await notifyCore.enqueueRevisionIntent(q, { projectId: c.task.project_id, revisionId: ins.lastID, requiredMemberId: cur.memberId, reissue: true }); // C6b：改发后的必需确认人收到新的发送意图
       return { task_id: tid, revision: { id: ins.lastID, rev_no: revNo, status: 'pending', required_member_id: cur.memberId } };
     });
     res.json(out);
@@ -525,10 +510,6 @@ function createConfirmRoutes(ctx) {
 
   // 决策落库之后的对象侧效果（decide 用）；result 原地补字段。
   async function applyDecisionEffects(q, user, c, decision, reason, confirmationId, result) {
-    // C6b（§9.2）：确认人在平台上作出有异议 / 不认可 → 项目 PM 收到发送意图。
-    if (decision !== 'confirm') {
-      await notifyCore.enqueuePmIntent(q, { projectId: c.task.project_id, purpose: notifyCore.PURPOSES.DECISION_OBJECTED, refType: notifyCore.REF_TYPES.REVISION, refId: c.latest.id, actorUserId: Number(user.id) }); // L6：作出决策的人本人就是 PM 时不写；取实际操作人（必需确认人本人，或代办的平台管理员），不取被代办的人（codex 290 号）
-    }
     if (c.task.object_type === 'package_version') {
       if (decision === 'confirm') {
         const eff = await core.takeEffectIfComplete(q, user, c.task.project_id, c.obj.pkg, c.obj.ver, today());

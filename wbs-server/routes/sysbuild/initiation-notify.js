@@ -379,7 +379,7 @@ function createInitiationNotifyRoutes(ctx) {
   }));
 
   // ── POST /sysbuild/projects/:id/initiation/notify：发送立项通知（支持按 user_id 逐人独立发送，未提交时自动发起立项确认）──
-  router.post('/sysbuild/projects/:id/initiation/notify', parseJsonBody, handle(async (req, res) => {
+  router.post('/sysbuild/projects/:id/initiation/notify', parseJsonBody, handle(async function sendInitiationNotifications(req, res) {
     const pid = rules.parseId(req.params.id);
     if (!pid) throw invalid('项目编号不合法', 'id');
     const body = bodyOf(req);
@@ -534,7 +534,7 @@ function createInitiationNotifyRoutes(ctx) {
           payload: { package_id: pkg.id, version_no: draft.version_no, bytes: Buffer.byteLength(snapText, 'utf8') },
           operatorId: uid, operatorName: opName,
         });
-        await submitVersion(q, user, draft.id, targetUserId !== null ? { skipAutoIntent: true } : undefined);
+        await submitVersion(q, user, draft.id);
         activeVer = { id: draft.id, version_no: draft.version_no, status: 'pending' };
         submittedNow = true;
       }
@@ -546,16 +546,9 @@ function createInitiationNotifyRoutes(ctx) {
         deliverSet[id] = true;
         deliverIds.push(id);
       };
-      // 把本事务 submitVersion 刚写入的确认人意图收进来，由下方同步发送并回传实时结果，避免与 setImmediate 竞态重复派发。
-      //   FB-1d H1（305）：逐人发送（带 user_id）时，自动提交只建确认任务、不建任何发送意图（submitVersion 带 skipAutoIntent，confirm-core.createTaskWithRevision 据此不写确认请求意图），
-      //   其他确认人由 PM 之后逐人发送时才各建各的意图（下面的循环只处理 targetRecipients）。这里再加一道 fail-closed：逐人模式下本事务一旦登记了任何自动意图
-      //   （说明上游抑制失效），整个事务回滚——不能把它们同步投递、也不能留成 pending 等自动派发 / 补发扫描 / 就绪扫描替它们外发给不是指定的人。
-      if (Array.isArray(q.sendIntentIds)) {
-        if (targetUserId !== null && q.sendIntentIds.length > 0) {
-          throw makeError(500, 'SYSBUILD_INTERNAL', '内部错误：逐人发送不应产生其他人员的自动发送意图');
-        }
-        for (const id of q.sendIntentIds) addDeliver(id);
-        q.sendIntentIds.length = 0;
+      // 单发只允许当前选择的对象产生意图；上游意外登记自动意图时回滚整笔提交。
+      if (targetUserId !== null && Array.isArray(q.sendIntentIds) && q.sendIntentIds.length > 0) {
+        throw makeError(500, 'SYSBUILD_INTERNAL', '内部错误：逐人发送不应产生其他人员的自动发送意图');
       }
 
       const currentState = await loadInitiationState(q, pid, access, null);

@@ -2655,7 +2655,7 @@ const CONFIRM_MUTATIONS = [
   { id: 'C4a 决策：请求体键不限白名单', expect: ['C4a 决策：400 各分支'], edits: [{ file: 'confirm.js', from: "onlyKeys(body, ['revision_id', 'object_version_id', 'decision', 'checkbox_text', 'reason']);", to: 'onlyKeys(body, Object.keys(body));' }] },
   { id: 'C4a 决策：有异议被记成已确认', expect: ['C4a 决策：成功路径'], edits: [{ file: 'confirm.js', from: "confirm: 'confirmed', object: 'objected', reject: 'rejected'", to: "confirm: 'confirmed', object: 'confirmed', reject: 'rejected'" }] },
   { id: 'C4a 决策：D42 唯一索引去掉', expect: ['C4a 决策（D42）'], edits: [{ file: 'schema.js', from: "['uq_sysbuild_confirmations_revision', 'sysbuild_confirmations(task_revision_id)', true],", to: "['uq_sysbuild_confirmations_revision', 'sysbuild_confirmations(task_revision_id)', false]," }] },
-  { id: 'C4a 决策：项目状态类别改成 resolve（已终止也能决策）', expect: ['C4a 决策：409 各分支', 'C4a rules：新动作'], edits: [{ file: 'rules.js', from: "confirm_decide: 'accept',", to: "confirm_decide: 'resolve'," }] },
+  { id: 'C4a 决策：项目状态类别改成 resolve（已终止也能决策）', expect: ['C4a 决策：409 各分支', 'C4a rules：新动作'], edits: [{ file: 'rules.js', from: "  confirm_decide: 'accept',", to: "  confirm_decide: 'resolve'," }] },
   // ── 改发 ──
   { id: 'C4a 改发：已确认的修订也能改发', expect: ['C4a 改发：不能改发', 'C4a rules：新动作'], edits: [{ file: 'rules.js', from: "if (!REISSUABLE_REVISION_STATUSES.includes(t.revisionStatus)) return '只有待确认、有异议、不认可或已失效的修订可以改发';", to: '' }] },
   { id: 'C4a 改发 P38：已失效的修订不能改发', expect: ['C4a rules：新动作', 'C4a P38'], edits: [{ file: 'rules.js', from: "Object.freeze(['pending', 'objected', 'rejected', 'invalid']);", to: "Object.freeze(['pending', 'objected', 'rejected']);" }] },

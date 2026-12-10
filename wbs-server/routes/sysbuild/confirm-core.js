@@ -7,6 +7,8 @@
 //   依赖只有 rules / db / events，避免与 packages.js 成环。
 // 所有状态写入都带旧状态条件并核对影响行数（0 → 409）；SQL 只经 q 助手（静态守卫 S5）；不 DELETE（S3）。
 'use strict';
+
+const { unfinishedStageTask } = require('./task-facts');
 const removals = require('./removals');
 const { currentScopePlans, submittedNodePlans, snapshotError, validDate } = require('./scope-plans');
 const materialsCore = require('./materials-core');
@@ -17,7 +19,6 @@ const rules = require('./rules');
 const schema = require('./schema'); // C5 预筛 L1：终止分类表的加载断言读确认用途枚举
 const { makeError } = require('./db');
 const { writeEvent } = require('./events');
-const notifyCore = require('./notify-core'); // C6b：确认任务修订生成时写发送意图（notify-core 只依赖 db，不成环）
 const { attachmentDisplayName } = require('./attachments'); // 附件视图（遮蔽的附件不返回原名）；attachments.js 不依赖本文件，不成环
 
 // 平台确认的固定勾选文案（服务端常量，§4.2「勾选与固定文案」）。按决策分设（codex 19 号 M-3）：三种决策不共用一句——共用「确认以上内容属实」时，
@@ -250,8 +251,6 @@ async function confirmedOnOtherRoleBySameUser(q, task, memberId) {
 // ── 任务与修订 ─────────────────────────────────────────────────────────────────────────────────
 // 新建一条确认任务 + 首条修订（rev_no = 1，待确认）。o：projectId、objectType、objectId、objectVersionId、purpose、partyId（可空）、
 //   requiredMemberId、basisAppointmentId / basisDelegationId（可空）。返回 { taskId, revisionId }。
-//   C6b：同一事务里给必需确认人写一条发送意图（有平台账号的；无账号成员不建，notify-core.enqueueRevisionIntent）。所有新任务都经本函数（内容包提交），
-//   所以首修订的通知挂在这一处。
 async function createTaskWithRevision(q, user, o) {
   const uid = Number(user.id);
   const t = await q.run(
@@ -267,9 +266,6 @@ async function createTaskWithRevision(q, user, o) {
     party_id: o.partyId === undefined ? null : o.partyId, required_member_id: o.requiredMemberId,
     basis_appointment_id: o.basisAppointmentId || null, basis_delegation_id: o.basisDelegationId || null,
   });
-  if (o.skipAutoIntent !== true) {
-    await notifyCore.enqueueRevisionIntent(q, { projectId: o.projectId, revisionId: r.lastID, requiredMemberId: o.requiredMemberId });
-  }
   return { taskId: t.lastID, revisionId: r.lastID };
 }
 
@@ -432,10 +428,7 @@ async function autoCloseGateNode(q, user, projectId, pkg, ver, day) {
   }
   const cards = await stageCards.loadProjectCards(q, project, { nodeId: node.id }); // B29 同类：自动完结只关心目标阶段的卡片
   if (cards.some((card) => card.node_id === node.id && card.required && !card.complete)) return [];
-  const pendingTask = await q.get(
-    `SELECT id FROM sysbuild_tasks WHERE project_id = ? AND node_id = ? AND status = 'pending'${removals.notRemovedSql('sysbuild_tasks', 'work_task')} LIMIT 1`,
-    [projectId, node.id]
-  );
+  const pendingTask = await unfinishedStageTask(q, projectId, node.id);
   if (pendingTask) return [];
   const closeDay = typeof day === 'string' && validDate(day) ? day : localDateString(new Date());
   const start = await q.get(

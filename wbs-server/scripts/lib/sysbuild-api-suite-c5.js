@@ -8,7 +8,7 @@ const assert = require('assert');
 const path = require('path');
 
 const T_R9 = 'C5 R9：change_request / dev_assessment 表单被拒';
-const T_TODO = 'C5：待办七类键集合';
+const T_TODO = 'C5：项目待办键集合';
 const T_OBJ = 'C5：确认任务对象视图键集合';
 const T_D1 = 'C5：范围包生效后不能出新版本（新提示）';
 const T_CUR = 'C6：现行总体规划不被第二版草稿 / 待确认抢占';
@@ -116,8 +116,9 @@ function defineC5Cases(T) {
   test(`${T_TODO}——GET /my/todo 的 counts / items 键集合不再有 change_assess`, async () => {
     const r = await get(U.pm, '/sysbuild/my/todo');
     assert.strictEqual(r.status, 200, r.text);
-    assert.deepStrictEqual(Object.keys(r.body.counts).sort(), ['badge', 'confirm', 'handle', 'opinion', 'overdue', 'report_due', 'report_overdue', 'send_failed', 'work_task']);
-    assert.deepStrictEqual(Object.keys(r.body.items).sort(), ['confirm', 'handle', 'opinion', 'overdue', 'report_due', 'report_overdue', 'send_failed', 'work_task']);
+    const categories = ['confirm', 'handle', 'overdue', 'report_due', 'report_overdue', 'send_failed', 'task_classify', 'task_confirm', 'task_confirm_unnotified', 'task_review', 'work_task'];
+    assert.deepStrictEqual(Object.keys(r.body.counts).sort(), ['badge', ...categories]);
+    assert.deepStrictEqual(Object.keys(r.body.items).sort(), categories);
   });
 
   test(`${T_OBJ}——内容包确认任务的对象视图键集合：type / package / version / snapshot_json / materials / node_plans，不再有 change、assessment 与 items`, async () => {

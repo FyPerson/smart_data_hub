@@ -12,5 +12,6 @@ const definition = (limit) => `CREATE TABLE IF NOT EXISTS sysbuild_schema_migrat
 const LEDGER_SQL_V1 = definition(6);
 const LEDGER_SQL_V2 = definition(7);
 const LEDGER_SQL_V3 = definition(8);
-const LEDGER_SQL = definition(9);
-module.exports = { LEDGER_SQL, LEDGER_SQL_V1, LEDGER_SQL_V2, LEDGER_SQL_V3 };
+const LEDGER_SQL_V4 = definition(9);
+const LEDGER_SQL = definition(10);
+module.exports = { LEDGER_SQL, LEDGER_SQL_V1, LEDGER_SQL_V2, LEDGER_SQL_V3, LEDGER_SQL_V4 };

@@ -750,7 +750,8 @@ function defineEntryCases(T) {
     const PROG = { kind: 'progress_report', due_on: null, done: '已完成接口联调的第一阶段工作', next: '继续推进第二阶段联调工作', risks: null, milestone_impact: false };
     const IMPACT = Object.assign({}, PROG, { milestone_impact: true });
     const CYCLE = { kind: 'report_cycle', cycle: 'weekly', first_due_on: shift(t0, 7), note: '请按期汇报开发进展' };
-    const REQ = { kind: 'report_request', due_on: t0, reason: '请开发方补充本周接口联调进展说明' };
+    // 用途矩阵跑在较慢的全量套件中，保留应交日缓冲，避免跨过零点时正例变成过期请求。
+    const REQ = { kind: 'report_request', due_on: shift(t0, 7), reason: '请开发方补充本周接口联调进展说明' };
     const REC = {};
     const send = async (label, uid, body) => { REC[label] = await post(uid, `/sysbuild/projects/${s.pid}/entries`, body); };
     const G = { type: 'feedback', title: '通用登记', body: '内容' };

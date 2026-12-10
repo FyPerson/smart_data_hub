@@ -276,6 +276,8 @@
         // FB-2g G9（314 H3）：弹窗打开时重读一次材料数据再画预览（页面渲染时的旧数据可能已过期）；预览所见的关键排期摘要随发起请求带回，服务端核对
         materials = await A.request('/projects/' + detail.project.id + '/materials', null, lease);
         A.assertCurrent(lease);
+        const baselineHint = await A.beforeBaselineHint(detail.project.id, lease);
+        A.assertCurrent(lease);
         const reqMat = requirementsMaterial(materials);
         const usableVersions = (reqMat?.versions || []).filter((v) => (v.attachments || []).length > 0 && usableMaterialVersion(v)).sort((a, b) => b.version_no - a.version_no);
         const latestReq = usableVersions[0] || null;
@@ -355,7 +357,8 @@
         if (planBox) form.prepend(planBox);
         const overallNote = otherMaterialsNote(detail, existingDraft, reqMat);
         if (overallNote) form.prepend(overallNote);
-        form.prepend(A.hint('核对已上传的完整需求文档与开发周期，点击发起后将发给需求方负责人与开发方负责人共同确认（同时知悉需求方领导）；双方确认通过后自动锁定原定计划并完结本阶段。'));
+        form.prepend(A.hint('发起后由需求方负责人与开发方负责人共同确认。需要提醒时，可在确认详情手动发送通知。'));
+        if (baselineHint) form.prepend(baselineHint);
     }
     async function quickAcceptance(detail, node, materials, packages, c) {
         const lease = A.reserveDialog(c);
@@ -612,6 +615,11 @@
         if (data.version.parent_overall_version_id) versionFacts.push(['参照需求与计划版本', '#' + data.version.parent_overall_version_id]);
         // FB-2c A-LOW-3：面板标题与列表页对撤回过的版本统一显示「已撤回」（后端状态是 superseded，靠 withdrawn_at 区分）
         const panelState = wasWithdrawn ? '已撤回' : endUnknown ? '已结束' : (states[data.version.status] || data.version.status);
+        if (data.package.type === 'overall' && data.version.status === 'draft' && (data.actions.submit || data.actions.edit)) {
+            const baselineHint = await A.beforeBaselineHint(detail.project.id, c);
+            A.assertCurrent(c);
+            if (baselineHint) host.appendChild(baselineHint);
+        }
         host.appendChild(A.panel((names[data.package.type] || data.package.type) + ' v' + data.version.version_no + ' · ' + panelState, [
             versionStepper(data, wasWithdrawn, endUnknown),
             endUnknown ? A.el('div', 'sbui-error sbui-view-degraded', '撤回 / 替代状态暂时读取失败；刷新页面后可重试。') : null,
@@ -750,8 +758,8 @@
         // 草稿态把「编辑本版草稿」置顶；待确认态把「各方确认任务」置顶，减少无效滚动。
         if (data.version.status === 'draft') {
             if (editPanel) host.appendChild(editPanel);
-            if (data.submit_block?.pending_work?.length) host.appendChild(A.panel('待处理任务和意见', [
-                A.row(...data.submit_block.pending_work.map((item) => A.work.itemLink(detail.project.id, item))),
+            if (data.submit_block?.pending_work?.length) host.appendChild(A.panel('待处理任务', [
+                A.row(...A.work.closingItemLinks(detail.project.id,data.submit_block.pending_work)),
             ]));
             host.appendChild(contentPanel);
             for (const m of data.materials || []) host.appendChild(A.panel('本版引用材料 · ' + m.name + ' v' + m.version_no, [prose(m.body), A.attachmentList(m.attachments, c)]));
@@ -759,12 +767,12 @@
         } else {
             if (data.version.status === 'pending') host.appendChild(tasksPanel);
             host.appendChild(contentPanel);
-            if (data.scope_adjustments) host.appendChild(A.panel('确认之后的调整', [
-                data.scope_adjustments.length ? A.table(['意见', '调整', '记录时间'], data.scope_adjustments.map((item) => [
-                    A.work.itemLink(detail.project.id, { kind: 'opinion', id: item.opinion_id, title: item.title }),
-                    item.outcome === 'cut_agreed' ? '同意本期移出范围' : '本期做 · 需求调整',
-                    item.resolved_at,
-                ])) : A.hint('暂无调整。'),
+            if (data.version.status === 'effective' && Array.isArray(data.scope_adjustments)) host.appendChild(A.panel('当前范围账', [
+                data.scope_adjustments.length ? A.table(['任务','范围影响','工时'], data.scope_adjustments.map(item => [
+                    A.work.itemLink(detail.project.id, item),
+                    item.scope_impact === 'decrease' ? '范围缩减' : '范围增加',
+                    item.work_hours == null ? '—' : item.work_hours + ' 小时',
+                ])) : A.hint('暂无已计入的范围变更。'),
             ]));
             for (const m of data.materials || []) host.appendChild(A.panel('本版引用材料 · ' + m.name + ' v' + m.version_no, [prose(m.body), A.attachmentList(m.attachments, c)]));
             if (data.version.status !== 'pending') host.appendChild(tasksPanel);
@@ -849,7 +857,7 @@
             { num: '1', type: 'initiation', title: '立项与授权', desc: '需求方领导本人确认立项依据与授权。', node: stageOf('p_initiation') },
             { num: '2', type: 'overall', title: '需求与计划确认', desc: '需求方负责人与开发方负责人共同确认需求文档与原定排期，签完即可开工。', node: stageOf('p_overall') },
             { num: '3', type: 'batch_accept', title: '上线前验收', desc: '需求方负责人确认验收记录，生效后即可正式上线。', node: nodes.find((n) => n.batch_id !== null && n.status === 'in_progress') || nodes.find((n) => n.batch_id !== null) },
-            { num: '4', type: 'closing', title: '整体验收结项', desc: '必做项、意见与任务全部闭环后，由需求方领导确认收口结项。', node: stageOf('p_closing') },
+            { num: '4', type: 'closing', title: '整体验收结项', desc: '必做项完成、任务办理和确认收口后，由需求方领导确认结项。', node: stageOf('p_closing') },
         ];
         let markedCurrent = false;
         const grid = A.el('div', 'sbui-gate-grid');
