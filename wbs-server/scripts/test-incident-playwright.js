@@ -214,6 +214,10 @@ async function main() {
         must(thumbOk, 'M1 时间线登记条目的缩略图经鉴权接口加载成功（img 已解码：complete 且 naturalWidth > 0，src 为 blob 地址）');
         must(await pa.locator('#incAttSection .inc-att-item').count() === 1, 'M1 附件区列出 1 个附件');
         must((await pa.$$eval('#incAttSection .inc-att-name', (e) => e.map((x) => x.textContent.trim()))).includes('故障现场截图.png'), 'M1 附件区显示原文件名');
+        {   // 点附件名经鉴权接口下载（2026-12-11 补：此前浏览器层没有点过附件下载，下载函数重构时的变量遮蔽缺陷只能靠这条拦）
+            const [adl] = await Promise.all([pa.waitForEvent('download', { timeout: 15000 }), pa.click('#incAttSection .inc-att-name:has-text("故障现场截图.png")')]);
+            must(adl.suggestedFilename() === '故障现场截图.png', `M1 点附件名下载到原文件名（实得 ${adl.suggestedFilename()}）`);
+        }
         await shot(pa, 'm1-3-drawer-after-register');
         // 列表行同步：关抽屉后列表第一行是它，状态徽章 = 处理中
         await pa.click('.inc-drawer-head .inc-close');
@@ -248,6 +252,20 @@ async function main() {
         must((await pv.textContent('#incDMeta')).includes('处理中'), 'M2b 查看者打开的是仍在「处理中」的记录');
         must(await pv.locator('#incActionBar button').count() === 0, 'M2b 查看者：活跃记录上抽屉操作栏没有任何动作按钮（同一条记录，跟进人在 M2 看到了回复 / 转交）');
         must(await pv.locator('#incRegisterBtn').isHidden(), 'M2b 查看者：看不到「登记故障」按钮');
+        // 历史异常台账（2026-12-11）：所有登录用户都有按钮，点击经鉴权接口下载，浏览器拿到的文件名是中文原名
+        //   pv 此刻开着详情抽屉（遮罩盖住筛选栏），另开一个查看者页面测，不动 pv 的后续断言
+        {
+            const ph = await loginPage(browser, V.token);
+            await ph.goto(`${BASE_URL}/Incident_Record.html`);
+            await ph.waitForSelector('#incHistoryBtn', { state: 'visible', timeout: 10000 });
+            must(await ph.locator('#incHistoryBtn').isVisible(), 'M2b 查看者：「历史异常台账」按钮可见');
+            const [dl] = await Promise.all([ph.waitForEvent('download', { timeout: 15000 }), ph.click('#incHistoryBtn')]);
+            const p = await dl.path();
+            const size = p ? fs.statSync(p).size : 0;
+            const want = fs.statSync(path.join(__dirname, '..', 'downloads', 'incident', '系统运营异常记录_截止261210.xlsx')).size;
+            must(dl.suggestedFilename() === '系统运营异常记录_截止261210.xlsx' && size === want, `M2b 点「历史异常台账」下载到原名文件且大小一致（实得 ${dl.suggestedFilename()} / ${size}，应为 ${want}）`);
+            await ph.close();
+        }
         await shot(pv, 'm2b-viewer-active-readonly');
 
         // ═══ M3 建单人确认已解决 ═══

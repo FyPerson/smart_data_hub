@@ -509,11 +509,11 @@ async function verifyMissingColLib() {
 // 文件原样保留、从不抛异常——这是删除本身真的没发生，不是可见性滞后，旧版"信 rmSync 不抛异常就
 // return"的判定因此存在盲区（cleanupWarnings 机制天然测不到）。改两处：①删除原语从 fs.rmSync 换成
 // 手写递归（逐文件 fs.unlinkSync + 目录清空后 fs.rmdirSync，同一批文件用这条路径删除稳定生效，
-// 已在 scripts/verify-legacy-archive-api.js 的同款场景验证过）；②不再只信"删除调用没抛异常"，
+// 当时在原 A3 版 scripts/verify-legacy-archive-api.js 的同款场景验证过；该脚本 2026-12-11 重写后已无此场景）；②不再只信"删除调用没抛异常"，
 // 每次尝试后都做 existsSync 复核，复核过了才真正 return，复核不过继续进入下一轮重试——这才是
 // cleanupWarnings 盲区的根治，而非只换个更可靠的删除原语但继续裸信"没抛异常=成功"。
 // M5（外部 codex 07 审·本轮当场修，三处同步之一，另两处 import-legacy-archive.js
-// removeDirManualSync / verify-legacy-archive-api.js removeDirManual）：lstatSync 判定类型——命中
+// removeDirManualSync / 原 A3 版 verify-legacy-archive-api.js 的 removeDirManual，后者随 2026-12-11 重写移除）：lstatSync 判定类型——命中
 // 符号链接/Windows 目录联接（junction，Node 的 lstat 对两者统一走 isSymbolicLink() 分支）时只删链接
 // 节点本身，不递归进目标（防被链接指向的路径拖进来误删）；先 unlinkSync，遇 EPERM/EISDIR（目录型
 // 链接部分场景）退到 rmdirSync。普通文件遇 EPERM（Windows 只读属性）先 chmodSync 0o666 去只读位

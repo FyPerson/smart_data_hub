@@ -2,8 +2,10 @@
 //   业务方案 SSOT = docs/local/历史台账归档/历史台账归档_方案_20260820_v1.0.md §3/§6/§7
 //   编码范式备忘 = docs/local/历史台账归档/A2-A4_编码范式备忘_20260820.md
 //
-// ⚠️ A2 范围：只做 initSchema + LEGACY_ARCHIVE_SCHEMA_STATE + requireLegacyArchiveSchemaReady + 三表 DDL。
-//   router 是空壳（不注册任何路径）——只读列表/详情/图片端点 + 权限矩阵（方案 §6）留给 A3。
+// ⚠️ 2026-12-11 起（用户定）：历史台账归档页 Legacy_Archive.html 与列表 / 行详情 / 图片四个只读端点已删除，
+//   三张库表与已导入数据保留（initSchema 与就绪闸门照旧），router 只剩两个下载端点：BMS 3.0 源文件
+//   与 HRD 测试情况历史记录（同日增），入口都在「系统迭代」页「管理」菜单，登录用户都能下载。
+//   下文 A2 / A3 字样是建模块时的阶段记录。
 //
 // codex 04 号外部审 H2：readiness 从"表+列存在性"升级为最小 schema 合约——三索引结构核验（列组+
 //   partial WHERE 标准形）+ batches.status CHECK 四值核验（建表 SQL 文本）+ rows 三列 NOT NULL 位
@@ -39,19 +41,17 @@ const path = require('path');
 
 module.exports = (deps) => {
   const REQUIRED_DEPS = [
-    'logger', 'dbRunAsync', 'dbGetAsync', 'dbAllAsync', 'authenticateToken', 'requireAdmin', 'UPLOAD_DIR',
+    'logger', 'dbRunAsync', 'dbGetAsync', 'dbAllAsync', 'authenticateToken', 'UPLOAD_DIR',
   ];
   for (const __k of REQUIRED_DEPS) {
     if (deps[__k] === undefined) throw new Error('routes/legacy-archive 缺注入依赖: ' + __k);
   }
   const {
     logger, dbRunAsync, dbGetAsync, dbAllAsync,
-    authenticateToken, requireAdmin, UPLOAD_DIR,
+    authenticateToken, UPLOAD_DIR,
   } = deps;
-  // A3：authenticateToken/requireAdmin/UPLOAD_DIR 在下方"三、只读端点"消费——中间件顺序统一
-  //   authenticateToken → requireAdmin → requireLegacyArchiveSchemaReady（quick-log 先例，admin
-  //   前置防 schema 状态泄露给非 admin，见 A2-A4 编码范式备忘§路由与权限）。UPLOAD_DIR 供图片端点
-  //   拼 uploads/legacy-archive/<batch_id>/<file> 子树路径校验（照 quick-log 下载端点 D3 范式）。
+  // authenticateToken / UPLOAD_DIR 在下方「三、下载端点」消费。server.js 仍注入 requireAdmin，
+  //   本模块 2026-12-11 起不再使用（列表类端点删除、源文件下载放开给登录用户），多出的键不影响装配。
 
   const router = express.Router();
 
@@ -371,322 +371,83 @@ module.exports = (deps) => {
   }
 
   // ============================================================
-  // 三、只读端点（A3·方案 §5/§6/§7）
-  //   中间件顺序统一：authenticateToken → requireAdmin → requireLegacyArchiveSchemaReady
-  //   （A2-A4 编码范式备忘§路由与权限：admin 前置防 schema 未就绪状态泄露给非 admin）。
-  //   全部只读当前 active 批次（status='active'，部分唯一索引保证至多一条）。
+  // 三、下载端点（2026-12-11 起本模块只有这两个 HTTP 端点：⑤ 源文件、⑥ HRD 测试历史记录）
+  //   用户 2026-12-11 定：历史台账归档页与列表 / 行详情 / 图片四个端点删除，库表与数据保留；
+  //   原始 xlsx 改由「系统迭代」页「管理」菜单下载，登录用户都能下（不再限 admin）。
+  //   ⑤ 的中间件顺序：authenticateToken（已拒停用账号）→ requireLegacyArchiveSchemaReady；⑥ 只挂 authenticateToken。
   // ============================================================
 
-  // 图片文件名白名单（方案 §6 权限矩阵·与 import-legacy-archive.js 的 IMAGE_FILENAME_PATTERN
-  //   逐字同源——两处独立维护是有意为之：导入侧落盘前校验、本侧读取前再校验，任一方改错不会互相掩盖）。
-  const IMAGE_FILENAME_PATTERN = /^[A-Za-z0-9_.-]+$/;
-  const LEGACY_ARCHIVE_IMAGES_BASE = path.join(UPLOAD_DIR, 'legacy-archive');
-  // 源文件（原始 xlsx）存放目录：uploads/legacy-archive/source/——与 <batchId>（纯数字）图片目录
-  // 同层不冲突；不进 git（uploads 运行时资产），部署时随源文件收口手动放置。
-  const LEGACY_ARCHIVE_SOURCE_DIR = path.join(LEGACY_ARCHIVE_IMAGES_BASE, 'source');
-  // L2（本轮当场修）：mime 二次白名单常量提到模块作用域（避免每次请求重建 Set），与图片端点内的
-  // 使用处注释互相呼应——正常写入路径只产出这五种值（extract-legacy-payload.py sniff_ext_mime 的
-  // 输出域），不在集合内一律回退 octet-stream。
-  const IMAGE_MIME_ALLOWLIST = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/bmp', 'application/octet-stream']);
+  // 源文件（原始 xlsx）存放目录：uploads/legacy-archive/source/；不进 git（uploads 运行时资产），
+  // 部署时随源文件收口手动放置。同层的 <batchId> 图片目录原供图片端点使用，端点删除后文件保留不动。
+  const LEGACY_ARCHIVE_SOURCE_DIR = path.join(UPLOAD_DIR, 'legacy-archive', 'source');
+  const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
-  function isPositiveIntStr(v) {
-    return typeof v === 'string' && /^[1-9]\d*$/.test(v);
-  }
-
-  // LIKE 关键词转义（对齐 routes/quick-log/index.js escapeLikeKeyword：% _ \ 三字符转义）。
-  function escapeLikeKeyword(s) {
-    return String(s || '').replace(/[\\%_]/g, m => '\\' + m);
-  }
-
-  function safeJsonParse(text, fallback) {
-    if (text === null || text === undefined) return fallback;
-    try { return JSON.parse(text); } catch (_) { return fallback; }
-  }
-
-  // ── ① 数据集清单：GET /legacy-archive/datasets ──────────────────────────────
-  //   无 active 批次 → 200 {datasets:[], notice:'暂无活动归档批次'}（方案 §7 定义杂项）。
-  router.get('/legacy-archive/datasets', authenticateToken, requireAdmin, requireLegacyArchiveSchemaReady, async (req, res) => {
+  // 以附件形式发送一个路径已核验的普通文件（本模块下载端点共用，2026-12-11 codex 18R M1）。
+  //   顺序：确认连接仍在 → 打开并 fstat → 设附件头 → 交读流。从打开到交给读流全是同步代码，
+  //   客户端断开事件插不进中间；句柄在交给读流之前由这里负责关闭，之后由读流 autoClose 关闭。
+  //   出错统一走 fail()：连接已关只释放资源；未发头撤掉文件专用头、回通用 JSON；已发头则断开连接。
+  //   可选 readFailedBody：读取失败时回的 JSON（缺省为源文件端点的措辞）；可选 notFound：只在 openSync 遇到
+  //   ENOENT / ENOTDIR（预检之后文件被删）时调它回 404，打开之后的读取失败不走它；不传则同样按读取失败处理
+  //   （2026-12-11 S4 预筛 L1、codex 19 L1）。设头之前打开，所以调 notFound 时还没有文件专用头。
+  function sendAttachmentFile(req, res, { absPath, downloadName, asciiFallback, extraHeaders, readFailedBody, notFound }) {
+    const extra = extraHeaders || {};
+    const fileHeaders = ['Content-Type', 'Content-Length', 'Content-Disposition', ...Object.keys(extra)];
+    const fail = (err) => {
+      logger.error(`[历史台账归档] 文件发送失败（${downloadName}）: ${err && err.message}`);
+      if (res.destroyed || res.writableEnded) return;
+      if (!res.headersSent) {
+        fileHeaders.forEach((h) => res.removeHeader(h));
+        res.status(500).json(readFailedBody || { error: '源文件读取失败', code: 'SOURCE_FILE_READ_FAILED' });
+      } else {
+        res.destroy(err);
+      }
+    };
+    // 前面的异步步骤（查库）期间客户端已断开：不再打开文件
+    if (res.destroyed || res.writableEnded) return undefined;
+    let fd = null;
+    let stream = null;
+    let opened = false;
     try {
-      const batch = await dbGetAsync(`SELECT * FROM legacy_archive_batches WHERE status = 'active'`);
-      if (!batch) {
-        return res.json({ datasets: [], notice: '暂无活动归档批次' });
-      }
-      const dsRows = await dbAllAsync(
-        `SELECT dataset_key, display_name, row_count FROM legacy_archive_datasets WHERE batch_id = ? ORDER BY id ASC`,
-        [batch.id]
-      );
-      const manifestObj = safeJsonParse(batch.manifest, {});
-      res.json({
-        datasets: dsRows || [],
-        batch: {
-          id: batch.id,
-          source_file: batch.source_file,
-          // 前 8 位（方案 §5 页顶横幅要求），完整值不对外——已够核对，不需要暴露全长哈希。
-          source_sha256_short: String(batch.source_sha256 || '').slice(0, 8),
-          imported_at: batch.imported_at,
-          script_version: batch.script_version,
-          cutoff: manifestObj.cutoff || null,
-        },
-      });
-    } catch (err) {
-      // M2（外部 codex 07 审）：不回 err.message 给客户端——SQLite 原文/表名/SQL 片段只落日志，
-      // 客户端只拿到通用错误壳（历史台账归档全模块 4 端点统一，防内部实现细节经报错信息外泄）。
-      logger.error('[历史台账归档] 数据集清单查询失败:', err.message);
-      res.status(500).json({ error: '查询失败', code: 'QUERY_FAILED' });
-    }
-  });
-
-  // ── ② 行分页：GET /legacy-archive/datasets/:key/rows?page=&pageSize=&q=&sort=&dir= ──
-  //   默认 row_index ASC（原表行序）；sort/dir 可选列排序（见下方排序段注释）；
-  //   pageSize 默认50上限200（越界钳制）；q 服务端 search_text LIKE。
-  //   未知 :key → 404；越界页 → 空 rows + 真实 total（方案 §7）。
-  router.get('/legacy-archive/datasets/:key/rows', authenticateToken, requireAdmin, requireLegacyArchiveSchemaReady, async (req, res) => {
-    try {
-      const batch = await dbGetAsync(`SELECT id FROM legacy_archive_batches WHERE status = 'active'`);
-      if (!batch) {
-        return res.status(404).json({ error: '数据集不存在（当前无活动归档批次）', code: 'LEGACY_ARCHIVE_DATASET_NOT_FOUND' });
-      }
-      const dataset = await dbGetAsync(
-        `SELECT id, columns FROM legacy_archive_datasets WHERE batch_id = ? AND dataset_key = ?`,
-        [batch.id, req.params.key]
-      );
-      if (!dataset) {
-        return res.status(404).json({ error: '数据集不存在', code: 'LEGACY_ARCHIVE_DATASET_NOT_FOUND' });
-      }
-      const columns = safeJsonParse(dataset.columns, []);
-      const listColumns = columns
-        .filter(c => c && c.visibility === 'list')
-        .sort((a, b) => (a.display_order || 0) - (b.display_order || 0));
-
-      let page = parseInt(req.query.page, 10);
-      if (!Number.isInteger(page) || page < 1) page = 1;
-      // L1（Opus 预筛留存，本轮当场修）：page 此前只钳下界不钳上界——parseInt 对超长数字串（如
-      // "99999999999999999999"）会产出一个仍满足 Number.isInteger 的巨大有限浮点值（IEEE754 在这个
-      // 量级已无法表示小数部分，恒被判定为"整数"），一路乘进 offset = (page-1)*pageSize 后可能突破
-      // Number.MAX_SAFE_INTEGER 甚至 SQLite 64 位整数范围，把 sqlite3 驱动/SQLite 自身抛出的原始报错
-      // 文本经 catch 块的 `err.message` 透传给客户端（内部实现细节泄露，且非预期 500）。加一道上界
-      // 钳制——PAGE_MAX 远超本模块任何 dataset 的真实行数上限（最大 8232 行），钳完仍落在"越界页"
-      // 语义内（空 rows + 真实 total，方案 §7 既定行为），不改变任何合法请求的观感。
-      const PAGE_MAX = 1000000000; // 1e9：offset 上限 = (1e9-1)*200 ≈ 2e11，远低于 Number.MAX_SAFE_INTEGER(≈9e15)
-      if (page > PAGE_MAX) page = PAGE_MAX;
-      let pageSize = parseInt(req.query.pageSize, 10);
-      if (!Number.isInteger(pageSize) || pageSize < 1) pageSize = 50;
-      if (pageSize > 200) pageSize = 200;
-
-      // ── 排序（2026-08-22 需求变更：全字段列排序；此前方案 §7 冻结"固定 row_index ASC"）──
-      //   sort 合法值：'_row'（原表行号）/ '_images'（图片数）/ 本 dataset listColumns 中的 fNNN 键。
-      //   dir：'asc' | 'desc'。两参数省略时保持原契约（row_index ASC 原表行序，零行为变化）。
-      //   非法值走 400 显式拒绝（枚举参数拼错即前端 bug，静默回默认序会掩盖；同"未知 :key→404"
-      //   的显式报错家族），不套 page/pageSize 的钳制语义——钳制是把合法类型的越界值拉回边界，
-      //   排序键没有"最近的合法值"可钳。
-      //   注入面：fNNN 先过 /^f\d{3}$/ 再过 listColumns 成员校验才进 SQL 拼接；dir 白名单枚举后
-      //   映射为常量 'ASC'/'DESC'——ORDER BY 无用户原文拼接。
-      //   fNNN 排序值取 json_extract（data 列 JSON 原生类型：数字列按数值序、文本列按 BINARY 序）。
-      //   混合类型列按 SQLite 存储类型分组排序（NULL<数字<文本<BLOB，即数字整体先于文本）——这是
-      //   本端点的显式排序契约（codex 17 MED-2 登记：不做 CAST 归一，文本 CAST 数字会产生更违直觉
-      //   的 0 值聚堆；列元数据无类型标注，源表本就允许"序号列混入文本"形态）。
-      //   空值恒沉底（IS NULL 前置键），并以 row_index ASC 作稳定二级序（同值行保持原表相对顺序）。
-      //   json_valid 守卫（codex 17 MED-1 采纳）：data/images 由导入脚本 JSON.stringify 写入、
-      //   理论上恒合法，但 json_extract/json_array_length 对损坏 JSON 会抛 SQLite 异常→整个排序
-      //   请求 500；CASE 守卫让损坏行按 NULL/0 参与排序（功能降级不炸端点），纵深防御同 images
-      //   端点 mime 二次白名单先例。
-      const sortRaw = req.query.sort;
-      const dirRaw = req.query.dir;
-      let orderSql = 'ORDER BY row_index ASC';
-      if (sortRaw !== undefined || dirRaw !== undefined) {
-        if (dirRaw !== undefined && dirRaw !== 'asc' && dirRaw !== 'desc') {
-          return res.status(400).json({ error: 'dir 仅支持 asc/desc', code: 'INVALID_SORT_DIR' });
-        }
-        const sqlDir = dirRaw === 'desc' ? 'DESC' : 'ASC';
-        if (sortRaw === undefined || sortRaw === '_row') {
-          orderSql = `ORDER BY row_index ${sqlDir}`;
-        } else if (sortRaw === '_images') {
-          orderSql = `ORDER BY (CASE WHEN images IS NOT NULL AND json_valid(images) THEN json_array_length(images) ELSE 0 END) ${sqlDir}, row_index ASC`;
-        } else if (typeof sortRaw === 'string' && /^f\d{3}$/.test(sortRaw) && listColumns.some(c => c.field === sortRaw)) {
-          const sortExpr = `(CASE WHEN json_valid(data) THEN json_extract(data, '$.${sortRaw}') END)`;
-          orderSql = `ORDER BY (${sortExpr} IS NULL) ASC, ${sortExpr} ${sqlDir}, row_index ASC`;
-        } else {
-          return res.status(400).json({ error: 'sort 不是本数据集的合法排序键', code: 'INVALID_SORT' });
-        }
-      }
-
-      const where = ['dataset_id = ?'];
-      const params = [dataset.id];
-      const qRaw = req.query.q;
-      if (typeof qRaw === 'string' && qRaw.trim()) {
-        where.push(`search_text LIKE ? ESCAPE '\\'`);
-        params.push('%' + escapeLikeKeyword(qRaw.trim().toLowerCase()) + '%');
-      }
-      const whereSql = 'WHERE ' + where.join(' AND ');
-
-      const totalRow = await dbGetAsync(`SELECT COUNT(*) AS c FROM legacy_archive_rows ${whereSql}`, params);
-      const total = totalRow ? totalRow.c : 0;
-      const offset = (page - 1) * pageSize;
-
-      const rowsRaw = await dbAllAsync(
-        `SELECT id, row_index, excel_row, data, images FROM legacy_archive_rows ${whereSql} ${orderSql} LIMIT ? OFFSET ?`,
-        [...params, pageSize, offset]
-      );
-
-      const rows = (rowsRaw || []).map(r => {
-        const parsedData = safeJsonParse(r.data, {});
-        const projected = {};
-        for (const c of listColumns) projected[c.field] = parsedData[c.field] !== undefined ? parsedData[c.field] : null;
-        const images = safeJsonParse(r.images, []);
-        return {
-          id: r.id,
-          row_index: r.row_index,
-          excel_row: r.excel_row,
-          data: projected,
-          image_count: Array.isArray(images) ? images.length : 0,
-          first_image: (Array.isArray(images) && images[0] && images[0].file) ? images[0].file : null,
-        };
-      });
-
-      res.json({
-        total,
-        page,
-        pageSize,
-        columns: listColumns.map(c => ({ field: c.field, name: c.name, display_order: c.display_order })),
-        rows,
-      });
-    } catch (err) {
-      logger.error('[历史台账归档] 行分页查询失败:', err.message);
-      res.status(500).json({ error: '查询失败', code: 'QUERY_FAILED' });
-    }
-  });
-
-  // ── ③ 行详情：GET /legacy-archive/rows/:id ────────────────────────────────
-  //   非纯数字 id → 400；不存在或不属 active 批次 → 404（方案 §7）。
-  router.get('/legacy-archive/rows/:id', authenticateToken, requireAdmin, requireLegacyArchiveSchemaReady, async (req, res) => {
-    if (!isPositiveIntStr(req.params.id)) {
-      return res.status(400).json({ error: 'id 必须是正整数', code: 'INVALID_ID' });
-    }
-    try {
-      const row = await dbGetAsync(
-        `SELECT r.id, r.row_index, r.excel_row, r.data, r.images, d.dataset_key, d.columns
-           FROM legacy_archive_rows r
-           JOIN legacy_archive_datasets d ON r.dataset_id = d.id
-           JOIN legacy_archive_batches b ON d.batch_id = b.id
-          WHERE r.id = ? AND b.status = 'active'`,
-        [req.params.id]
-      );
-      if (!row) {
-        return res.status(404).json({ error: '记录不存在或不属于当前活动批次', code: 'LEGACY_ARCHIVE_ROW_NOT_FOUND' });
-      }
-      res.json({
-        id: row.id,
-        dataset_key: row.dataset_key,
-        row_index: row.row_index,
-        excel_row: row.excel_row,
-        data: safeJsonParse(row.data, {}),
-        columns: safeJsonParse(row.columns, []),
-        images: safeJsonParse(row.images, []),
-      });
-    } catch (err) {
-      logger.error('[历史台账归档] 行详情查询失败:', err.message);
-      res.status(500).json({ error: '查询失败', code: 'QUERY_FAILED' });
-    }
-  });
-
-  // ── ④ 图片（inline 展示，非下载）：GET /legacy-archive/images/:batchId/:file ──
-  //   顺序（方案 §6）：batchId 纯数字 400 → 必须是 active 批次 404 → :file 白名单 400 →
-  //   必须命中该批次某行 images 记录（防拼路径）404 → 子树路径校验 403 → 文件不存在 404 → 流式返回。
-  router.get('/legacy-archive/images/:batchId/:file', authenticateToken, requireAdmin, requireLegacyArchiveSchemaReady, async (req, res) => {
-    const { batchId, file } = req.params;
-    if (!isPositiveIntStr(batchId)) {
-      return res.status(400).json({ error: 'batchId 必须是正整数', code: 'INVALID_BATCH_ID' });
-    }
-    try {
-      const batch = await dbGetAsync(`SELECT id FROM legacy_archive_batches WHERE id = ? AND status = 'active'`, [batchId]);
-      if (!batch) {
-        return res.status(404).json({ error: '批次不存在或不是当前活动批次', code: 'LEGACY_ARCHIVE_BATCH_NOT_FOUND' });
-      }
-      if (!IMAGE_FILENAME_PATTERN.test(file || '')) {
-        return res.status(400).json({ error: '非法文件名', code: 'INVALID_FILE_NAME' });
-      }
-
-      // L3（本轮当场修·文档化留存）：命中校验用 images JSON 文本 LIKE 该文件名的 "file":"<file>"
-      // 精确片段（比裸子串 LIKE 更精确——白名单已排除引号/反斜杠，不会被文件名本身破坏该片段结构）。
-      // 这条 LIKE 依赖 images 列存的是**紧凑形 JSON**（键值间无多余空白，`JSON.stringify` 默认输出、
-      // 与 import-legacy-archive.js 落库时的序列化方式一致）——若该列未来被改写为带空格的 pretty
-      // JSON（如 `"file": "x.png"` 冒号后带空格），本 LIKE 片段会匹配不上，导致合法图片被误判 404。
-      // 这是 fail-closed 方向（少判成"存在"不会漏判成"不存在"，不会引发安全问题，只是功能性误伤），
-      // 可接受，不在本轮改动范围内——留痕供未来若真要改存储格式时的排查线索。
-      const escFile = escapeLikeKeyword(file);
-      const hitRow = await dbGetAsync(
-        `SELECT r.images FROM legacy_archive_rows r
-           JOIN legacy_archive_datasets d ON r.dataset_id = d.id
-          WHERE d.batch_id = ? AND r.images LIKE ? ESCAPE '\\'
-          LIMIT 1`,
-        [batchId, '%"file":"' + escFile + '"%']
-      );
-      if (!hitRow) {
-        return res.status(404).json({ error: '图片未被任何行引用', code: 'LEGACY_ARCHIVE_IMAGE_NOT_FOUND' });
-      }
-
-      // L2（本轮当场修）：mime 二次白名单——不再直接信任 db 里 images[].mime 字段的任意字符串值。
-      // 正常写入路径只可能产出这五种值之一（extract-legacy-payload.py 的 sniff_ext_mime 按内容魔数
-      // 判定，覆盖 png/jpeg/gif/bmp 四种已知格式 + 兜底 octet-stream），但 db 记录理论上可被绕过
-      // 正常导入链路直接写入（如未来某处新增写路径疏漏了校验），届时若 mime 字段被写成非常规值
-      // （如 `text/html`），直接透传给 Content-Type 有被浏览器当作可执行内容误解析的风险——收窄到
-      // 白名单集合，不在集合内一律回退 octet-stream（比"任意字符串直传"更收紧的纵深防御）。
-      let mime = 'application/octet-stream';
-      const imgs = safeJsonParse(hitRow.images, []);
-      const found = Array.isArray(imgs) ? imgs.find(im => im && im.file === file) : null;
-      if (found && typeof found.mime === 'string' && IMAGE_MIME_ALLOWLIST.has(found.mime)) mime = found.mime;
-
-      const base = path.resolve(path.join(LEGACY_ARCHIVE_IMAGES_BASE, String(batchId)));
-      const absPath = path.resolve(base, file);
-      const within = (absPath === base) || absPath.startsWith(base + path.sep);
-      if (!within) {
-        logger.warn(`[历史台账归档] 图片路径越界拦截: batchId=${batchId} file=${file}`);
-        return res.status(403).json({ error: '非法文件路径', code: 'ILLEGAL_FILE_PATH' });
-      }
-      if (!fs.existsSync(absPath)) {
-        return res.status(404).json({ error: '图片文件不存在', code: 'FILE_NOT_FOUND' });
-      }
-
-      // H2（外部 codex 07 审·本轮当场修）：读取端防符号链接/junction 纵深防御——上面的"子树内"
-      // 校验只是字符串前缀比较（path.resolve 不解引用链接），若 batchDir 内万一混入一个文件名匹配
-      // 白名单、且已被 images 记录命中的符号链接/Windows 目录联接（junction），指向子树外的任意路径，
-      // 前面两道检查（within 前缀 + existsSync）都会照常放行——existsSync 对链接会跟随解析，只要
-      // 链接指向的目标存在就返回 true。这里额外用 lstatSync（不跟随链接，真实反映"这个路径节点本身
-      // 是什么"）校验绝对路径必须是普通文件且非符号链接，命中即 403（复用 ILLEGAL_FILE_PATH 语义——
-      // 都是"这个路径不该被当作合法图片文件处理"这一类判定）。正常路径下 batchDir 内不会出现链接
-      // （import-legacy-archive.js 的 copyBatchImages 在源端已用 lstatSync 拒绝 symlink 源文件，见该
-      // 函数注释），这里是读取端的第二重独立防线，不依赖写入端那道防线不失守。
-      const absStat = fs.lstatSync(absPath);
-      if (!absStat.isFile() || absStat.isSymbolicLink()) {
-        logger.warn(`[历史台账归档] 图片读取端拦截非普通文件/符号链接: batchId=${batchId} file=${file}`);
-        return res.status(403).json({ error: '非法文件路径', code: 'ILLEGAL_FILE_PATH' });
-      }
-
-      // L2：nosniff——即便 Content-Type 判定有误，也不让浏览器自作主张按内容嗅探成别的 MIME 类型
-      // （防御同一漏洞类的"MIME 混淆触发脚本执行"变体，纵深防御，与上方 mime 白名单互补不重复）。
+      fd = fs.openSync(absPath, 'r');
+      opened = true;
+      const fst = fs.fstatSync(fd);
+      if (!fst.isFile()) throw new Error('not a regular file');
       res.setHeader('X-Content-Type-Options', 'nosniff');
-      res.setHeader('Content-Type', mime);
-      res.setHeader('Content-Disposition', 'inline');
-      const stream = fs.createReadStream(absPath);
-      stream.on('error', (streamErr) => {
-        logger.error(`[历史台账归档] 图片流式读取失败: ${streamErr.message}`);
-        if (!res.headersSent) res.status(500).json({ error: '图片读取失败' });
-      });
-      stream.pipe(res);
+      res.setHeader('Content-Type', XLSX_MIME);
+      res.setHeader('Content-Length', String(fst.size));
+      // RFC 5987 filename*：中文文件名跨浏览器兜底（filename= 用 ASCII 占位）。
+      // codex 17 LOW 采纳：encodeURIComponent 不转 '()* 四字符，但 RFC 5987 attr-char 集合
+      // 不含 ' 和 *（( ) 属 attr-char 但部分客户端解析器同样吃不消）——统一补percent 编码。
+      const rfc5987Name = encodeURIComponent(downloadName).replace(/['()*]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase());
+      res.setHeader('Content-Disposition', `attachment; filename="${asciiFallback}"; filename*=UTF-8''${rfc5987Name}`);
+      for (const [k, v] of Object.entries(extra)) res.setHeader(k, v);
+      stream = fs.createReadStream(absPath, { fd, autoClose: true });
+      fd = null;   // 句柄已归读流
     } catch (err) {
-      logger.error('[历史台账归档] 图片端点失败:', err.message);
-      if (!res.headersSent) res.status(500).json({ error: '查询失败', code: 'QUERY_FAILED' });
+      if (fd !== null) { try { fs.closeSync(fd); } catch (_) { /* 已在报错路径 */ } }
+      // 只有打开这一步遇到 ENOENT / ENOTDIR 才按「文件不存在」回 404；打开之后的读取失败一律走 fail()（codex 19 L1）
+      if (!opened && notFound && err && (err.code === 'ENOENT' || err.code === 'ENOTDIR') && !res.headersSent && !res.destroyed) {
+        logger.warn(`[历史台账归档] 打开文件时文件已不存在（${downloadName}）: ${err.code}`);
+        return notFound();
+      }
+      return fail(err);
     }
-  });
+    stream.on('error', fail);
+    // 客户端中途断开时关掉读流（释放文件句柄）
+    res.on('close', () => { if (!stream.destroyed) stream.destroy(); });
+    stream.pipe(res);
+    return undefined;
+  }
 
   // ── ⑤ 源文件下载：GET /legacy-archive/source-file（2026-08-22 增·随 D4 源文件收口）────
   //   语义：下载"当前 active 批次"的原始 xlsx（供与归档页数据比对核验）。文件名不硬编码——
   //   从 batches.source_file 取（未来重导新批次换源文件自动跟随），物理位置固定
   //   uploads/legacy-archive/source/<source_file>（/uploads 直连已被独立中间件 403，本端点是
-  //   该文件唯一 HTTP 出口，authenticateToken+requireAdmin 与其余四端点同权限矩阵）。
-  //   安全面（对齐图片端点纵深）：source_file 来自库内导入脚本写入（非用户输入），仍按不可信
-  //   处理——basename 恒等校验拒路径成分 + NUL 拒绝 + resolve 子树前缀 + lstat 拒链接/非普通文件。
-  router.get('/legacy-archive/source-file', authenticateToken, requireAdmin, requireLegacyArchiveSchemaReady, async (req, res) => {
+  //   该文件唯一 HTTP 出口）。2026-12-11 起登录用户都能下载（原 requireAdmin 去掉，见上方小节说明）。
+  //   安全面：source_file 来自库内导入脚本写入（非用户输入），仍按不可信
+  //   处理——basename 恒等校验拒路径成分 + NUL 拒绝 + resolve 子树前缀 + lstat 拒链接/非普通文件
+  //   + 真实路径锚定（拒源文件目录被换成链接 / 联接，2026-12-11 codex la16 M2）。
+  router.get('/legacy-archive/source-file', authenticateToken, requireLegacyArchiveSchemaReady, async (req, res) => {
     try {
       const batch = await dbGetAsync(`SELECT id, source_file, source_sha256 FROM legacy_archive_batches WHERE status = 'active'`);
       if (!batch) {
@@ -713,24 +474,62 @@ module.exports = (deps) => {
         logger.warn(`[历史台账归档] 源文件读取端拦截非普通文件/符号链接: ${name}`);
         return res.status(403).json({ error: '非法文件路径', code: 'ILLEGAL_FILE_PATH' });
       }
-      res.setHeader('X-Content-Type-Options', 'nosniff');
-      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-      res.setHeader('Content-Length', String(absStat.size));
-      // RFC 5987 filename*：中文文件名跨浏览器兜底（filename= 用 ASCII 占位）。
-      // codex 17 LOW 采纳：encodeURIComponent 不转 '()* 四字符，但 RFC 5987 attr-char 集合
-      // 不含 ' 和 *（( ) 属 attr-char 但部分客户端解析器同样吃不消）——统一补percent 编码。
-      const rfc5987Name = encodeURIComponent(name).replace(/['()*]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase());
-      res.setHeader('Content-Disposition', `attachment; filename="legacy-archive-source.xlsx"; filename*=UTF-8''${rfc5987Name}`);
-      if (batch.source_sha256) res.setHeader('X-Source-SHA256', String(batch.source_sha256));
-      const stream = fs.createReadStream(absPath);
-      stream.on('error', (streamErr) => {
-        logger.error(`[历史台账归档] 源文件流式读取失败: ${streamErr.message}`);
-        if (!res.headersSent) res.status(500).json({ error: '源文件读取失败' });
+      // 真实路径锚定（codex la16 M2）：上面的前缀与 lstat 只看字符串和最终文件，
+      // legacy-archive/ 或 source/ 本身若被换成符号链接 / 目录联接，会把目录外的同名文件交出去。
+      // 以上传根的真实路径为锚（上传根本身是联接时照常放行），要求文件真实路径恰为 <锚>/legacy-archive/source/<name>。
+      const expectedReal = path.join(fs.realpathSync.native(UPLOAD_DIR), 'legacy-archive', 'source', name);
+      const actualReal = fs.realpathSync.native(absPath);
+      const samePath = process.platform === 'win32'
+        ? actualReal.toLowerCase() === expectedReal.toLowerCase()
+        : actualReal === expectedReal;
+      if (!samePath) {
+        logger.warn(`[历史台账归档] 源文件真实路径不在源文件目录内，拦截: ${name}`);
+        return res.status(403).json({ error: '非法文件路径', code: 'ILLEGAL_FILE_PATH' });
+      }
+      return sendAttachmentFile(req, res, {
+        absPath,
+        downloadName: name,
+        asciiFallback: 'legacy-archive-source.xlsx',
+        extraHeaders: batch.source_sha256 ? { 'X-Source-SHA256': String(batch.source_sha256) } : {},
       });
-      stream.pipe(res);
     } catch (err) {
       logger.error('[历史台账归档] 源文件端点失败:', err.message);
-      if (!res.headersSent) res.status(500).json({ error: '查询失败', code: 'QUERY_FAILED' });
+      if (!res.headersSent && !res.destroyed) res.status(500).json({ error: '查询失败', code: 'QUERY_FAILED' });
+    }
+  });
+
+  // ── ⑥ HRD 测试情况历史记录下载：GET /legacy-archive/hrd-test-history（2026-12-11 增）────
+  //   用户 2026-12-11 定：HRD 系统测试情况的历史 Excel 作为历史存档，入口与 BMS 3.0 台账并列在
+  //   「系统迭代」页「管理」菜单，登录用户都能下载，文件原样提供（不脱敏）。
+  //   与源文件端点的区别：文件随代码进 git（wbs-server/downloads/legacy-archive/），路径与下载名都是
+  //   常量、与库无关，所以不挂 schema 就绪闸门；预检或打开时遇到 ENOENT / ENOTDIR 报 404，其他读取异常报 500
+  //   （错误码 HRD_TEST_HISTORY_*，不用源文件端点的措辞）。
+  //   文件更换按「新文件名 + 改这里的常量」做，不原地覆盖正在提供的文件。
+  const HRD_TEST_HISTORY_NAME = 'HRD测试情况历史记录_截止261210.xlsx';
+  const HRD_TEST_HISTORY_FILE = path.join(__dirname, '..', '..', 'downloads', 'legacy-archive', HRD_TEST_HISTORY_NAME);
+  router.get('/legacy-archive/hrd-test-history', authenticateToken, (req, res) => {
+    try {
+      let st = null;
+      try {
+        st = fs.lstatSync(HRD_TEST_HISTORY_FILE);
+      } catch (e) {
+        if (!e || (e.code !== 'ENOENT' && e.code !== 'ENOTDIR')) throw e;
+      }
+      const notFound = () => res.status(404).json({ error: 'HRD 测试历史记录文件不存在', code: 'HRD_TEST_HISTORY_NOT_FOUND' });
+      if (!st || !st.isFile()) {
+        logger.warn(`[历史台账归档] HRD 测试历史记录文件不存在或不是普通文件: ${HRD_TEST_HISTORY_NAME}`);
+        return notFound();
+      }
+      return sendAttachmentFile(req, res, {
+        absPath: HRD_TEST_HISTORY_FILE,
+        downloadName: HRD_TEST_HISTORY_NAME,
+        asciiFallback: 'hrd-test-history.xlsx',
+        readFailedBody: { error: 'HRD 测试历史记录读取失败', code: 'HRD_TEST_HISTORY_READ_FAILED' },
+        notFound,
+      });
+    } catch (err) {
+      logger.error('[历史台账归档] HRD 测试历史记录端点失败:', err.message);
+      if (!res.headersSent && !res.destroyed) res.status(500).json({ error: 'HRD 测试历史记录读取失败', code: 'HRD_TEST_HISTORY_READ_FAILED' });
     }
   });
 
@@ -748,10 +547,6 @@ module.exports = (deps) => {
     checkIndexStructure,
     checkBatchesStatusCheckConstraint,
     checkRowsNotNullColumns,
-    // A3：只读端点内部 helper，供 verify 脚本静态/单元核验（非必需但保留供未来复用）。
-    IMAGE_FILENAME_PATTERN,
-    isPositiveIntStr,
-    escapeLikeKeyword,
   };
 
   // [#106 S3a] 只读就绪访问函数（汇总就绪接口 GET /api/health/ready 用）：只折算 LEGACY_ARCHIVE_SCHEMA_STATE，不碰库、不触发初始化；requireLegacyArchiveSchemaReady 与 503 行为不变

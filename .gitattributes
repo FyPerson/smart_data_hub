@@ -1,3 +1,6 @@
+# 故障记录历史异常台账（下载用二进制）按原字节存取（2026-12-11）：接口测试核对下载字节的 sha256 与仓库文件一致
+wbs-server/downloads/** binary
+
 # vendor/minified 资产按原字节存取，不做行尾转换（2026-09-03·P2：autocrlf 把 LF 检出成 CRLF 导致 verify-export-columns N5 与 node_modules 逐字节比对恒红）
 wbs-server/public/assets/vendor/** -text
 

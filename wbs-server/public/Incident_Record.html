@@ -175,6 +175,8 @@
                 <label class="inc-chk"><input type="checkbox" id="incFMine"> 与我有关</label>
                 <input type="text" id="incFKeyword" placeholder="搜索标题 / 现象 / 原因说明 / 编号…">
                 <div style="flex:1;"></div>
+                <!-- 历史异常台账：平台故障记录启用前的线下表（截至 2026-12-10），所有登录用户可下载 -->
+                <button class="u-btn-secondary" id="incHistoryBtn" data-inc="history-dl" title="平台启用故障记录之前的线下异常登记表（截至 2026-12-10，Excel）">历史异常台账</button>
                 <button class="u-btn-primary" id="incRegisterBtn" data-inc="register" style="display:none;">+ 登记故障</button>
             </div>
 
@@ -599,16 +601,19 @@
 
     // ---- 附件：鉴权下载（不用 /uploads 直链）----
     async function incDownloadAtt(attId, name) {
+        return incDownloadUrl('/api/incidents/attachments/' + attId + '/download', name || 'attachment');
+    }
+    async function incDownloadUrl(url, name) {
         try {
-            const res = await authFetch('/api/incidents/attachments/' + attId + '/download');
+            const res = await authFetch(url);
             if (!res) return;
             if (!res.ok) { let m = '下载失败'; try { const j = await res.json(); m = j.message || j.error || m; } catch (_) {} showToast(m, 'error'); return; }
             const blob = await res.blob();
-            const url = URL.createObjectURL(blob);
+            const objUrl = URL.createObjectURL(blob);
             const a = document.createElement('a');
-            a.href = url; a.download = name || 'attachment';
+            a.href = objUrl; a.download = name || 'attachment';
             document.body.appendChild(a); a.click(); a.remove();
-            setTimeout(() => URL.revokeObjectURL(url), 1500);
+            setTimeout(() => URL.revokeObjectURL(objUrl), 1500);
         } catch (e) {
             showToast('下载失败：' + ((e && e.message) || '网络异常') + '，请重试', 'error');
         }
@@ -998,6 +1003,7 @@
         switch (kind) {
             case 'open-row': incOpenDrawer(Number(t.dataset.id)); break;
             case 'register': incOpenRegister(); break;
+            case 'history-dl': incDownloadUrl('/api/incidents/history-ledger/download', '系统运营异常记录_截止261210.xlsx'); break;
             case 'close-drawer': incCloseDrawer(); break;
             case 'close-modal': incCloseModal(); break;
             case 'confirm': incConfirm(); break;

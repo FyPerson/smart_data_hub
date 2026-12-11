@@ -17,9 +17,22 @@ function validate(html,sources){
  // Copying the complete standard header also guards SVGs, dropdown children,
  // nav-item count, and userProfileArea nesting without a permissive regex parser.
  const navbar=html.match(/<nav class="navbar fixed-header">[\s\S]*?<\/nav>/);
- const standard=read('Legacy_Archive.html').match(/<nav class="navbar fixed-header">[\s\S]*?<\/nav>/);
+ // 参照页 2026-12-11 由 Legacy_Archive.html（随历史台账归档页删除）改为 Quick_Log.html：两页导航只差 LOGO 渐变 id（-la / -ql），
+ // 本页沿用 -la，故把参照页导航段里的 id 换成 -la 再比（只换 id，其余逐字比对不变）。
+ // 先切出参照页导航段，只在段内换 id，并核对恰好换了 2 处（渐变定义 + 引用）（codex la16 L2）。
+ const refNav=read('Quick_Log.html').match(/<nav class="navbar fixed-header">[\s\S]*?<\/nav>/);
+ assert.ok(refNav,'reference navbar exists');
+ // 定义与引用分别匹配、各恰好 1 处，且该 id 不在别处出现（codex 18R LOW）；只替换这两处
+ const countOf=(s,sub)=>s.split(sub).length-1;
+ const countRe=(s,re)=>(s.match(re)||[]).length;
+ // 定义限定在 <linearGradient> 元素的 id 属性，引用限定在 SVG 元素（参照页挂在 <svg> 本身）的 stroke 属性（codex 18R2 L2），
+ // 且都在去掉 HTML 注释之后的导航段里计数：移进注释的定义 / 引用不算（codex 19 L2）
+ const refLive=refNav[0].replace(/<!--[\s\S]*?-->/g,'');
+ assert.equal(countRe(refLive,/<linearGradient\b[^>]*\sid="logo-gradient-ql"/g),1,'reference navbar defines <linearGradient id="logo-gradient-ql"> exactly once outside comments');
+ assert.equal(countRe(refLive,/<(?:svg|g|path|circle|rect|line|polyline|polygon|ellipse)\b[^>]*\sstroke="url\(#logo-gradient-ql\)"/g),1,'reference navbar uses stroke="url(#logo-gradient-ql)" on one SVG shape outside comments');
+ assert.equal(countOf(refNav[0],'logo-gradient-ql'),2,'logo-gradient-ql appears only in its definition and its reference');
+ const standard=[refNav[0].replace('id="logo-gradient-ql"','id="logo-gradient-la"').replace('url(#logo-gradient-ql)','url(#logo-gradient-la)')];
  assert.ok(navbar,'standard fixed navbar exists');
- assert.ok(standard,'reference navbar exists');
  assert.equal(navbar[0].replace(/\s+/g,' '),standard[0].replace(/\s+/g,' '),'complete standard navbar structure');
  assert.match(html,/<aside class="itl-sidebar"[^>]*>[\s\S]*?<nav id="itlTabs"/,'module navigation lives in sidebar');
  assert.match(html,/<div class="itl-workspace" id="itlWorkspace">[\s\S]*?<section id="itlContent"[\s\S]*?<aside id="itlDrawer"/,'content and detail share the workspace');

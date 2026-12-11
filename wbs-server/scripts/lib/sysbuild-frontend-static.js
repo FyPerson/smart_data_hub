@@ -227,7 +227,7 @@ function selfTest(sheetSource) {
 }
 
 // ── S11：项目管理页的平台导航 = 标准导航 + 「项目管理」一项 ─────────────────────────────────────
-// Sys_Build.html 的导航是手抄的共享导航栏；以 Legacy_Archive.html 的导航为参照（参照写法同 verify-it-ledger-panel-static.js：整块对标准页去空白后全等）。
+// Sys_Build.html 的导航是手抄的共享导航栏；以 NAV_REF（Quick_Log.html）的导航为参照（参照写法同 verify-it-ledger-panel-static.js：整块对标准页去空白后全等）。
 // 对项目管理页的导航切片做且只做三项归一后与参照页去空白全等：① 去掉 <nav> 起始标签上的 aria-label="平台导航"；
 // ② LOGO 渐变 id 换成参照页的 id（url(#…) 与 <linearGradient id> 两处）；③ 摘掉「项目管理」这一个 <a> 元素。
 // 被摘掉的元素另行断言：整个切片恰好 1 个、紧跟在「系统迭代」链接之后、起始标签与约定写法逐字全等（含 class / aria-current / 选中样式，不许多出 target / hidden 等属性）、
@@ -236,7 +236,9 @@ function selfTest(sheetSource) {
 // 另查 assets/css/sysbuild.css：去掉注释后不得出现平台导航的类选择器（.navbar / .nav-item 等），防止本模块样式覆盖共享顶栏。
 // 威胁模型：防手抄导航悄悄漂移（漏项 / 错序 / 改字 / 改图标 / 用平台导航类名做的样式覆盖），不防刻意绕过（动态改导航由浏览器用例看）。
 const NAV_PAGE = 'Sys_Build.html';
-const NAV_REF = 'Legacy_Archive.html';
+// 参照页 2026-12-11 由 Legacy_Archive.html（随历史台账归档页删除）改为 Quick_Log.html：两页导航只差 LOGO 渐变 id，
+// 渐变 id 本守卫从参照页现取（refLogo），换参照页不影响比对口径。
+const NAV_REF = 'Quick_Log.html';
 const NAV_LOGO_ID = 'logo-gradient-sb';
 // #212 B7.2 N1（2026-11-26）：第七步恢复正式入口名称。
 const NAV_ENTRY_LABEL = '项目管理';

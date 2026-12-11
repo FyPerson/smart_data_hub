@@ -1862,6 +1862,14 @@
         if (META_OK && currentUser) {
             menuItems += `<button type="button" class="u-head-menu-item" role="menuitem" onclick="siOpenFlowGuide()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg> 流程说明</button>`;
         }
+        // 历史台账下载（2026-12-11 用户定）：8/1 前 BMS 3.0 bug 及维护单的原始 Excel（原「历史台账归档」页删除后只留这份文件）。
+        //   登录即可见，与后端 GET /api/legacy-archive/source-file 的门槛（authenticateToken）一致；不挂 META_OK 门，
+        //   文件与 sys-issues/meta 无关。不用 onclick="siOpenXxx()" 写法，不进 panel-static 守卫的面板入口清单。
+        if (currentUser) {
+            menuItems += `<button type="button" class="u-head-menu-item" role="menuitem" id="siLegacyLedgerBtn" onclick="siDownloadLegacyLedger()" title="2026-08-01 之前 BMS 3.0 系统 bug 及维护单的原始 Excel（约 70 MB）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> 历史台账（BMS 3.0）</button>`;
+            // HRD 测试情况历史记录（2026-12-11 用户定）：同为历史存档，同一门槛，后端 GET /api/legacy-archive/hrd-test-history
+            menuItems += `<button type="button" class="u-head-menu-item" role="menuitem" id="siHrdTestHistoryBtn" onclick="siDownloadHrdTestHistory()" title="HRD 系统测试情况历史记录（截至 2026-12-10）的原始 Excel"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> HRD 测试历史记录</button>`;
+        }
         // 零星事项台账入口（2026-08-02 用户裁定拆独立页 Quick_Log.html，本页头部按钮随之删除——
         // 入口仅保留 admin 头像下拉「📋 零星事项」一处，见 app.js updateUserUI()）。
         if (menuItems) {
@@ -10236,6 +10244,45 @@
         a.href = url; a.download = name;
         document.body.appendChild(a); a.click(); a.remove();
         setTimeout(() => URL.revokeObjectURL(url), 1500);
+    }
+    // 历史存档下载（「管理」菜单的两项共用）：走鉴权端点拿 blob 再触发下载，先提示「正在下载」；
+    //   同一项下载进行中再点直接忽略，防止重复拉取；文件名取服务端 RFC 5987 的 filename*（中文原名）。
+    const siArchiveBusy = {};
+    function siDownloadLegacyLedger() {
+        return siDownloadArchiveFile('bms', '/api/legacy-archive/source-file', '正在下载历史台账（约 70 MB），请稍候…', '历史台账_BMS3.0.xlsx');
+    }
+    function siDownloadHrdTestHistory() {
+        return siDownloadArchiveFile('hrd', '/api/legacy-archive/hrd-test-history', '正在下载 HRD 测试历史记录，请稍候…', 'HRD测试情况历史记录.xlsx');
+    }
+    async function siDownloadArchiveFile(key, apiUrl, waitingText, fallbackName) {
+        if (siArchiveBusy[key]) return;
+        siArchiveBusy[key] = true;
+        showToast(waitingText, 'info');
+        try {
+            const res = await authFetch(apiUrl);
+            if (!res) return;
+            if (!res.ok) {
+                let msg = '';
+                try { const j = await res.json(); msg = (j && (j.error || j.message)) || ''; } catch (_) { msg = ''; }
+                showToast('下载失败' + (msg ? '：' + msg : ''), 'error');
+                return;
+            }
+            let name = '';
+            const dispo = res.headers.get('Content-Disposition') || '';
+            const m = /filename\*=(?:UTF-8'')?([^;\r\n]+)/i.exec(dispo);
+            if (m) { try { name = decodeURIComponent(m[1].trim().replace(/^["']|["']$/g, '')); } catch (e) { name = ''; } }
+            if (!name) name = fallbackName;
+            const blob = await res.blob();
+            const objUrl = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = objUrl; a.download = name;
+            document.body.appendChild(a); a.click(); a.remove();
+            setTimeout(() => URL.revokeObjectURL(objUrl), 1500);
+        } catch (e) {
+            showToast('下载失败：' + ((e && e.message) || '网络异常') + '，请重试', 'error');
+        } finally {
+            siArchiveBusy[key] = false;
+        }
     }
     async function siDeleteAtt(issueId, attId) {
         if (!confirm('确认删除该附件？')) return;

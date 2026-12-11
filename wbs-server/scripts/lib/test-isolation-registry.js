@@ -30,8 +30,7 @@ const MIGRATED = Object.freeze({
     'verify-dingtalk-file-helper.js': Object.freeze({}),
     'verify-issue-lite-archive-keeps-completion.js': Object.freeze({}),
     'verify-issue-lite-d4.js': Object.freeze({}),
-    // S4b1（12）
-    'smoke-legacy-archive-ui.js': Object.freeze({}),
+    // S4b1（12，2026-12-11 删 smoke-legacy-archive-ui.js 后剩 11）
     'test-issue-lite-c4-playwright.js': Object.freeze({}),
     'test-issue-lite-d5-playwright.js': Object.freeze({}),
     'test-sys-config-flow-playwright.js': Object.freeze({}),

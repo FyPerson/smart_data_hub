@@ -7,7 +7,7 @@
  *   写法与目录页（Model_Center.html）逐字相同。导航是每页各抄一份的手写 HTML，删漏 / 多删 / 高亮放错都很容易，所以用本守卫钉死。
  *
  * 判据（只在每页 <nav class="navbar … </nav> 切片内判断，先去掉 HTML 注释；切片终点用结构锚 </nav>，不对全页做正则）：
- *   ① 页面集合：EXPECTED_PAGES（17 页）里每页都必须在 git 可见的 public/*.html 集合里（缺哪页报哪页）；git 可见集合里「数据中心」下拉（.nav-dropdown-menu）
+ *   ① 页面集合：EXPECTED_PAGES（16 页）里每页都必须在 git 可见的 public/*.html 集合里（缺哪页报哪页）；git 可见集合里「数据中心」下拉（.nav-dropdown-menu）
  *      含 /Model_Center.html 链接的页面集合 必须等于 EXPECTED_PAGES（多一页少一页都红）；每页「含 /Model_Center.html 的下拉块」必须恰好 1 个；
  *   ② 没有这一项：每页整个 <nav> 切片内不出现模型页的文件名 Model_Workbench.html（不分大小写、不管 href 怎么写——相对路径、./ 前缀、带查询串、单引号都算；
  *      下拉里、下拉外都算）；整个 <nav> 切片内不出现「模型配置台」四个字（没带链接的文字也判红）；
@@ -17,7 +17,7 @@
  *      「数据中心」下拉触发器（<button class="nav-dropdown-trigger">）的高亮规则不变：属于这个分组的 5 页（TRIGGER_HIGHLIGHT_PAGES：资产中心 / 建设总览 / 指标中心 /
  *      模型中心 / 模型页）必须带且写法去空白后逐字相等，其余页不得带。
  *
- * 证明什么：当前 17 页的导航里都没有指向模型页的入口（导航切片里不出现它的文件名，也不出现「模型配置台」这几个字）；「模型中心」之后紧跟的是「指标中心」；
+ * 证明什么：当前 16 页的导航里都没有指向模型页的入口（导航切片里不出现它的文件名，也不出现「模型配置台」这几个字）；「模型中心」之后紧跟的是「指标中心」；
  *   模型页的当前页高亮落在「模型中心」上、与目录页同写法，其余页不带高亮。
  * 不证明什么：①不证明导航里其余各项（文字、图标、顺序、其余页的触发器之外的样式）正确——只钉「模型中心」项自身与它的下一项是哪一项；②不看导航之外的页面内容
  *   （注释、页面文案里提到「模型配置台」不在本守卫范围内）；③不防故意绕过（脚本动态生成导航、非 <a> 元素、<nav> 之外另放入口）；④不证明点「模型中心」之后的行为，浏览器里的
@@ -41,11 +41,12 @@ const WORKBENCH_HREF = '/Model_Workbench.html';
 const WORKBENCH_LABEL = '模型配置台';
 /** 模型页的文件名（不分大小写；导航切片里出现就算指向它的一处） */
 const WORKBENCH_FILE_RE = /model_workbench\.html/i;
-/** 「模型中心」后面紧跟的那一项：钉死是「指标中心」（17 页一起多删一项时，页与页之间互相一致也要判红；C5b-2 预筛 L1） */
+/** 「模型中心」后面紧跟的那一项：钉死是「指标中心」（16 页一起多删一项时，页与页之间互相一致也要判红；C5b-2 预筛 L1） */
 const NEXT_AFTER_CENTER_HREF = '/Metrics.html';
 const EXPECTED_PAGES = [
   'Asset_Center.html', 'Dashboard.html', 'Data_Collab.html', 'Data_Correction.html', 'Issue_Lite.html', 'Issue_Tracker.html', 'IT_Ledger.html',
-  'Legacy_Archive.html', 'Metrics.html', 'Model_Center.html', 'Periodic_Fetch.html', 'Quick_Log.html', 'Statistics.html',
+  // 2026-12-11：Legacy_Archive.html 随历史台账归档页删除移出清单（清单现为 16 页）
+  'Metrics.html', 'Model_Center.html', 'Periodic_Fetch.html', 'Quick_Log.html', 'Statistics.html',
   'Sys_Build.html', 'Sys_Iteration.html', 'Model_Workbench.html',
   // 2026-12-10：#205 故障记录新页（Incident_Record.html）带「数据中心」下拉，登记在此（页面进版本库后本守卫才看得见它）
   'Incident_Record.html',
@@ -222,8 +223,8 @@ function selfTest(pages) {
     ['下拉末尾加一项：文件名小写', mut('Quick_Log.html', afterMetrics('<a href="/model_workbench.html">建模</a>')), '② Quick_Log.html：下拉里 /Model_Workbench.html 链接应为 0 个'],
     ['下拉末尾加一项：单引号', mut('Metrics.html', afterMetrics("<a href='/Model_Workbench.html'>建模</a>")), '② Metrics.html：下拉里 /Model_Workbench.html 链接应为 0 个'],
     ['下拉末尾加一项：等号两边有空格', mut('Statistics.html', afterMetrics('<a href = "/Model_Workbench.html">建模</a>')), '② Statistics.html：下拉里 /Model_Workbench.html 链接应为 0 个'],
-    // ③ 17 页一起多删一项：页与页之间互相一致，靠钉死的「下一项应为指标中心」判红（预筛 L1）
-    ['17 页一起把「指标中心」也删了', (p) => { const q = {}; for (const k of Object.keys(p)) q[k] = EXPECTED_PAGES.includes(k) ? p[k].replace(METRICS_A_RE, '') : p[k]; if (q['Asset_Center.html'] === p['Asset_Center.html']) throw new Error('变异没有改动'); return q; }, '③ Asset_Center.html：「模型中心」后紧跟的那一项是'],
+    // ③ 16 页一起多删一项：页与页之间互相一致，靠钉死的「下一项应为指标中心」判红（预筛 L1）
+    ['16 页一起把「指标中心」也删了', (p) => { const q = {}; for (const k of Object.keys(p)) q[k] = EXPECTED_PAGES.includes(k) ? p[k].replace(METRICS_A_RE, '') : p[k]; if (q['Asset_Center.html'] === p['Asset_Center.html']) throw new Error('变异没有改动'); return q; }, '③ Asset_Center.html：「模型中心」后紧跟的那一项是'],
     // ③ 「模型中心」后面的位置
     ['某页（多行页）「模型中心」后面多删了一项（指标中心也没了）', mut('Dashboard.html', h => h.replace(METRICS_A_RE, '')), '③ Dashboard.html：「模型中心」后紧跟的那一项是'],
     ['某页（单行页）「模型中心」后面多删了一项（指标中心也没了）', mut('Quick_Log.html', h => h.replace(METRICS_A_RE, '')), '③ Quick_Log.html：「模型中心」后紧跟的那一项是'],

@@ -8,7 +8,7 @@ const testEnv = require('./lib/test-env');
 const DENIALS = [
     { page: '/admin.html', source: '/assets/js/admin.js', anchor: 'signedInLanding(user.role);', api: /^\/api\/(?:users|admin\/users)\b/ },
     { page: '/Domain_Manager.html', source: '/assets/js/domain_manager.js', anchor: 'signedInLanding(user.role);', api: /^\/api\/domains\b/ },
-    { page: '/Legacy_Archive.html', source: '/Legacy_Archive.html', anchor: 'signedInLanding(currentUser.role);', api: /^\/api\/legacy-archive\// },
+    // 2026-12-11：/Legacy_Archive.html 随历史台账归档页删除移出本清单
     { page: '/Periodic_Fetch.html', source: '/Periodic_Fetch.html', anchor: 'signedInLanding(currentUser.role);', api: /^\/api\/(?:periodic|source-connections)/ },
     { page: '/Quick_Log.html', source: '/Quick_Log.html', anchor: 'signedInLanding(currentUser.role);', api: /^\/api\/quick-logs\b/ },
 ];

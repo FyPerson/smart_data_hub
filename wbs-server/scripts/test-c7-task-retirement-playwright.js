@@ -10,7 +10,7 @@ const testEnv = require('./lib/test-env');
 
 const PAGES = [
     'Asset_Center', 'Dashboard', 'Data_Collab', 'Data_Correction', 'Issue_Lite', 'Issue_Tracker',
-    'IT_Ledger', 'Legacy_Archive', 'Metrics', 'Model_Center', 'Model_Workbench',
+    'IT_Ledger', 'Metrics', 'Model_Center', 'Model_Workbench', // 2026-12-11：Legacy_Archive 随历史台账归档页删除移出
     'Periodic_Fetch', 'Quick_Log', 'Statistics', 'Sys_Build', 'Sys_Iteration',
 ];
 const TASK_REQUEST = /^\/api\/(?:(?:pool|tasks|transfers|task-tips|attachments|attachment-types|create|claim|submit2?|unclaim|withdraw|confirm|delete|reopen|update|reset)(?:\/|$)|models\/(?:ods-tables|[^/]+\/(?:archivable-task|archived-tasks(?:-count)?|dev-status|downstream-deps|quick-submit))$|statistics\/(?:summary|trend|team|category|priority|hours)$)/;

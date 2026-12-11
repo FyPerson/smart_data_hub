@@ -517,6 +517,43 @@ async function cleanup() {
       check('已归档的附件仍可下载', (await download(kId, T.u1)).status === 200);
     }
 
+    // ===== 12b 历史异常台账下载（2026-12-11）=====
+    {
+      const ledger = path.join(__dirname, '..', 'downloads', 'incident', '系统运营异常记录_截止261210.xlsx');
+      const sha = (buf) => require('crypto').createHash('sha256').update(buf).digest('hex');
+      const want = sha(fs.readFileSync(ledger));
+      const get = async (token, extraHeaders) => {
+        const opts = { headers: { ...(extraHeaders || {}) } };
+        if (token) opts.headers.Authorization = `Bearer ${token}`;
+        const r = await fetch(`${BASE}/api/incidents/history-ledger/download`, opts);
+        const buf = Buffer.from(await r.arrayBuffer());
+        return { status: r.status, sha: sha(buf), cd: r.headers.get('content-disposition') || '', ct: r.headers.get('content-type') || '', text: buf.length < 4096 ? buf.toString('utf8') : '', h: r.headers };
+      };
+      const u = await get(T.u1);
+      check('历史异常台账：普通登录用户 200，字节与仓库文件一致（sha256）', u.status === 200 && u.sha === want, { status: u.status });
+      check('历史异常台账：附件形式下载，文件名带中文原名（RFC 5987）、类型为 xlsx', /^attachment/.test(u.cd)
+        && u.cd.includes("filename*=UTF-8''" + encodeURIComponent('系统运营异常记录_截止261210.xlsx'))
+        && u.ct.includes('spreadsheetml'), u);
+      check('历史异常台账：查看者也能下载（与故障记录全员可见一致）', (await get(T.v1)).status === 200);
+      const x = await get(T.x1);
+      // 平台对无效令牌也回 403，只断状态码分不清拦人的是哪一道；核对提示文字钉住「账号停用」这道（codex 15 号建议）
+      let xBody = null; try { xBody = JSON.parse(x.text); } catch (_) { xBody = null; }
+      check('历史异常台账：停用账号被拒（403「账号已被禁用」）', x.status === 403 && !!xBody && xBody.error === '账号已被禁用', { status: x.status, text: x.text });
+      check('历史异常台账：未登录被拒（401）', (await get(null)).status === 401);
+      // 不支持区间请求：带 Range 也回整份 200，不出现 206 / 416 / Content-Range（codex 18R LOW）
+      const rg = await get(T.u1, { Range: 'bytes=0-9' });
+      check('历史异常台账：带 Range 请求仍回整份（200、字节一致、无 Content-Range）', rg.status === 200 && rg.sha === want && !rg.h.get('content-range'), { status: rg.status, cr: rg.h.get('content-range') });
+      // 前置条件不满足：回自定义 412 JSON，不带附件头与文件元数据
+      const pf = await get(T.u1, { 'If-Match': '"no-such-etag"' });
+      let pfBody = null; try { pfBody = JSON.parse(pf.text); } catch (_) { pfBody = null; }
+      //   ETag 可能存在：那是 Express 给 JSON 正文算的弱标签；断言它不是文件下载响应的那个
+      const fileEtag = u.h.get('etag');
+      check('历史异常台账：If-Match 不满足 → 412 自定义 JSON，无附件头、无文件的 ETag 与 Last-Modified',
+        pf.status === 412 && !!pfBody && pfBody.code === 'INCIDENT_HISTORY_LEDGER_PRECONDITION_FAILED' && !pf.cd
+          && !!fileEtag && pf.h.get('etag') !== fileEtag && !pf.h.get('last-modified'),
+        { status: pf.status, text: pf.text, cd: pf.cd, etag: pf.h.get('etag'), fileEtag });
+    }
+
     // ===== 13 通知（钉钉替身）=====
     {
       const cfg = await api('PUT', '/api/admin/dingtalk-config', T.sa, { app_key: 'k', app_secret: 's', robot_code: 'r', platform_base_url: 'http://platform.test:8080' });

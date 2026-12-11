@@ -78,7 +78,7 @@
 //   S10 前端：Sys_Build.html 与 sysbuild-*.js 的直接 HTML 注入 / 动态代码出口由 lib/sysbuild-frontend-static.js 扫描。
 //     硬门含任意对象 write / writeln、成员 eval / Function、字符串计时器、非字面量计算属性写入、HTML Blob 与注入方法 call / apply；每类均有正反例。
 //       只管本模块直接 DOM 写法，不做污点分析，不证明共享 app.js 或反射调用安全。
-//   S11 导航（lib/sysbuild-frontend-static.js 的 scanNav）：Sys_Build.html 手抄的平台导航，对 Legacy_Archive.html 的标准导航只做三项归一
+//   S11 导航（lib/sysbuild-frontend-static.js 的 scanNav）：Sys_Build.html 手抄的平台导航，对 Quick_Log.html（2026-12-11 前为 Legacy_Archive.html）的标准导航只做三项归一
 //     （去 aria-label="平台导航"、LOGO 渐变 id 换成参照页的、摘掉「项目管理」入口）后去空白逐字全等；被摘掉的入口另断言：恰好 1 个、紧跟「系统迭代」、
 //     起始标签与 `<a href="/Sys_Build.html" class="nav-item active" aria-current="page" style="color:#d97706; font-weight:600;">` 逐字全等
 //     （分项报 aria-current / 选中样式缺失，全等不成立另报）、恰好 1 个带 aria-hidden 的 svg 且去掉 aria-hidden 后与 app.js 里 SVG_ICONS.clipboard 字面量逐字相同
@@ -147,7 +147,7 @@ const RULES = [
   ['S8', 'schema.js 只含 DDL'],
   ['S9', 'SQL 字符串不得含注释（/* 与 --）'],
   ['S10', '本模块前端采用 DOM / textContent，不直接写可执行 HTML 或动态代码'],
-  ['S11', '项目管理页导航 = Legacy_Archive.html 的标准导航 + 「项目管理」一项（紧跟系统迭代、入口起始标签逐字全等、入口整段去空白全等、图标与 SVG_ICONS.clipboard 逐字相同）；sysbuild.css 不覆盖平台导航类名'],
+  ['S11', '项目管理页导航 = Quick_Log.html 的标准导航 + 「项目管理」一项（紧跟系统迭代、入口起始标签逐字全等、入口整段去空白全等、图标与 SVG_ICONS.clipboard 逐字相同）；sysbuild.css 不覆盖平台导航类名'],
   ['S12', '表单存储列只允许出现在 schema.js、entries-core.js、entry-forms.js'],
   ['S13', '停用标识与路由不再出现在 routes/sysbuild、本模块前端脚本和页面里'],
   ['S14', '浏览器套件里 .screenshot( / .unrouteAll( / .unroute( / .close( / .newContext( / .newPage( / .addInitScript( 只能出现在 boundedStep 的回调里（且位置只能是 await / return / 箭头表达式体，嵌套函数按位置继承）；boundedStep / stepOrThrow 实参不得展开、个数与回调形态固定；boundedStep 须有计时器竞速、名字只声明一次、期限实参受限（白名单：sql() 的 sqlite db.close 一条，标记只认真实注释；组合期限绑定主上下文关闭调用）'],

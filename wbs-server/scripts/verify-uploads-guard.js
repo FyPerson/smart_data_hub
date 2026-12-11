@@ -43,7 +43,7 @@
  *      [#106 S4c-2] 加 ④b：直连 `/uploads/<服务端 multer 实际写出的相对路径>` 断言 403 DIRECT_ACCESS_FORBIDDEN 且响应体不含样本内容（覆盖服务端真实命名写出的文件）。
  *      原「无样本 → NOTE」分支随之取消：样本由本脚本自造，造不出来就是失败（计 ④a 失败），不再静默跳过。
  *
- * harness 范式对齐 scripts/verify-legacy-archive-api.js（B 套 e2e）：
+ * harness 范式对齐原 A3 版 scripts/verify-legacy-archive-api.js（B 套 e2e；该脚本 2026-12-11 已重写为源文件下载 e2e）：
  * [#106 S4c-C] 不再自 spawn server.js（独立 TEST_PORT 3466）、不再读写真实库 task_pool.db、不再往检出里的 uploads 写探针文件、
  * 不再 netstat 杀端口：入口第一条副作用语句 `await testEnv.ready()` 自起临时隔离实例（或核对 TEST_* 变量组），
  * 探针文件 / junction 全部建在 **实例数据根下的 uploads**（<dataDir>/uploads，server.js 隔离模式的 UPLOAD_DIR）里，

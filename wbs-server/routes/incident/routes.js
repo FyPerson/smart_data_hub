@@ -18,6 +18,11 @@ const FIELD_LABELS = Object.freeze({
   handler: '跟进人',
 });
 const IMAGE_EXT_RE = /\.(png|jpe?g|gif|webp|bmp)$/i;
+// 历史异常台账（平台故障记录启用前的线下表，2026-12-11 用户定放到本页供下载）：文件随代码进 git（.gitignore 单独放行），
+//   放在 wbs-server/downloads/incident/（不在静态目录 public/ 下，只能经本接口取）；路径与下载名都是常量，不取请求参数；
+//   接口挂在 /incidents 下，先过登录与就绪闸门，再要求账号启用（与列表同一口径）。
+const HISTORY_LEDGER_NAME = '系统运营异常记录_截止261210.xlsx';
+const HISTORY_LEDGER_FILE = path.join(__dirname, '..', '..', 'downloads', 'incident', HISTORY_LEDGER_NAME);
 
 function createRoutes({ db, logger, UPLOAD_DIR, normalizeAttachmentExt, safeDeleteFileSync, COLLAB_ALLOWED_EXTS_UNION }) {
   const router = express.Router();
@@ -337,6 +342,39 @@ function createRoutes({ db, logger, UPLOAD_DIR, normalizeAttachmentExt, safeDele
       }
       if (!fs.existsSync(absPath)) return res.status(404).json({ error: '附件文件不存在', message: '附件文件不存在', code: 'INCIDENT_ATTACHMENT_NOT_FOUND' });
       return res.download(absPath, att.original_name || path.basename(absPath));
+    } catch (err) { return sendError(res, err); }
+  });
+
+  // ── 历史异常台账下载（放在 /incidents/:id 之前注册）──────────────────────────────────────
+  router.get('/incidents/history-ledger/download', async (req, res) => {
+    try {
+      await db.withRead((q) => requireActor(q, req));
+      // 只有「文件不存在 / 路径不是目录」算 404；权限等其他读取异常交 sendError 报 500（codex 15 号 LOW）。
+      const isMissing = (e) => !!e && (e.code === 'ENOENT' || e.code === 'ENOTDIR');
+      const notFound = () => res.status(404).json({ error: '历史异常台账文件不存在', message: '历史异常台账文件不存在', code: 'INCIDENT_HISTORY_LEDGER_NOT_FOUND' });
+      let st = null;
+      try { st = fs.lstatSync(HISTORY_LEDGER_FILE); } catch (e) { if (!isMissing(e)) throw e; st = null; }
+      if (!st || !st.isFile()) {
+        logger.warn('[incident] 历史异常台账文件不存在或不是普通文件');
+        return notFound();
+      }
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      // 不支持区间请求（整份下载即可），免得出错时回 416 并带出 Content-Range（codex 18R LOW）
+      return res.download(HISTORY_LEDGER_FILE, HISTORY_LEDGER_NAME, { acceptRanges: false }, (err) => {
+        if (!err) return;
+        // 客户端已断开：没有可回的对象，只记日志
+        if (res.destroyed || res.writableEnded) { logger.warn('[incident] 历史异常台账下载时客户端已断开:', err.message); return; }
+        // 已开始传输：只能断开连接，客户端据此判下载失败（codex 15 号 MEDIUM）。
+        if (res.headersSent) { logger.warn('[incident] 历史异常台账下载中断:', err.message); res.destroy(err); return; }
+        // 未开始传输：先撤掉 send 预设的文件专用头，再按自己的错误码回 JSON
+        // （不把 send 模块的错误对象交给 sendError，它的 message 含服务器绝对路径）。
+        logger.error('[incident] 历史异常台账下载失败:', err.message);
+        ['Content-Disposition', 'Content-Type', 'Content-Length', 'Content-Range', 'Accept-Ranges', 'ETag', 'Last-Modified', 'Cache-Control']
+          .forEach((h) => res.removeHeader(h));
+        if (isMissing(err)) return notFound();
+        if (err.status === 412) return res.status(412).json({ error: '请求前置条件不满足', message: '请求前置条件不满足', code: 'INCIDENT_HISTORY_LEDGER_PRECONDITION_FAILED' });
+        return res.status(500).json({ error: '历史异常台账读取失败', message: '历史异常台账读取失败', code: 'INCIDENT_HISTORY_LEDGER_READ_FAILED' });
+      });
     } catch (err) { return sendError(res, err); }
   });
 
