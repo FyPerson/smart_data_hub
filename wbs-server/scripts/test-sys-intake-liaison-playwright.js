@@ -19,6 +19,11 @@
  *   T3 详情页「对接人」行显示"示例对接人"
  *   T4 通知按钮三态（**安全改写，见下方说明**）
  *   T5 全程 0 console error
+ *   N1-N4（#249·2026-12-05）对接人候选预取按**当前角色**门控（Sys_Iteration.html DOMContentLoaded 里
+ *       `if (isAdmin()) await siLoadIntakeLiaisons();`）——按方法 + 路径计数请求，不靠 console 403 代替：
+ *       N1 admin 发出且 200、详情「对接人」显示姓名 / N2 被设为对接人的非 admin 零请求、详情显示「—」 /
+ *       N3 降权（令牌 admin、库内非 admin）：改前对照（拦截页面还原无条件预取）显示姓名 → 改后零请求、「—」、通知行「#13」 /
+ *       N4 升权（令牌 user、库内 admin）：发出请求得 403、页面照常初始化、详情「—」。
  *
  * ⚠️⚠️ 钉钉安全边界（本脚本执行前实测发现，与任务书原文假设不同，务必先读）：
  *   任务书原文假设"本地无钉钉配置发送会 failed"，让本脚本真点「发送通知」按钮验证。
@@ -115,6 +120,7 @@ let explicitTitleIssueId = null, explicitTitleDescMarker = null, explicitTitleSu
 let blankTitleIssueId = null, blankTitleDescMarker = null, blankTitleSubmitAttempted = false;
 let t6FeatureId = null, t6BugId = null, t6ImprovementId = null;   // T6（工期对接测试与风险等级拆分 v1.1 §3.4/§7/§6b·C5，⭐ 用户拍板批1改造B新增 improvement 分支）独立夹具
 let t7DisplayId = null;   // T7（D22 批2 状态显示改名·2026-08-06）独立夹具
+const nIssueIds = [];     // N1-N4（#249）夹具单：建出即登记，cleanupAllFixtures 逐个清（清掉才移出，没清掉保留供入口 .catch 再试）
 
 /**
  * [#106 S4d-5] 按 id 清一张单（timeline → 开发在册 → 单据）：三步各自 try，有失败整体再试一轮（共 2 轮，间隔 200ms），清完回查 sys_issues 是否还有该 id；
@@ -209,6 +215,11 @@ async function cleanupAllFixtures() {
         try { if (await removeIssueChecked(label, id)) clear(); }
         catch (e) { console.log(`  ❗ ${label} 清理抛错，夹具可能残留：${e && e.message}`); cleanupFailures.push(`${label}: 清理抛错 ${e && e.message}`); }
     }
+    // N1-N4（#249）夹具单：同样「清掉才移出」
+    for (const id of [...nIssueIds]) {
+        try { if (await removeIssueChecked('N', id)) { const at = nIssueIds.indexOf(id); if (at >= 0) nIssueIds.splice(at, 1); } }
+        catch (e) { console.log(`  ❗ N 清理抛错，夹具可能残留（issue #${id}）：${e && e.message}`); cleanupFailures.push(`N: issue #${id} 清理抛错 ${e && e.message}`); }
+    }
 }
 function must(cond, msg) { if (cond) { console.log('  ✅ ' + msg); pass++; } else { console.log('  ❌ ' + msg); fail++; } return cond; }
 async function shotOnFail(page, cond, name, msg) {
@@ -231,6 +242,90 @@ async function loginPage(browser, token) {
     await page.evaluate((t) => { localStorage.setItem('token', t); }, token);
     page._consoleErrors = consoleErrors;
     return page;
+}
+
+// ── N1-N4（#249）公用助手 ──────────────────────────────────────────────
+const LIAISON_PATH = '/api/sys-issues/intake-liaisons';
+// 请求记账：必须在导航到 Sys_Iteration 之前注册（loginPage 之后、goto 之前）。按**方法 GET + 路径全等**计数，
+// 不用 console 403 是否出现代替请求计数。listReqs = GET /api/sys-issues 列表请求：它在预取点之后才发出，
+// 用来证明「页面初始化确实越过了预取点」，使「零请求」不会在页面根本没跑起来时假绿。
+// FB-1（codex 140-A）：记账项 = { req（Request 对象）, url, seq }。seq 是同一页内的单调序号（本页所有 GET 请求共用一个计数器，
+// 每个 GET 都占号，只比相对顺序），用来比较「预取是否先于首个列表请求」；响应状态按 Request 对象逐条关联（respByReq / failedByReq），
+// 不按 URL 归组——同一 URL 的两次请求各有各的结果，第二次未响应或被取消时不会被第一次的 200 / 403 掩盖。
+function trackSiRequests(page) {
+    const t = { seq: 0, liaisonReqs: [], listReqs: [], todosReqs: [], respByReq: new Map(), failedByReq: new Map(), consoleRaw: [] };
+    page.on('request', req => {
+        let p = null;
+        try { p = new URL(req.url()).pathname; } catch (_) { return; }
+        if (req.method() !== 'GET') return;
+        const item = { req, url: req.url(), seq: ++t.seq };
+        if (p === LIAISON_PATH) t.liaisonReqs.push(item);
+        if (p === '/api/sys-issues') t.listReqs.push(item);
+        if (p === '/api/admin/todos') t.todosReqs.push(item);
+    });
+    page.on('response', r => { t.respByReq.set(r.request(), r.status()); });
+    page.on('requestfailed', req => { t.failedByReq.set(req, (req.failure() || {}).errorText || 'failed'); });
+    page.on('console', m => {
+        if (m.type() !== 'error') return;
+        const loc = (typeof m.location === 'function') ? m.location() : null;
+        t.consoleRaw.push({ text: m.text(), url: loc && loc.url });
+    });
+    return t;
+}
+// 单条请求的结局：{ kind: 'status', status } | { kind: 'failed', err } | { kind: 'noresp' }
+function reqOutcome(t, item) {
+    if (t.respByReq.has(item.req)) return { kind: 'status', status: t.respByReq.get(item.req) };
+    if (t.failedByReq.has(item.req)) return { kind: 'failed', err: t.failedByReq.get(item.req) };
+    return { kind: 'noresp' };
+}
+// 「全部 X」：请求数 ≥1，且每一条请求都有自己的响应、状态 = code
+const allReqsStatus = (t, list, code) => list.length > 0 && list.every(i => { const o = reqOutcome(t, i); return o.kind === 'status' && o.status === code; });
+// 失败文案：逐条区分 未响应 / 请求失败（附 errorText）/ 状态码（附实得）
+const reqOutcomesText = (t, list) => JSON.stringify(list.map(i => {
+    const o = reqOutcome(t, i);
+    return `#${i.seq} ` + (o.kind === 'status' ? `状态${o.status}` : o.kind === 'failed' ? `请求失败(${o.err})` : '未响应');
+}));
+// F2：首个 intake-liaisons 请求的序号 < 首个列表请求的序号（预取发生在初始化阶段、早于列表加载）
+const prefetchBeforeList = (t) => t.liaisonReqs.length >= 1 && t.listReqs.length >= 1 && t.liaisonReqs[0].seq < t.listReqs[0].seq;
+const prefetchOrderText = (t) => `首个预取序号=${t.liaisonReqs.length ? t.liaisonReqs[0].seq : '无'}，首个列表请求序号=${t.listReqs.length ? t.listReqs[0].seq : '无'}`;
+// 进入详情页并等就绪：深链 ?issue=<id>（列表先加载完，再开抽屉）+ networkidle + 详情 kv 渲染 + 固定尾等（沿用本文件既有就绪信号）。返回 false=详情没渲染出来
+async function openIssueDetailPage(page, id) {
+    await page.goto(`${BASE_URL}/Sys_Iteration.html?issue=${id}`);
+    await page.waitForLoadState('networkidle');
+    const ready = await page.waitForSelector('#siDBody .u-kv-item', { timeout: 8000 }).then(() => true, () => false);
+    await page.waitForTimeout(600);
+    return ready;
+}
+// 详情 kv 项取值（按 label 精确匹配）；没有该项返回 null
+async function kvText(page, label) {
+    return page.evaluate((lbl) => {
+        const item = [...document.querySelectorAll('#siDBody .u-kv-item')].find(el => { const l = el.querySelector('label'); return l && l.textContent.trim() === lbl; });
+        if (!item) return null;
+        const v = item.querySelector('.v');
+        return v ? v.textContent.trim() : null;
+    }, label);
+}
+// 通知区「对接人受理」行文字；没有该行返回 null
+async function intakeNotifyRowText(page) {
+    const row = page.locator('#siDBody .u-notify-row:has-text("对接人受理")');
+    if ((await row.count()) === 0) return null;
+    return (await row.first().textContent()).replace(/\s+/g, ' ').trim();
+}
+// 改库内角色并保证还原：fn 跑完（含抛错）都在 finally 里还原为原值；还原失败记入 cleanupFailures（退出码 2）。先例：lib/sysbuild-api-suite-superadmin.js 的 setLiveRole + try/finally
+async function withDbRole(userId, tempRole, fn) {
+    const before = await dbGet('SELECT role FROM users WHERE id=?', [userId]);
+    if (!before) throw new Error(`withDbRole：库里没有 user id=${userId}`);
+    try {
+        await dbRun('UPDATE users SET role=? WHERE id=?', [tempRole, userId]);
+        return await fn();
+    } finally {
+        try { await dbRun('UPDATE users SET role=? WHERE id=?', [before.role, userId]); }
+        catch (e) { console.log(`  ❗ 用户 #${userId} 角色还原失败（应为 ${before.role}）：${e && e.message}`); cleanupFailures.push(`用户 #${userId} 角色还原失败（应为 ${before.role}）：${e && e.message}`); }
+    }
+}
+// 用临时角色签令牌（令牌载荷的 role 取签发时库行，见 lib/test-env.js signToken）：签完立即还原库内角色，返回令牌
+async function signWithTemporaryRole(userId, tempRole) {
+    return withDbRole(userId, tempRole, () => signAs(userId));
 }
 
 async function main() {
@@ -878,14 +973,12 @@ async function main() {
             await shotOnFail(pageDev8, dev8SendCount === 0, 't6-a3-nonadmin-no-send-btn', '[284 A3] 非 admin：无发送/重试按钮（v1.143 统一后文案·授权面——canOperateIntake 固定只认 isAdminUser，在册身份不豁免）');
             const dev8QueryReadCount = await dev8IntakeRow.locator('button:has-text("查询已读")').count();
             await shotOnFail(pageDev8, dev8QueryReadCount === 0, 't6-a3-nonadmin-no-query-read-btn', '[284 A3] 非 admin：无查询已读按钮（admin 门——canQueryReadIntake 固定只认 isAdminUser；此刻已是 sent 态，admin 视角本该出现该按钮，对照见上方 T4 sent+未读态断言）');
-            // ⚠️ 本文件 T1-T4 全程用 adminTok，这是本文件首次以非 admin 身份打开详情页——首次实测即撞出
-            // 已知背景噪音：siLoadIntakeLiaisons 对任意登录用户无条件调 GET intake-liaisons（requireAdmin
-            // 门控，:685-687 注释"非 admin 会 403，siLoadIntakeLiaisons 对此静默容错"），JS 层已优雅吞掉，
-            // 但浏览器对失败的 fetch 仍会原生打一条「Failed to load resource...403」console.error，与
-            // JS 是否捕获无关，非本次改动引入（同项目 test-sys-liaison-test-frontend-playwright.js 的
-            // allow403 机制、多处既有 playwright 套件均对此类噪音显式豁免）。
-            const dev8UnexpectedErrors = pageDev8._consoleErrors.filter(e => !/Failed to load resource.*403/.test(e));
-            await shotOnFail(pageDev8, dev8UnexpectedErrors.length === 0, 't6-a3-console-clean', `[284 A3] 非 admin 视角全程无非预期 JS 报错（intake-liaisons 403 已知背景噪音已豁免）——实得 ${dev8UnexpectedErrors.length} 个${dev8UnexpectedErrors.length ? ': ' + dev8UnexpectedErrors.slice(0, 3).join(' | ') : ''}（原始 ${pageDev8._consoleErrors.length} 个）`);
+            // ⚠️ 本文件 T1-T4 全程用 adminTok，这是本文件首次以非 admin 身份打开详情页。
+            // #249 前此处会撞出一条已知背景噪音：siLoadIntakeLiaisons 对任意登录用户无条件调 GET intake-liaisons
+            // （requireAdmin 门控，非 admin 恒 403），浏览器对失败的 fetch 原生打一条「Failed to load resource...403」
+            // console.error，当时用 /Failed to load resource.*403/ 豁免（该正则不区分路径）。#249 起页面只在 isAdmin()
+            // 时预取，非 admin 零请求（N2 另有请求计数断言），这条豁免已撤：全部 console error 计入。
+            await shotOnFail(pageDev8, pageDev8._consoleErrors.length === 0, 't6-a3-console-clean', `[284 A3] 非 admin 视角全程无 JS 报错（#249 起不再有 intake-liaisons 403，无任何豁免）——实得 ${pageDev8._consoleErrors.length} 个${pageDev8._consoleErrors.length ? ': ' + pageDev8._consoleErrors.slice(0, 3).join(' | ') : ''}`);
             await pageDev8.close();
 
             // ═══════════════════════════════════════════════════════════
@@ -1044,6 +1137,194 @@ async function main() {
 
             await shotOnFail(page, page._consoleErrors.length === 0, 't7-console-clean', `T7 全程无 JS 报错（${page._consoleErrors.length} 个${page._consoleErrors.length ? ': ' + page._consoleErrors.slice(0, 2).join(' | ') : ''}）`);
             await page.close();
+        }
+
+        // ═══════════════════════════════════════════════════════════════
+        // N1-N4（#249·2026-12-05）：Sys_Iteration 初始化的对接人候选预取（GET /api/sys-issues/intake-liaisons，admin-only）
+        //   只在 **当前角色**（/api/auth/me 读库内角色 → isAdmin()）为 admin 时发出。两端角色来源不同：服务端 requireAdmin 读
+        //   **令牌**里的 role（签发时快照），客户端 isAdmin() 读**库内当前** role——N3/N4 用「令牌与库内角色不一致」的受控会话钉住
+        //   方案 v1.0 §6 定下的预期（降权：按当前角色跳过、两处姓名回退；升权：仍发请求得 403、页面照常初始化）。
+        //   断言对象一律是**请求计数**（GET + 路径全等，导航前注册监听），不用 console 403 是否出现代替；零请求断言同时要求
+        //   列表请求已发出（越过预取点），防「页面没跑起来」的假绿。
+        //   夹具：N1-N3 共用一张管理员经 API 建的 feature 单（intake_liaison_id=13，待受理）；N4 另 SQL 直插一张指派给账号 U 的开发中单
+        //   （令牌 role=user 的账号只能看到与自己有关的单，详情才打得开）。改库内角色一律走 withDbRole（finally 还原）。
+        // ═══════════════════════════════════════════════════════════════
+        {
+            console.log('\n── N（#249）：对接人候选预取按当前角色门控 ──');
+            const liaisonRow = await dbGet(`SELECT id, display_name, username, role FROM users WHERE id=?`, [LIAISON_ID]);
+            const liaisonName = liaisonRow ? (liaisonRow.display_name || liaisonRow.username || null) : null;   // 姓名取自库（候选接口的 name = display_name || username，同源）
+            must(!!liaisonName && liaisonRow.role !== 'admin',
+                `N 前置：id=${LIAISON_ID} 存在、有姓名，且库内角色不是 admin（N2/N3 的前提；实得=${JSON.stringify(liaisonRow)}）`);
+
+            const nRes = await fetch(`${BASE_URL}/api/sys-issues`, {
+                method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminTok}` },
+                body: JSON.stringify({ intake_contract_version: 2, type: 'feature', title: `n-liaison-${RUN_TAG}`, system_name: 'BMS', source: '内部', description: `N-liaison-${RUN_TAG}`, intake_liaison_id: LIAISON_ID })
+            });
+            const nBody = await nRes.json();
+            if (nRes.status !== 201) throw new Error(`N 前置失败：建单未 201，实得 ${nRes.status} ${JSON.stringify(nBody)}`);
+            const nIssueId = nBody.id;
+            nIssueIds.push(nIssueId);   // 建出即登记
+
+            // ── N1：admin（id 1）——预取恰发出（≥1 次，GET 200）；详情「对接人」显示 13 号姓名 ──
+            {
+                console.log('\n── N1：admin 预取发出且 200，详情「对接人」显示姓名 ──');
+                const page = await loginPage(browser, adminTok);
+                const t = trackSiRequests(page);
+                const ready = await openIssueDetailPage(page, nIssueId);
+                await shotOnFail(page, ready, 'n1-detail-ready', `N1 前置：详情页已渲染（实得 ready=${ready}）`);
+                await shotOnFail(page, t.liaisonReqs.length >= 1 && allReqsStatus(t, t.liaisonReqs, 200), 'n1-prefetch-200',
+                    `N1 admin 进入系统迭代页后发出 GET intake-liaisons（≥1 次）且每条请求各有自己的响应、全部 200（实得请求数=${t.liaisonReqs.length}，逐条=${reqOutcomesText(t, t.liaisonReqs)}）`);
+                await shotOnFail(page, prefetchBeforeList(t), 'n1-prefetch-before-list',
+                    `N1 admin 的预取发生在初始化阶段：首个 intake-liaisons 请求序号 < 首个列表请求序号（实得 ${prefetchOrderText(t)}）`);
+                const kv = await kvText(page, '对接人');
+                await shotOnFail(page, kv === liaisonName, 'n1-kv-name', `N1 详情「对接人」显示 13 号姓名（库内 display_name="${liaisonName}"，实得="${kv}"）`);
+                await shotOnFail(page, page._consoleErrors.length === 0, 'n1-console-clean', `N1 全程无 JS 报错（${page._consoleErrors.length} 个${page._consoleErrors.length ? ': ' + page._consoleErrors.slice(0, 2).join(' | ') : ''}）`);
+                await page.close();
+            }
+
+            // ── N2：被设为对接人的非 admin（id 13，库内 role 保持原值）——零请求；详情「对接人」=「—」（与改前一致：改前 403 → 缓存 null → 「—」）──
+            {
+                console.log('\n── N2：被设为对接人的非 admin 零请求，详情「对接人」显示「—」 ──');
+                const tok13 = await signAs(LIAISON_ID);   // 令牌 role = 库内原值（非 admin）
+                const page = await loginPage(browser, tok13);
+                const t = trackSiRequests(page);
+                const ready = await openIssueDetailPage(page, nIssueId);
+                await shotOnFail(page, ready, 'n2-detail-ready', `N2 前置：详情页已渲染（13 号是这张单的对接人，能看详情；实得 ready=${ready}）`);
+                await shotOnFail(page, t.listReqs.length >= 1 && t.liaisonReqs.length === 0, 'n2-zero-request',
+                    `N2 非 admin（对接人 13）全程零 GET intake-liaisons 请求，且页面初始化已发出列表请求（实得 列表请求=${t.listReqs.length}，intake-liaisons 请求=${t.liaisonReqs.length}）`);
+                const kv = await kvText(page, '对接人');
+                await shotOnFail(page, kv === '—', 'n2-kv-dash', `N2 详情「对接人」显示「—」（与改前 403→缓存 null 的显示一致；实得="${kv}"）`);
+                await shotOnFail(page, page._consoleErrors.length === 0, 'n2-console-clean', `N2 全程无 JS 报错（零请求也就没有 403；${page._consoleErrors.length} 个${page._consoleErrors.length ? ': ' + page._consoleErrors.slice(0, 2).join(' | ') : ''}）`);
+                await page.close();
+            }
+
+            // ── N3：降权（令牌 admin、库内非 admin）──
+            //   前提：先把 13 号库内角色临时改 admin → signToken 得令牌 T（载荷 role=admin）→ 还原库内角色（withDbRole 的 finally）。
+            //   ② 改前对照：令牌 T 打开页面，用 page.route 把 Sys_Iteration.html 的响应体里「改后的 isAdmin() 门」原样还原为 B 的无条件调用
+            //     （字符串替换，恰好 1 处，否则用例判红）→ 预取发出且 200、详情与通知行都显示姓名（证明夹具前提成立：通知区可见、候选接口能解析出姓名）。
+            //   ③ 改后：同一令牌 T、不拦截、重新进入页面 → 零请求；详情「—」；通知行仍在，文字含「#13」。
+            {
+                console.log('\n── N3：降权（令牌 admin、库内非 admin）——改前对照显示姓名，改后零请求且两处回退 ──');
+                const tokT = await signWithTemporaryRole(LIAISON_ID, 'admin');
+                const roleNow = await dbGet(`SELECT role FROM users WHERE id=?`, [LIAISON_ID]);
+                must(!!roleNow && !!liaisonRow && roleNow.role === liaisonRow.role && roleNow.role !== 'admin',
+                    `N3 前提：令牌签发后 13 号库内角色已还原为原值（原=${liaisonRow && liaisonRow.role}，现=${roleNow && roleNow.role}）`);
+
+                // ② 改前对照
+                const GATE_AFTER = 'if (isAdmin()) await siLoadIntakeLiaisons();';   // #249 改后的门（Sys_Iteration.html DOMContentLoaded）
+                const CALL_BEFORE = 'await siLoadIntakeLiaisons();';                  // B 的无条件调用
+                let gateHits = -1;
+                {
+                    const page = await loginPage(browser, tokT);
+                    await page.route(url => url.pathname === '/Sys_Iteration.html', async (route) => {
+                        const resp = await route.fetch();
+                        const body = await resp.text();
+                        const parts = body.split(GATE_AFTER);
+                        gateHits = parts.length - 1;
+                        const headers = { ...resp.headers() };
+                        delete headers['content-length']; delete headers['content-encoding']; delete headers['transfer-encoding'];   // 响应体已解码并改写，长度/编码头必须去掉
+                        await route.fulfill({ status: resp.status(), headers, body: parts.join(CALL_BEFORE) });
+                    });
+                    const t = trackSiRequests(page);
+                    const ready = await openIssueDetailPage(page, nIssueId);
+                    await shotOnFail(page, gateHits === 1, 'n3-before-gate-replaced-once', `N3 改前对照：页面里改后的 isAdmin() 门恰好还原 1 处（实得命中=${gateHits}；0=页面没有这段门或写法变了，>1=不唯一）`);
+                    await shotOnFail(page, ready, 'n3-before-detail-ready', `N3 改前对照：详情页已渲染（实得 ready=${ready}）`);
+                    await shotOnFail(page, t.liaisonReqs.length >= 1 && allReqsStatus(t, t.liaisonReqs, 200), 'n3-before-prefetch-200',
+                        `N3 改前对照：令牌 admin、库内非 admin，无条件预取发出且每条请求各有自己的响应、全部 200（实得请求数=${t.liaisonReqs.length}，逐条=${reqOutcomesText(t, t.liaisonReqs)}）`);
+                    await shotOnFail(page, prefetchBeforeList(t), 'n3-before-prefetch-before-list',
+                        `N3 改前对照：预取发生在初始化阶段，首个 intake-liaisons 请求序号 < 首个列表请求序号（实得 ${prefetchOrderText(t)}）`);
+                    const kv = await kvText(page, '对接人');
+                    await shotOnFail(page, kv === liaisonName, 'n3-before-kv-name', `N3 改前对照：详情「对接人」=13 号姓名（库内 display_name="${liaisonName}"，实得="${kv}"）`);
+                    const rowText = await intakeNotifyRowText(page);
+                    await shotOnFail(page, !!rowText && rowText.includes(liaisonName) && !new RegExp('#' + LIAISON_ID + '(?!\\d)').test(rowText), 'n3-before-notify-name',
+                        `N3 改前对照：通知区「对接人受理」行存在，显示姓名而不是「#${LIAISON_ID}」（实得="${rowText}"）`);
+                    await shotOnFail(page, page._consoleErrors.length === 0, 'n3-before-console-clean', `N3 改前对照：全程无 JS 报错（${page._consoleErrors.length} 个${page._consoleErrors.length ? ': ' + page._consoleErrors.slice(0, 2).join(' | ') : ''}）`);
+                    await page.close();
+                }
+
+                // ③ 改后：同一令牌 T，不拦截
+                {
+                    const page = await loginPage(browser, tokT);
+                    const t = trackSiRequests(page);
+                    const ready = await openIssueDetailPage(page, nIssueId);
+                    await shotOnFail(page, ready, 'n3-after-detail-ready', `N3 改后：详情页已渲染（实得 ready=${ready}）`);
+                    await shotOnFail(page, t.listReqs.length >= 1 && t.liaisonReqs.length === 0, 'n3-after-zero-request',
+                        `N3 改后：令牌 admin、库内非 admin，按当前角色跳过预取——零 GET intake-liaisons 请求，且页面初始化已发出列表请求（实得 列表请求=${t.listReqs.length}，intake-liaisons 请求=${t.liaisonReqs.length}）`);
+                    const kv = await kvText(page, '对接人');
+                    await shotOnFail(page, kv === '—', 'n3-after-kv-dash', `N3 改后：详情「对接人」回退为「—」（实得="${kv}"）`);
+                    const rowText = await intakeNotifyRowText(page);
+                    await shotOnFail(page, !!rowText && new RegExp('#' + LIAISON_ID + '(?!\\d)').test(rowText) && !rowText.includes(liaisonName), 'n3-after-notify-id',
+                        `N3 改后：通知区「对接人受理」行仍在（13 号是本单对接人，通知区可见），文字含「#${LIAISON_ID}」而不含姓名（实得="${rowText}"）`);
+                    await shotOnFail(page, page._consoleErrors.length === 0, 'n3-after-console-clean', `N3 改后：全程无 JS 报错（零请求也就没有 403；${page._consoleErrors.length} 个${page._consoleErrors.length ? ': ' + page._consoleErrors.slice(0, 2).join(' | ') : ''}）`);
+                    await page.close();
+                }
+            }
+
+            // ── N4：升权（令牌非 admin、库内 admin）──
+            //   取一个 role='user'、active、id≠13 的账号 U：令牌在 role=user 时签发，随后把库内角色改 admin（withDbRole finally 还原）。
+            //   页面按库内当前角色走 admin 分支 → 预取发出，服务端按令牌 role=user 返回 403 → siLoadIntakeLiaisons 返回 false、缓存保持 null →
+            //   页面照常初始化（列表可见、详情能开），详情「对接人」=「—」。console 里只容忍 intake-liaisons 与 /api/admin/todos 两条已知 403（见下方 console 断言处注释）。
+            {
+                console.log('\n── N4：升权（令牌 user、库内 admin）——预取得 403，页面照常初始化，详情「—」 ──');
+                const uRow = await dbGet(`SELECT id, display_name, username, role FROM users WHERE role='user' AND status='active' AND id NOT IN (?, ?) ORDER BY id LIMIT 1`, [LIAISON_ID, ADMIN_ID]);
+                if (!uRow) throw new Error(`N4 前置失败：库中没有 active、role='user'、id≠${LIAISON_ID} 的账号`);
+                const uName = uRow.display_name || uRow.username;
+                const uTok = await signAs(uRow.id);   // 令牌 role=user（库内此刻也是 user）
+                const n4Title = `n4-escalate-${RUN_TAG}`;
+                // 夹具：指派给 U 的开发中单（对接人 13）——令牌 role=user 的账号只看得到与自己有关的单；建法同 test-sys-effort-days-playwright.js 的直插夹具
+                const n4Ins = await dbRun(
+                    `INSERT INTO sys_issues (type, status, title, system_name, source, created_by, created_by_name,
+                            needs_feasibility, assigned_to, assigned_to_name, assigned_at, intake_required, oa_number, intake_liaison_id)
+                     VALUES ('feature', '开发中', ?, 'BMS', '内部', ?, '管理员', 1, ?, ?, datetime('now','localtime'), 1, '2026080001', ?)`,
+                    [n4Title, ADMIN_ID, uRow.id, uName, LIAISON_ID]
+                );
+                const n4IssueId = n4Ins.lastID;
+                nIssueIds.push(n4IssueId);   // 插入成功即登记
+                await dbRun(`INSERT INTO sys_issue_dev_assignees (issue_id, user_id, user_name, is_primary, dev_status) VALUES (?, ?, ?, 1, 'pending')`, [n4IssueId, uRow.id, uName]);
+
+                await withDbRole(uRow.id, 'admin', async () => {
+                    const page = await loginPage(browser, uTok);
+                    const t = trackSiRequests(page);
+                    const ready = await openIssueDetailPage(page, n4IssueId);
+                    await shotOnFail(page, t.liaisonReqs.length >= 1 && allReqsStatus(t, t.liaisonReqs, 403), 'n4-prefetch-403',
+                        `N4 库内 admin、令牌 user：预取发出（≥1 次）且每条请求各有自己的响应、全部 403（实得请求数=${t.liaisonReqs.length}，逐条=${reqOutcomesText(t, t.liaisonReqs)}）`);
+                    await shotOnFail(page, prefetchBeforeList(t), 'n4-prefetch-before-list',
+                        `N4 预取发生在初始化阶段：首个 intake-liaisons 请求序号 < 首个列表请求序号（实得 ${prefetchOrderText(t)}）`);
+                    const listRows = await page.locator(`tr:has-text("${n4Title}")`).count();
+                    await shotOnFail(page, t.listReqs.length >= 1 && listRows >= 1, 'n4-list-visible',
+                        `N4 页面照常初始化：列表请求已发出且列表里能看到夹具单（实得 列表请求=${t.listReqs.length}，行数=${listRows}）`);
+                    const drawerTitle = await page.locator('#siDTitle').textContent().catch(() => '');
+                    await shotOnFail(page, ready && drawerTitle.includes(`#${n4IssueId}`), 'n4-detail-opens', `N4 能打开夹具单详情（实得 ready=${ready}，抽屉标题="${drawerTitle}"）`);
+                    const kv = await kvText(page, '对接人');
+                    await shotOnFail(page, kv === '—', 'n4-kv-dash', `N4 预取失败后缓存保持 null，详情「对接人」显示「—」（实得="${kv}"）`);
+                    const pageErrors = page._consoleErrors.filter(e => e.startsWith('pageerror:'));
+                    await shotOnFail(page, pageErrors.length === 0, 'n4-no-pageerror', `N4 无页面脚本异常（初始化未被打断；实得 ${pageErrors.length} 个${pageErrors.length ? ': ' + pageErrors.slice(0, 2).join(' | ') : ''}）`);
+                    // console：只容忍两条已知 403（文本含 status of 403 且 url 路径全等）：① intake-liaisons（#249 要测的升权预取）；
+                    //   ② /api/admin/todos——来自 app.js 全局 init 的管理员待办面板（库内 admin → isAdmin() 真 → 发请求；令牌 role=user →
+                    //   server.js requireAdmin 拒），是令牌角色与库内角色不一致的平台既有问题，与 #249 无关，只容忍、不断言它出现。其余一律计入。
+                    //   FB-1（140-A MED-1）：容忍按「实际观测到的 GET 403 响应条数」逐条扣减——某路径的 console 403 只有在该路径已观测到的 403 响应
+                    //   条数内才被扣掉（每扣一条余额 -1），超出的照样算意外；intake-liaisons 另有 n4-prefetch-403 断言要求至少观测到 1 条 403，admin/todos 允许 0 条。
+                    const n4Budget = {
+                        [LIAISON_PATH]: t.liaisonReqs.filter(i => { const o = reqOutcome(t, i); return o.kind === 'status' && o.status === 403; }).length,
+                        '/api/admin/todos': t.todosReqs.filter(i => { const o = reqOutcome(t, i); return o.kind === 'status' && o.status === 403; }).length,
+                    };
+                    const n4BudgetInit = JSON.stringify(n4Budget);
+                    const n4Unexpected = t.consoleRaw.filter(e => {
+                        if (!/status of 403/.test(e.text)) return true;
+                        let p = null;
+                        try { p = new URL(e.url).pathname; } catch (_) { return true; }
+                        if (!Object.prototype.hasOwnProperty.call(n4Budget, p)) return true;
+                        if (n4Budget[p] <= 0) return true;   // 超出该路径已观测到的 403 响应条数
+                        n4Budget[p] -= 1;
+                        return false;
+                    });
+                    await shotOnFail(page, n4Unexpected.length === 0, 'n4-console-only-known-403',
+                        `N4 console 里只有路径恰为 intake-liaisons 或 admin/todos、且在已观测 GET 403 响应条数内的 403（其余一律计入；观测条数=${n4BudgetInit}；原始 ${t.consoleRaw.length} 条，意外 ${n4Unexpected.length} 条${n4Unexpected.length ? '：' + JSON.stringify(n4Unexpected.slice(0, 3)) : ''}）`);
+                    await page.close();
+                });
+                const uAfter = await dbGet(`SELECT role FROM users WHERE id=?`, [uRow.id]);
+                must(!!uAfter && uAfter.role === uRow.role, `N4 收尾：账号 #${uRow.id} 库内角色已还原为 ${uRow.role}（实得=${uAfter && uAfter.role}）`);
+            }
         }
     } finally {
         // 🧹 清理测试夹具（不依赖存量数据，自建自清）

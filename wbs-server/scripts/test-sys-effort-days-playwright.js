@@ -84,42 +84,19 @@ let seededIssueId = null;
     browser = await chromium.launch({ headless: true });
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const page = await ctx.newPage();
-    // ⚠️ 预期豁免（精确到具体资源，非泛化忽略，同本项目 allow403/allow400/SI_EXPECTED_CONSOLE_ERR 范式）：
-    //   GET /sys-issues/intake-liaisons 是 admin-only 端点（index.js:3011 requireAdmin），前端建单弹窗
-    //   缓存逻辑（Sys_Iteration.html:914）在页面初始化时无条件预取一次，与本测试要验证的功能（工期表单）
-    //   无关——这是 dev 角色浏览本页面时的既有背景噪音（预先用非 dev 账号验证过：admin 登录同一页面
-    //   不会出现此 403），非本次 C2 改动引入的新回归，故按资源 URL 精确豁免，不放宽为忽略全部 error。
-    //   [codex 269 号 L-1 精判收口]：仅按 console message 的 URL 字符串匹配还不够精确——万一将来这条
-    //   URL 因某种原因返回的不是 403（比如 500/404），豁免逻辑会把一个真实的新故障也悄悄放过。改为
-    //   **URL 匹配 + 该 URL 确实收到 403 响应**两个条件同时成立才豁免；且不在事件回调里就地判断（'response'
-    //   与 'console' 两个事件的触发顺序不保证谁先到，就地判断可能因为 403 响应事件还没到而漏判），改为
-    //   先收集全部原始事件、等交互流程跑完后再统一比对——同时**显式断言这个预期的 403 真的发生过**（若
-    //   未来该端点鉴权放宽、403 不再出现，本断言会变红提醒这条豁免规则已经过期，而不是继续静默生效）。
-    //   [codex 270 号 L-1 再收口]：① 匹配从"URL 子串正则"改为**路径精确锚定**（new URL().pathname 解析
-    //   后与目标路径完全相等）——原正则 /\/sys-issues\/intake-liaisons/ 是子串匹配，理论上会被一个查询串
-    //   或路径前缀里恰好带这段文字的其他端点误命中，精确到 pathname 相等才是真正的"就是这一个端点"。
-    //   ② 原来只记"该 URL 是否出现过 403"（Set，遇到第一个 403 就记一次，其余状态码信息丢失）——现在
-    //   按 URL 记录**该 URL 收到过的全部响应状态码数组**，豁免条件收紧为"这个 URL 命中路径 **且** 它
-    //   收到的全部响应都是 403"——如果同一个 URL 这次是 403、下次因为某个偶发原因变成 500，那条 500
-    //   不会被豁免规则误吞（任一非 403 状态都会让"全部为 403"这个条件不成立，从而不豁免、正常计入失败）。
-    const SI_EXPECTED_403_PATH = '/api/sys-issues/intake-liaisons';
-    const statusesByUrl = new Map();   // url -> [status, status, ...]（该 URL 收到过的全部响应状态码）
-    page.on('response', r => {
-      const u = r.url();
-      if (!statusesByUrl.has(u)) statusesByUrl.set(u, []);
-      statusesByUrl.get(u).push(r.status());
+    // [#249] GET /sys-issues/intake-liaisons 是 admin-only 端点（requireAdmin）。页面初始化原先无条件预取它，dev 角色
+    //   必得 403，本文件曾对这条 403 做「路径精确锚定 + 全部响应 403」的豁免（codex 269/270 L-1）；#249 起页面只在
+    //   isAdmin() 时预取，dev 零请求、console 里也没有这条 403，豁免整段撤掉，改为导航前注册请求监听、按方法 + 路径计数。
+    const SI_LIAISON_PATH = '/api/sys-issues/intake-liaisons';
+    const liaisonReqs = [];   // GET + 路径恰为 intake-liaisons 的请求 URL
+    const listReqs = [];      // GET /api/sys-issues 列表请求：证明初始化越过了预取点，零请求不是页面没跑起来
+    page.on('request', req => {
+      let p = null;
+      try { p = new URL(req.url()).pathname; } catch (_) { return; }
+      if (req.method() !== 'GET') return;
+      if (p === SI_LIAISON_PATH) liaisonReqs.push(req.url());
+      if (p === '/api/sys-issues') listReqs.push(req.url());
     });
-    function isExpectedIntakeLiaisonsUrl(url) {
-      if (!url) return false;
-      let pathname;
-      try { pathname = new URL(url).pathname; } catch (e) { return false; }
-      return pathname === SI_EXPECTED_403_PATH;
-    }
-    // 该 URL 命中路径 **且** 它收到的全部响应状态码都是 403（数组非空 + every 403）——任一非 403 即不豁免。
-    function urlAllResponsesAre403(url) {
-      const statuses = statusesByUrl.get(url) || [];
-      return statuses.length > 0 && statuses.every(s => s === 403);
-    }
     const consoleErrorsRaw = [];   // { text, url }
     page.on('console', m => {
       if (m.type() !== 'error') return;
@@ -194,16 +171,11 @@ let seededIssueId = null;
     must(!!dbRow && Number(dbRow.estimated_effort_days) === 4.5, `[EF-T3] 服务端落库 estimated_effort_days=4.5，实得 ${dbRow && dbRow.estimated_effort_days}`);
 
     // ── [EF-T4] 全程无（非预期）console error ──
-    // 先显式断言"预期豁免的前提条件"确实发生过——豁免不是凭空假设，是因为真的观测到了这个 403
-    // （且该 URL 收到的**全部**响应都是 403，没有夹杂其他状态码）。
-    const expectedUrlsSeen = [...statusesByUrl.keys()].filter(isExpectedIntakeLiaisonsUrl);
-    const expected403Occurred = expectedUrlsSeen.some(urlAllResponsesAre403);
-    must(expected403Occurred, `[EF-T4 前置] 预期豁免的 intake-liaisons 403 应确实发生过且该 URL 全部响应均为 403（否则豁免规则已过期，需要重新核实），实得该路径下的状态码=${JSON.stringify(expectedUrlsSeen.map(u => ({ url: u, statuses: statusesByUrl.get(u) })))}`);
-    // 精判：console error 的 URL 命中路径精确锚定 **且** 该 URL 全部响应均为 403，两者同时成立才豁免；
-    // 任一非 403（哪怕只有一次）或未命中路径的，一律计入失败。
-    const consoleErrors = consoleErrorsRaw
-      .filter(e => !(isExpectedIntakeLiaisonsUrl(e.url) && urlAllResponsesAre403(e.url)))
-      .map(e => e.text);
+    // #249 前置断言（取代原「403 确实出现」）：dev 页列表请求已发出（初始化越过预取点）且 GET intake-liaisons 零请求。
+    must(listReqs.length >= 1 && liaisonReqs.length === 0,
+      `[EF-T4 前置] dev 打开系统迭代页全程零 GET intake-liaisons 请求，且页面初始化已发出列表请求（实得 列表请求=${listReqs.length}，intake-liaisons 请求=${liaisonReqs.length}）`);
+    // 无任何路径豁免：全部 console error 计入。
+    const consoleErrors = consoleErrorsRaw.map(e => e.text);
     must(consoleErrors.length === 0, `[EF-T4] 全程无非预期 console error，实得：${JSON.stringify(consoleErrors)}`);
 
     await ctx.close();

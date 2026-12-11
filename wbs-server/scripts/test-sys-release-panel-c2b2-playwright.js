@@ -259,10 +259,11 @@ async function loginPage(browser, token) {
     page._consoleErrors = consoleErrors;
     return page;
 }
-// 既有噪音（与本次改造无关）：DOMContentLoaded 对任意登录用户无条件调用 siLoadIntakeLiaisons()
-// （admin-only 端点），非 admin 必 403——见既有 playwright 套件同款处理先例。
+// #249：原「非 admin 必得 intake-liaisons 403」的过滤已撤——Sys_Iteration 初始化只在 isAdmin() 时预取该
+// admin-only 端点，本文件非 admin 页（execA/B/C、对接人、仅 isAssignee 的第四方）零请求、console 里没有这条
+// 403，全部报错计入失败。
 function unexpectedConsoleErrors(errs) {
-    return (errs || []).filter(e => !(/\/api\/sys-issues\/intake-liaisons/.test(e) && (/403/.test(e) || /Failed to load resource/i.test(e))));
+    return (errs || []);
 }
 // 供 G2/G4 两处「本测试自己故意注入的失败」调用后使用——把该次故意失败产生的浏览器 console error
 // 从记录里摘掉，不让它污染该页面后续的「全程无意外 JS 报错」断言（这不是要掩盖真实报错：两处都已在
@@ -537,7 +538,8 @@ async function main() {
             await shotOnFail(page, noteAfterFail === noteText, `g2-note-preserved`, `G2 候选加载失败后已填的上线说明原样保留（实得："${noteAfterFail}"）`);
             // 本次故意注入的 500 必然在浏览器网络层打一条 Failed to load resource——已用上面三条断言
             // 精确核实过这次失败的前端处理正确，这里摘掉这条必然伴生噪音，不让它污染本页面末尾的
-            // 「全程无意外 JS 报错」总断言（同 unexpectedConsoleErrors 既有噪音过滤范式，非掩盖真实报错）。
+            // 「全程无意外 JS 报错」总断言（只摘这一条已核实的注入产物，其余 console error 一律计入，
+            //   含 403——#249 之后不再有任何 403 豁免）。
             dismissExpectedNoise(page, /\/api\/sys-releases\/executor-candidates/, /500/);
 
             // 第二次点击：候选清单请求放行，进入选人弹窗。

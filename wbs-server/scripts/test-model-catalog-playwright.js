@@ -81,7 +81,7 @@
  *      ret-true（成功返回 true）→ MC 初始化门使 ?focus 不执行，最先红在 W4b（每个失败形态之前的前置要求先成功加载并返回 'arrived'），随后 W5 / W5b / W41f（?focus 不再执行）与 W48（'arrived' 断言）同样判红，脚本跑完（3b 版本在 W5 抛异常、W48 来不及运行，已更正）；discard-undefined（被取代返回 undefined）→ W48；net-error-throws（网络错误 / 非 JSON 仍抛出，不按失败处理）→ W4b；init-no-gate（Model_Center.html 初始化去掉 'arrived' 门）→ W46 的 ?focus（首次加载失败时）与 W46c / W46d（初始化请求被取代时）；W46b 不判红（它只是「失败时不报错」的冒烟检查——3b 把它写成判红是错的，3c 更正）；
  *      up-case-sensitive（上游名区分大小写）/ up-first-hit（归一化后多行同名仍取第一行）/ up-to-lowercase（归一化改用 toLowerCase）→ W49。
  *   —— C4c-3 子批 3c（预筛修复批）：W4b 每种失败形态（HTTP 500 / 200 非 JSON / 200 非数组 / 连接失败 / 核心事件 listArrived 抛程序错误）之前先成功加载一次并断言回到 ready、提示隐藏；两个走 catch 的形态与程序错误形态断言控制台有 warn；
- *      W5 / W5b / W5c 的 ?focus 等待改走 check（超时记 FAIL，W5 余下断言跳过），W31 深链与 W41f 在前提不成立（弹窗没自动打开 / 没跳页）时跳过后续点击——都不再因超时抛异常把脚本带崩（ret-true 才能跑到 W48）；W46c / W46d 在整体替换 loadModels 的三个 D-7 页内变异（no-token / seen-at-arrival / seen-on-failure）下跳过（会盖掉旁听包装）；W46 / W47 补「数据没到 / 从未成功时重渲染不显示暂无模型数据」；W46c / W46d 初始化请求被取代（'discarded'）时 ?focus / ?id 不执行（W46b 更正为冒烟）；W50 列表成功返回 [] → ready + 暂无模型数据。
+ *      W5 / W5b / W5c 的 ?focus 等待改走 check（超时记 FAIL，W5 余下断言跳过），W31 深链与 W41f 在前提不成立（弹窗没自动打开 / 没跳页）时跳过后续点击——都不再因超时抛异常把脚本带崩（ret-true 才能跑到 W48）；W46c / W46d 在整体替换 loadModels 的三个 D-7 页内变异（no-token / seen-at-arrival / seen-on-failure）下跳过（会盖掉旁听包装）；W46 / W47 补「数据没到 / 从未成功时重渲染不显示任何空态（R4 三分前叫「暂无模型数据」，现在断言 .catalog-empty 个数为 0）」；W46c / W46d 初始化请求被取代（'discarded'）时 ?focus / ?id 不执行（W46b 更正为冒烟）；W50 列表成功返回 [] → ready + 暂无模型（R4 三分前的旧文案是「暂无模型数据」）。
  *      新增 7 个变异（页内 / MC 替换，运行前探针确认生效）：fail-nonarray-silent（非数组分支调核心 listFailed 但不置 error / 不显示提示）→ W4b 200 非数组；fail-catch-silent（catch 分支同上）→ W4b 200 非 JSON / 连接失败 / 程序错误；up-self-link（上游名命中自己也成链接）→ W49 ③；
  *      ready-needs-rows（ready 按 allModelsData.length > 0）→ W50；empty-before-data（空态不看 catalogListApplied）→ W46 / W47；catch-no-warn（catch 不记 warn）→ W4b；init-gate-failed-only（Model_Center.html 初始化门放宽成只拦 'failed'）→ W46c / W46d。
  *   —— C4c-3 子批 3d（codex 40 收口）：W51 关系响应逐项畸形（下游含 null / 上游 name 是 {"toString":0} / 实现对象缺 obj_name / 下游 id 非正整数 → 面板 error 且可重试，重试后 loaded）；W4b 提示 hidden=false 且 Playwright 可见、程序错误形态用「同数量同 id 但字段不同」的响应并比较 allModelsData 完整快照与页面文字；
@@ -95,39 +95,39 @@
  *   只差大小写·换词·翻页：才收起；?search= 预填词算「当前画面所用的词」）/ W55 筛选单一来源（4a 无左栏 UI，用测试钩子写 catalogFilters：catalogSyncState / getCatalogView / getSortedModels / 渲染都读它，focusCatalogModel 清空并写回）。W42 的「全部收起」选择器由 .catalog-sortbar 改为 .catalog-toolbar。
  *   新增 19 个页内变异（各自的首红见 E:/tmp/mc77-c4/c4c4/C4c4_4a_report.md）：total-groups / total-fail-zero / total-placeholder-zero / h1-hidden（页头 h1 的 display 覆盖被去掉，style.css 的全局 h1 { display: none } 生效 → W52 h1 可见性判红；这是 c7 R6b 先暴露的真缺陷）/ register-viewer-visible / register-wrong-target / batch-import-noop / toolbar-extra-sort-key / toolbar-oninput-no-composing（改 Model_Center.html 或 model-catalog.js）；
  *   p36-oldquery-sync / p36-no-rendered-record（改 model-catalog.js）；p36-core-no-guard / p36-core-no-trim / p36-case-fold / p36-goto-no-guard（改 model-catalog-core.js）；filters-sync-empty / filters-view-empty / filters-sorted-empty / focus-no-writeback（改 model-catalog.js）。
- * 追加（C4c-4 子批 4b，W56 起）：W56 左栏结构与计数（数据到达前计数「—」、五个分区、data-rail 与文案逐项等于手算值、未归属对象占位、业务域映射晚到就地换名）/ W57 点击筛选（核心 setFilter 调用序列、同组单选、再点取消、该组本来就是「全部」不调核心、多组 AND、P23 对照例、与搜索词 AND、计数不联动）/
- *   W58 回第 1 页与收起展开、「清除 N 项」只清筛选（搜索词与排序不变）/ W59 ?focus= 深链后左栏回「全部」/ W60 数据重载（失败保留计数、成功重算、选中值消失仍可取消）/ W61 左栏 XSS 与值里带冒号 / W62 两栏布局（1440 宽度无横向滚动、搜索框占位完整）/ W63 viewer 可用左栏。
+ * 追加（C4c-4 子批 4b，W56 起）：W56 筛选带结构与计数（#250 R2a 起：数据到达前计数「—」、两行（视图 / 分层胶囊 + 未归属开关；状态 / 业务域下拉）、data-rail 与文案逐项等于手算值、业务域映射晚到就地换名）/ W57 点击筛选（核心 setFilter 调用序列、同组单选、再点取消、该组本来就是「全部」不调核心、多组 AND、P23 对照例、与搜索词 AND、计数不联动）/
+ *   W58 回第 1 页与收起展开、「清除 N 项」只清筛选（搜索词与排序不变）/ W59 ?focus= 深链后筛选带回「全部」/ W60 数据重载（失败保留计数、成功重算、选中值消失仍可取消）/ W61 筛选带 XSS 与值里带冒号 / W62 筛选带在列表区上方的版式（1440 宽度无横向滚动、搜索框占位完整；原「两栏布局」）/ W63 viewer 可用筛选带。
  *   W24 的「点列表外真实元素」目标由已删除的列表区小标题（.section-title）改为页头 h1。新增 25 个页内变异（各自的首红见 E:/tmp/mc77-c4/c4c4/C4c4_4b_report.md）：rail-* 系列（改 model-catalog.js；含 rail-counts-filtered 只在数据重载时联动、rail-counts-live-filtered 每次重画都联动）、rail-layer-raw（改核心）、rail-layout-stacked / rail-wide / search-narrow（改 Model_Center.html）。
  *   既有变异 focus-no-writeback 的锚点补上行尾注释（focus 与左栏单击现在各有一行 catalogAdoptFilters(r.state);，原锚点不再唯一）。
  * 追加（C4c-4 子批 4c，W64 起，未归属对象）：W64 入口与计数（button#catalogRailUnowned、不带 data-rail / data-act / data-entry；初始化恰 1 次 GET /api/model-impl-objects?unowned=1；数据未到就点入口显示「加载中…」再就地换表；loadModels 不重取；空数组「没有未归属对象」；
  *   六种失败形态：计数「—」+「加载失败」+ 重试、无 toast、不影响列表）/ W65 未归属模式与表格（工具条 / 列头 / 列表体 / 分页 / 搜索框隐藏，表头与 5 行逐格手写期望，徽章文案·色调·悬停）/ W66 XSS（类型 / schema / 对象名 / 摘要 / 核验时间 / 徽章 code / failure 里的 <img onerror>、引号、</td>）/
  *   W67 失败→重试（在途置灰、在途再点不发请求、第 2 次失败按钮恢复、第 3 次成功就地换表）/ W68 迟到旧响应丢弃（成功 / HTTP 500 / 连接失败三种，页内连发两次 catalogLoadUnowned，第 1 次被扣住）/ W69 返回恢复五要素（页码·排序·搜索词·筛选·展开集合 + 关系数据，含列表失败提示；返回按钮与再点入口两条路径；不重发任何请求）/
- *   W70 未归属模式下点左栏（筛选项 / 清除 N 项 / 已是「全部」的「全部」：先退出，再按 4b 行为）/ W71 模式下列表重载（不退出、不重取、在册数与左栏计数更新、返回见新数据）/ W72 viewer。
+ *   W70 未归属模式下点筛选带（筛选项 / 清除 N 项 / 已是「全部」的视图「全部模型」：先退出，再按 4b 行为）/ W71 模式下列表重载（不退出、不重取、在册数与筛选带计数更新、返回见新数据）/ W72 viewer。
  *   4c 对 4b 的两处改动：W56 的「未归属占位无按钮、计数『—』」断言改为「恰 1 个入口按钮、数据到达后计数『0』」（补充派单取代；数据到达前的用例同时扣住未归属请求，仍断言 8 个计数都是『—』）；变异 rail-orphan-clickable（给占位加按钮）因占位已是按钮而退役，同一防护由 un-entry-has-data-rail / un-entry-has-data-act 承担。
  *   新增 46 个页内变异（un- 前缀；各自首红见 E:/tmp/mc77-c4/c4c4/C4c4_4c 报告）；null-badge-double 的探针随徽章格抽成 catalogObjBadgeKids 由 catalogBuildObjectTable 改为 catalogObjBadgeKids。
  * 追加（C4c-4 子批 4d，预筛修复，W73 起）：W73 输入法组字标记（组字中渲染不更新「当前画面所用的词」；提交不同词 → 展开清空回第 1 页，含第 2 页场景；取消组字 → 展开保留；结束后普通输入照常记录）/
  *   W74 ?focus= 先退出未归属模式（首次列表请求扣住期间进入未归属模式，放行后目标可见且高亮）/ W75 未归属「刷新」按钮（ok 态与空态都有、在途置灰不可重复、成功更新表格与计数、失败转「加载失败」+ 重试、加载中 / 失败态没有刷新）/
- *   W76 左栏按键就地更新（mousedown 与 mouseup 之间被重画：左栏项 / 「清除 N 项」/ 未归属入口 × 手动重画 / 列表到达 / 未归属完成，点击不丢，按钮节点不变；数据不变节点逐个相同，数据变化只增删变化项；焦点保持）。
+ *   W76 筛选带按键就地更新（mousedown 与 mouseup 之间被重画：筛选带胶囊 / 「清除 N 项」/ 未归属开关；R2a 另有 W76b 下拉与 option 节点稳定、W76c 焦点胶囊被挪位后焦点归还 × 手动重画 / 列表到达 / 未归属完成，点击不丢，按钮节点不变；数据不变节点逐个相同，数据变化只增删变化项；焦点保持）。
  *   既有用例的改动：W52b 的死断言（.section-title 内 input / button 恒为 0）改为「#modelListSection 内的 input / button 只出现在工具条、列头、列表、分页、列表提示里」（带正向计数，不再空转）；W72 viewer 的面板按钮由 1 个改为 [刷新, 返回]；
  *   全程 console error 统计收窄：pageerror 一律不豁免；console error 只豁免登记过的页面标签上、文本匹配「Failed to load resource|net::ERR_FAILED」的（W34 例外：只豁免以「[catalog] 处理函数不存在：」开头的那条）；并检查登记没有空挂；W64c 只给真发出 HTTP 500 / 连接失败的两个形态登记。
  *   新增页内变异（定义见 CAT_MUTS 末尾，各自的首红见 E:/tmp/mc77-c4/c4c4/4d 的 mut_summary_4d*.txt）：comp-* 4 个 / focus-no-exit-unowned / un-refresh-* 5 个 / rail-* 5 个 / section-stray-button / err-* 2 个。
- * 追加（C4c-4 codex 41 收口，缓存串 mcat12 → mcat13）：W77 未归属面板就地更新（刷新在途按下返回按钮 → 放行 → 抬起，点击生效、返回按钮同一节点、焦点不丢；刷新 / 重试按钮就地更新 disabled）/ W78 左栏选中值消失又恢复到排序位置后焦点仍在该按钮上 /
+ * 追加（C4c-4 codex 41 收口，缓存串 mcat12 → mcat13）：W77 未归属面板就地更新（刷新在途按下返回按钮 → 放行 → 抬起，点击生效、返回按钮同一节点、焦点不丢；刷新 / 重试按钮就地更新 disabled）/ W78 筛选带（业务域下拉）选中值消失又恢复到排序位置后焦点与选中值仍在该下拉上 /
  *   W79 未归属表类型列空值显示「—」/ W80 P23 负例组（同组两个成员分别满足两个条件、没有单个成员同时满足 → 整组被排除）/ W54e 同词搜索留在第 2 页 / W54f 同页点击不作废在途令牌 / W81 未归属状态块「加载中…」「没有未归属对象」→「加载失败」后无残留文字节点（catalogRailPatch 清旧文字）。
  *   既有用例的加强：console error 豁免绑定请求地址（每个登记标签同时登记预期失败请求的 URL 模式，要求 m.location().url 命中；登记没有空挂按（标签 + 模式）检查）/ W52b 页头在列表区块之前真的进断言 / W5b 两处手工开页补 pageerror 收集 /
  *   W53 工具条三个排序键点击后立即断言手写的 DOM 序（updated_at 夹具逐行补丁）/ W57 后半段视图与业务域点击的 setFilter 调用序列 / W68、W76 页内 Promise 改有界等待 / W75 刷新在途逐格比较旧数据 / W73e 补完整输入法事件链 / W76 清除按钮节点身份与重画来源结果。
  *   新增页内变异：un-render-replace-all / rail-focus-lost / un-type-text / toolbar-sort-no-redraw / search-same-word-page1 / goto-same-bumps-token / core-p23-separate / rail-pick-double-call / un-load-hangs / un-refresh-clears-table / un-refresh-blank-rows / rail-clear-recreated /
  *   unowned-busy-not-set / unowned-busy-stuck-on-fail / unowned-busy-stuck-on-ok / rail-patch-keeps-old-text（删掉 catalogRailPatch 清旧文字那一行）/ validation-hangs-after-write（验收请求完成后处理函数仍未结束，验证 pageCallBounded）/ head-after-section（脚本一载入就把页头搬到列表区块之后）/ rail-patch-attr-inverted / rail-patch-text-inverted（catalogRailPatch 两个比较条件各写反；与 VCC 的 WZ3 / WZ4 对应，41Td-M2 的页面层对照）；测试自身的变异（OLD_MUTS 里的，改的是本脚本）：err-domains-500-in-w52a / w5b-pageerror / w76-source-fails。
  * 追加（C4d-a 窄屏两档断点 + 桌面宽度，缓存串 mcat13 → mcat14）：W82 宽度矩阵（390 / 640 / 641 / 768 / 1024 / 1025 / 1280 / 1440 各一次：#modelListSection.scrollWidth ≤ clientWidth、main 内 .navbar 之外所有可见元素右沿 ≤ innerWidth + 0.5、首行 / 第二行 / 主列互不重叠、列头与首行同一网格）+
- *   W83 两档布局（>1024：左栏在左 208 sticky、负责人列可见、折叠按钮与第二行开头容器不可见、关系流五列；≤1024：左栏在列表区上方并横排换行、始终展开、负责人列隐藏（8 个 data-sort-by 仍在 DOM）、关系流单列箭头转 90°；≤640：实现对象表隐藏第 3、5 列、折叠按钮可见默认收起、首行 4 列）/
- *   W84 ≤640 折叠按钮（aria-expanded / aria-controls、点开后筛选落到 DOM 行、再点收起筛选仍在、第二行最前的状态 / 最近验收 / 负责人文案 = 宽屏首行文案（手写期望）、640 / 641 边界、新开页面默认收起）/ W85 未归属表 ≤640 隐藏「摘要」「核验时间」。
+ *   W83 布局（#250 R2a 起：任何宽度筛选带都在列表区上方、不 sticky、控件全部可见 / 互不重叠 / 不越界，没有折叠态；>1024：负责人列可见、第二行开头容器不可见、关系流五列；≤1024：负责人列隐藏（8 个 data-sort-by 仍在 DOM）、关系流单列箭头转 90°；≤640：实现对象表隐藏第 3、5 列、第二行开头容器可见、首行 4 列）/
+ *   W84 ≤640 筛选带窄屏可用与第二行开头容器（#250 R2a 起没有折叠态：390 / 640 / 新开页面筛选带 10 个控件默认全部可见、旧折叠按钮不存在、点 DIM 筛选落到 DOM 行并出现「清除 1 项」、点清除恢复；第二行最前的状态 / 最近验收 / 负责人文案 = 宽屏首行文案（手写期望）、640 / 641 边界）/ W85 未归属表 ≤640 隐藏「摘要」「核验时间」。
  *   新增 17 个页内变异（w82- 前缀，定义见 CAT_MUTS 末尾）。
  * 追加（C4d-b 可访问性七条 D-26 + LOW-9 + 带入项 ③⑤，缓存串仍 mcat14）：W86 A11Y-1 展开按钮 aria-expanded / aria-controls（含键盘回车 / 空格）+ A11Y-2 ⋯ 与「验收 ▾」aria-haspopup / aria-expanded /
- *   W87 A11Y-3 八个排序键 aria-sort 三态（desc → asc → 无，恰一个元素带）/ W88 A11Y-4 左栏 aria-pressed 与未归属入口、≤640 折叠按钮 aria-expanded / W89 A11Y-5 Tab 走查（上限 400；起点确认；类别覆盖；每次聚焦 outline ≥ 2px；
- *   不可见元素不得获得焦点；main 内可见可聚焦元素无遗漏；场景：1440 默认 / 有筛选 / 列表刷新失败 / 未归属模式 / 未归属失败 / 390 收起 / 390 展开）/ W90 菜单项焦点框 + A11Y-6 Esc 层级（菜单 → 抽屉）与焦点移出菜单关闭 /
+ *   W87 A11Y-3 八个排序键 aria-sort 三态（desc → asc → 无，恰一个元素带）/ W88 A11Y-4 筛选带 aria-pressed / 下拉可访问名称 / 未归属开关（折叠按钮 aria-expanded 随左栏退役）/ W89 A11Y-5 Tab 走查（上限 400；起点确认；类别覆盖；每次聚焦 outline ≥ 2px；
+ *   不可见元素不得获得焦点；main 内可见可聚焦元素无遗漏；场景：1440 默认 / 有筛选 / 列表刷新失败 / 未归属模式 / 未归属失败 / 390 筛选带（没有折叠态）/ 390 有筛选；FB-c 141-B1 L1 按现行场景改写，原写「390 收起 / 390 展开」）/ W90 菜单项焦点框 + A11Y-6 Esc 层级（菜单 → 抽屉）与焦点移出菜单关闭 /
  *   W91 A11Y-7 展开失败的「重试」键盘可达、回车重试 / W92 LOW-9 列头去 row / columnheader、每组与空态 role=listitem / W93 P40 清除后焦点到「全部模型」/ W94 带入项 ⑤ ?id=X、dev=1 的高亮定位先退出未归属模式。
  *   新增 20 个页内变异（w86- 前缀，定义见 CAT_MUTS 末尾）。
  * 追加（C4d 预筛修复批，缓存串仍 mcat14）：W82 宽度加 700 / 1040，并对第 1 页全部 21 个条目加 [判据 a 不越界 / b 表名下限 / c 无零尺寸可聚焦元素 + 641 Tab 走查]（路由替身构造最拥挤的标签组合）/
- *   W90 A11Y-6 补两个方向（焦点在菜单第一项时 Shift+Tab 回触发按钮菜单仍开；焦点在菜单项时点击触发按钮结束态关闭）/ W95 LOW-3 状态 / 负责人格 title 与 ≤1024 最近验收列不截断 / W96 LOW-4 ≤640 左栏收起时返回焦点落到折叠按钮 /
+ *   W90 A11Y-6 补两个方向（焦点在菜单第一项时 Shift+Tab 回触发按钮菜单仍开；焦点在菜单项时点击触发按钮结束态关闭）/ W95 LOW-3 状态 / 负责人格 title 与 ≤1024 最近验收列不截断 / W96 LOW-4 未归属面板「返回」后焦点落到未归属开关（≤640 折叠按钮的退路随左栏退役）/
  *   W97 LOW-5 验收摘要无法识别时一次渲染只 1 条 warn / W89 390 forbidden 列表直接写三项（LOW-6）。
  *   新增页内变异：w82-pre-fix-css / w82-btn-shrinkable / w82-main-nowrap / w82-main-nowrap-btn-shrink / w82-tag-no-shrink / w82-acc-124 / w82-status-no-title / w82-badge-no-title / w82-owner-no-title / w82-owner-m-no-title / w82-acc-twice / w86-focusin-menu-only / w86-leave-no-toggle-fallback。
  * 追加（C4d codex 42 收口批 fix42，缓存串仍 mcat14）：W98 ≤640 第二行长字符串不越界（长负责人 / 长业务域 / 长状态，320 / 390 / 640）/ W82 判据 b 先核表名按钮存在可见再比宽度 / W83、W85 对象表读全部行（含表头）逐格 /
@@ -138,16 +138,16 @@
  *   每个宽度在业务域映射到达前 / 后各量一轮（第二行与元数据容器的全部可见子项右沿 ≤ 容器右沿 + 0.5、documentElement / 列表区无横向滚动、长业务域真的被截断的前提）；业务域 title 在到达前（代码）与到达后（名称）都等于当时的完整显示文字，「未设置」不加 title；
  *   W82–W98 各用例段包 segGuard（段内未捕获异常记一条 FAIL 并继续）、点击一律 clickB / 聚焦 focusB 有界、页内读取助手缺节点返回可判定的缺失信息；各用例段注释按「首红落在本段」逐段列变异名（check_mut_comments_seg.js 按段切片对拍）。
  * 追加（C4e-a 配色 E：作用域 token + 列表 / 左栏 / 抽屉 + 页面级配色断言 ①②④，缓存串 mcat15 → mcat16）：W99 ①导航不变（模型中心页与 Task_Pool.html 的 .navbar / 未高亮导航项 / 下拉菜单 / logo 标题 / 分隔线 / 头像 / 用户名逐项相等，各页自身高亮项 rgb(217, 119, 6)，html·body 上读不到本页自定义属性）/
- *   ②E 取值（body 底、左栏底与选中项、表名、分页当前页、注册新模型按钮、条目与菜单悬停、展开面板血缘本模型、抽屉头与副标题，一律读计算样式）/ 语义色保持（DIM 徽章、自定义标签、验收有警告、需复验胶囊、抽屉 DIM 徽章）。（原 ④配置台 #registerBtn 四层计算底色一项已随旧配置台页面在 #121 C3g 退役。）
+ *   ②E 取值（body 底、筛选带底与选中胶囊、表名、分页当前页、注册新模型按钮、条目与菜单悬停、展开面板血缘本模型、抽屉头与副标题，一律读计算样式）/ 语义色保持（DIM 徽章、自定义标签、验收有警告、需复验胶囊、抽屉 DIM 徽章）。（原 ④配置台 #registerBtn 四层计算底色一项已随旧配置台页面在 #121 C3g 退役。）
  *   既有断言的改动：W5 定位高亮底色 rgb(254, 243, 199) → E 值 rgb(238, 240, 255)（--row-sel）；W54 分页当前页由读行内 style.background 字符串改为读计算样式 backgroundColor / borderTopColor = rgb(79, 70, 229)（CAT 行内写 var(--color-accent)，行内字符串读到的是变量文本）。
  *   C4e-a 新增 22 个页内变异：w99-*（定义见 CAT_MUTS 末尾；w99-w5-old-highlight 首红在 W5、w99-w54-old-page 首红在 W54，其余首红在 W99）；C4e 预筛修复批再加 2 个 w99-*（见下），w99-* 在 fix43 之前合计 24 个。
- * 追加（C4e-b P-U2 弹窗强调色 + 断言 ③ + 左栏焦点框对比度，缓存串仍 mcat16、CAT 未再改）：W100 ③作用域覆盖（详情抽屉 + #registerModal / #batchImportModal / #ddlModal / #validationModal + 9 个 JS 注入浮层根的 --color-accent = #4f46e5，有 E 主按钮的弹窗主按钮计算背景 = rgb(79, 70, 229)，
+ * 追加（C4e-b P-U2 弹窗强调色 + 断言 ③ + 焦点框对比度（原左栏，R2a 起读筛选带），缓存串仍 mcat16、CAT 未再改）：W100 ③作用域覆盖（详情抽屉 + #registerModal / #batchImportModal / #ddlModal / #validationModal + 9 个 JS 注入浮层根的 --color-accent = #4f46e5，有 E 主按钮的弹窗主按钮计算背景 = rgb(79, 70, 229)，
  *   三个标题渐变弹窗的标题背景 / 字 / 图标 stroke，P-U2 其余 E 行（信息条 / 表名 / 段标题 / 版本号 / 激活页签 / 编辑态切换只改编辑态那一支 / 改名输入框），语义色保持（DIM 架构决策区块、导入提示、ODS 使用说明、自定义徽章与模式条、验收有警告、迭代历史「修复」、变更历史「修改」、SQL 字符串高亮 #fbbf24），一律读计算样式）/
- *   W101 左栏焦点框（左栏内 outline = rgb(129, 140, 248)、与左栏底色对比度 ≥ 3:1，390 宽折叠按钮同；列表区仍 accent）。C4e-b 新增 84 个页内变异 w100-*，C4e 预筛修复批再加 3 个（w100-drawer-close-*），w100-* 在 fix43 之前合计 87 个 = W100 段 82 个 + W101 段 3 个 + W99 段 2 个（按首红所在段计；定义见 CAT_MUTS 末尾）。
+ *   W101 筛选带焦点框（#250 R2a 起：筛选带内 outline = 页面 accent rgb(79, 70, 229)、与筛选带白底对比度 ≥ 3:1；原左栏 rgb(129, 140, 248) 与 390 宽折叠按钮随左栏退役）。C4e-b 新增 84 个页内变异 w100-*，C4e 预筛修复批再加 3 个（w100-drawer-close-*），w100-* 在 fix43 之前合计 87 个 = W100 段 82 个 + W101 段 3 个 + W99 段 2 个（按首红所在段计；定义见 CAT_MUTS 末尾）。
  * 追加（C4e 预筛修复批，缓存串仍 mcat16、CAT 只改头注释）：W99 ② 列表选中条目（.selected-row）底色 --row-sel rgb(238, 240, 255) + inset 3px accent 色条（鼠标悬停其上也成立）、未选中条目不带；W100 抽屉小节补关闭按钮 .u-drawer-close 常态 rgb(203, 213, 225) / 悬停 rgb(255, 255, 255) 与抽屉头底色对比度 ≥ 3:1。
  *   新增变异：w99-selected-bar-missing / w99-selected-bg-old（首红在 W99）；w100-drawer-close-no-override / w100-drawer-close-no-hover / w100-drawer-close-hover-dark（首红在 W100）。
- * 追加（C4e codex 43 收口批 fix43，缓存串仍 mcat16、产品代码零改动，只改本测试）：W99 ① 作用域不外溢改用全量 token 清单（从页面 CSS 解析：作用域块 + .catalog-rail + #catalogRail 三处声明的全部自定义属性；本页独有 token 在 html / body / nav.navbar 上必须为空，
- *   共享 --color-* 在三处都 = 平台基线（Task_Pool.html 的 html 上的取值）且与 E 值不同的那些不等于 E 值）/ W99 ② 选中条目读底色时同时断言 selected-row 与 :hover（先收起抽屉，真实鼠标悬停回条目，等三者同时成立）/ 左栏选中项色条补读 ::before 的 content / display / visibility / opacity / height /
+ * 追加（C4e codex 43 收口批 fix43，缓存串仍 mcat16、产品代码零改动，只改本测试）：W99 ① 作用域不外溢改用全量 token 清单（从页面 CSS 解析：作用域块 + .catalog-rail + #catalogRail + 筛选带规则（#catalogFilterbar / .catalog-filterbar / .catalog-pill* / .catalog-filter-*，FB-a / FB-b）四处声明的全部自定义属性（后三处 R2a 起必须为空）；本页独有 token 在 html / body / nav.navbar 上必须为空，
+ *   共享 --color-* 在三处都 = 平台基线（Task_Pool.html 的 html 上的取值）且与 E 值不同的那些不等于 E 值）/ W99 ② 选中条目读底色时同时断言 selected-row 与 :hover（先收起抽屉，真实鼠标悬停回条目，等三者同时成立）/ （原左栏选中项色条补读 ::before 的 content / display / visibility / opacity / height：色条随左栏退役，R2a 起改读选中胶囊底 / 字 / 描边 / 字重）/
  *   W100 四处标题图标补读子图形（path 等）计算 stroke / 编辑态切换补全（自定义 DDL 进入编辑后可见的保存按钮背景、自定义 ETL 退出字色、FDL 非编辑态字色与退出后底 / 字 / 边）/ 动态浮层根「已出现」前提改有界可见等待（waitShown）/ W101 全部焦点断言补计算 outline-width = 2px /
  *   w100-scope-no-designnotespopover 的装载探针收紧为带结尾 " {" 的完整选择器列表（原版为假、变异版为真）；全部 w99-* / w100-* 探针另做过「原版页面上为假 / 变异版页面上为真」扫描（fix43/scan_probes.js）。
  *   新增页内变异 28 个（另有 1 个等价变异 eq99-selected-no-important 不判红）：w99-* 8 个 + w100-* 20 个（W100 段 18、W101 段 2），名单见各段注释。fix43 之后累计：w99-* 32 个、w100-* 107 个（W100 段 100 + W101 段 5 + W99 段 2）。
@@ -212,6 +212,7 @@ const testEnv = require('./lib/test-env');
 let ROOT = null;          // 入口函数里 ready() 之后赋值（顶层只有纯声明）
 let MODELS_FILE = null;
 let BASE = null;          // testEnv.env().baseUrl
+let probeAllDone = false; // MC_PROBE_ALL=1 自检模式：只跑一次
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
 // ---------------------------------------------------------------------------------------------
@@ -301,12 +302,10 @@ const CAT_MUTS = {
   'dispatch-else-dwd': { edits: [["const known = isODS || isDIM || isDWD;\n            const isStd = !isCompanion && !isCustom && known;   // 标准模型", "const known = true;\n            const isStd = !isCompanion && !isCustom && known;   // 标准模型"]], probe: "catalogActionSpecs.toString().includes('const known = true;')" },
   'catalog-call-noguard': { edits: [["if (typeof window[name] !== 'function') {", 'if (false) {']], probe: "catalogCall.toString().includes('if (false) {')" },
   'catalog-call-extra-error': { edits: [["console.error('[catalog] 处理函数不存在：' + name);", "console.error('[catalog] 处理函数不存在：' + name); console.error('[catalog] 额外的一条 error');"]], probe: "catalogCall.toString().includes('额外的一条 error')" },
-  'domain-sort-by-name': { file: 'model-catalog-core.js', edits: [["return { table_name: isBlankDomain(row.domain) ? null : row.domain };", "return { table_name: isBlankDomain(row.domain) ? null : (typeof catalogDomainText === 'function' ? catalogDomainText(row.domain) : row.domain) };"]], probe: "fetch('/assets/js/model-catalog-core.js').then((r) => r.text()).then((t) => t.includes('catalogDomainText(row.domain)'))" },
   'search-skip-objnames': { file: 'model-catalog-core.js', edits: [["if (Array.isArray(row.impl_obj_names)) fields = fields.concat(row.impl_obj_names);", '']], probe: "fetch('/assets/js/model-catalog-core.js').then((r) => r.text()).then((t) => !t.includes('fields.concat(row.impl_obj_names)'))" },
   'notes-keep-listener': { edits: [["document.removeEventListener('click', closeDesignNotesPopover);", '']], probe: "!catalogDispatchNotes.toString().includes('removeEventListener')" },
   // —— C4c-3 子批 3a 新增（展开区）：改 model-catalog.js 的 33 个 + 改 model-catalog-core.js 的 4 个（file 字段）；每个变异装载后用页内探针确认生效，不成立直接抛错
   'toggle-act': { edits: [["className: 'catalog-expand-btn', type: 'button', 'data-expand-toggle': true,", "className: 'catalog-expand-btn', type: 'button', 'data-expand-toggle': true, 'data-act': 'history',"]], probe: "catalogBuildExpandToggle.toString().includes(\"'data-act': 'history'\")" },
-  'toggle-second': { edits: [["catalogBuildExpandToggle(m, expanded),\n                catalogEl('span', { className: 'catalog-layer ' + (catalogLayerClass[layer] || 'catalog-layer-other'), text: layer }),", "catalogEl('span', { className: 'catalog-layer ' + (catalogLayerClass[layer] || 'catalog-layer-other'), text: layer }),\n                catalogBuildExpandToggle(m, expanded),"]], probe: "catalogBuildEntry.toString().indexOf('catalogBuildExpandToggle(m, expanded)') > catalogBuildEntry.toString().indexOf('catalog-layer-other')" },
   'toggle-no-select': { edits: [["if (entry && list.contains(entry)) catalogSelectEntry(entry);", "if (entry && list.contains(entry) && !t.closest('[data-expand-toggle]')) catalogSelectEntry(entry);"]], probe: "catalogBindList.toString().includes(\"!t.closest('[data-expand-toggle]')\")" },
   'pane-first': { edits: [["else if (pane) entry.appendChild(pane);", "else if (pane) entry.insertBefore(pane, entry.firstChild);"]], probe: "catalogApplyPane.toString().includes('entry.insertBefore(pane')" },
   'up-no-links': { edits: [["hit && String(hit.id) !== String(m.id) ? catalogModelLink(hit.id, name)", "false && hit && String(hit.id) !== String(m.id) ? catalogModelLink(hit.id, name)"]], probe: "catalogBuildUpstream.toString().includes('false && hit')" },
@@ -386,8 +385,7 @@ const CAT_MUTS = {
   'h1-hidden': { file: 'Model_Center.html', edits: [['.catalog-pagehead h1 { display: block; margin: 0;', '.catalog-pagehead h1 { margin: 0;']], probe: "getComputedStyle(document.querySelector('.catalog-pagehead h1')).display === 'none'" },
   'register-viewer-visible': { file: 'Model_Center.html', edits: [["if (registerNewBtn) registerNewBtn.style.display = 'none';", '']], probe: "!Array.from(document.scripts).some((s) => s.textContent.includes(\"registerNewBtn.style.display = 'none'\"))" },
   'register-wrong-target': { file: 'Model_Center.html', edits: [["onclick=\"window.location.href='Model_Workbench.html'\">新建模型", "onclick=\"window.location.href='Model_Center.html'\">新建模型"]], probe: "document.getElementById('registerNewModelBtn').getAttribute('onclick').includes('Model_Center.html')" },
-  'batch-import-noop': { file: 'Model_Center.html', edits: [['onclick="openBatchImportModal()"\n                    style="background:#10b981; color:white;">', 'onclick="void 0"\n                    style="background:#10b981; color:white;">']], probe: "!Array.from(document.querySelectorAll('.catalog-pageactions button')).some((b) => (b.getAttribute('onclick') || '').includes('openBatchImportModal'))" },
-  'toolbar-extra-sort-key': { file: 'Model_Center.html', edits: [['<button type="button" class="catalog-sort-btn" data-sort-by="id">ID<span class="sort-icon">⇅</span></button>\n', '<button type="button" class="catalog-sort-btn" data-sort-by="id">ID<span class="sort-icon">⇅</span></button>\n                    <button type="button" class="catalog-sort-btn" data-sort-by="layer">分层<span class="sort-icon">⇅</span></button>\n']], probe: "document.querySelectorAll('.catalog-toolbar button[data-sort-by]').length === 4" },
+  'batch-import-noop': { file: 'Model_Center.html', edits: [['onclick="openBatchImportModal()">', 'onclick="void 0">']], probe: "!Array.from(document.querySelectorAll('.catalog-pageactions button')).some((b) => (b.getAttribute('onclick') || '').includes('openBatchImportModal'))" },
   'toolbar-oninput-no-composing': { file: 'Model_Center.html', edits: [['oninput="if (!event.isComposing) applyCatalogSearch()"', 'oninput="applyCatalogSearch()"']], probe: "document.getElementById('searchKeyword').getAttribute('oninput') === 'applyCatalogSearch()'" },
   'p36-oldquery-sync': { edits: [["ModelCatalogCore.setQuery(Object.assign({}, catalogSyncState(), { query: catalogRenderedQuery }), getCatalogQuery())", "ModelCatalogCore.setQuery(catalogSyncState(), getCatalogQuery())"]], probe: "applyCatalogSearch.toString().includes('setQuery(catalogSyncState(), getCatalogQuery())')" },
   'p36-no-rendered-record': { edits: [["catalogRenderedQuery = getCatalogQuery();", ""]], probe: "!renderModelsPage.toString().includes('catalogRenderedQuery')" },
@@ -404,27 +402,24 @@ const CAT_MUTS = {
   'rail-counts-filtered': { edits: [["catalogRailCounts = ModelCatalogCore.railCounts(allModelsData);", "catalogRailCounts = ModelCatalogCore.railCounts(getSortedModels());"]], probe: "catalogRefreshRail.toString().includes('getSortedModels()')" },
   'rail-no-companion': { edits: [["catalogRailCounts = ModelCatalogCore.railCounts(allModelsData);", "catalogRailCounts = ModelCatalogCore.railCounts(allModelsData.filter((m) => !m.companion_of));"]], probe: "catalogRefreshRail.toString().includes('!m.companion_of')" },
   'rail-layer-raw': { file: 'model-catalog-core.js', edits: [["var lv = String(row.layer === null || row.layer === undefined ? '' : row.layer).toUpperCase();", "var lv = String(row.layer === null || row.layer === undefined ? '' : row.layer);"]], probe: "fetch('/assets/js/model-catalog-core.js').then((r) => r.text()).then((t) => t.includes(\"var lv = String(row.layer === null || row.layer === undefined ? '' : row.layer);\"))" },
-  'rail-total-sum': { edits: [["catalogRailItem('layer', '', '全部', total, 'dot-all', false)", "catalogRailItem('layer', '', '全部', c ? c.layer.reduce((a, r) => a + r.count, 0) : null, 'dot-all', false)"]], probe: "catalogRenderRail.toString().includes('c.layer.reduce')" },
   'rail-pick-no-toggle': { edits: [["const next = catalogRailSame(key, cur, value) ? '' : value;", "const next = value;"]], probe: "catalogRailPick.toString().includes('const next = value;')" },
   'rail-pick-always-call': { edits: [["if (next === cur) return;", ""]], probe: "!catalogRailPick.toString().includes('next === cur')" },
   'rail-pick-no-adopt': { edits: [["catalogEventState = r.state;\n            catalogAdoptFilters(r.state);\n            currentPage = r.state.page;", "catalogEventState = r.state;\n            currentPage = r.state.page;"]], probe: "!catalogRailPick.toString().includes('catalogAdoptFilters')" },
   'rail-clear-no-adopt': { edits: [["catalogEventState = acc;\n            catalogAdoptFilters(acc);", "catalogEventState = acc;"]], probe: "!catalogRailClear.toString().includes('catalogAdoptFilters')" },
   'rail-clear-resets-query': { edits: [["if (keys.length === 0) return;\n            let acc = catalogSyncState();", "if (keys.length === 0) return;\n            document.getElementById('searchKeyword').value = '';\n            let acc = catalogSyncState();"]], probe: "catalogRailClear.toString().includes(\"getElementById('searchKeyword')\")" },
   'rail-clear-partial': { edits: [["const keys = catalogRailKeys.filter(k => catalogRailValue(k) !== '');", "const keys = catalogRailKeys.filter(k => catalogRailValue(k) !== '').slice(0, 1);"]], probe: "catalogRailClear.toString().includes('.slice(0, 1)')" },
-  'rail-domain-code-only': { edits: [[": catalogDomainText(r.value), r.count, '', false)", ": r.value, r.count, '', false)"]], probe: "!catalogRenderRail.toString().includes('catalogDomainText(r.value)')" },
+  "rail-domain-code-only": {"edits":[[": catalogDomainText(r.value), count: r.count }));",": r.value, count: r.count }));"]],"probe":"!catalogRenderRail.toString().includes('catalogDomainText(r.value)')"},
   'rail-none-raw': { edits: [["r.value === ModelCatalogCore.DOMAIN_NONE ? '未设置' : catalogDomainText(r.value)", "catalogDomainText(r.value)"]], probe: "!catalogRenderRail.toString().includes('DOMAIN_NONE')" },
-  'rail-status-raw': { edits: [["catalogRailItem('status', r.value, catalogStatusText(r.value), r.count,", "catalogRailItem('status', r.value, r.value, r.count,"]], probe: "!catalogRenderRail.toString().includes('catalogStatusText(r.value)')" },
+  "rail-status-raw": {"edits":[["label: catalogStatusText(r.value), count: r.count }));","label: r.value, count: r.count }));"]],"probe":"!catalogRenderRail.toString().includes('catalogStatusText(r.value)')"},
   'rail-drop-missing': { edits: [["if (sel !== '' && !rows.some(r => catalogRailSame(key, r.value, sel))) rows.push({ value: sel, count: 0 });", ""]], probe: "!catalogRailList.toString().includes('count: 0')" },
   'rail-fail-resets': { edits: [["catalogListError = true;\n            catalogSyncListState();", "catalogListError = true;\n            catalogRailCounts = null; catalogRenderRail();\n            catalogSyncListState();"]], probe: "catalogFailList.toString().includes('catalogRailCounts = null')" },
   'rail-placeholder-zero': { edits: [["text: count === null ? '—' : String(count)", "text: count === null ? '0' : String(count)"]], probe: "catalogRailItem.toString().includes(\"count === null ? '0'\")" },
-  'rail-label-innerhtml': { edits: [["kids.push(catalogEl('span', { className: 'catalog-rail-lbl', text: label }));", "{ const lb = catalogEl('span', { className: 'catalog-rail-lbl' }); lb.innerHTML = label; kids.push(lb); }"]], probe: "catalogRailItem.toString().includes('lb.innerHTML')" },
+  "rail-label-innerhtml": {"edits":[["catalogEl('span', { className: 'catalog-pill-lbl', text: label }),","(() => { const lb = catalogEl('span', { className: 'catalog-pill-lbl' }); lb.innerHTML = label; return lb; })(),"]],"probe":"catalogRailItem.toString().includes('lb.innerHTML')"},
   'rail-split-last-colon': { edits: [["const at = text.indexOf(':');", "const at = text.lastIndexOf(':');"]], probe: "catalogRailPick.toString().includes(\"lastIndexOf(':')\")" },
-  'rail-view-all-value': { edits: [["catalogRailItem('view', '', '全部模型', c ? c.view.all : null, 'dot-all', false),", "catalogRailItem('view', 'all', '全部模型', c ? c.view.all : null, 'dot-all', false),"]], probe: "catalogRenderRail.toString().includes(\"catalogRailItem('view', 'all', '全部模型'\")" },
-  'rail-counts-live-filtered': { edits: [["const c = catalogRailCounts;", "const c = catalogRailCounts ? ModelCatalogCore.railCounts(getSortedModels()) : null;"]], probe: "catalogRenderRail.toString().includes('getSortedModels()')" },
+  "rail-view-all-value": {"edits":[["catalogRailItem('view', '', '全部模型', c ? c.view.all : null, false),","catalogRailItem('view', 'all', '全部模型', c ? c.view.all : null, false),"]],"probe":"catalogRenderRail.toString().includes(\"catalogRailItem('view', 'all', '全部模型'\")"},
+  "rail-counts-live-filtered": {"edits":[["const c = catalogRailCounts;\n            const n = catalogRailActiveCount();","const c = catalogRailCounts ? ModelCatalogCore.railCounts(getSortedModels()) : null;\n            const n = catalogRailActiveCount();"]],"probe":"catalogRenderRail.toString().includes('getSortedModels()')"},
   'rail-domains-no-rerender': { edits: [["catalogRenderRail();   // 4b：左栏业务域项的名称随映射到达更新", ""]], probe: "!catalogApplyDomainNames.toString().includes('catalogRenderRail')" },
-  'rail-layout-stacked': { file: 'Model_Center.html', edits: [[".catalog-layout { display: grid;", ".catalog-layout { display: block;"]], probe: "getComputedStyle(document.querySelector('.catalog-layout')).display === 'block'" },
-  'rail-wide': { file: 'Model_Center.html', edits: [["grid-template-columns: 208px minmax(0, 1fr);", "grid-template-columns: 600px minmax(0, 1fr);"]], probe: "document.getElementById('catalogRail').getBoundingClientRect().width > 500" },
-  'search-narrow': { file: 'Model_Center.html', edits: [[".catalog-toolbar #searchKeyword { flex: 1 1 420px; min-width: 260px; max-width: 560px; margin-right: 6px; }", ".catalog-toolbar #searchKeyword { min-width: 260px; margin-right: 6px; }"]], probe: "getComputedStyle(document.getElementById('searchKeyword')).flexGrow === '0'" },
+  "bar-narrow": {"file":"Model_Center.html","edits":[[".catalog-filterbar { display: flex; flex-direction: column;",".catalog-filterbar { max-width: 300px; display: flex; flex-direction: column;"]],"probe":"document.getElementById('catalogFilterbar').getBoundingClientRect().width < 400"},
   // —— C4c-4 子批 4c 新增（未归属对象）：改 model-catalog.js 的与改 Model_Center.html 的（定义见 E:/tmp/mc77-c4/c4c4/4c/muts_4c.js，运行前锚点替换并用页内探针确认生效）
   "un-count-fail-zero": { edits: [["return catalogUnownedStatus === 'ok' && Array.isArray(catalogUnownedRows) ? String(catalogUnownedRows.length) : '—';", "return catalogUnownedStatus === 'ok' && Array.isArray(catalogUnownedRows) ? String(catalogUnownedRows.length) : (catalogUnownedStatus === 'error' ? '0' : '—');"]], probe: "catalogUnownedCountText.toString().includes(\"'error' ? '0'\")" },
   "un-count-loading-zero": { edits: [["return catalogUnownedStatus === 'ok' && Array.isArray(catalogUnownedRows) ? String(catalogUnownedRows.length) : '—';", "return catalogUnownedStatus === 'ok' && Array.isArray(catalogUnownedRows) ? String(catalogUnownedRows.length) : (catalogUnownedStatus === 'loading' ? '0' : '—');"]], probe: "catalogUnownedCountText.toString().includes(\"'loading' ? '0'\")" },
@@ -432,7 +427,7 @@ const CAT_MUTS = {
   "un-entry-has-data-rail": { edits: [["id: 'catalogRailUnowned', 'data-catalog-act': 'unowned',", "id: 'catalogRailUnowned', 'data-rail': 'unowned:', 'data-catalog-act': 'unowned',"]], probe: "catalogRenderRail.toString().includes(\"'data-rail': 'unowned:'\")" },
   "un-entry-has-data-act": { edits: [["id: 'catalogRailUnowned', 'data-catalog-act': 'unowned',", "id: 'catalogRailUnowned', 'data-act': 'history', 'data-catalog-act': 'unowned',"]], probe: "catalogRenderRail.toString().includes(\"'data-act': 'history'\")" },
   "un-entry-no-pressed": { edits: [["'data-catalog-act': 'unowned', 'aria-pressed': catalogUnownedMode ? 'true' : 'false' }", "'data-catalog-act': 'unowned' }"]], probe: "!catalogRenderRail.toString().includes(\"'aria-pressed': catalogUnownedMode\")" },
-  "un-viewer-hidden": { edits: [["catalogEl('button', { className: 'catalog-rail-item catalog-rail-orphan-btn' + (catalogUnownedMode ? ' is-on' : ''),", "(currentUser && currentUser.role === 'viewer' ? () => null : catalogEl)('button', { className: 'catalog-rail-item catalog-rail-orphan-btn' + (catalogUnownedMode ? ' is-on' : ''),"]], probe: "catalogRenderRail.toString().includes(\"() => null : catalogEl\")" },
+  "un-viewer-hidden": {"edits":[["catalogEl('button', { className: 'catalog-pill catalog-pill-unowned', type: 'button', id: 'catalogRailUnowned',","(currentUser && currentUser.role === 'viewer' ? () => null : catalogEl)('button', { className: 'catalog-pill catalog-pill-unowned', type: 'button', id: 'catalogRailUnowned',"]],"probe":"catalogRenderRail.toString().includes(\"() => null : catalogEl\")"},
   "un-init-no-request": { edits: [["catalogLoadUnowned().catch((e) => console.warn('[模型目录] 未归属对象加载异常：', e && e.message));", ""]], probe: "!initListSorting.toString().includes('catalogLoadUnowned')" },
   "un-init-wrong-url": { edits: [["authFetch('/api/model-impl-objects?unowned=1')", "authFetch('/api/model-impl-objects')"]], probe: "catalogLoadUnowned.toString().includes(\"authFetch('/api/model-impl-objects')\")" },
   "un-reload-refetch": { edits: [["catalogRefreshRail();   // C4c-4（4b）：左栏计数与它同一时机重算（失败 / 被取代的路径不走到这里，保留上次计数）", "catalogRefreshRail();   // C4c-4（4b）：左栏计数与它同一时机重算（失败 / 被取代的路径不走到这里，保留上次计数）\n                catalogLoadUnowned();"]], probe: "loadModels.toString().includes('catalogLoadUnowned()')" },
@@ -483,7 +478,6 @@ const CAT_MUTS = {
   "un-refresh-every-state": { edits: [["catalogUnownedStatus === 'ok' ? catalogEl('button', { className: 'catalog-unowned-refresh'", "true ? catalogEl('button', { className: 'catalog-unowned-refresh'"]], probe: "catalogRenderUnowned.toString().includes(\"true ? catalogEl('button', { className: 'catalog-unowned-refresh'\")" },
   "un-refresh-no-bind": { edits: [["const refresh = t.closest('[data-catalog-act=\"refresh-unowned\"]');\n                if (refresh && panel.contains(refresh)) { if (!refresh.disabled) catalogRetryUnowned(); }", ""]], probe: "!catalogBindUnowned.toString().includes('refresh-unowned')" },
   "un-refresh-fail-stays-ok": { edits: [["catalogUnownedRows = rows;\n            catalogUnownedStatus = rows === null ? 'error' : 'ok';", "if (rows !== null || catalogUnownedStatus !== 'ok') { catalogUnownedRows = rows; catalogUnownedStatus = rows === null ? 'error' : 'ok'; }"]], probe: "catalogLoadUnowned.toString().includes(\"catalogUnownedStatus !== 'ok') {\")" },
-  "rail-replace-all": { edits: [["catalogRailReconcile(rail, [toggle, head, viewSec, layerSec, statusSec, domainSec, orphan]);", "rail.replaceChildren(toggle, head, viewSec, layerSec, statusSec, domainSec, orphan);"]], probe: "catalogRenderRail.toString().includes('rail.replaceChildren(')" },
   "rail-patch-no-attrs": { edits: [["Array.from(freshEl.attributes).forEach(a => { if (oldEl.getAttribute(a.name) !== a.value) oldEl.setAttribute(a.name, a.value); });", ""]], probe: "!catalogRailPatch.toString().includes('setAttribute')" },
   "rail-patch-no-text": { edits: [["if (oldEl.children.length > 0 || oldEl.textContent !== freshEl.textContent) oldEl.textContent = freshEl.textContent;", ""]], probe: "!catalogRailPatch.toString().includes('textContent = freshEl.textContent')" },
   "rail-reconcile-no-remove": { edits: [["pool.forEach(q => q.forEach(el => el.remove()));", ""]], probe: "!catalogRailReconcile.toString().includes('el.remove()')" },
@@ -493,7 +487,7 @@ const CAT_MUTS = {
   "err-console-error-in-fail": { edits: [["console.warn('[模型目录] 未归属对象加载失败：', e && e.message);", "console.error('[模型目录] 未归属对象加载失败：', e && e.message);"]], probe: "catalogLoadUnowned.toString().includes(\"console.error('[模型目录] 未归属对象加载失败：'\")" },
   // —— C4c-4 codex 41 收口新增
   "un-render-replace-all": { edits: [["catalogRailReconcile(panel, [\n                catalogEl('div', { className: 'catalog-unowned-head' }, [", "panel.replaceChildren(\n                catalogEl('div', { className: 'catalog-unowned-head' }, ["], ["                    catalogEl('div', { className: 'catalog-unowned-actions' }, actions),\n                ]),\n                body\n            ]);", "                    catalogEl('div', { className: 'catalog-unowned-actions' }, actions),\n                ]),\n                body\n            );"]], probe: "catalogRenderUnowned.toString().includes('panel.replaceChildren(')" },
-  "rail-focus-lost": { edits: [["            if (focused && focused !== document.activeElement && rail.contains(focused)) focused.focus({ preventScroll: true });   // codex 41-L1\n", ""]], probe: "!catalogRenderRail.toString().includes('focused.focus(')" },
+  "rail-focus-lost": {"edits":[["            if (focused && focused !== document.activeElement && bar.contains(focused)) focused.focus({ preventScroll: true });   // codex 41-L1\n",""]],"probe":"!catalogRenderRail.toString().includes('focused.focus(')"},
   "un-type-text": { edits: [["catalogEl('td', { className: 'catalog-obj-type', text: catalogOrDash(o.obj_type) }),", "catalogEl('td', { className: 'catalog-obj-type', text: catalogText(o.obj_type) }),"]], probe: "catalogBuildUnownedTable.toString().includes('text: catalogText(o.obj_type)')" },
   "toolbar-sort-no-redraw": { edits: [["                    currentPage = r.state.page;\n                    renderModelsPage();\n                });\n            });\n            document.querySelectorAll('[data-catalog-act=\"collapse-all\"]')", "                    currentPage = r.state.page;\n                    updateSortIcons();\n                });\n            });\n            document.querySelectorAll('[data-catalog-act=\"collapse-all\"]')"]], probe: "initListSorting.toString().includes('currentPage = r.state.page;\\n                    updateSortIcons();')" },
   "search-same-word-page1": { edits: [["catalogEventState = r.state;\n            currentPage = r.state.page;\n            renderModelsPage();\n        }\n\n        /**\n         * 输入法组字结束时再应用一次", "catalogEventState = r.state;\n            currentPage = 1;\n            renderModelsPage();\n        }\n\n        /**\n         * 输入法组字结束时再应用一次"]], probe: "applyCatalogSearch.toString().includes('currentPage = 1;')" },
@@ -503,7 +497,7 @@ const CAT_MUTS = {
   "un-load-hangs": { edits: [["            return rows === null ? 'failed' : 'ok';", "            if (rows !== null) await new Promise(() => {});\n            return rows === null ? 'failed' : 'ok';"]], probe: "catalogLoadUnowned.toString().includes('await new Promise(() => {})')" },
   "un-refresh-clears-table": { edits: [["            const seq = ++catalogUnownedSeq;\n            catalogUnownedBusy = true;\n", "            const seq = ++catalogUnownedSeq;\n            catalogUnownedBusy = true;\n            if (catalogUnownedStatus === 'ok') catalogUnownedStatus = 'loading';\n"]], probe: "catalogLoadUnowned.toString().includes(\"catalogUnownedStatus = 'loading'\")" },
   "un-refresh-blank-rows": { edits: [["catalogEl('td', { className: 'catalog-obj-summary', text: catalogOrDash(o.summary) }),", "catalogEl('td', { className: 'catalog-obj-summary', text: catalogUnownedBusy ? '…' : catalogOrDash(o.summary) }),"]], probe: "catalogBuildUnownedTable.toString().includes(\"catalogUnownedBusy ? '…'\")" },
-  "rail-clear-recreated": { edits: [["catalogEl('button', { className: 'catalog-rail-clear', type: 'button', 'data-catalog-act': 'rail-clear', text: '清除 ' + n + ' 项' })", "catalogEl('button', { className: 'catalog-rail-clear', type: 'button', id: 'clr' + Math.random(), 'data-catalog-act': 'rail-clear', text: '清除 ' + n + ' 项' })"]], probe: "catalogRenderRail.toString().includes(\"'clr' + Math.random()\")" },
+  "rail-clear-recreated": {"edits":[["catalogEl('button', { className: 'catalog-filter-clear', type: 'button', 'data-catalog-act': 'rail-clear', text: '清除 ' + n + ' 项' })","catalogEl('button', { className: 'catalog-filter-clear', type: 'button', id: 'clr' + Math.random(), 'data-catalog-act': 'rail-clear', text: '清除 ' + n + ' 项' })"]],"probe":"catalogRenderRail.toString().includes(\"'clr' + Math.random()\")"},
   "unowned-busy-not-set": { edits: [["            const seq = ++catalogUnownedSeq;\n            catalogUnownedBusy = true;\n            catalogRenderUnowned();", "            const seq = ++catalogUnownedSeq;\n            catalogRenderUnowned();"]], probe: "!catalogLoadUnowned.toString().includes('catalogUnownedBusy = true;')" },
   "unowned-busy-stuck-on-fail": { edits: [["            catalogUnownedBusy = false;\n            catalogUnownedRows = rows;", "            if (rows !== null) catalogUnownedBusy = false;\n            catalogUnownedRows = rows;"]], probe: "catalogLoadUnowned.toString().includes('if (rows !== null) catalogUnownedBusy = false;')" },
   "unowned-busy-stuck-on-ok": { edits: [["            catalogUnownedBusy = false;\n            catalogUnownedRows = rows;", "            if (rows === null) catalogUnownedBusy = false;\n            catalogUnownedRows = rows;"]], probe: "catalogLoadUnowned.toString().includes('if (rows === null) catalogUnownedBusy = false;')" },
@@ -513,22 +507,12 @@ const CAT_MUTS = {
   "validation-hangs-after-write": {"file":"Model_Center.html","edits":[["async function runValidation(","async function runValidation() { await runValidationReal.apply(this, arguments); await new Promise(() => {}); }\n        async function runValidationReal("]],"probe":"runValidation.toString().includes('runValidationReal')"},
   "head-after-section": { edits: [["        let allModelsData = []; // 存储所有模型数据", "        { const ph = document.querySelector('.catalog-pagehead'); const sc = document.getElementById('modelListSection'); if (ph && sc && sc.parentNode) sc.parentNode.appendChild(ph); }   // 变异：脚本一载入就把页头搬到列表区块之后\n        let allModelsData = []; // 存储所有模型数据"]], probe: "!!(document.querySelector('.catalog-pagehead').compareDocumentPosition(document.getElementById('modelListSection')) & Node.DOCUMENT_POSITION_PRECEDING)" },
   // —— C4d-a 新增（窄屏两档断点；改 Model_Center.html 样式的与改 model-catalog.js 的；探针确认变异已装载）
-  "w82-no-1024-query": {"file":"Model_Center.html","edits":[["@media (max-width: 1024px) {","@media (max-width: 1px) {"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\"@media (max-width: 1px) {\"))"},
-  "w82-no-640-query": {"file":"Model_Center.html","edits":[["@media (max-width: 640px) {","@media (max-width: 1px) {\n            .w82probe { top: 0; }"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\".w82probe { top: 0; }\"))"},
-  "w82-owner-visible": {"file":"Model_Center.html","edits":[[".catalog-head > .catalog-col-owner, .catalog-row1 > .catalog-owner { display: none; }",".catalog-head > .catalog-col-owner, .catalog-row1 > .catalog-owner { display: block; }"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\".catalog-row1 > .catalog-owner { display: block; }\"))"},
-  "w82-mobile-meta-wide": {"file":"Model_Center.html","edits":[[".catalog-mobile-meta { display: none; }",".catalog-mobile-meta { display: flex; }"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\".catalog-mobile-meta { display: flex; }\\n        @media\"))"},
-  "w82-main-fixed-220": {"file":"Model_Center.html","edits":[["grid-template-columns: 28px 60px minmax(0, 1fr) 64px 132px 76px 104px; column-gap: 8px;","grid-template-columns: 28px 60px minmax(220px, 1fr) 64px 132px 76px 104px; column-gap: 8px;"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\"minmax(220px, 1fr) 64px 132px 76px 104px\"))"},
-  "w82-head-pad-12": {"file":"Model_Center.html","edits":[[".catalog-head { padding: 8px 13px;",".catalog-head { padding: 8px 12px;"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\".catalog-head { padding: 8px 12px;\"))"},
-  "w82-rail-sticky": {"file":"Model_Center.html","edits":[[".catalog-rail { position: static; max-height: none; overflow-y: visible;",".catalog-rail { position: sticky; max-height: none; overflow-y: visible;"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\".catalog-rail { position: sticky; max-height: none; overflow-y: visible;\"))"},
+  "w82-no-1200-query": {"file":"Model_Center.html","edits":[["@media not all and (min-width: 1200px) {","@media (max-width: 1px) {"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\"@media (max-width: 1px) {\"))"},
+  "w82-no-768-query": {"file":"Model_Center.html","edits":[["@media not all and (min-width: 768px) {","@media (max-width: 1px) {\n            .w82probe { top: 0; }"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\".w82probe { top: 0; }\"))"},
+  "w82-owner-visible": {"file":"Model_Center.html","edits":[[".catalog-head > .catalog-col-domain, .catalog-head > .catalog-col-owner, .catalog-row1 > .catalog-domain, .catalog-row1 > .catalog-ownerbox { display: none; }",".catalog-head > .catalog-col-domain, .catalog-row1 > .catalog-domain { display: none; }"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\".catalog-head > .catalog-col-domain, .catalog-row1 > .catalog-domain { display: none; }\"))"},
+  "w82-head-pad-12": {"file":"Model_Center.html","edits":[[".catalog-head { padding: 8px 12px;",".catalog-head { padding: 8px 13px;"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\".catalog-head { padding: 8px 13px;\"))"},
   "w82-flow-5col": {"file":"Model_Center.html","edits":[[".catalog-flow { grid-template-columns: minmax(0, 1fr); gap: 6px; }",".catalog-flow { gap: 6px; }"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\".catalog-flow { gap: 6px; }\"))"},
-  "w82-toggle-wide": {"file":"Model_Center.html","edits":[[".catalog-rail-toggle { display: none; }",".catalog-rail-toggle { display: flex; }"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\".catalog-rail-toggle { display: flex; }\\n        .catalog-mobile-meta\"))"},
-  "w82-collapse-ignored": {"file":"Model_Center.html","edits":[[".catalog-rail:not(.is-open) > :not(.catalog-rail-toggle) { display: none; }",".catalog-rail:not(.is-open) > :not(.catalog-rail-toggle) { display: block; }"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\":not(.catalog-rail-toggle) { display: block; }\"))"},
-  "w82-layout-two-col": {"file":"Model_Center.html","edits":[[".catalog-layout { grid-template-columns: minmax(0, 1fr); }",".catalog-layout { }"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\".catalog-layout { }\"))"},
   "w82-objtable-cols": {"file":"Model_Center.html","edits":[[".catalog-objtable td:nth-child(5) { display: none; }",".catalog-objtable td:nth-child(5) { display: table-cell; }"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\".catalog-objtable td:nth-child(5) { display: table-cell; }\"))"},
-  "w82-toggle-open": {"edits":[["let catalogRailOpen = false;","let catalogRailOpen = true;"]],"probe":"catalogRailOpen === true"},
-  "w82-toggle-stuck": {"edits":[["catalogRailOpen = !catalogRailOpen;","catalogRailOpen = false;"]],"probe":"catalogToggleRail.toString().includes(\"catalogRailOpen = false;\")"},
-  "w82-toggle-aria-false": {"edits":[["'aria-expanded': catalogRailOpen ? 'true' : 'false',\n                'aria-controls': 'catalogRailHead","'aria-expanded': 'false',\n                'aria-controls': 'catalogRailHead"]],"probe":"catalogRenderRail.toString().includes(\"'aria-expanded': 'false',\")"},
-  "w82-meta-owner-blank": {"edits":[["catalogEl('span', { className: 'catalog-owner-m', title: ownerTitle, text: ownerText }),","catalogEl('span', { className: 'catalog-owner-m', text: '' }),"]],"probe":"catalogBuildEntry.toString().includes(\"className: 'catalog-owner-m', text: ''\")"},
   // —— C4d-b 新增（可访问性；改 Model_Center.html 样式 / 结构的与改 model-catalog.js 的；探针确认变异已装载）
   "w86-expand-aria-stuck": {"edits":[["if (toggle) toggle.setAttribute('aria-expanded', open ? 'true' : 'false');","if (toggle) toggle.setAttribute('aria-expanded', 'false');"]],"probe":"catalogApplyPane.toString().includes(\"setAttribute('aria-expanded', 'false')\")"},
   "w86-menu-no-haspopup": {"edits":[["'data-menu': kind, 'aria-haspopup': 'menu',","'data-menu': kind,"]],"probe":"!catalogBuildMenu.toString().includes(\"aria-haspopup\")"},
@@ -538,8 +522,6 @@ const CAT_MUTS = {
   "w86-rail-pressed-false": {"edits":[["'aria-pressed': on ? 'true' : 'false' }, kids);","'aria-pressed': 'false' }, kids);"]],"probe":"catalogRailItem.toString().includes(\"'aria-pressed': 'false' }, kids)\")"},
   "w86-focus-rule-none": {"file":"Model_Center.html","edits":[["#paginationContainer :focus-visible { outline: 2px solid var(--catalog-focus, #d97706); outline-offset: 2px; }","#paginationContainer :focus-visible { outline: none; }"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\"#paginationContainer :focus-visible { outline: none; }\"))"},
   "w86-focus-rule-1px": {"file":"Model_Center.html","edits":[["#paginationContainer :focus-visible { outline: 2px solid var(--catalog-focus, #d97706);","#paginationContainer :focus-visible { outline: 1px solid var(--catalog-focus, #d97706);"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\"#paginationContainer :focus-visible { outline: 1px solid\"))"},
-  "w86-focus-rule-list-only": {"file":"Model_Center.html","edits":[[".catalog-pagehead :focus-visible, .catalog-toolbar :focus-visible, #catalogRail :focus-visible, .catalog-head :focus-visible, #catalogListNotice :focus-visible, #modelListBody :focus-visible, #catalogUnownedPanel :focus-visible, #paginationContainer :focus-visible {","#modelListBody :focus-visible {"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\"#modelListBody :focus-visible { outline: 2px solid var(--catalog-focus\"))"},
-  "w86-collapsed-rail-clip": {"file":"Model_Center.html","edits":[[".catalog-rail:not(.is-open) > :not(.catalog-rail-toggle) { display: none; }",".catalog-rail:not(.is-open) > :not(.catalog-rail-toggle) { height: 0; overflow: hidden; padding: 0; margin: 0; border: 0; }"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\".catalog-rail:not(.is-open) > :not(.catalog-rail-toggle) { height: 0;\"))"},
   "w86-esc-no-focus": {"edits":[["            if (trigger) trigger.focus();\n            e.stopPropagation();\n        }, true);","            e.stopPropagation();\n        }, true);"]],"probe":"fetch(document.querySelector('script[src*=\"model-catalog.js\"]').src).then((r) => r.text()).then((t) => !t.includes('if (trigger) trigger.focus();'))"},
   "w86-esc-propagates": {"edits":[["            if (trigger) trigger.focus();\n            e.stopPropagation();\n        }, true);","            if (trigger) trigger.focus();\n        }, true);"]],"probe":"fetch(document.querySelector('script[src*=\"model-catalog.js\"]').src).then((r) => r.text()).then((t) => !t.includes('e.stopPropagation();'))"},
   "w86-focusout-noop": {"edits":[["if (!inside) catalogCloseMenus();",""]],"probe":"!catalogOnFocusIn.toString().includes(\"catalogCloseMenus\")"},
@@ -547,24 +529,19 @@ const CAT_MUTS = {
   "w86-pane-retry-div": {"edits":[["catalogEl('button', { className: 'catalog-pane-retry', type: 'button', 'data-pane-act': 'retry', text: '重试' })","catalogEl('div', { className: 'catalog-pane-retry', 'data-pane-act': 'retry', text: '重试' })"]],"probe":"catalogBuildPane.toString().includes(\"catalogEl('div', { className: 'catalog-pane-retry'\")"},
   "w86-head-role-row": {"file":"Model_Center.html","edits":[["<div class=\"catalog-head\">","<div class=\"catalog-head\" role=\"row\">"]],"probe":"document.querySelector('.catalog-head').getAttribute('role') === 'row'"},
   "w86-group-no-role": {"edits":[["className: 'catalog-group', role: 'listitem', 'data-group': g.id","className: 'catalog-group', 'data-group': g.id"]],"probe":"renderModelsPage.toString().includes(\"className: 'catalog-group', 'data-group': g.id\")"},
-  "w86-empty-no-role": {"edits":[["className: 'catalog-empty', role: 'listitem', text: '暂无模型数据'","className: 'catalog-empty', text: '暂无模型数据'"]],"probe":"renderModelsPage.toString().includes(\"className: 'catalog-empty', text: '暂无模型数据'\")"},
+  "w86-empty-no-role": {"edits":[["if (!filtered) return catalogEl('div', { className: 'catalog-empty', role: 'listitem', text: '没有符合搜索的模型' });","if (!filtered) return catalogEl('div', { className: 'catalog-empty', text: '没有符合搜索的模型' });"]],"probe":"catalogBuildEmpty.toString().includes(\"{ className: 'catalog-empty', text: '没有符合搜索的模型' }\")"},   // R4：空态构建挪进 catalogBuildEmpty，锚点与探针随动；仍改「搜索无结果」那一支（LOW-9 用的就是它）
   "w86-clear-no-focus": {"edits":[["if (allView) allView.focus({ preventScroll: true });",""]],"probe":"!catalogRailClear.toString().includes(\"allView.focus\")"},
   "w86-highlight-no-exit": {"edits":[["function highlightModel(modelId) {\n            catalogSetUnownedMode(false);","function highlightModel(modelId) {\n            void 0;"]],"probe":"highlightModel.toString().includes(\"void 0;\")"},
-  "w82-meta-no-status": {"edits":[["                    catalogEl('span', { className: 'catalog-status-m' }, [catalogBuildStatusBadge(m)]),\n                    catalogBuildAcceptance(accView, 'catalog-cell catalog-acc-m'),","                    catalogBuildAcceptance(accView, 'catalog-cell catalog-acc-m'),"]],"probe":"!catalogBuildEntry.toString().includes('[catalogBuildStatusBadge(m)]')"},
   // —— C4d 预筛修复批新增（HIGH-1 主列换行 / LOW-3 title 与列余量 / LOW-1 / LOW-4 / LOW-5）
   "w82-pre-fix-css": {"file":"Model_Center.html","edits":[[".catalog-main { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; row-gap: 2px; min-width: 0; }",".catalog-main { display: flex; align-items: center; gap: 8px; min-width: 0; }"],[".catalog-main .model-open-btn { flex: 0 0 auto; min-width: 0;",".catalog-main .model-open-btn { flex: 0 1 auto; min-width: 0;"],[".catalog-comment { flex: 1 1 0; min-width: min(4em, 100%);",".catalog-comment { flex: 1 1 auto; min-width: 0;"],[".catalog-tag { flex: 0 1 auto; min-width: 0; max-width: 100%; box-sizing: border-box; overflow: hidden; text-overflow: ellipsis; padding: 1px 6px;",".catalog-tag { flex: 0 0 auto; padding: 1px 6px;"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\".catalog-tag { flex: 0 0 auto; padding: 1px 6px;\") && e.textContent.includes(\".catalog-comment { flex: 1 1 auto; min-width: 0;\"))"},
   "w82-btn-shrinkable": {"file":"Model_Center.html","edits":[[".catalog-main .model-open-btn { flex: 0 0 auto; min-width: 0;",".catalog-main .model-open-btn { flex: 0 1 auto; min-width: 0;"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\".catalog-main .model-open-btn { flex: 0 1 auto; min-width: 0;\"))"},
   "w82-main-nowrap": {"file":"Model_Center.html","edits":[[".catalog-main { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; row-gap: 2px; min-width: 0; }",".catalog-main { display: flex; align-items: center; gap: 8px; row-gap: 2px; min-width: 0; }"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\".catalog-main { display: flex; align-items: center; gap: 8px; row-gap: 2px; min-width: 0; }\"))"},
   "w82-main-nowrap-btn-shrink": {"file":"Model_Center.html","edits":[[".catalog-main { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; row-gap: 2px; min-width: 0; }",".catalog-main { display: flex; align-items: center; gap: 8px; row-gap: 2px; min-width: 0; }"],[".catalog-main .model-open-btn { flex: 0 0 auto; min-width: 0;",".catalog-main .model-open-btn { flex: 0 1 auto; min-width: 0;"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\".catalog-main { display: flex; align-items: center; gap: 8px; row-gap: 2px; min-width: 0; }\") && e.textContent.includes(\".catalog-main .model-open-btn { flex: 0 1 auto; min-width: 0;\"))"},
-  "w82-tag-no-shrink": {"file":"Model_Center.html","edits":[[".catalog-tag { flex: 0 1 auto; min-width: 0; max-width: 100%; box-sizing: border-box; overflow: hidden; text-overflow: ellipsis; padding: 1px 6px;",".catalog-tag { flex: 0 0 auto; padding: 1px 6px;"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\".catalog-tag { flex: 0 0 auto; padding: 1px 6px;\"))"},
-  "w82-acc-124": {"file":"Model_Center.html","edits":[["64px 132px 104px; }","64px 124px 104px; }"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\"64px 124px 104px; }\"))"},
+  "w82-acc-124": {"file":"Model_Center.html","edits":[["68px 132px minmax(104px, 150px) 104px; }","68px 124px minmax(104px, 150px) 104px; }"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\"68px 124px minmax(104px, 150px) 104px; }\"))"},
   "w82-status-no-title": {"edits":[["{ className: 'catalog-cell catalog-status', title: statusBadge.title }","{ className: 'catalog-cell catalog-status' }"]],"probe":"!catalogBuildEntry.toString().includes(\"catalog-status', title:\")"},
   "w82-badge-no-title": {"edits":[["className: 'u-status-badge ' + mdcStatusClass(m.status), title: statusText, text: statusText","className: 'u-status-badge ' + mdcStatusClass(m.status), text: statusText"]],"probe":"!catalogBuildStatusBadge.toString().includes('title: statusText')"},
   "w82-owner-no-title": {"edits":[["{ className: 'catalog-cell catalog-owner', title: ownerTitle, text: ownerText }","{ className: 'catalog-cell catalog-owner', text: ownerText }"]],"probe":"!catalogBuildEntry.toString().includes(\"catalog-owner', title:\")"},
-  "w82-owner-m-no-title": {"edits":[["{ className: 'catalog-owner-m', title: ownerTitle, text: ownerText }","{ className: 'catalog-owner-m', text: ownerText }"]],"probe":"!catalogBuildEntry.toString().includes(\"catalog-owner-m', title:\")"},
-  "w82-acc-twice": {"edits":[["catalogBuildAcceptance(accView, 'catalog-cell catalog-acc-m')","catalogBuildAcceptance(catalogAcceptanceViewOf(m), 'catalog-cell catalog-acc-m')"]],"probe":"catalogBuildEntry.toString().includes(\"catalogBuildAcceptance(catalogAcceptanceViewOf(m), 'catalog-cell catalog-acc-m')\")"},
   "w86-focusin-menu-only": {"edits":[["menu.contains(t) || (catalogTriggerOf(menu) || menu).contains(t)","menu.contains(t)"]],"probe":"catalogOnFocusIn.toString().includes('open.some(menu => menu.contains(t))')"},
-  "w86-leave-no-toggle-fallback": {"edits":[["            if (shown(tg)) tg.focus({ preventScroll: true });\n",""]],"probe":"!catalogLeaveUnowned.toString().includes('tg.focus')"},
   // —— C4d codex 42 收口批新增（42-M1 / 42Ta / 42Tb / 42Tc）
   "w82-btn-hidden-1024": {"file":"Model_Center.html","edits":[[".pane { padding-left: 16px; }",".pane { padding-left: 16px; }\n            .catalog-main .model-open-btn { display: none; }"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\".catalog-main .model-open-btn { display: none; }\"))"},
   "w82-objtable-th-only": {"file":"Model_Center.html","edits":[[".catalog-objtable th:nth-child(3), .catalog-objtable td:nth-child(3), .catalog-objtable th:nth-child(5), .catalog-objtable td:nth-child(5) { display: none; }",".catalog-objtable th:nth-child(3), .catalog-objtable th:nth-child(5) { display: none; }"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\".catalog-objtable th:nth-child(3), .catalog-objtable th:nth-child(5) { display: none; }\"))"},
@@ -572,50 +549,89 @@ const CAT_MUTS = {
   "w82-arrow-rot0": {"file":"Model_Center.html","edits":[[".catalog-flow-arrow { transform: rotate(90deg); }",".catalog-flow-arrow { transform: rotate(0deg); }"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\".catalog-flow-arrow { transform: rotate(0deg); }\"))"},
   "w82-arrow-rot180": {"file":"Model_Center.html","edits":[[".catalog-flow-arrow { transform: rotate(90deg); }",".catalog-flow-arrow { transform: rotate(180deg); }"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\".catalog-flow-arrow { transform: rotate(180deg); }\"))"},
   "w82-arrow-second-unrotated": {"file":"Model_Center.html","edits":[[".catalog-flow-arrow { transform: rotate(90deg); }",".catalog-flow-arrow { transform: rotate(90deg); }\n            .catalog-flow-me ~ .catalog-flow-arrow { transform: none; }"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\".catalog-flow-me ~ .catalog-flow-arrow { transform: none; }\"))"},
-  "w84-ctl-dup": {"edits":[["'aria-controls': 'catalogRailHead catalogRailSecView catalogRailSecLayer catalogRailSecStatus catalogRailSecDomain catalogRailOrphan',","'aria-controls': 'catalogRailHead catalogRailHead catalogRailHead catalogRailHead catalogRailHead catalogRailHead',"]],"probe":"catalogRenderRail.toString().includes(\"'catalogRailHead catalogRailHead catalogRailHead\")"},
-  "w84-ctl-wrong": {"edits":[[" catalogRailSecDomain catalogRailOrphan',"," catalogRail catalogRailOrphan',"]],"probe":"catalogRenderRail.toString().includes(\"catalogRailSecStatus catalogRail catalogRailOrphan'\")"},
-  "w84-ctl-data-section": {"edits":[["return catalogEl('div', { className: 'catalog-rail-sec', id: id }, [","return catalogEl('div', { className: 'catalog-rail-sec', id: id === 'catalogRailSecDomain' ? null : id, title: id }, ["]],"probe":"catalogRailSection.toString().includes(\"id === 'catalogRailSecDomain'\")"},
-  "w84-no-toggle": {"edits":[["catalogRailReconcile(rail, [toggle, head, viewSec, layerSec, statusSec, domainSec, orphan]);","catalogRailReconcile(rail, [head, viewSec, layerSec, statusSec, domainSec, orphan]);"]],"probe":"catalogRenderRail.toString().includes('catalogRailReconcile(rail, [head, viewSec')"},
   "w89-expand-tabindex-neg": {"edits":[["function catalogBuildExpandToggle(m, expanded) {\n            return catalogEl('button', {","function catalogBuildExpandToggle(m, expanded) {\n            const eb = catalogBuildExpandToggleReal(m, expanded); if (String(m.id) === '101') eb.tabIndex = -1; return eb;\n        }\n        function catalogBuildExpandToggleReal(m, expanded) {\n            return catalogEl('button', {"]],"probe":"catalogBuildExpandToggle.toString().includes('eb.tabIndex = -1')"},
-  "w95-date-hidden": {"file":"Model_Center.html","edits":[[".catalog-acc-date { margin-left: 6px; color: #94a3b8; }",".catalog-acc-date { margin-left: 6px; color: #94a3b8; display: none; }"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\".catalog-acc-date { margin-left: 6px; color: #94a3b8; display: none; }\"))"},
-  "w95-date-clip": {"file":"Model_Center.html","edits":[[".catalog-acc-date { margin-left: 6px; color: #94a3b8; }",".catalog-acc-date { margin-left: 6px; color: #94a3b8; display: inline-block; max-width: 20px; overflow: hidden; }"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\"display: inline-block; max-width: 20px; overflow: hidden; }\"))"},
+  "w95-date-hidden": {"file":"Model_Center.html","edits":[[".catalog-acc-date { margin-left: 6px; color: var(--color-text-secondary); }",".catalog-acc-date { margin-left: 6px; color: var(--color-text-secondary); display: none; }"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\".catalog-acc-date { margin-left: 6px; color: var(--color-text-secondary); display: none; }\"))"},
+  "w95-date-clip": {"file":"Model_Center.html","edits":[[".catalog-acc-date { margin-left: 6px; color: var(--color-text-secondary); }",".catalog-acc-date { margin-left: 6px; color: var(--color-text-secondary); display: inline-block; max-width: 20px; overflow: hidden; }"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\"display: inline-block; max-width: 20px; overflow: hidden; }\"))"},
   "w86-focus-rule-transparent": {"file":"Model_Center.html","edits":[["#paginationContainer :focus-visible { outline: 2px solid var(--catalog-focus, #d97706);","#paginationContainer :focus-visible { outline: 2px solid transparent;"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\"#paginationContainer :focus-visible { outline: 2px solid transparent;\"))"},
   "w86-focusin-open-filter": {"edits":[["const open = catalogOpenMenus();\n            if (!open.length) return;\n            const inside","const open = catalogOpenMenus().filter(menu => menu.hidden);\n            if (!open.length) return;\n            const inside"]],"probe":"catalogOnFocusIn.toString().includes('.filter(menu => menu.hidden)')"},
-  "w98-owner-m-no-constraint": {"file":"Model_Center.html","edits":[[".catalog-owner-m { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }",".catalog-owner-m { }"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\".catalog-owner-m { }\"))"},
-  "w98-badge-no-constraint": {"file":"Model_Center.html","edits":[[".catalog-status-m { min-width: 0; max-width: 100%; overflow: hidden; }",".catalog-status-m { }"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\".catalog-status-m { }\"))"},
-  "w98-domain-no-constraint": {"file":"Model_Center.html","edits":[[".catalog-domain { flex: 0 1 auto; min-width: 0; max-width: min(14em, 100%); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }",".catalog-domain { flex: 0 0 auto; white-space: nowrap; }"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\".catalog-domain { flex: 0 0 auto; white-space: nowrap; }\"))"},
-  "w98-meta-no-min0": {"file":"Model_Center.html","edits":[[".catalog-mobile-meta { display: flex; flex: 0 0 100%; min-width: 0; flex-wrap: wrap;",".catalog-mobile-meta { display: flex; flex: 0 0 100%; flex-wrap: wrap;"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\".catalog-mobile-meta { display: flex; flex: 0 0 100%; flex-wrap: wrap;\"))"},
-  "w98-badge-out-of-wrap": {"edits":[["catalogEl('span', { className: 'catalog-status-m' }, [catalogBuildStatusBadge(m)]),","catalogBuildStatusBadge(m),"]],"probe":"!catalogBuildEntry.toString().includes('[catalogBuildStatusBadge(m)]')"},
   "w98-domain-no-title": {"edits":[["title: catalogDomainTitle(m.domain), 'data-domain-code'","'data-domain-code'"]],"probe":"!catalogBuildEntry.toString().includes('catalogDomainTitle(m.domain)')"},
   "w98-domain-title-stale": {"edits":[["                if (t === null) el.removeAttribute('title'); else el.title = t;\n",""]],"probe":"!catalogApplyDomainNames.toString().includes('el.title = t')"},
   "w98-domain-unset-title": {"edits":[["            if (code === null || code === undefined || String(code).trim() === '') return null;\n            return catalogDomainText(code);","            return catalogDomainText(code);"]],"probe":"catalogDomainTitle.toString().indexOf('return null') < 0"},
   "w98-domain-title-rawcode": {"edits":[["title: catalogDomainTitle(m.domain), 'data-domain-code'","title: (m.domain === null || m.domain === undefined || String(m.domain).trim() === '') ? null : String(m.domain), 'data-domain-code'"]],"probe":"!catalogBuildEntry.toString().includes('catalogDomainTitle(m.domain)')"},
-  "w98-impl-auto": {"file":"Model_Center.html","edits":[[".catalog-impl { flex: 1 1 0; min-width: 0;",".catalog-impl { flex: 1 1 auto; min-width: 0;"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\".catalog-impl { flex: 1 1 auto; min-width: 0;\"))"},
+  // —— #250 R2b 第 1b 批：W125（断点排序键）/ W126（列与格）的变异；探针一律读样式源码（断点规则在窄视口才生效，探针不能依赖当前视口）
+  "w125-bp-owner-visible-767": {"file":"Model_Center.html","edits":[[".catalog-head > .catalog-col-domain, .catalog-head > .catalog-col-owner, .catalog-row1 > .catalog-domain, .catalog-row1 > .catalog-ownerbox { display: none; }",".catalog-head > .catalog-col-domain, .catalog-row1 > .catalog-domain, .catalog-row1 > .catalog-ownerbox { display: none; }"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\".catalog-head > .catalog-col-domain, .catalog-row1 > .catalog-domain, .catalog-row1 > .catalog-ownerbox { display: none; }\"))"},
+  "w125-sort-btn-pointer-none-767": {"file":"Model_Center.html","edits":[[".catalog-head .catalog-sort-btn { padding: 3px 1px; }",".catalog-head .catalog-sort-btn { padding: 3px 1px; pointer-events: none; }"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\".catalog-head .catalog-sort-btn { padding: 3px 1px; pointer-events: none; }\"))"},
+  "w126-head-pad-16": {"file":"Model_Center.html","edits":[[".catalog-head { padding: 8px 12px; margin-bottom: 4px;",".catalog-head { padding: 8px 16px; margin-bottom: 4px;"]],"probe":"getComputedStyle(document.querySelector('.catalog-head')).paddingLeft === '16px'"},
+  "w126-rel-left-aligned": {"file":"Model_Center.html","edits":[[".catalog-head-cell.catalog-col-num, .catalog-rel { text-align: right; font-variant-numeric: tabular-nums; }",".catalog-head-cell.catalog-col-num, .catalog-rel { text-align: left; font-variant-numeric: tabular-nums; }"]],"probe":"getComputedStyle(document.querySelector('#modelListBody .catalog-rel')).textAlign === 'left'"},
+  "w126-rel-null-zero": {"edits":[["text: rel === null ? '—' : String(catalogCount(n))","text: String(catalogCount(n))"]],"probe":"!catalogBuildEntry.toString().includes(\"rel === null ? '—' : String(catalogCount(n))\")"},
+  "w126-owner-inline": {"file":"Model_Center.html","edits":[[".catalog-ownerbox { display: flex; flex-direction: column; gap: 1px;",".catalog-ownerbox { display: flex; flex-direction: row; gap: 1px;"]],"probe":"getComputedStyle(document.querySelector('#modelListBody .catalog-ownerbox')).flexDirection === 'row'"},
+  "w126-bp-767-keeps-domain": {"file":"Model_Center.html","edits":[[".catalog-head > .catalog-col-domain, .catalog-head > .catalog-col-owner, .catalog-row1 > .catalog-domain, .catalog-row1 > .catalog-ownerbox { display: none; }",".catalog-head > .catalog-col-owner, .catalog-row1 > .catalog-domain, .catalog-row1 > .catalog-ownerbox { display: none; }"]],"probe":"Array.from(document.styleSheets).some((s) => { try { return Array.from(s.cssRules).some((mr) => mr.media && /768px/.test(mr.conditionText || '') && Array.from(mr.cssRules).some((r) => r.selectorText && r.selectorText.includes('.catalog-col-owner') && r.selectorText.includes('.catalog-row1 > .catalog-domain') && !r.selectorText.includes('.catalog-col-domain') && r.style.display === 'none')); } catch (e) { return false; } })"},
+  "w126-open-btn-pointer-none-767": {"file":"Model_Center.html","edits":[[".catalog-main .model-open-btn { flex: 0 1 100%; }",".catalog-main .model-open-btn { flex: 0 1 100%; pointer-events: none; }"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\".catalog-main .model-open-btn { flex: 0 1 100%; pointer-events: none; }\"))"},
+  // —— #250 R2b 第 1b 批：「R2b 首批测试补强」10 项里落在 CAT 的 6 项各一个变异（补强 2 用已有的 bar-clear-duplicated；补强 7–10 在 V）
+  "w52-pill-tabindex-0": {"edits":[["'hidden', 'value', 'for']","'hidden', 'value', 'for', 'tabindex']"],["type: 'button', 'data-rail': key + ':' + value,","type: 'button', tabindex: '0', 'data-rail': key + ':' + value,"]],"probe":"catalogRailItem.toString().includes(\"type: 'button', tabindex: '0', 'data-rail'\")"},
+  "w88-label-hidden": {"file":"Model_Center.html","edits":[[".catalog-filter-lbl { flex: none; font-size: 13px; color: #475569; }",".catalog-filter-lbl { flex: none; visibility: hidden; font-size: 13px; color: #475569; }"]],"probe":"getComputedStyle(document.querySelector('label[for=\"catalogFilterStatus\"]')).visibility === 'hidden'"},
+  "w99-pill-sel-color-brown": {"file":"Model_Center.html","edits":[[".catalog-pill[aria-pressed=\"true\"] { background: #fffbeb; color: #92400e; border-color: #b45309; font-weight: 600; }",".catalog-pill[aria-pressed=\"true\"] { background: #fffbeb; color: #7c2d12; border-color: #b45309; font-weight: 600; }"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes('color: #7c2d12; border-color: #b45309; font-weight: 600; }'))"},
+  "w99-pill-sel-lbl-weight": {"file":"Model_Center.html","edits":[[".catalog-pill[aria-pressed=\"true\"] { background: #fffbeb; color: #92400e; border-color: #b45309; font-weight: 600; }",".catalog-pill[aria-pressed=\"true\"] { background: #fffbeb; color: #92400e; border-color: #b45309; font-weight: 600; }\n        .catalog-pill[aria-pressed=\"true\"] .catalog-pill-lbl { font-weight: 400; }"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes('.catalog-pill-lbl { font-weight: 400; }'))"},
+  "w99-pill-sel-border-right-clear": {"file":"Model_Center.html","edits":[["color: #92400e; border-color: #b45309; font-weight: 600; }","color: #92400e; border-color: #b45309; border-right-color: transparent; font-weight: 600; }"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes('border-right-color: transparent; font-weight: 600; }'))"},
+  "w56-unowned-visual-first": {"file":"Model_Center.html","edits":[[".catalog-pill-unowned { margin-left: auto; border-style: dashed; }",".catalog-pill-unowned { order: -1; border-style: dashed; }"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes('.catalog-pill-unowned { order: -1; border-style: dashed; }'))"},
+  "w121-layer-dropped-page2": {"edits":[["filters: catalogFilters, sortBy: currentSortBy, sortDir: currentSortDir,\n                page: page === undefined ? currentPage : page","filters: (currentPage > 1 && catalogFilters.domain === '' ? Object.assign({}, catalogFilters, { layer: '' }) : catalogFilters), sortBy: currentSortBy, sortDir: currentSortDir,\n                page: page === undefined ? currentPage : page"]],"probe":"catalogViewRaw.toString().includes(\"currentPage > 1 && catalogFilters.domain === ''\")"},
+  // —— #250 R2b 第 3 批：伴生竖线挂模型格 / 伴生缩进分档 / 中文名 title 的变异（W126 / W98）
+  "w126-bar-on-entry": {"file":"Model_Center.html","edits":[[".catalog-entry.is-companion .catalog-row1 > .catalog-main::before { content: ''; position: absolute; left: 8px; top: 2px; bottom: 2px; width: 2px; border-radius: 1px; background: var(--color-border-strong); pointer-events: none; }",".catalog-entry.is-companion::before { content: ''; position: absolute; left: 102px; top: 6px; bottom: 6px; width: 2px; border-radius: 1px; background: var(--color-border-strong); }"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes('.catalog-entry.is-companion::before { content'))"},
+  "w126-bar-no-pointer-none": {"file":"Model_Center.html","edits":[["background: var(--color-border-strong); pointer-events: none; }","background: var(--color-border-strong); }"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes('background: var(--color-border-strong); }') && !e.textContent.includes('background: var(--color-border-strong); pointer-events: none; }'))"},
+  "w126-pad-1199-zero": {"file":"Model_Center.html","edits":[[".catalog-entry.is-companion .catalog-row1 > .catalog-main { padding-left: 16px; }",".catalog-entry.is-companion .catalog-row1 > .catalog-main { padding-left: 0; }"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes('.catalog-main { padding-left: 0; }'))"},
+  "w126-pad-390-zero": {"file":"Model_Center.html","edits":[[".catalog-entry.is-companion .catalog-row1 > .catalog-main { padding-left: 12px; }",".catalog-entry.is-companion .catalog-row1 > .catalog-main { padding-left: 0; }"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes('.catalog-main { padding-left: 0; }'))"},
+  "w98-comment-no-title": {"edits":[["title: String(m.table_comment), text: m.table_comment","text: m.table_comment"]],"probe":"catalogBuildEntry.toString().includes(\"className: 'catalog-comment', text: m.table_comment\")"},
+  // —— #250 R2b 第 2 批：伴生缩进改在模型格内部之后的两个变异（W126 / W21）
+  "w126-comp-entry-pad-1199": {"file":"Model_Center.html","edits":[[".catalog-entry.is-companion .catalog-row1 > .catalog-main { padding-left: 16px; }",".catalog-entry.is-companion { padding-left: 28px; }"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes('.catalog-entry.is-companion { padding-left: 28px; }'))"},
+  "w21-comp-no-indent": {"file":"Model_Center.html","edits":[[".catalog-entry.is-companion .catalog-row1 > .catalog-main { position: relative; padding-left: 20px; }",".catalog-entry.is-companion .catalog-row1 > .catalog-main { position: relative; padding-left: 0; }"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes('position: relative; padding-left: 0; }'))"},
+  // —— #250 R2b 第 1b 批：W98 两支判据（裁剪格必须在白名单）的变异；操作区、模型格本来不裁剪，给它们加 overflow:hidden 要判红
+  "w98-actions-overflow-hidden": {"file":"Model_Center.html","edits":[[".model-row-actions { display: flex; gap: 6px; align-items: center; justify-content: flex-end; }",".model-row-actions { display: flex; gap: 6px; align-items: center; justify-content: flex-end; overflow: hidden; }"]],"probe":"getComputedStyle(document.querySelector('#modelListBody .model-row-actions')).overflowX === 'hidden'"},
+  "w98-main-overflow-hidden": {"file":"Model_Center.html","edits":[[".catalog-main { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; row-gap: 2px; min-width: 0; }",".catalog-main { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; row-gap: 2px; min-width: 0; overflow: hidden; }"]],"probe":"getComputedStyle(document.querySelector('#modelListBody .catalog-main')).overflowX === 'hidden'"},
+  // —— #250 R2b 收口批 FB-e：排序键标题 / 箭头拆分、媒体条件互补、<768 状态格、祖先链裁剪、竖线几何前提、列可见性、实现说明 title、筛选带第一视觉行、清除按钮 tabindex（探针一律读样式源码 / 计算样式 / 函数源码，并在未变异页面上返回假——tmp/r2b-runs/probe-check.js 逐条核过）
+  "w125-sort-label-clip": {"file":"Model_Center.html","edits":[[".catalog-head-cell .catalog-sort-btn { display: inline-flex; align-items: center; max-width: 100%; box-sizing: border-box; }",".catalog-head-cell .catalog-sort-btn { max-width: 100%; box-sizing: border-box; overflow: hidden; text-overflow: ellipsis; }"],[".catalog-sort-btn .sort-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }",".catalog-sort-btn .sort-label { }"],[".catalog-head-cell .catalog-sort-btn .sort-icon { flex: 0 0 auto; }",".catalog-head-cell .catalog-sort-btn .sort-icon { }"]],"probe":"getComputedStyle(document.querySelector('.catalog-head .catalog-sort-btn')).overflowX === 'hidden'"},
+  "w125-owner-key-in-acc-cell": {"file":"Model_Center.html","edits":[["<div class=\"catalog-head-cell catalog-col-owner\"><button type=\"button\" class=\"catalog-sort-btn\" data-sort-by=\"tech_owner\"><span class=\"sort-label\">负责人 · 最后更新</span><span class=\"sort-icon\">⇅</span></button></div>","<div class=\"catalog-head-cell catalog-col-owner\">负责人 · 最后更新</div>"],["<div class=\"catalog-head-cell catalog-col-acc\"><button type=\"button\" class=\"catalog-sort-btn\" data-sort-by=\"acceptance_at\">","<div class=\"catalog-head-cell catalog-col-acc\"><button type=\"button\" class=\"catalog-sort-btn\" data-sort-by=\"tech_owner\"><span class=\"sort-label\">负责人 · 最后更新</span><span class=\"sort-icon\">⇅</span></button><button type=\"button\" class=\"catalog-sort-btn\" data-sort-by=\"acceptance_at\">"]],"probe":"!!document.querySelector('.catalog-col-acc button[data-sort-by=\"tech_owner\"]')"},
+  "w125-media-int-1199": {"file":"Model_Center.html","edits":[["@media not all and (min-width: 1200px) {","@media (max-width: 1199px) {"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes('@media (max-width: 1199px) {'))"},
+  "w98-status-fixed-72": {"file":"Model_Center.html","edits":[[".catalog-row1 > .catalog-status { order: 2; flex: 0 1 auto; min-width: 72px; max-width: 100%; }",".catalog-row1 > .catalog-status { order: 2; flex: 0 0 72px; }"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes('.catalog-row1 > .catalog-status { order: 2; flex: 0 0 72px; }'))"},
+  "w98-entry-overflow-hidden": {"file":"Model_Center.html","edits":[[".catalog-entry { position: relative; padding: 5px 12px; cursor: pointer; transition: background 0.15s; }",".catalog-entry { position: relative; padding: 5px 12px; cursor: pointer; transition: background 0.15s; overflow: hidden; }"]],"probe":"getComputedStyle(document.querySelector('#modelListBody .catalog-entry')).overflowX === 'hidden'"},
+  "w98-comment-clip": {"file":"Model_Center.html","edits":[[".catalog-comment { flex: 1 1 0; min-width: min(4em, 100%); overflow: hidden; text-overflow: ellipsis;",".catalog-comment { flex: 1 1 0; min-width: min(4em, 100%); overflow: hidden; text-overflow: clip;"]],"probe":"getComputedStyle(document.querySelector('#modelListBody .catalog-comment')).textOverflow === 'clip'"},
+  "w126-bar-main-static": {"file":"Model_Center.html","edits":[[".catalog-entry.is-companion .catalog-row1 > .catalog-main { position: relative; padding-left: 20px; }",".catalog-entry.is-companion .catalog-row1 > .catalog-main { padding-left: 20px; }"]],"probe":"getComputedStyle(document.querySelector('#modelListBody .is-companion .catalog-row1 > .catalog-main')).position === 'static'"},
+  "w126-bar-opacity-0": {"file":"Model_Center.html","edits":[["background: var(--color-border-strong); pointer-events: none; }","background: var(--color-border-strong); pointer-events: none; opacity: 0; }"]],"probe":"getComputedStyle(document.querySelector('#modelListBody .is-companion .catalog-row1 > .catalog-main'), '::before').opacity === '0'"},
+  "w126-bar-bottom-neg": {"file":"Model_Center.html","edits":[["left: 8px; top: 2px; bottom: 2px; width: 2px;","left: 8px; top: 2px; bottom: -40px; width: 2px;"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes('bottom: -40px; width: 2px;'))"},
+  "w56-unowned-wraps-line": {"file":"Model_Center.html","edits":[[".catalog-pill-unowned { margin-left: auto; border-style: dashed; }",".catalog-pill-unowned { margin-left: auto; flex-basis: 100%; border-style: dashed; }"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes('.catalog-pill-unowned { margin-left: auto; flex-basis: 100%; border-style: dashed; }'))"},
+  "w57-clear-tabindex-0": {"edits":[["'hidden', 'value', 'for']","'hidden', 'value', 'for', 'tabindex']"],["n > 0 ? catalogEl('button', { className: 'catalog-filter-clear', type: 'button', 'data-catalog-act': 'rail-clear', text: '清除 ' + n + ' 项' }) : null,","n > 0 ? catalogEl('button', { className: 'catalog-filter-clear', type: 'button', tabindex: '0', 'data-catalog-act': 'rail-clear', text: '清除 ' + n + ' 项' }) : null,"]],"probe":"catalogRenderRail.toString().includes(\"className: 'catalog-filter-clear', type: 'button', tabindex: '0'\")"},
+  // —— #250 R3a（R3 首批测试补强，codex 142-R；每个都用 MC_ONLY=<段> MC_MUT=<名> 验红；探针读样式源码 / 计算样式，在未变异页面上为假——tmp/r3a-runs/probe-check.js 逐条核过）
+  "w98-menu-visibility-hidden": {"file":"Model_Center.html","edits":[[".catalog-menu { position: absolute; top: 100%; right: 0; margin-top: 2px; z-index: 30;",".catalog-menu { position: absolute; top: 100%; right: 0; margin-top: 2px; z-index: 30; visibility: hidden;"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes('margin-top: 2px; z-index: 30; visibility: hidden;'))"},
+  "w56-unowned-visibility-hidden": {"file":"Model_Center.html","edits":[[".catalog-pill-unowned { margin-left: auto; border-style: dashed; }",".catalog-pill-unowned { margin-left: auto; border-style: dashed; visibility: hidden; }"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes('border-style: dashed; visibility: hidden; }'))"},
+  "w126-bar-bg-transparent": {"file":"Model_Center.html","edits":[["background: var(--color-border-strong); pointer-events: none; }","background: transparent; pointer-events: none; }"]],"probe":"getComputedStyle(document.querySelector('#modelListBody .is-companion .catalog-row1 > .catalog-main'), '::before').backgroundColor === 'rgba(0, 0, 0, 0)'"},
+  "w125-sort-icon-visibility-hidden": {"file":"Model_Center.html","edits":[[".catalog-head-cell .catalog-sort-btn .sort-icon { flex: 0 0 auto; }",".catalog-head-cell .catalog-sort-btn .sort-icon { flex: 0 0 auto; visibility: hidden; }"]],"probe":"getComputedStyle(document.querySelector('.catalog-head .catalog-sort-btn .sort-icon')).visibility === 'hidden'"},
+  "w98-status-badge-clip": {"file":"Model_Center.html","edits":[[".catalog-row1 > .catalog-status { order: 2; flex: 0 1 auto; min-width: 72px; max-width: 100%; }",".catalog-row1 > .catalog-status { order: 2; flex: 0 1 auto; min-width: 72px; max-width: 100%; }\n            .catalog-row1 > .catalog-status .u-status-badge { max-width: 20px; overflow: hidden; }"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes('.catalog-status .u-status-badge { max-width: 20px; overflow: hidden; }'))"},
+  // —— #250 R3a FB-f（预筛 MED-1 / LOW-2）
+  "w126-bar-margin-shift": {"file":"Model_Center.html","edits":[["left: 8px; top: 2px; bottom: 2px; width: 2px; border-radius: 1px;","left: 8px; top: 2px; bottom: 2px; width: 2px; margin-left: -24px; border-radius: 1px;"]],"probe":"getComputedStyle(document.querySelector('#modelListBody .is-companion .catalog-row1 > .catalog-main'), '::before').marginLeft === '-24px'"},
+  "w98-menu-below-viewport": {"file":"Model_Center.html","edits":[[".catalog-menu { position: absolute; top: 100%; right: 0; margin-top: 2px; z-index: 30; min-width: 190px;",".catalog-menu { position: absolute; top: 3000px; right: 0; margin-top: 2px; z-index: 30; min-width: 190px;"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes('.catalog-menu { position: absolute; top: 3000px; right: 0;'))"},
   // —— C4e-a 新增（配色 E；改 Model_Center.html 样式 / 配置台 / model-catalog.js；探针确认变异已装载）
-  "w99-scope-root": {"file":"Model_Center.html","edits":[["main.workbench-container, #modelDrawerOverlay, #modelDetailDrawer, #registerModal, #batchImportModal, #validationModal, #designNotesPopover {",":root {"]],"probe":"getComputedStyle(document.documentElement).getPropertyValue('--c-link').trim() === '#3730a3'"},
+  "w99-scope-root": {"file":"Model_Center.html","edits":[["main.workbench-container, #modelDrawerOverlay, #modelDetailDrawer, #registerModal, #batchImportModal, #validationModal, #designNotesPopover {",":root {"]],"probe":"getComputedStyle(document.documentElement).getPropertyValue('--c-link').trim() === '#b45309'"},
   "w99-scope-no-drawer": {"file":"Model_Center.html","edits":[["#modelDrawerOverlay, #modelDetailDrawer, #registerModal","#modelDrawerOverlay, #registerModal"]],"probe":"getComputedStyle(document.getElementById('modelDetailDrawer')).getPropertyValue('--c-link').trim() === ''"},
   "w99-drawer-head-no-override": {"file":"Model_Center.html","edits":[["        #modelDetailDrawer .u-drawer-header { background: var(--drawer-head-bg); color: var(--drawer-head-fg); }\n",""]],"probe":"getComputedStyle(document.querySelector('#modelDetailDrawer .u-drawer-header')).backgroundColor === 'rgb(217, 119, 6)'"},
   "w99-body-bg-missing": {"file":"Model_Center.html","edits":[["        body { background: #f1f5f9; }\n",""]],"probe":"getComputedStyle(document.body).backgroundColor !== 'rgb(241, 245, 249)'"},
-  "w99-body-var-leak": {"file":"Model_Center.html","edits":[["        body { background: #f1f5f9; }\n","        body { background: #f1f5f9; --c-link: #3730a3; }\n"]],"probe":"getComputedStyle(document.body).getPropertyValue('--c-link').trim() === '#3730a3'"},
-  "w99-rail-bg-white": {"file":"Model_Center.html","edits":[[".catalog-rail { --rail-bg: #1e293b;",".catalog-rail { --rail-bg: #fff;"]],"probe":"getComputedStyle(document.getElementById('catalogRail')).backgroundColor === 'rgb(255, 255, 255)'"},
-  "w99-rail-on-amber": {"file":"Model_Center.html","edits":[["--rail-on-bg: #334155; --rail-on-fg: #c7d2fe; --rail-bar: #818cf8;","--rail-on-bg: #fef3c7; --rail-on-fg: #92400e; --rail-bar: #d97706;"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\"--rail-on-bg: #fef3c7; --rail-on-fg: #92400e; --rail-bar: #d97706;\"))"},
-  "w99-link-amber": {"file":"Model_Center.html","edits":[["font-family: Consolas, monospace; color: var(--c-link); font-size: 0.88em; }","font-family: Consolas, monospace; color: #92400e; font-size: 0.88em; }"]],"probe":"getComputedStyle(document.querySelector('#modelListBody .model-open-btn')).color === 'rgb(146, 64, 14)'"},
-  "w99-register-secondary": {"file":"Model_Center.html","edits":[["        #registerNewModelBtn { background: var(--color-accent); border-color: var(--color-accent); color: #fff; }\n",""]],"probe":"getComputedStyle(document.getElementById('registerNewModelBtn')).backgroundColor !== 'rgb(79, 70, 229)'"},
+  "w99-body-var-leak": {"file":"Model_Center.html","edits":[["        body { background: #f1f5f9; }\n","        body { background: #f1f5f9; --c-link: #b45309; }\n"]],"probe":"getComputedStyle(document.body).getPropertyValue('--c-link').trim() === '#b45309'"},
+  "w99-pill-on-slate": {"file":"Model_Center.html","edits":[[".catalog-pill[aria-pressed=\"true\"] { background: #fffbeb; color: #92400e; border-color: #b45309; font-weight: 600; }",".catalog-pill[aria-pressed=\"true\"] { background: #334155; color: #c7d2fe; border-color: #818cf8; font-weight: 600; }"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\".catalog-pill[aria-pressed=\\\"true\\\"] { background: #334155;\"))"},
+  "w99-link-amber": {"file":"Model_Center.html","edits":[["font-family: Consolas, monospace; color: var(--c-link); font-size: 14px; }","font-family: Consolas, monospace; color: #92400e; font-size: 14px; }"]],"probe":"getComputedStyle(document.querySelector('#modelListBody .model-open-btn')).color === 'rgb(146, 64, 14)'"},
+  "w99-register-secondary": {"file":"Model_Center.html","edits":[["        #registerNewModelBtn { background: var(--color-accent); border-color: var(--color-accent); color: #fff; }\n",""]],"probe":"getComputedStyle(document.getElementById('registerNewModelBtn')).backgroundColor !== 'rgb(180, 83, 9)'"},
   "w99-flow-me-amber": {"file":"Model_Center.html","edits":[["padding: 8px 12px; background: var(--color-accent-soft); border: 1px solid var(--color-accent-line); border-radius: 8px; }","padding: 8px 12px; background: #fffbeb; border: 1px solid #fcd34d; border-radius: 8px; }"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\"padding: 8px 12px; background: #fffbeb; border: 1px solid #fcd34d; border-radius: 8px; }\"))"},
   "w99-metable-amber": {"file":"Model_Center.html","edits":[["font-weight: 600; color: var(--c-link); word-break: break-all; }","font-weight: 600; color: #92400e; word-break: break-all; }"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\"font-weight: 600; color: #92400e; word-break: break-all; }\"))"},
   "w99-model-link-amber": {"file":"Model_Center.html","edits":[["font-size: inherit; color: var(--c-link); cursor: pointer; }","font-size: inherit; color: #92400e; cursor: pointer; }"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\"font-size: inherit; color: #92400e; cursor: pointer; }\"))"},
   "w99-menu-hover-amber": {"file":"Model_Center.html","edits":[[".catalog-menu-item:hover:not(:disabled) { background: var(--color-accent-soft); }",".catalog-menu-item:hover:not(:disabled) { background: #fef3c7; }"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\".catalog-menu-item:hover:not(:disabled) { background: #fef3c7; }\"))"},
-  "w99-row-hover-amber": {"file":"Model_Center.html","edits":[[".catalog-entry:hover { background: var(--row-hover); }",".catalog-entry:hover { background: #fffbeb; }"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\".catalog-entry:hover { background: #fffbeb; }\"))"},
+  "w99-row-hover-amber": {"file":"Model_Center.html","edits":[[".catalog-entry:hover { background: var(--row-hover); }",".catalog-entry:hover { background: #eef2ff; }"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\".catalog-entry:hover { background: #eef2ff; }\"))"},
   "w99-sub-amber": {"file":"Model_Center.html","edits":[["color: var(--color-accent-line); font-weight: 400; margin-top: 2px; }","color: #fef3c7; font-weight: 400; margin-top: 2px; }"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\"color: #fef3c7; font-weight: 400; margin-top: 2px; }\"))"},
-  "w99-dim-badge-accent": {"file":"Model_Center.html","edits":[[".catalog-layer-dim { background: #fef3c7; color: #b45309; border: 1px solid #fcd34d; }",".catalog-layer-dim { background: var(--color-accent-soft); color: var(--color-accent); border: 1px solid var(--color-accent-line); }"]],"probe":"getComputedStyle(document.querySelector('#modelListBody .catalog-layer-dim')).color === 'rgb(79, 70, 229)'"},
+  "w99-dim-badge-accent": {"file":"Model_Center.html","edits":[[".catalog-layer-dim { background: #fef3c7; color: #b45309; }",".catalog-layer-dim { background: var(--color-accent-soft); color: var(--color-accent); border: 1px solid var(--color-accent-line); }"]],"probe":"Array.from(document.querySelectorAll('style')).some(e => e.textContent.includes('.catalog-layer-dim { background: var(--color-accent-soft);'))"},
   "w99-custom-tag-accent": {"file":"Model_Center.html","edits":[[".catalog-tag-custom { background: #fef3c7; color: #b45309; }",".catalog-tag-custom { background: var(--color-accent-soft); color: var(--color-accent); }"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\".catalog-tag-custom { background: var(--color-accent-soft); color: var(--color-accent); }\"))"},
-  "w99-acc-warn-accent": {"file":"Model_Center.html","edits":[[".catalog-acc-warn, .catalog-acc-partial { color: #b45309; }",".catalog-acc-warn, .catalog-acc-partial { color: var(--color-accent); }"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\".catalog-acc-warn, .catalog-acc-partial { color: var(--color-accent); }\"))"},
-  "w99-recheck-accent": {"file":"Model_Center.html","edits":[["border-radius: 8px; background: #fef3c7; color: #b45309; font-size: 0.85em; }","border-radius: 8px; background: var(--color-accent-soft); color: var(--color-accent); font-size: 0.85em; }"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\"border-radius: 8px; background: var(--color-accent-soft); color: var(--color-accent); font-size: 0.85em; }\"))"},
+  "w99-acc-warn-accent": {"file":"Model_Center.html","edits":[[".catalog-acc-warn, .catalog-acc-partial { color: #b45309; }",".catalog-acc-warn, .catalog-acc-partial { color: #4f46e5; }"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\".catalog-acc-warn, .catalog-acc-partial { color: #4f46e5; }\"))"},
+  "w99-recheck-accent": {"file":"Model_Center.html","edits":[["border-radius: 8px; background: var(--catalog-need-bg); color: var(--catalog-need-fg); font-size: 12px; }","border-radius: 8px; background: var(--color-accent-soft); color: var(--color-accent); font-size: 12px; }"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\"border-radius: 8px; background: var(--color-accent-soft); color: var(--color-accent); font-size: 12px; }\"))"},
   "w99-w5-old-highlight": {"file":"Model_Center.html","edits":[["#modelListBody [data-focus-highlight] { background: var(--row-sel) !important;","#modelListBody [data-focus-highlight] { background: #fef3c7 !important;"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\"#modelListBody [data-focus-highlight] { background: #fef3c7 !important;\"))"},
-  "w99-w54-old-page": {"edits":[["background:${isActive ? 'var(--color-accent)' : 'white'};","background:${isActive ? '#d97706' : 'white'};"]],"probe":"renderPagination.toString().includes(\"isActive ? '#d97706' : 'white'\")"},
+  "w99-w54-old-page": {"edits":[["background:${isActive ? 'var(--color-accent-soft)' : 'white'};","background:${isActive ? '#d97706' : 'white'};"]],"probe":"renderPagination.toString().includes(\"isActive ? '#d97706' : 'white'\")"},
   // —— C4e 预筛修复批新增（W99：列表选中条目；改 Model_Center.html；探针确认变异已装载）
-  "w99-selected-bar-missing": {"file":"Model_Center.html","edits":[["        #modelListBody .selected-row { background: var(--row-sel) !important; box-shadow: inset 3px 0 0 var(--color-accent); }","        #modelListBody .selected-row { background: var(--row-sel) !important; }"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes('.selected-row { background: var(--row-sel) !important; }'))"},
-  "w99-selected-bg-old": {"file":"Model_Center.html","edits":[["        #modelListBody .selected-row { background: var(--row-sel) !important; box-shadow: inset 3px 0 0 var(--color-accent); }","        #modelListBody .selected-row { background: #ebf5ff !important; box-shadow: inset 3px 0 0 var(--color-accent); }"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes('.selected-row { background: #ebf5ff !important;'))"},
+  "w99-selected-bar-missing": {"file":"Model_Center.html","edits":[["        #modelListBody .selected-row { background: var(--row-sel) !important; box-shadow: inset 3px 0 0 #d97706; }","        #modelListBody .selected-row { background: var(--row-sel) !important; }"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes('.selected-row { background: var(--row-sel) !important; }'))"},
+  "w99-selected-bg-old": {"file":"Model_Center.html","edits":[["        #modelListBody .selected-row { background: var(--row-sel) !important; box-shadow: inset 3px 0 0 #d97706; }","        #modelListBody .selected-row { background: #ebf5ff !important; box-shadow: inset 3px 0 0 #d97706; }"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes('.selected-row { background: #ebf5ff !important;'))"},
   // —— C4e-b 新增（P-U2 弹窗强调色 / ③ 作用域覆盖 / 语义色保持 / 左栏焦点框；改 Model_Center.html；探针确认变异已装载）
   "w100-scope-no-registermodal": {"file":"Model_Center.html","edits":[["main.workbench-container, #modelDrawerOverlay, #modelDetailDrawer, #registerModal, #batchImportModal, #validationModal, #designNotesPopover {","main.workbench-container, #modelDrawerOverlay, #modelDetailDrawer, #batchImportModal, #validationModal, #designNotesPopover {"]],"probe":"Array.from(document.querySelectorAll('style')).some(e => e.textContent.includes(\"main.workbench-container, #modelDrawerOverlay, #modelDetailDrawer, #batchImportModal, #validationModal, #designNotesPopover {\"))"},
   "w100-scope-no-batchimportmodal": {"file":"Model_Center.html","edits":[["main.workbench-container, #modelDrawerOverlay, #modelDetailDrawer, #registerModal, #batchImportModal, #validationModal, #designNotesPopover {","main.workbench-container, #modelDrawerOverlay, #modelDetailDrawer, #registerModal, #validationModal, #designNotesPopover {"]],"probe":"Array.from(document.querySelectorAll('style')).some(e => e.textContent.includes(\"main.workbench-container, #modelDrawerOverlay, #modelDetailDrawer, #registerModal, #validationModal, #designNotesPopover {\"))"},
@@ -630,8 +646,27 @@ const CAT_MUTS = {
 
 
   "w100-scope-no-designnotespopover": {"file":"Model_Center.html","edits":[["main.workbench-container, #modelDrawerOverlay, #modelDetailDrawer, #registerModal, #batchImportModal, #validationModal, #designNotesPopover {","main.workbench-container, #modelDrawerOverlay, #modelDetailDrawer, #registerModal, #batchImportModal, #validationModal {"]],"probe":"Array.from(document.querySelectorAll('style')).some(e => e.textContent.includes(\"main.workbench-container, #modelDrawerOverlay, #modelDetailDrawer, #registerModal, #batchImportModal, #validationModal {\"))"},
-  "w100-btn-batch-amber": {"file":"Model_Center.html","edits":[["style=\"background:var(--color-accent); color:white; padding:10px 20px; border:none; border-radius:6px; cursor:pointer;\">","style=\"background:#d97706; color:white; padding:10px 20px; border:none; border-radius:6px; cursor:pointer;\">"]],"probe":"document.querySelector('#batchImportModal button[onclick*=\"importFile\"]').getAttribute('style').includes('#d97706')"},
+  "w100-btn-batch-amber": {"file":"Model_Center.html","edits":[["#batchImportModal .btn-secondary { background: #fff; color: #334155; border: 1px solid var(--color-border-strong); }","#batchImportModal .btn-secondary { background: #d97706; color: white; border: 1px solid var(--color-border-strong); }"]],"probe":"getComputedStyle(document.querySelector('#batchImportModal button[onclick*=\"importFile\"]')).backgroundColor === 'rgb(217, 119, 6)'"},
+  // R3b：只为新增外观行为配变异；旧键名含 amber 的颜色变异保留键名，替换值须与冻结终值不同。
+  "r3b-extra-primary": {"file":"Model_Center.html","edits":[[".catalog-pageactions .btn-secondary { background: #fff;",".catalog-pageactions .btn-secondary { background: #16a34a;"]],"probe":"Array.from(document.querySelectorAll('style')).some(e => e.textContent.includes('.catalog-pageactions .btn-secondary { background: #16a34a;'))"},
+  "r3b-layer-border": {"file":"Model_Center.html","edits":[[".catalog-layer-dwd { background: #d1fae5; color: #047857; }",".catalog-layer-dwd { background: #d1fae5; color: #047857; border: 1px solid #6ee7b7; }"]],"probe":"getComputedStyle(document.querySelector('.catalog-layer-dwd')).borderTopWidth === '1px'"},
+  "r3b-val-reset-green": {"file":"Model_Center.html","edits":[["btn.style.background = 'var(--color-accent)';","btn.style.background = '#10b981';"]],"probe":"runValidation.toString().includes(\"btn.style.background = '#10b981';\")"},
+  "r3b-sem-confirm-green": {"file":"Model_Center.html","edits":[["btn.style.background = allChecked ? 'var(--color-accent)' : '#9ca3af';","btn.style.background = allChecked ? '#10b981' : '#9ca3af';"]],"probe":"updateSemanticConfirmBtn.toString().includes(\"allChecked ? '#10b981'\")"},
+  "r3b-notes-title-indigo": {"edits":[["font-weight:600; color:var(--c-link); margin-bottom:8px; font-size:12px;","font-weight:600; color:#6366f1; margin-bottom:8px; font-size:12px;"]],"probe":"showDesignNotesPopover.toString().includes('color:#6366f1; margin-bottom:8px')"},
+  "r3b-delete-neutral": {"file":"Model_Center.html","edits":[[".catalog-menu-item[data-act=\"delete\"]:not(:disabled) { color: #dc2626; }",".catalog-menu-item[data-act=\"delete\"]:not(:disabled) { color: #334155; }"]],"probe":"Array.from(document.querySelectorAll('style')).some(e => e.textContent.includes('.catalog-menu-item[data-act=\"delete\"]:not(:disabled) { color: #334155; }'))"},
+  "r3b-a1-modal-hover-inline-wins": {"file":"Model_Center.html","edits":[["#validationModal #btnSemanticConfirm:hover:not(:disabled) { background: var(--color-accent-hover) !important; }","#validationModal #btnSemanticConfirm:hover:not(:disabled) { background: var(--color-accent-hover); }"]],"probe":"Array.from(document.querySelectorAll('style')).some(e => e.textContent.includes('#validationModal #btnSemanticConfirm:hover:not(:disabled) { background: var(--color-accent-hover); }'))"},
 
+  // —— #250 R4（只给新行为配变异；每个都用 MC_ONLY=<段> MC_MUT=<名> 验红；探针读样式源码 / 函数源码，在未变异页面上为假——tmp/r4-runs 的运行记录逐条核过）
+  "r4-skel-no-hide": {"file":"Model_Center.html","edits":[["        #modelListBody[data-catalog-state] ~ #catalogListSkeleton, #modelListBody[data-catalog-state] ~ #catalogListLoading { display: none; }","        /* r4-skel-no-hide */"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes('/* r4-skel-no-hide */'))"},
+  "r4-empty-one-text": {"edits":[["if (total === 0 && !filtered) return catalogEl('div', { className: 'catalog-empty', role: 'listitem', text: '暂无模型' });","if (true) return catalogEl('div', { className: 'catalog-empty', role: 'listitem', text: '暂无模型' });"]],"probe":"catalogBuildEmpty.toString().includes(\"if (true) return catalogEl('div', { className: 'catalog-empty'\")"},
+  "r4-empty-lib-no-clear": {"edits":[["if (total === 0 && !filtered) return catalogEl('div', { className: 'catalog-empty', role: 'listitem', text: '暂无模型' });","if (total === 0) return catalogEl('div', { className: 'catalog-empty', role: 'listitem', text: '暂无模型' });"]],"probe":"catalogBuildEmpty.toString().includes(\"if (total === 0) return catalogEl('div', { className: 'catalog-empty'\")"},   // 146-A A1：库里没有模型时不看筛选，直接「暂无模型」且没有按钮 → 只红 W128 N3 ④
+  "r4-empty-clear-noop": {"edits":[["if (emptyClear && list.contains(emptyClear)) { catalogRailClear(); return; }","if (emptyClear && list.contains(emptyClear)) { return; }"]],"probe":"catalogBindList.toString().includes('list.contains(emptyClear)) { return; }')"},
+  "r4-reduce-no-media": {"file":"Model_Center.html","edits":[["@media (prefers-reduced-motion: reduce) {","@media (max-width: 1px) {"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes('@media (max-width: 1px) {'))"},
+  "r4-owner-hyphen": {"edits":[["const ownerText = ownerHas ? m.tech_owner : '—';","const ownerText = ownerHas ? m.tech_owner : '-';"]],"probe":"catalogBuildEntry.toString().includes(\"ownerHas ? m.tech_owner : '-'\")"},
+  "r4-owner-blank-truthy": {"edits":[["const ownerHas = String(m.tech_owner === null || m.tech_owner === undefined ? '' : m.tech_owner).trim() !== '';","const ownerHas = !!m.tech_owner;"]],"probe":"catalogBuildEntry.toString().includes('const ownerHas = !!m.tech_owner;')"},   // 146-A A2：负责人判空改回真值判断（纯空白算有）→ 只红 W129 N6 纯空白那条
+  "r4-scroll-always-smooth": {"edits":[["return (typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches) ? 'auto' : 'smooth';","return 'smooth';"]],"probe":"catalogScrollBehavior.toString().includes(\"return 'smooth';\")"},   // FB-g：减弱态下滚动 behavior 助手恒返回 smooth
+  "r4-notes-kbd-ignored": {"edits":[["if (notes && list.contains(notes)) catalogDispatchNotes(notes);","if (notes && list.contains(notes) && ev.detail !== 0) catalogDispatchNotes(notes);"]],"probe":"catalogBindList.toString().includes('ev.detail !== 0) catalogDispatchNotes(notes)')"},
+  "r4-modal-ring-off": {"file":"Model_Center.html","edits":[["        #registerModal :focus-visible, #batchImportModal :focus-visible, #validationModal :focus-visible { outline: 2px solid var(--catalog-focus); outline-offset: 2px; }","        /* r4-modal-ring-off */"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes('/* r4-modal-ring-off */'))"},   // 用户 12-08 裁定后：删掉三个弹窗的统一焦点环规则（回到共享 style.css 的 box-shadow / 浏览器默认环）
   "w100-btn-revalidate-static-amber": {"file":"Model_Center.html","edits":[["<button onclick=\"runValidation()\"\n                            style=\"padding:10px 20px; background:var(--color-accent);","<button onclick=\"runValidation()\"\n                            style=\"padding:10px 20px; background:#d97706;"]],"probe":"document.querySelector('#validationResultButtons button[onclick=\"runValidation()\"]').getAttribute('style').includes('#d97706')"},
   "w100-btn-revalidate-ods-amber": {"file":"Model_Center.html","edits":[["padding:10px 20px; background:var(--color-accent); color:white; border:none; border-radius:6px; cursor:pointer; font-size:0.9em;\">\n                        <svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" style=\"vertical-align: middle; margin-right: 4px;\"><polyline points=\"23 4 23 10 17 10\"/><polyline points=\"1 20 1 14 7 14\"/><path d=\"M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15\"/></svg>重新验收\n                    </button>\n                    <button onclick=\"closeValidationModal()\"\n                        style=\"padding:10px 20px; background:#64748b; color:white; border:none; border-radius:6px; cursor:pointer; font-size:0.9em;\">\n                        关闭\n                    </button>\n                </div>`;\n\n        }\n\n        // DIM 层验收结果渲染","padding:10px 20px; background:#d97706; color:white; border:none; border-radius:6px; cursor:pointer; font-size:0.9em;\">\n                        <svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" style=\"vertical-align: middle; margin-right: 4px;\"><polyline points=\"23 4 23 10 17 10\"/><polyline points=\"1 20 1 14 7 14\"/><path d=\"M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15\"/></svg>重新验收\n                    </button>\n                    <button onclick=\"closeValidationModal()\"\n                        style=\"padding:10px 20px; background:#64748b; color:white; border:none; border-radius:6px; cursor:pointer; font-size:0.9em;\">\n                        关闭\n                    </button>\n                </div>`;\n\n        }\n\n        // DIM 层验收结果渲染"]],"probe":"renderValidationResult.toString().includes(\"padding:10px 20px; background:#d97706;\")"},
   "w100-btn-revalidate-dim-amber": {"file":"Model_Center.html","edits":[["padding:10px 20px; background:var(--color-accent); color:white; border:none; border-radius:6px; cursor:pointer; font-size:0.9em;\">\n                        <svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" style=\"vertical-align: middle; margin-right: 4px;\"><polyline points=\"23 4 23 10 17 10\"/><polyline points=\"1 20 1 14 7 14\"/><path d=\"M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15\"/></svg>重新验收\n                    </button>\n                    <button onclick=\"closeValidationModal()\"\n                        style=\"padding:10px 20px; background:#64748b; color:white; border:none; border-radius:6px; cursor:pointer; font-size:0.9em;\">\n                        关闭\n                    </button>\n                </div>`;\n\n        }\n\n        // DIM 语义验收渲染","padding:10px 20px; background:#d97706; color:white; border:none; border-radius:6px; cursor:pointer; font-size:0.9em;\">\n                        <svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" style=\"vertical-align: middle; margin-right: 4px;\"><polyline points=\"23 4 23 10 17 10\"/><polyline points=\"1 20 1 14 7 14\"/><path d=\"M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15\"/></svg>重新验收\n                    </button>\n                    <button onclick=\"closeValidationModal()\"\n                        style=\"padding:10px 20px; background:#64748b; color:white; border:none; border-radius:6px; cursor:pointer; font-size:0.9em;\">\n                        关闭\n                    </button>\n                </div>`;\n\n        }\n\n        // DIM 语义验收渲染"]],"probe":"renderDimValidationResult.toString().includes(\"padding:10px 20px; background:#d97706;\")"},
@@ -664,30 +699,29 @@ const CAT_MUTS = {
 
 
 
-  "w100-val-name-js-amber": {"file":"Model_Center.html","edits":[["<span style=\"color:var(--c-link);\">${tableName}</span>","<span style=\"color:#b45309;\">${tableName}</span>"]],"probe":"openValidationModal.toString().includes(\"<span style=\\\"color:#b45309;\\\">${tableName}</span>\")"},
-  "w100-val-sec-semantic-amber": {"file":"Model_Center.html","edits":[["<div style=\"font-weight:600; color:var(--c-link); margin-bottom:10px;\">${clipIcon}语义审查内容：","<div style=\"font-weight:600; color:#b45309; margin-bottom:10px;\">${clipIcon}语义审查内容："]],"probe":"openValidationModal.toString().includes(\"<div style=\\\"font-weight:600; color:#b45309; margin-bottom:10px;\\\">${clipIcon}语义审查内容：\")"},
-  "w100-val-sec-dimstruct-amber": {"file":"Model_Center.html","edits":[["<div style=\"font-weight:600; color:var(--c-link); margin-bottom:10px;\">${clipIcon}结构验收检查项（10 项）：","<div style=\"font-weight:600; color:#b45309; margin-bottom:10px;\">${clipIcon}结构验收检查项（10 项）："]],"probe":"openValidationModal.toString().includes(\"<div style=\\\"font-weight:600; color:#b45309; margin-bottom:10px;\\\">${clipIcon}结构验收检查项（10 项）：\")"},
-  "w100-val-sec-dimdata-amber": {"file":"Model_Center.html","edits":[["<div style=\"font-weight:600; color:var(--c-link); margin-bottom:10px;\">${clipIcon}数据验收检查项（5 项）：","<div style=\"font-weight:600; color:#b45309; margin-bottom:10px;\">${clipIcon}数据验收检查项（5 项）："]],"probe":"openValidationModal.toString().includes(\"<div style=\\\"font-weight:600; color:#b45309; margin-bottom:10px;\\\">${clipIcon}数据验收检查项（5 项）：\")"},
-  "w100-val-sec-dwdstruct-amber": {"file":"Model_Center.html","edits":[["<div style=\"font-weight:600; color:var(--c-link); margin-bottom:10px;\">${clipIcon}结构验收检查项（7~8 项）：","<div style=\"font-weight:600; color:#b45309; margin-bottom:10px;\">${clipIcon}结构验收检查项（7~8 项）："]],"probe":"openValidationModal.toString().includes(\"<div style=\\\"font-weight:600; color:#b45309; margin-bottom:10px;\\\">${clipIcon}结构验收检查项（7~8 项）：\")"},
-  "w100-val-sec-dwddata-amber": {"file":"Model_Center.html","edits":[["<div style=\"font-weight:600; color:var(--c-link); margin-bottom:10px;\">${clipIcon}数据验收检查项（6 项）：","<div style=\"font-weight:600; color:#b45309; margin-bottom:10px;\">${clipIcon}数据验收检查项（6 项）："]],"probe":"openValidationModal.toString().includes(\"<div style=\\\"font-weight:600; color:#b45309; margin-bottom:10px;\\\">${clipIcon}数据验收检查项（6 项）：\")"},
-  "w100-val-sec-ods-amber": {"file":"Model_Center.html","edits":[["<div style=\"font-weight:600; color:var(--c-link); margin-bottom:10px;\">${clipIcon}验收检查项：","<div style=\"font-weight:600; color:#b45309; margin-bottom:10px;\">${clipIcon}验收检查项："]],"probe":"openValidationModal.toString().includes(\"<div style=\\\"font-weight:600; color:#b45309; margin-bottom:10px;\\\">${clipIcon}验收检查项：\")"},
+  "w100-val-name-js-amber": {"file":"Model_Center.html","edits":[["<span style=\"color:var(--c-link);\">${tableName}</span>","<span style=\"color:#4f46e5;\">${tableName}</span>"]],"probe":"openValidationModal.toString().includes(\"<span style=\\\"color:#4f46e5;\\\">${tableName}</span>\")"},
+  "w100-val-sec-semantic-amber": {"file":"Model_Center.html","edits":[["<div style=\"font-weight:600; color:var(--c-link); margin-bottom:10px;\">${clipIcon}语义审查内容：","<div style=\"font-weight:600; color:#4f46e5; margin-bottom:10px;\">${clipIcon}语义审查内容："]],"probe":"openValidationModal.toString().includes(\"<div style=\\\"font-weight:600; color:#4f46e5; margin-bottom:10px;\\\">${clipIcon}语义审查内容：\")"},
+  "w100-val-sec-dimstruct-amber": {"file":"Model_Center.html","edits":[["<div style=\"font-weight:600; color:var(--c-link); margin-bottom:10px;\">${clipIcon}结构验收检查项（10 项）：","<div style=\"font-weight:600; color:#4f46e5; margin-bottom:10px;\">${clipIcon}结构验收检查项（10 项）："]],"probe":"openValidationModal.toString().includes(\"<div style=\\\"font-weight:600; color:#4f46e5; margin-bottom:10px;\\\">${clipIcon}结构验收检查项（10 项）：\")"},
+  "w100-val-sec-dimdata-amber": {"file":"Model_Center.html","edits":[["<div style=\"font-weight:600; color:var(--c-link); margin-bottom:10px;\">${clipIcon}数据验收检查项（5 项）：","<div style=\"font-weight:600; color:#4f46e5; margin-bottom:10px;\">${clipIcon}数据验收检查项（5 项）："]],"probe":"openValidationModal.toString().includes(\"<div style=\\\"font-weight:600; color:#4f46e5; margin-bottom:10px;\\\">${clipIcon}数据验收检查项（5 项）：\")"},
+  "w100-val-sec-dwdstruct-amber": {"file":"Model_Center.html","edits":[["<div style=\"font-weight:600; color:var(--c-link); margin-bottom:10px;\">${clipIcon}结构验收检查项（7~8 项）：","<div style=\"font-weight:600; color:#4f46e5; margin-bottom:10px;\">${clipIcon}结构验收检查项（7~8 项）："]],"probe":"openValidationModal.toString().includes(\"<div style=\\\"font-weight:600; color:#4f46e5; margin-bottom:10px;\\\">${clipIcon}结构验收检查项（7~8 项）：\")"},
+  "w100-val-sec-dwddata-amber": {"file":"Model_Center.html","edits":[["<div style=\"font-weight:600; color:var(--c-link); margin-bottom:10px;\">${clipIcon}数据验收检查项（6 项）：","<div style=\"font-weight:600; color:#4f46e5; margin-bottom:10px;\">${clipIcon}数据验收检查项（6 项）："]],"probe":"openValidationModal.toString().includes(\"<div style=\\\"font-weight:600; color:#4f46e5; margin-bottom:10px;\\\">${clipIcon}数据验收检查项（6 项）：\")"},
+  "w100-val-sec-ods-amber": {"file":"Model_Center.html","edits":[["<div style=\"font-weight:600; color:var(--c-link); margin-bottom:10px;\">${clipIcon}验收检查项：","<div style=\"font-weight:600; color:#4f46e5; margin-bottom:10px;\">${clipIcon}验收检查项："]],"probe":"openValidationModal.toString().includes(\"<div style=\\\"font-weight:600; color:#4f46e5; margin-bottom:10px;\\\">${clipIcon}验收检查项：\")"},
 
 
 
 
 
 
-  "w100-regsource-bg-amber": {"file":"Model_Center.html","edits":[["margin-top:15px; padding:15px; background:var(--color-accent-soft); border-radius:8px;\">","margin-top:15px; padding:15px; background:#fffbeb; border-radius:8px;\">"]],"probe":"document.getElementById('regSourceSection').getAttribute('style').includes('#fffbeb')"},
-  "w100-regsource-title-amber": {"file":"Model_Center.html","edits":[["<div style=\"font-size:0.9em; color:var(--c-link); font-weight:600; margin-bottom:10px;\"><svg width=\"14\"","<div style=\"font-size:0.9em; color:#b45309; font-weight:600; margin-bottom:10px;\"><svg width=\"14\""]],"probe":"document.getElementById('regSourceSection').firstElementChild.getAttribute('style').includes('#b45309')"},
+  "w100-regsource-bg-amber": {"file":"Model_Center.html","edits":[["margin-top:15px; padding:15px; background:var(--color-accent-soft); border-radius:8px;\">","margin-top:15px; padding:15px; background:#eef2ff; border-radius:8px;\">"]],"probe":"document.getElementById('regSourceSection').getAttribute('style').includes('#eef2ff')"},
+  "w100-regsource-title-amber": {"file":"Model_Center.html","edits":[["<div style=\"font-size:0.9em; color:var(--c-link); font-weight:600; margin-bottom:10px;\"><svg width=\"14\"","<div style=\"font-size:0.9em; color:#4f46e5; font-weight:600; margin-bottom:10px;\"><svg width=\"14\""]],"probe":"document.getElementById('regSourceSection').firstElementChild.getAttribute('style').includes('#4f46e5')"},
   "w100-batch-box-amber": {"file":"Model_Center.html","edits":[["<div style=\"flex:1; padding:20px; background:var(--color-accent-soft); border-radius:8px; border:1px solid var(--color-accent-line);\">","<div style=\"flex:1; padding:20px; background:#fffbeb; border-radius:8px; border:1px solid #fcd34d;\">"]],"probe":"Array.from(document.querySelectorAll('#batchImportModal h4')).find((h) => h.textContent.includes('第二步')).parentElement.getAttribute('style').includes('#fcd34d')"},
-  "w100-batch-title-amber": {"file":"Model_Center.html","edits":[["<h4 style=\"margin:0 0 10px 0; color:var(--c-link);\">","<h4 style=\"margin:0 0 10px 0; color:#b45309;\">"]],"probe":"Array.from(document.querySelectorAll('#batchImportModal h4')).find((h) => h.textContent.includes('第二步')).getAttribute('style').includes('#b45309')"},
+  "w100-batch-title-amber": {"file":"Model_Center.html","edits":[["<h4 style=\"margin:0 0 10px 0; color:var(--c-link);\">","<h4 style=\"margin:0 0 10px 0; color:#4f46e5;\">"]],"probe":"Array.from(document.querySelectorAll('#batchImportModal h4')).find((h) => h.textContent.includes('第二步')).getAttribute('style').includes('#4f46e5')"},
   "w100-batch-note-amber": {"file":"Model_Center.html","edits":[["<div style=\"background:var(--color-accent-soft); padding:15px; border-radius:8px; font-size:0.85em; color:var(--c-link);\">","<div style=\"background:#fef3c7; padding:15px; border-radius:8px; font-size:0.85em; color:#92400e;\">"]],"probe":"Array.from(document.querySelectorAll('#batchImportModal strong')).find((s) => s.textContent.includes('模板说明')).parentElement.getAttribute('style').includes('#fef3c7')"},
 
 
-  "w100-val-name-static-amber": {"file":"Model_Center.html","edits":[["<span id=\"validationTableName\" style=\"color:var(--c-link);\"></span>","<span id=\"validationTableName\" style=\"color:#b45309;\"></span>"]],"probe":"document.getElementById('validationTableName').getAttribute('style').includes('#b45309')"},
+  "w100-val-name-static-amber": {"file":"Model_Center.html","edits":[["<span id=\"validationTableName\" style=\"color:var(--c-link);\"></span>","<span id=\"validationTableName\" style=\"color:#4f46e5;\"></span>"]],"probe":"document.getElementById('validationTableName').getAttribute('style').includes('#4f46e5')"},
   "w100-val-checklist-amber": {"file":"Model_Center.html","edits":[["style=\"background:var(--color-accent-soft); border:1px solid var(--color-accent-line); border-radius:8px; padding:15px; text-align:left; margin-bottom:20px;\">","style=\"background:#fffbeb; border:1px solid #fcd34d; border-radius:8px; padding:15px; text-align:left; margin-bottom:20px;\">"]],"probe":"document.getElementById('validationChecklistBox').getAttribute('style').includes('#fcd34d')"},
-  "w100-sem-batch-tip-accent": {"file":"Model_Center.html","edits":[["<p style=\"margin:10px 0 0 0; color:#b45309;\">","<p style=\"margin:10px 0 0 0; color:var(--c-link);\">"]],"probe":"Array.from(document.querySelectorAll('#batchImportModal p')).find((p) => p.textContent.includes('批量导入的模型状态')).getAttribute('style').includes('var(--c-link)')"},
-  "w100-sem-decision-accent": {"file":"Model_Center.html","edits":[["regDecisionSection.style.background = '#fffbeb';","regDecisionSection.style.background = 'var(--color-accent-soft)';"]],"probe":"openEditModal.toString().includes(\"regDecisionSection.style.background = 'var(--color-accent-soft)';\")"},
+  "w100-sem-batch-tip-accent": {"file":"Model_Center.html","edits":[["<p style=\"margin:10px 0 0 0; color:#b45309;\">","<p style=\"margin:10px 0 0 0; color:#4f46e5;\">"]],"probe":"Array.from(document.querySelectorAll('#batchImportModal p')).find((p) => p.textContent.includes('批量导入的模型状态')).getAttribute('style').includes('#4f46e5')"},
 
 
 
@@ -695,25 +729,20 @@ const CAT_MUTS = {
 
 
 
-  "w100-rail-focus-var-missing": {"file":"Model_Center.html","edits":[["        #catalogRail { --catalog-focus: var(--rail-bar); }\n",""]],"probe":"getComputedStyle(document.getElementById('catalogRail')).getPropertyValue('--catalog-focus').trim() === '#4f46e5'"},
-  "w100-focus-var-on-main": {"file":"Model_Center.html","edits":[["        #catalogRail { --catalog-focus: var(--rail-bar); }\n","        main.workbench-container { --catalog-focus: #818cf8; }\n"]],"probe":"getComputedStyle(document.querySelector('main.workbench-container')).getPropertyValue('--catalog-focus').trim() === '#818cf8'"},
-  "w100-rail-focus-wrong-color": {"file":"Model_Center.html","edits":[["        #catalogRail { --catalog-focus: var(--rail-bar); }\n","        #catalogRail { --catalog-focus: var(--rail-on-fg); }\n"]],"probe":"getComputedStyle(document.getElementById('catalogRail')).getPropertyValue('--catalog-focus').trim() === '#c7d2fe'"},
+  "w100-focus-var-on-main": {"file":"Model_Center.html","edits":[["        .catalog-filter-clear:hover { text-decoration: underline; }\n","        .catalog-filter-clear:hover { text-decoration: underline; }\n        main.workbench-container { --catalog-focus: #818cf8; }\n"]],"probe":"getComputedStyle(document.querySelector('main.workbench-container')).getPropertyValue('--catalog-focus').trim() === '#818cf8'"},
+  "w101-bar-focus-override": {"file":"Model_Center.html","edits":[["        .catalog-filter-clear:hover { text-decoration: underline; }\n","        .catalog-filter-clear:hover { text-decoration: underline; }\n        .catalog-filterbar :focus-visible { outline-color: #818cf8 !important; }\n"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\".catalog-filterbar :focus-visible { outline-color: #818cf8 !important; }\"))"},
   "w100-drawer-head-no-override": {"file":"Model_Center.html","edits":[["        #modelDetailDrawer .u-drawer-header { background: var(--drawer-head-bg); color: var(--drawer-head-fg); }\n",""]],"probe":"getComputedStyle(document.querySelector('#modelDetailDrawer .u-drawer-header')).backgroundColor === 'rgb(217, 119, 6)'"},
-  "w100-reg-confirm-accent": {"file":"Model_Center.html","edits":[["document.getElementById('confirmRegisterBtn').style.background = '#6b7280';","document.getElementById('confirmRegisterBtn').style.background = 'var(--color-accent)';"]],"probe":"openEditModal.toString().includes(\"document.getElementById('confirmRegisterBtn').style.background = 'var(--color-accent)';\")"},
-  "w100-rail-bg-low-contrast": {"file":"Model_Center.html","edits":[[".catalog-rail { --rail-bg: #1e293b;",".catalog-rail { --rail-bg: #818cf8;"]],"probe":"getComputedStyle(document.getElementById('catalogRail')).backgroundColor === 'rgb(129, 140, 248)'"},
+  "w100-reg-confirm-accent": {"file":"Model_Center.html","edits":[["document.getElementById('confirmRegisterBtn').style.background = 'var(--color-accent)';","document.getElementById('confirmRegisterBtn').style.background = '#6b7280';"]],"probe":"openEditModal.toString().includes(\"document.getElementById('confirmRegisterBtn').style.background = '#6b7280';\")"},
+  "w100-bar-bg-low-contrast": {"file":"Model_Center.html","edits":[["padding: 10px 12px; background: #fff; border: 1px solid var(--color-border); border-radius: 8px;","padding: 10px 12px; background: #818cf8; border: 1px solid var(--color-border); border-radius: 8px;"]],"probe":"getComputedStyle(document.getElementById('catalogFilterbar')).backgroundColor === 'rgb(129, 140, 248)'"},
   "w100-drawer-close-no-override": {"file":"Model_Center.html","edits":[["        #modelDetailDrawer .u-drawer-close { color: #cbd5e1; border-radius: 4px; }\n        #modelDetailDrawer .u-drawer-close:hover { color: #fff; background: rgba(255, 255, 255, 0.18); }\n",""]],"probe":"getComputedStyle(document.querySelector('#modelDetailDrawer .u-drawer-close')).color === 'rgb(107, 114, 128)'"},
   "w100-drawer-close-no-hover": {"file":"Model_Center.html","edits":[["        #modelDetailDrawer .u-drawer-close:hover { color: #fff; background: rgba(255, 255, 255, 0.18); }\n",""]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\"#modelDetailDrawer .u-drawer-close { color: #cbd5e1; border-radius: 4px; }\")) && !Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\".u-drawer-close:hover\"))"},
   "w100-drawer-close-hover-dark": {"file":"Model_Center.html","edits":[["#modelDetailDrawer .u-drawer-close:hover { color: #fff;","#modelDetailDrawer .u-drawer-close:hover { color: #111827;"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\".u-drawer-close:hover { color: #111827;\"))"},
   // —— C4e codex 43 收口批 fix43 新增（W99 / W100 / W101 判别力补强；改 Model_Center.html；探针确认变异已装载。eq99-* 是已核实的等价变异，不判红，见 fix43 报告）
-  "eq99-selected-no-important": {"file":"Model_Center.html","edits":[["        #modelListBody .selected-row { background: var(--row-sel) !important; box-shadow: inset 3px 0 0 var(--color-accent); }","        #modelListBody .selected-row { background: var(--row-sel); box-shadow: inset 3px 0 0 var(--color-accent); }"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\"#modelListBody .selected-row { background: var(--row-sel); box-shadow\"))"},
-  "w99-selected-lowspec": {"file":"Model_Center.html","edits":[["        #modelListBody .selected-row { background: var(--row-sel) !important; box-shadow: inset 3px 0 0 var(--color-accent); }","        .selected-row { background: var(--row-sel); box-shadow: inset 3px 0 0 var(--color-accent); }"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\"        .selected-row { background: var(--row-sel); box-shadow\"))"},
+  "eq99-selected-no-important": {"file":"Model_Center.html","edits":[["        #modelListBody .selected-row { background: var(--row-sel) !important; box-shadow: inset 3px 0 0 #d97706; }","        #modelListBody .selected-row { background: var(--row-sel); box-shadow: inset 3px 0 0 #d97706; }"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\"#modelListBody .selected-row { background: var(--row-sel); box-shadow\"))"},
+  "w99-selected-lowspec": {"file":"Model_Center.html","edits":[["        #modelListBody .selected-row { background: var(--row-sel) !important; box-shadow: inset 3px 0 0 #d97706; }","        .selected-row { background: var(--row-sel); box-shadow: inset 3px 0 0 #d97706; }"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\"        .selected-row { background: var(--row-sel); box-shadow\"))"},
   "w99-selected-hover-wins": {"file":"Model_Center.html","edits":[["        .catalog-entry:hover { background: var(--row-hover); }","        #modelListBody .catalog-entry:hover { background: var(--row-hover) !important; }"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\"#modelListBody .catalog-entry:hover { background: var(--row-hover) !important; }\"))"},
   "w99-body-row-open-leak": {"file":"Model_Center.html","edits":[["        body { background: #f1f5f9; }\n","        body { background: #f1f5f9; --row-open: #f5f6ff; }\n"]],"probe":"getComputedStyle(document.body).getPropertyValue('--row-open').trim() === '#f5f6ff'"},
   "w99-body-shared-leak": {"file":"Model_Center.html","edits":[["        body { background: #f1f5f9; }\n","        body { background: #f1f5f9; --color-border-strong: #cbd5e1; }\n"]],"probe":"getComputedStyle(document.body).getPropertyValue('--color-border-strong').trim() === '#cbd5e1'"},
-  "w99-root-rail-leak": {"file":"Model_Center.html","edits":[["        body { background: #f1f5f9; }\n","        body { background: #f1f5f9; }\n        html { --rail-on-pill: #4338ca; }\n"]],"probe":"getComputedStyle(document.documentElement).getPropertyValue('--rail-on-pill').trim() === '#4338ca'"},
-  "w99-bar-content-none": {"file":"Model_Center.html","edits":[[".catalog-rail-item.is-on::before { content: \"\";",".catalog-rail-item.is-on::before { content: none;"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\".catalog-rail-item.is-on::before { content: none;\"))"},
-  "w99-bar-display-none": {"file":"Model_Center.html","edits":[[".catalog-rail-item.is-on::before { content: \"\"; position: absolute;",".catalog-rail-item.is-on::before { content: \"\"; display: none; position: absolute;"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\".catalog-rail-item.is-on::before { content: \\\"\\\"; display: none; position: absolute;\"))"},
-  "w99-bar-zero-height": {"file":"Model_Center.html","edits":[["left: 2px; top: 6px; bottom: 6px; width: 3px; border-radius: 2px; background: var(--rail-bar); }","left: 2px; top: 6px; height: 0; width: 3px; border-radius: 2px; background: var(--rail-bar); }"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\"left: 2px; top: 6px; height: 0; width: 3px;\"))"},
 
 
 
@@ -731,9 +760,9 @@ const CAT_MUTS = {
 
 
 
-  "w100-root-hidden-designnotes": {"file":"Model_Center.html","edits":[["        #catalogRail { --catalog-focus: var(--rail-bar); }\n","        #catalogRail { --catalog-focus: var(--rail-bar); }\n        #designNotesPopover { display: none !important; }\n"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\"#designNotesPopover { display: none !important; }\"))"},
-  "w100-focus-width-rail-0": {"file":"Model_Center.html","edits":[["        #catalogRail { --catalog-focus: var(--rail-bar); }\n","        #catalogRail { --catalog-focus: var(--rail-bar); }\n        #catalogRail :focus-visible { outline-width: 0 !important; }\n"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\"#catalogRail :focus-visible { outline-width: 0 !important; }\"))"},
-  "w100-focus-width-list-0": {"file":"Model_Center.html","edits":[["        #catalogRail { --catalog-focus: var(--rail-bar); }\n","        #catalogRail { --catalog-focus: var(--rail-bar); }\n        #modelListBody :focus-visible { outline-width: 0 !important; }\n"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\"#modelListBody :focus-visible { outline-width: 0 !important; }\"))"},
+  "w100-root-hidden-designnotes": {"file":"Model_Center.html","edits":[["        .catalog-filter-clear:hover { text-decoration: underline; }\n","        .catalog-filter-clear:hover { text-decoration: underline; }\n        #designNotesPopover { display: none !important; }\n"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\"#designNotesPopover { display: none !important; }\"))"},
+  "w101-bar-focus-width-0": {"file":"Model_Center.html","edits":[["        .catalog-filter-clear:hover { text-decoration: underline; }\n","        .catalog-filter-clear:hover { text-decoration: underline; }\n        .catalog-filterbar :focus-visible { outline-width: 0 !important; }\n"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\".catalog-filterbar :focus-visible { outline-width: 0 !important; }\"))"},
+  "w100-focus-width-list-0": {"file":"Model_Center.html","edits":[["        .catalog-filter-clear:hover { text-decoration: underline; }\n","        .catalog-filter-clear:hover { text-decoration: underline; }\n        #modelListBody :focus-visible { outline-width: 0 !important; }\n"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\"#modelListBody :focus-visible { outline-width: 0 !important; }\"))"},
   // —— C5：抽屉概览（W102–W107；C5d-1 起时间线「验收后」W106 与抽屉写后重载 W108 及其变异已随抽屉瘦身删除，剩下的锚点随新版式改在 mdcStatusRows 等函数上）；改 Model_Center.html；探针确认变异已装载。eq107-abort-only-off 是已核实的等价变异，不判红，见 W107 注释
   "w102-drawer-uses-list": {"file":"Model_Center.html","edits":[["const rows = [['最近验收', mdcAcceptanceValue(m.acceptance)]];","const rows = [['最近验收', mdcAcceptanceValue((allModelsData.find(x => String(x.id) === String(m.id)) || {}).acceptance)]];"]],"probe":"mdcStatusRows.toString().includes(\"allModelsData.find(x => String(x.id) === String(m.id))\")"},
   "w102-date-mmdd": {"file":"Model_Center.html","edits":[["text: mdcNormTime(acc.at).slice(0, 16) || String(acc.at)","text: v.date"]],"probe":"mdcAcceptanceValue.toString().includes(\"className: 'mdc-acc-date', text: v.date\")"},
@@ -750,7 +779,7 @@ const CAT_MUTS = {
   "w103-null-as-none": {"file":"Model_Center.html","edits":[["text: '验收状态暂不可用' }));","text: '无验收' }));"]],"probe":"mdcAcceptanceValue.toString().includes(\"text: '无验收' }));\")"},
   "w103-unknown-throws": {"file":"Model_Center.html","edits":[["try { v = ModelCatalogCore.acceptanceView(acc); } catch (e) { console.warn('[模型抽屉] 验收摘要无法识别：', e && e.message); }","v = ModelCatalogCore.acceptanceView(acc);"]],"probe":"!mdcAcceptanceValue.toString().includes(\"catch (e)\")"},
   "w102-stale-text-plain": {"file":"Model_Center.html","edits":[["text: v.kind === 'stale' ? mdcStaleLead(acc) + v.text : v.text","text: v.text"]],"probe":"!mdcAcceptanceValue.toString().includes(\"mdcStaleLead\")"},
-  "w102-recheck-accent": {"file":"Model_Center.html","edits":[["#modelDrawerBody .mdc-acc-recheck { padding: 1px 6px; border-radius: 8px; background: #fef3c7; color: #b45309;","#modelDrawerBody .mdc-acc-recheck { padding: 1px 6px; border-radius: 8px; background: var(--color-accent); color: #fff;"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\"#modelDrawerBody .mdc-acc-recheck { padding: 1px 6px; border-radius: 8px; background: var(--color-accent); color: #fff;\"))"},
+  "w102-recheck-accent": {"file":"Model_Center.html","edits":[["#modelDrawerBody .mdc-acc-recheck { padding: 1px 6px; border-radius: 8px; background: var(--catalog-need-bg); color: var(--catalog-need-fg);","#modelDrawerBody .mdc-acc-recheck { padding: 1px 6px; border-radius: 8px; background: var(--color-accent); color: #fff;"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\"#modelDrawerBody .mdc-acc-recheck { padding: 1px 6px; border-radius: 8px; background: var(--color-accent); color: #fff;\"))"},
   "w104-empty-not-weak": {"file":"Model_Center.html","edits":[["#modelDrawerBody .mdc-prose-empty { color: var(--color-text-muted, #94a3b8); }","#modelDrawerBody .mdc-prose-empty { color: #111827; }"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\"#modelDrawerBody .mdc-prose-empty { color: #111827; }\"))"},
   "w104-companion-never-notes": {"file":"Model_Center.html","edits":[["if (detail.kind !== 'companion' || hasImpl) {","if (detail.kind !== 'companion') {"]],"probe":"mdcStatusRows.toString().includes(\"if (detail.kind !== 'companion') {\")"},
   "w105-prose-innerhtml": {"file":"Model_Center.html","edits":[["return mdcEl('span', { className: has ? 'mdc-prose' : 'mdc-prose mdc-prose-empty', text: has ? String(text) : emptyText });","const el = mdcEl('span', { className: has ? 'mdc-prose' : 'mdc-prose mdc-prose-empty' }); el.innerHTML = has ? String(text) : emptyText; return el;"]],"probe":"mdcProseValue.toString().includes(\"el.innerHTML = has ?\")"},
@@ -794,7 +823,7 @@ const CAT_MUTS = {
   "w117r1-ods-by-kind": {"file":"Model_Center.html","edits":[["if (detail.kind !== 'companion' && detail.identity.layer === 'ODS') {","if (detail.kind === 'ods') {"]],"probe":"mdcSummaryRows.toString().includes(\"if (detail.kind === 'ods') {\")"},
   "w117r1-sub-not-cleared": {"file":"Model_Center.html","edits":[["document.getElementById('modelDrawerSub').textContent = '';   // 每次打开或切换都清副标题，免得新请求失败（404 等）时残留上一个模型的描述与编号","void 0;"]],"probe":"!openModelDrawer.toString().includes(\"modelDrawerSub\")"},
   "w117r1-sub-innerhtml": {"file":"Model_Center.html","edits":[["document.getElementById('modelDrawerSub').textContent =\n                (detail.identity.tableComment","document.getElementById('modelDrawerSub').innerHTML =\n                (detail.identity.tableComment"]],"probe":"renderModelDrawer.toString().includes(\"modelDrawerSub').innerHTML\")"},
-  "w117r1-origin-current": {"file":"Model_Center.html","edits":[["const closedId = mdcCtx ? mdcCtx.originId : null;","const closedId = mdcCtx ? mdcCtx.modelId : null;"]],"probe":"closeModelDrawer.toString().includes(\"mdcCtx.modelId : null\")"},
+  "w117r1-origin-current": {"file":"Model_Center.html","edits":[["const closedId = mdcCtx ? mdcCtx.originId : null;","const closedId = mdcCtx ? mdcCtx.modelId : null;"]],"probe":"closeModelDrawer.toString().includes(\"const closedId = mdcCtx ? mdcCtx.modelId : null;\")"},
   "w107-race-detail": {"file":"Model_Center.html","edits":[["const onNavAbort = () => { holder.reason = 'navigation'; holder.aborter.abort(); };","const onNavAbort = () => {};"],["const res = await mdcRequest(ctx, `/api/models/${ctx.modelId}`);\n                if (!mdcGuard(ctx) || !res) { return; }","const res = await mdcRequest(ctx, `/api/models/${ctx.modelId}`);\n                if (!res) { return; }"],["const model = await res.json();\n                if (!mdcGuard(ctx)) { return; }\n                // 请求与解析成功后，归一化和渲染共用一处页面脚本错误处理。","const model = await res.json();\n                // 请求与解析成功后，归一化和渲染共用一处页面脚本错误处理。"]],"probe":"loadModelDrawerDetail.toString().includes(\"const model = await res.json();\\n                // 请求与解析成功后，归一化和渲染共用一处页面脚本错误处理。\") && mdcRequest.toString().includes(\"const onNavAbort = () => {};\")"},
   "w107-guards-only-off": {"file":"Model_Center.html","edits":[["const res = await mdcRequest(ctx, `/api/models/${ctx.modelId}`);\n                if (!mdcGuard(ctx) || !res) { return; }","const res = await mdcRequest(ctx, `/api/models/${ctx.modelId}`);\n                if (!res) { return; }"],["const model = await res.json();\n                if (!mdcGuard(ctx)) { return; }\n                // 请求与解析成功后，归一化和渲染共用一处页面脚本错误处理。","const model = await res.json();\n                // 请求与解析成功后，归一化和渲染共用一处页面脚本错误处理。"]],"probe":"loadModelDrawerDetail.toString().includes(\"const model = await res.json();\\n                // 请求与解析成功后，归一化和渲染共用一处页面脚本错误处理。\")"},
   "eq107-abort-only-off": {"file":"Model_Center.html","edits":[["const onNavAbort = () => { holder.reason = 'navigation'; holder.aborter.abort(); };","const onNavAbort = () => {};"]],"probe":"mdcRequest.toString().includes(\"const onNavAbort = () => {};\")"},
@@ -917,6 +946,109 @@ const CAT_MUTS = {
   "w116r3-noid-ignored": { file: 'Model_Center.html', edits: [["} else if (editMode === '1') {", "} else if (editMode === '1' && modelId) { /* w116r3-noid-ignored */"]], probe: "fetch('/Model_Center.html').then((r) => r.text()).then((t) => t.includes('/* w116r3-noid-ignored */'))" },
   "w116r3-focus-locate-first": { file: 'Model_Center.html', edits: [["const cleaned = new URL(window.location.href);\n                    cleaned.searchParams.delete('focus');", "focusCatalogModel(focusParam); /* w116r3-focus-locate-first */\n                    const cleaned = new URL(window.location.href);\n                    cleaned.searchParams.delete('focus');"], ["window.history.replaceState({}, '', cleaned.pathname + cleaned.search);\n                    focusCatalogModel(focusParam);", "window.history.replaceState({}, '', cleaned.pathname + cleaned.search);"]], probe: "fetch('/Model_Center.html').then((r) => r.text()).then((t) => t.includes('/* w116r3-focus-locate-first */'))" },
   "c7-reenable-dev-link": { file: 'Model_Center.html', edits: [["} else if (editMode === '1') {", "} else if (urlParams.get('dev') === '1' && modelId) { window.location.replace(workbenchUrl(modelId, 'dev')); /* c7-reenable-dev-link */ } else if (editMode === '1') {"]], probe: "fetch('/Model_Center.html').then(r => r.text()).then(s => s.includes('/* c7-reenable-dev-link */'))" },
+  // —— #250 R2a 新增（W121–W124、W76b、W99 / W101 改读对应的变异；首红见各自探针与报告的变异表）
+  "sw-pick-resets-query": {"edits":[["const r = ModelCatalogCore.setFilter(catalogSyncState(), key, next);","document.getElementById('searchKeyword').value = '';\n            const r = ModelCatalogCore.setFilter(catalogSyncState(), key, next);"]],"probe":"catalogRailPick.toString().includes(\"getElementById('searchKeyword').value = ''\")"},
+  "sw-select-domain-as-status": {"edits":[["catalogRailPick(sel.getAttribute('data-rail-group') + ':' + sel.value);","catalogRailPick('status:' + sel.value);"]],"probe":"catalogBindRail.toString().includes(\"catalogRailPick('status:' + sel.value)\")"},
+  "sw-clear-focus-to-unowned": {"edits":[["            if (allView) allView.focus({ preventScroll: true });","            const swU = document.getElementById('catalogRailUnowned'); if (swU) swU.focus({ preventScroll: true });"]],"probe":"catalogRailClear.toString().includes(\"getElementById('catalogRailUnowned')\")"},
+  "sw-same-click-resets-page": {"edits":[["if (next === cur) return;","if (next === cur) { currentPage = 1; renderModelsPage(); return; }"]],"probe":"catalogRailPick.toString().includes('next === cur) { currentPage = 1;')"},
+  "sw-toggle-unowned-resets-page": {"edits":[["            catalogSetUnownedMode(!catalogUnownedMode);","            currentPage = 1;\n            catalogSetUnownedMode(!catalogUnownedMode);"]],"probe":"catalogToggleUnowned.toString().includes('currentPage = 1;')"},
+  "sw-pick-no-exit-unowned": {"edits":[["            catalogSetUnownedMode(false);   // 4c：未归属模式下点任一筛选项——先退出（同「返回」），再按 4b 现行为执行\n",""]],"probe":"!catalogRailPick.toString().includes('catalogSetUnownedMode(false)')"},
+  "sw-leave-no-refocus-switch": {"edits":[["            if (un && un.getClientRects().length > 0) un.focus({ preventScroll: true });   // display:none 的元素（含 display:none 祖先下的）没有盒子，focus() 会静默失败\n",""]],"probe":"!catalogLeaveUnowned.toString().includes('un.focus(')"},
+  "sw-toolbar-visible-in-unowned": {"file":"Model_Center.html","edits":[["#modelListSection.is-unowned > .catalog-wrap, #modelListSection.is-unowned > #paginationContainer { display: none !important; }","#modelListSection.is-unowned > #paginationContainer { display: none !important; }"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\"#modelListSection.is-unowned > #paginationContainer { display: none !important; }\") && !e.textContent.includes(\"#modelListSection.is-unowned > .catalog-wrap, #modelListSection.is-unowned > #paginationContainer { display: none !important; }\"))"},
+  "hd-link-wrong-spec": {"edits":[["if (link && stale.contains(link)) catalogRailPick('view:stale');","if (link && stale.contains(link)) catalogRailPick('view:pending');"]],"probe":"catalogBindRail.toString().includes(\"catalogRailPick('view:pending')\")"},
+  "hd-link-no-toggle": {"edits":[["if (link && stale.contains(link)) catalogRailPick('view:stale');","if (link && stale.contains(link) && catalogRailValue('view') !== 'stale') catalogRailPick('view:stale');"]],"probe":"catalogBindRail.toString().includes(\"catalogRailValue('view') !== 'stale'\")"},
+  "hd-m0-button": {"edits":[["m > 0 ? catalogEl('button', { className: 'catalog-recheck-link'","true ? catalogEl('button', { className: 'catalog-recheck-link'"]],"probe":"catalogRenderRecheckInfo.toString().includes('true ? catalogEl')"},
+  "hd-pre-arrival-zero": {"edits":[["            const c = catalogRailCounts;\n            if (!c) { catalogRailReconcile(box, []); return; }","            const c = catalogRailCounts || ModelCatalogCore.railCounts([]);"],["            const bar = document.getElementById('catalogFilterbar');\n            if (!bar) return;\n            const focused = document.activeElement;","            catalogRenderRecheckInfo();\n            const bar = document.getElementById('catalogFilterbar');\n            if (!bar) return;\n            const focused = document.activeElement;"]],"probe":"catalogRenderRecheckInfo.toString().includes('railCounts([])') && catalogRenderRail.toString().includes('catalogRenderRecheckInfo()')"},
+  "rail-select-recreated": {"edits":[["return catalogEl('select', { className: 'catalog-filter-select', id: id,","return catalogEl('select', { className: 'catalog-filter-select', id: id + Math.random(),"]],"probe":"catalogRailSelect.toString().includes('id + Math.random()')"},
+  "rail-option-key-random": {"edits":[["if (el.tagName === 'OPTION') return 'o:' + el.getAttribute('value');","if (el.tagName === 'OPTION') return 'o:' + Math.random();"]],"probe":"catalogRailKey.toString().includes(\"'o:' + Math.random()\")"},
+  "tab-visual-order-mismatch": {"file":"Model_Center.html","edits":[["        .catalog-filter-clear:hover { text-decoration: underline; }\n","        .catalog-filter-clear:hover { text-decoration: underline; }\n        #catalogFilterRow2 > #catalogFilterDomain { order: -1; }\n"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\"#catalogFilterRow2 > #catalogFilterDomain { order: -1; }\"))"},
+  "bar-pill-overlap": {"file":"Model_Center.html","edits":[["        .catalog-filter-clear:hover { text-decoration: underline; }\n","        .catalog-filter-clear:hover { text-decoration: underline; }\n        .catalog-pill[data-rail=\"layer:DIM\"] { margin-left: -60px; }\n"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\".catalog-pill[data-rail=\\\"layer:DIM\\\"] { margin-left: -60px; }\"))"},
+  // —— #250 R2a 修复批 FB-a 新增（每个都用 MC_ONLY=<段> MC_MUT=<名> 验红；首红与红集见 FB-a 报告的变异表）
+  "rail-view-all-not-pressed": {"edits":[["const on = catalogRailSame(key, catalogRailValue(key), value);","const on = catalogRailSame(key, catalogRailValue(key), value) && !(key === 'view' && value === '');"]],"probe":"catalogRailItem.toString().includes(\"&& !(key === 'view' && value === '')\")"},
+  "rail-layer-extra-pressed": {"edits":[["const on = catalogRailSame(key, catalogRailValue(key), value);","const on = catalogRailSame(key, catalogRailValue(key), value) || (key === 'layer' && value === 'ADS' && !!catalogFilters.layer && catalogFilters.layer !== 'all');"]],"probe":"catalogRailItem.toString().includes(\"value === 'ADS' && !!catalogFilters.layer\")"},
+  "w99-bar-id-declares-token": {"file":"Model_Center.html","edits":[["        .catalog-filter-clear:hover { text-decoration: underline; }\n","        .catalog-filter-clear:hover { text-decoration: underline; }\n        #catalogFilterbar { --bar-x: 1px; }\n"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes('#catalogFilterbar { --bar-x: 1px; }'))"},
+  "sw-pick-leave-instead-of-exit": {"edits":[["catalogSetUnownedMode(false);   // 4c：未归属模式下点任一筛选项——先退出（同「返回」），再按 4b 现行为执行","if (catalogUnownedMode) catalogLeaveUnowned();   // 4c：未归属模式下点任一筛选项——先退出（同「返回」），再按 4b 现行为执行"]],"probe":"catalogRailPick.toString().includes('if (catalogUnownedMode) catalogLeaveUnowned();')"},
+  "rail-view-double-pressed": {"edits":[["const on = catalogRailSame(key, catalogRailValue(key), value);","const on = catalogRailSame(key, catalogRailValue(key), value) || (key === 'view' && value === '');"]],"probe":"catalogRailItem.toString().includes(\"|| (key === 'view' && value === '')\")"},
+  "hd-link-node-recreated": {"edits":[["catalogEl('span', { id: 'catalogRecheckPre', text: '，其中 ' }),","(box.replaceChildren(), catalogEl('span', { id: 'catalogRecheckPre', text: '，其中 ' })),"]],"probe":"catalogRenderRecheckInfo.toString().includes('box.replaceChildren()')"},
+  "bar-layout-beside": {"file":"Model_Center.html","edits":[[".catalog-filterbar { display: flex; flex-direction: column; gap: 9px;",".catalog-filterbar { position: absolute; right: 0; top: 0; width: 320px; display: flex; flex-direction: column; gap: 9px;"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes('.catalog-filterbar { position: absolute; right: 0; top: 0; width: 320px;'))"},
+  "bar-position-sticky": {"file":"Model_Center.html","edits":[[".catalog-filterbar { display: flex; flex-direction: column; gap: 9px;",".catalog-filterbar { position: sticky; top: 0; z-index: 5; display: flex; flex-direction: column; gap: 9px;"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes('.catalog-filterbar { position: sticky; top: 0; z-index: 5;'))"},
+  "w99-pill-border-color": {"file":"Model_Center.html","edits":[["border-color: #b45309; font-weight: 600; }","border-color: #6b7280; font-weight: 600; }"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes('border-color: #6b7280; font-weight: 600; }'))"},
+  "w99-bar-declares-token": {"file":"Model_Center.html","edits":[["        .catalog-filter-clear:hover { text-decoration: underline; }\n","        .catalog-filter-clear:hover { text-decoration: underline; }\n        .catalog-pill { --rail-x: 1px; }\n"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes('.catalog-pill { --rail-x: 1px; }'))"},
+  "bar-select-no-pointer": {"file":"Model_Center.html","edits":[["        .catalog-filter-clear:hover { text-decoration: underline; }\n","        .catalog-filter-clear:hover { text-decoration: underline; }\n        .catalog-filter-select { pointer-events: none; }\n"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes(\".catalog-filter-select { pointer-events: none; }\"))"},
+  // —— #250 R2a 修复批 FB-c 新增（每个都用 MC_ONLY=<段> MC_MUT=<名> 验红；红集见 FB-c 报告的变异表）
+  "rail-list-no-held-focus": {"edits":[["if (held !== '' && !rows.some(r => catalogRailSame(key, r.value, held))) rows.push({ value: held, count: 0 });",""]],"probe":"!catalogRailList.toString().includes('rows.some(r => catalogRailSame(key, r.value, held))')"},
+  "hd-no-refocus-on-zero": {"edits":[["if (pill) pill.focus({ preventScroll: true });",""]],"probe":"!catalogRenderRecheckInfo.toString().includes('pill.focus(')"},
+  "w99-pill-on-color-only": {"file":"Model_Center.html","edits":[[".catalog-pill[aria-pressed=\"true\"] { background: #fffbeb; color: #92400e;",".catalog-pill[aria-pressed=\"true\"] { background: #fffbeb; color: #c7d2fe;"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes('{ background: #fffbeb; color: #c7d2fe;'))"},
+  "w99-pill-weight-400": {"file":"Model_Center.html","edits":[["border-color: #b45309; font-weight: 600; }","border-color: #b45309; font-weight: 400; }"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes('border-color: #b45309; font-weight: 400; }'))"},
+  "w99-pill-border-width-0": {"file":"Model_Center.html","edits":[["border-color: #b45309; font-weight: 600; }","border-color: #b45309; border-width: 0; font-weight: 600; }"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes('border-color: #b45309; border-width: 0; font-weight: 600; }'))"},
+  "w99-pill-n-on-amber": {"file":"Model_Center.html","edits":[["        .catalog-pill.is-warn .catalog-pill-n { color: #b93815; font-weight: 700; }\n","        .catalog-pill[aria-pressed=\"true\"] .catalog-pill-n { color: #92400e; }\n        .catalog-pill.is-warn .catalog-pill-n { color: #b93815; font-weight: 700; }\n"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes('.catalog-pill[aria-pressed=\"true\"] .catalog-pill-n { color: #92400e; }'))"},
+  "w99-pill-n-warn-on-slate": {"file":"Model_Center.html","edits":[["        .catalog-pill.is-warn .catalog-pill-n { color: #b93815; font-weight: 700; }\n","        .catalog-pill.is-warn .catalog-pill-n { color: #b93815; font-weight: 700; }\n        .catalog-pill[aria-pressed=\"true\"] .catalog-pill-n { color: #475569; }\n"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes('.catalog-pill[aria-pressed=\"true\"] .catalog-pill-n { color: #475569; }'))"},
+  "w99-bar-media-declares-token": {"file":"Model_Center.html","edits":[["        .catalog-filter-clear:hover { text-decoration: underline; }\n","        .catalog-filter-clear:hover { text-decoration: underline; }\n        @media (min-width: 1px) { #catalogFilterbar { --bar-m: 1px; } }\n"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes('@media (min-width: 1px) { #catalogFilterbar { --bar-m: 1px; } }'))"},
+  "rail-select-index-unset": {"edits":[["if (sel && sel.value !== catalogRailValue(k)) sel.value = catalogRailValue(k);","if (sel) sel.selectedIndex = -1;"]],"probe":"catalogRenderRail.toString().includes('sel.selectedIndex = -1')"},
+  "rail-option-update-skipped": {"edits":[["            catalogRailReconcile(oldEl, Array.from(freshEl.children));","            if (!(oldEl.tagName === 'SELECT' && oldEl.options.length > 1)) catalogRailReconcile(oldEl, Array.from(freshEl.children));"]],"probe":"catalogRailPatch.toString().includes(\"oldEl.tagName === 'SELECT' && oldEl.options.length > 1\")"},
+  "rail-focus-replaced-node": {"edits":[["if (r !== null) return 'r:' + r;","if (r !== null) return 'r:' + r + (r === 'layer:DIM' && el.getAttribute('aria-pressed') === 'true' ? ':' + Math.random() : '');"],["if (focused && focused !== document.activeElement && bar.contains(focused)) focused.focus({ preventScroll: true });   // codex 41-L1","if (focused && focused !== document.activeElement) { const sp = focused.getAttribute && focused.getAttribute('data-rail'); const again = sp ? bar.querySelector('[data-rail=\"' + sp + '\"]') : null; if (again) again.focus({ preventScroll: true }); }"]],"probe":"catalogRailKey.toString().includes('Math.random()') && catalogRenderRail.toString().includes('const again')"},
+  "bar-clear-duplicated": {"edits":[["n > 0 ? catalogEl('button', { className: 'catalog-filter-clear', type: 'button', 'data-catalog-act': 'rail-clear', text: '清除 ' + n + ' 项' }) : null,","n > 0 ? catalogEl('button', { className: 'catalog-filter-clear', type: 'button', 'data-catalog-act': 'rail-clear', text: '清除 ' + n + ' 项' }) : null,\n                n > 0 ? catalogEl('button', { className: 'catalog-filter-clear', type: 'button', 'data-catalog-act': 'rail-clear', text: '清除 ' + n + ' 项' }) : null,"]],"probe":"(catalogRenderRail.toString().match(/catalog-filter-clear/g) || []).length === 2"},
+  "bar-id-missing": {"file":"Model_Center.html","edits":[["<div id=\"catalogFilterbar\" class=\"catalog-filterbar\" role=\"group\"","<div id=\"catalogFilterbarX\" class=\"catalog-filterbar\" role=\"group\""]],"probe":"document.getElementById('catalogFilterbar') === null"},
+  "bar-select-accname-by-label": {"edits":[["'aria-label': name }, opts);","'aria-label': name, 'aria-labelledby': id === 'catalogFilterStatus' ? 'catalogFilterStatusLbl' : 'catalogFilterDomainLbl' }, opts);"]],"probe":"catalogRailSelect.toString().includes('aria-labelledby')"},
+  "w99-bar-nested-token": {"file":"Model_Center.html","edits":[["        .catalog-filter-clear:hover { text-decoration: underline; }\n","        .catalog-filter-clear:hover { text-decoration: underline; }\n        #catalogFilterbar { & select { --bar-m: 1px; } }\n"]],"probe":"Array.from(document.styleSheets).some((sh) => Array.from(sh.cssRules).some((r) => r.selectorText === '#catalogFilterbar' && r.cssRules && Array.from(r.cssRules).some((c) => c.selectorText === '& select' && c.style.getPropertyValue('--bar-m') === '1px')))"},
+  "sw-domain-clear-clears-layer": {"edits":[["const r = ModelCatalogCore.setFilter(catalogSyncState(), key, next);\n            catalogEventState = r.state;","let r = ModelCatalogCore.setFilter(catalogSyncState(), key, next);\n            if (key === 'domain' && next === '') r = ModelCatalogCore.setFilter(r.state, 'layer', '');\n            catalogEventState = r.state;"]],"probe":"catalogRailPick.toString().includes(\"'layer', ''\")"},
+  "rail-vanished-dup-wrong-text": {"edits":[["rows.map(r => catalogEl('option', { value: r.value, text: r.label + ' (' + r.count + ')' }))","rows.map(r => catalogEl('option', { value: r.value, text: (r.count === 0 && r.value === 'GONE119' ? '错' : r.label) + ' (' + r.count + ')' })).concat(rows.filter(r => r.count === 0 && r.value === 'GONE119').map(r => catalogEl('option', { value: r.value, text: r.label + ' (0)' })))"]],"probe":"catalogRailSelect.toString().includes('错')"},
+  "rail-held-memory-forever": {"edits":[["                    const held = spec.slice(key.length + 1);\n","                    const held = spec.slice(key.length + 1);\n                    window.__mutHeld76 = window.__mutHeld76 || {}; if (held !== '') window.__mutHeld76[key] = held;\n"],["            return rows;\n        }\n\n        /** 就地更新用的键","            const mh = window.__mutHeld76 && window.__mutHeld76[key]; if (mh && !rows.some(r => catalogRailSame(key, r.value, mh))) rows.push({ value: mh, count: 0 });\n            return rows;\n        }\n\n        /** 就地更新用的键"]],"probe":"catalogRailList.toString().includes('__mutHeld76')"},
+  "w99-rail-descendant-token": {"file":"Model_Center.html","edits":[["        .catalog-filter-clear:hover { text-decoration: underline; }\n","        .catalog-filter-clear:hover { text-decoration: underline; }\n        #modelListSection .catalog-rail { --rail-x: 1px; }\n"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes('--rail-x: 1px'))"},
+  "rail-option-dup-online": {"edits":[["rows.map(r => catalogEl('option', { value: r.value, text: r.label + ' (' + r.count + ')' }))","rows.concat(rows.filter(r => r.value === 'ONLINE')).map(r => catalogEl('option', { value: r.value, text: r.label + ' (' + r.count + ')' }))"]],"probe":"catalogRailSelect.toString().includes(\"r.value === 'ONLINE'\")"},
+  "sw-pick-same-before-exit": {"edits":[["            catalogSetUnownedMode(false);   // 4c：未归属模式下点任一筛选项——先退出（同「返回」），再按 4b 现行为执行\n",""],["if (next === cur) return;","if (next === cur) return;\n            catalogSetUnownedMode(false);"]],"probe":"catalogRailPick.toString().indexOf('if (next === cur) return;') < catalogRailPick.toString().indexOf('catalogSetUnownedMode(false)')"},
+  "sw-domain-empty-dropped": {"edits":[["if (sel && bar.contains(sel)) catalogRailPick(sel.getAttribute('data-rail-group') + ':' + sel.value);","if (sel && bar.contains(sel) && !(sel.getAttribute('data-rail-group') === 'domain' && sel.value === '')) catalogRailPick(sel.getAttribute('data-rail-group') + ':' + sel.value);"]],"probe":"catalogBindRail.toString().includes(\"=== 'domain' && sel.value === ''\")"},
+  "hd-zero-focusable": {"edits":[["'hidden', 'value', 'for']","'hidden', 'value', 'for', 'tabindex']"],["catalogEl('span', { id: 'catalogRecheckText', text: '0 个需复验' })","catalogEl('span', { id: 'catalogRecheckText', tabindex: '0', text: '0 个需复验' })"]],"probe":"catalogRenderRecheckInfo.toString().includes(\"tabindex: '0'\")"},
+  "tab-unowned-row-reversed": {"file":"Model_Center.html","edits":[["        .catalog-filter-clear:hover { text-decoration: underline; }\n","        .catalog-filter-clear:hover { text-decoration: underline; }\n        .catalog-filterbar:has(#catalogRailUnowned[aria-pressed=\"true\"]) .catalog-filter-row { flex-direction: row-reverse; }\n"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes('flex-direction: row-reverse; }'))"},
+  "bar-field-label-block": {"file":"Model_Center.html","edits":[[".catalog-filter-field { display: inline-flex;",".catalog-filter-field { display: block;"],[".catalog-filter-lbl { flex: none; font-size: 13px; color: #475569; }",".catalog-filter-lbl { display: block; flex: none; font-size: 13px; color: #475569; }"]],"probe":"Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes('.catalog-filter-field { display: block;'))"},
+  "tab-focus-dropped-to-body": {"edits":[["bar.addEventListener('change', e => {","bar.addEventListener('focusin', (e) => { const t = e.target; if (t && t.getAttribute && t.getAttribute('data-rail') === 'view:custom') t.blur(); });\n            bar.addEventListener('change', e => {"]],"probe":"catalogBindRail.toString().includes(\"=== 'view:custom') t.blur()\")"},
+  "bar-label-no-for": {"edits":[["for: 'catalogFilterStatus', text: '状态' }","text: '状态' }"]],"probe":"!catalogRenderRail.toString().includes(\"for: 'catalogFilterStatus'\")"},
+  "sw-pick-extra-arg": {"edits":[["if (item && bar.contains(item)) catalogRailPick(item.getAttribute('data-rail'));","if (item && bar.contains(item)) catalogRailPick(item.getAttribute('data-rail'), e);"]],"probe":"catalogBindRail.toString().includes(\"catalogRailPick(item.getAttribute('data-rail'), e)\")"},
+  // —— #250 R2a：左栏退役，下列变异随左栏 / 折叠按钮 / 色条 / 左栏色板一并退役（旧锚点在产品代码里不再存在），或改锚点迁移到筛选带；迁移后的变异意图不变，改名的在行末写明
+  //   w99-rail-on-amber → 改名迁移为 w99-pill-on-slate
+  //   w100-rail-bg-low-contrast → 改名迁移为 w100-bar-bg-low-contrast
+  //   w100-rail-focus-wrong-color → 改名迁移为 w101-bar-focus-override
+  //   w100-focus-width-rail-0 → 改名迁移为 w101-bar-focus-width-0
+  //   rail-wide → 改名迁移为 bar-narrow
+  //   rail-total-sum：分层「全部」胶囊已退役（分层组没有「全部」胶囊，R2a 选项：取消分层即回到全部）
+  //   rail-layout-stacked：.catalog-layout 不再是 grid 双栏（左栏退役，现为普通块容器），没有「改回堆叠」可变异
+  //   w82-rail-sticky：左栏的 sticky / static 定位随左栏退役；筛选带的非 sticky 由 W83 barPos 断言锁
+  //   w82-toggle-wide：折叠按钮随左栏退役
+  //   w82-collapse-ignored：左栏收起规则随左栏退役
+  //   w82-layout-two-col：≤1024 左栏改单列的规则随左栏退役
+  //   w82-toggle-open：折叠状态变量 catalogRailOpen 随折叠按钮退役
+  //   w82-toggle-stuck：折叠切换函数随折叠按钮退役
+  //   w82-toggle-aria-false：折叠按钮 aria-expanded 随折叠按钮退役
+  //   w86-collapsed-rail-clip：收起的左栏裁剪规则随左栏退役
+  //   w86-leave-no-toggle-fallback：「返回」回焦折叠按钮的兜底随折叠按钮退役；返回回焦开关由 V WD21 与 T W96 锁
+  //   w84-ctl-dup：折叠按钮的 aria-controls 随折叠按钮退役
+  //   w84-ctl-wrong：折叠按钮的 aria-controls 随折叠按钮退役
+  //   w84-ctl-data-section：左栏分区 id 随左栏退役
+  //   w84-no-toggle：折叠按钮随左栏退役
+  //   w99-rail-bg-white：左栏深色底随左栏退役；筛选带底色错误由 w100-bar-bg-low-contrast 的首红（W99 ② 筛选带底色）锁
+  //   w100-rail-focus-var-missing：左栏局部 --catalog-focus 覆盖随左栏退役；筛选带焦点色由 w101-bar-focus-override 锁
+  //   w99-bar-content-none：选中项 ::before 色条随左栏退役（P3 B 选中胶囊用底色 / 描边，没有伪元素色条）
+  //   w99-bar-display-none：选中项 ::before 色条随左栏退役
+  //   w99-bar-zero-height：选中项 ::before 色条随左栏退役
+  //   w99-root-rail-leak：--rail-on-pill 等 --rail-* 自定义属性随左栏退役，不在全量 token 清单里，变异会静默不判红；作用域外溢另有 w99-scope-root / w99-body-var-leak 等锁
+  //   w100-sem-decision-accent：已删除（FB-a M1）——锚点 `regDecisionSection.style.background = '#fffbeb';` 自 HEAD 起在 Model_Center.html 里就是 0 次（跑它 exit 2），R0-8 §3.5
+  // —— #250 R2b：列表单行版式，下列变异随第二行 / 第二行开头容器 / 1024 与 640 断点一并退役（旧锚点在产品代码里不再存在），或改锚点迁移到 1200 / 768 断点与单行格子；迁移后的变异意图不变，改名的在行末写明
+  //   w82-no-1024-query → 改名迁移为 w82-no-1200-query
+  //   w82-no-640-query → 改名迁移为 w82-no-768-query
+  //   w82-mobile-meta-wide：退役（第二行开头容器随第二行退役）
+  //   w82-meta-owner-blank / w82-meta-no-status / w82-owner-m-no-title / w82-acc-twice / w98-badge-out-of-wrap：退役（它们改的是 row2Kids 里的第二行开头容器，容器随第二行退役；状态格 / 负责人格 / 最近验收格的 title 与内容由 w82-status-no-title / w82-owner-no-title 等首行格子变异继续守）
+  //   w98-owner-m-no-constraint / w98-badge-no-constraint / w98-meta-no-min0：退役（第二行里的 .catalog-owner-m / .catalog-status-m / .catalog-mobile-meta 的收缩约束随第二行退役）
+  //   w82-tag-no-shrink：退役（HEAD 上判红——W82 641「判据 a 不越界」首红，2026-12-06 在 HEAD 版套件 + HEAD 页面上实跑 138 PASS / 1 FAIL；R2b 后结构上不可破坏：标签文字是固定的「核心」「自定义脚本」「伴生」，最长约 72px，
+  //     模型格下限 96px（768–1199 档）且 .catalog-main 是 flex-wrap:wrap、标签放不下整体换行，单个标签不可能比模型格宽，flex-shrink 不再承担「标签不越界」；
+  //     伴生行在 768 档模型格内容宽下限 96 − 16（伴生缩进）= 80，仍 ≥ 标签最宽约 72；2026-12-06 在最终代码上（伴生缩进挪进模型格、竖线挂模型格之后）临时加回该变异跑 W21 / W82 / W95 / W98 / W126：322 PASS / 0 FAIL，0 增量红；FB-e 收口批后曾重跑（tmp/r2b-runs/tagmut-e.log）：359 PASS / 2 FAIL，2 个红都是 W98 320 的「⋯ 菜单越出视口」（当时的断言在 320 宽也判，不加变异同样红，0 增量红）；
+  //     之后 W98 的菜单矩形断言改为只在 ≥768 宽判（用户 2026-12-06 15:02 只做 PC 端口径），那 2 个 320 的红不再出现；R3a（2026-12-07）在最终 T（含 R3a 全部新断言）+ 最终页面上再次临时加回该变异、带同样的 MC_ONLY=W21,W82,W95,W98,W126 重跑（tmp/r3a-runs/tagmut-r3a.log）：353 PASS / 0 FAIL，本变异仍 0 增量红；上面 359 / 2 是旧数，以这一次为准）
+  // —— #250 R2c：工具条退役（搜索框与「全部收起」挪进筛选带第二行）、列表去掉「实现说明」「对象」两列并把 #id 拆成独立格，下列变异的锚点在产品代码里已不存在，退役（不造替代）：
+  //   toolbar-extra-sort-key / search-narrow：工具条与其排序键、工具条内的搜索框宽度规则随工具条退役
+  //   w125-dom-key-duplicated：列头排序键文字 / 结构改版，原锚点不存在
+  //   domain-sort-by-name：业务域排序键 domain 不再有界面入口，W28d 整块已删，没有用例能让它判红（核心的 domain 排序逻辑由 verify-model-catalog-core.js 守）
+  //   toggle-second / w82-main-fixed-220 / w98-row1-overflow-hidden / w86-focus-rule-list-only：行首格版式 / 工具条焦点规则的锚点随首行改格与工具条退役
+  //   w98-domain-no-constraint / w98-impl-auto / w98-impl-title-first-sentence / w126-impl-visibility-hidden / w126-bp-1199-keeps-rel / w125-bp-owner-hidden-1199 / w125-bp-layer-hidden-1199：「实现说明」「对象」列（.catalog-impl / .catalog-col-impl / .catalog-rel-obj）随两列退役，其 CSS 与渲染锚点不存在
+  //   rail-replace-all / tab-rows-swapped / bar-stray-input / bar-selects-in-row1 / rail-select-rebuilt-on-zero / rail-option-rebuilt-stable / rail-extra-select-after-status / bar-stray-rail-anchor：筛选带改成静态 row1 / row2 + 动态段 #catalogFilterRow2Dyn，原 catalogRailReconcile(bar, [row1, row2]) 整行生成的锚点不存在
 };
 // [#106 S4b2] 变异校验与页内变异源码的读取（要读 ROOT 下的页面文件）挪进 initMutation()，在入口函数 `await testEnv.ready()` 之后调用（顶层只有纯声明）。
 let catMutFile = 'model-catalog.js';
@@ -974,6 +1106,9 @@ const SECTIONS = [
   'W87', 'W88', 'W89', 'W90', 'W91', 'W92', 'W93', 'W94', 'W95', 'W96', 'W97', 'W98',
   'W99', 'W100', 'W101', 'W102', 'W103', 'W104', 'W105', 'W107', 'W109', 'W110',
   'W111', 'W112', 'W114', 'W115', 'W116', 'W117', 'W118', 'W119', 'W120',
+  'W121', 'W122', 'W123', 'W124',   // #250 R2a 新增：状态转换表逐行 + 接线对拍 / 未归属开关五项实测 / 页头需复验计数三种情况 / 真实 Tab 路径
+  'W125', 'W126',   // #250 R2b 新增：断点 767 / 768 / 1199 / 1200 的排序键三击 / 列与格（对齐、数字列、空值、负责人格、分档隐藏、390 可达）
+  'W127', 'W128', 'W129', 'W130',   // #250 R4 新增：骨架行 / 空态三分与「清除筛选」/ 减弱动效与空值「—」/ 弹窗 Tab 路径与设计说明入口键盘激活
 ];
 const SECTION_SET = new Set(SECTIONS);
 /** 别名：这些编号没有自己的用例块，内容在别的段里；选别名 = 选那一段 */
@@ -1082,6 +1217,11 @@ async function main(dbPath) {
     if (!opts.noRows) await page.waitForSelector('#modelListBody [data-id]', { timeout: WAIT });   // 3b：noRows = 列表数据预期不到达（首次加载失败 / 请求被扣住），不等条目
     if (!opts.noIdle) await page.waitForLoadState('networkidle');
     await applyMut(page);
+    if (process.env.MC_PROBE_ALL === '1' && !probeAllDone && MUT === '') {   // R4：自检模式（只在不设 MC_MUT 时用）：在第一个已装载的未变异页面上把全部 CAT_MUTS 探针各跑一遍，列出为真的（应为 0 个；探针为真 = 未变异页面上就成立，变异的「探针成立」证明无效）
+      probeAllDone = true; const trues = [];
+      for (const name of Object.keys(CAT_MUTS)) { let ok = null; try { ok = await page.evaluate(CAT_MUTS[name].probe); } catch (_) { ok = 'throw'; } if (ok === true) trues.push(name); }
+      console.log('PROBE_ALL 未变异页面上为真的 CAT_MUTS 探针：' + trues.length + ' 个 / 共 ' + Object.keys(CAT_MUTS).length + ' 个' + (trues.length ? '：' + trues.join(' ') : ''));
+    }
     if (catMutSrc !== null) { const ok = await page.evaluate(CAT_MUTS[MUT].probe); if (ok !== true) throw new Error('页内变异 ' + MUT + ' 未装载（探针不成立：' + CAT_MUTS[MUT].probe + '）'); }
     reqs.n = 0; tl.length = 0;
     const mark = (name) => tl.push(name);
@@ -1152,22 +1292,22 @@ async function main(dbPath) {
   const admin = await mkCtx(USERS[0]);
   try {
     // ===== W1 输入即过滤 =====
-    // 它锁的是：搜索框输入即前端过滤（不发 GET /api/models）、回第 1 页、回车与「搜索」按钮幂等、输入法组字期间不过滤（compositionend 才应用）、清空恢复全量。
+    // 它锁的是：搜索框输入即前端过滤（不发 GET /api/models）、回第 1 页、回车幂等（R2c 起「搜索」按钮已删）、打字不搬动搜索框、输入法组字期间不过滤（compositionend 才应用）、清空恢复全量。
     if (want('W1')) console.log('W1 输入即过滤');
     if (want('W1')) {
       const { page, reqs } = await open(admin, 'W1');
       await page.evaluate(() => goToPage(2));
       check('W1 前置：翻到第 2 页', (await page.evaluate(() => currentPage)) === 2);
+      await page.evaluate(() => { window.__mcSearchEl = document.getElementById('searchKeyword'); });
       await page.fill('#searchKeyword', 'dim_');
       let v = await view(page);
       check('W1 输入 dim_ 即过滤：恰剩 6 个 DIM 模型（手写期望）、回第 1 页、期间不发 GET /api/models', J(v.orderedIds) === J([60, 50, 55, 58, 62, 65]) && v.page === 1 && reqs.n === 0, { v: v.orderedIds, page: v.page, n: reqs.n });
+      const keep1 = await page.evaluate(() => { const el = document.getElementById('searchKeyword'); return { same: el === window.__mcSearchEl, inRow2: !!el.parentElement && el.parentElement.id === 'catalogFilterRow2', focused: document.activeElement === el, value: el.value }; });
+      check('W1 打字不搬动搜索框（R2c）：搜索框在筛选带第二行里，输入过滤后仍是同一个元素对象、焦点与输入值保留', keep1.same && keep1.inRow2 && keep1.focused && keep1.value === 'dim_', keep1);
       check('W1 渲染行与视图一致（DOM）', J(await domIds(page)) === J([60, 50, 55, 58, 62, 65]), await domIds(page));
       await page.press('#searchKeyword', 'Enter');
       v = await view(page);
       check('W1 回车幂等：结果不变、不发请求', J(v.orderedIds) === J([60, 50, 55, 58, 62, 65]) && reqs.n === 0, { n: reqs.n });
-      await page.locator('button[onclick="applyCatalogSearch()"]').click();
-      v = await view(page);
-      check('W1 「搜索」按钮幂等：结果不变、不发请求', J(v.orderedIds) === J([60, 50, 55, 58, 62, 65]) && reqs.n === 0, { n: reqs.n });
       await page.fill('#searchKeyword', '');
       v = await view(page);
       check('W1 清空输入：恢复 36 行 / 35 组', v.totalModels === 36 && v.totalGroups === 35 && reqs.n === 0, v);
@@ -1325,20 +1465,20 @@ async function main(dbPath) {
       if (jumped) {
       const st = await page.evaluate(() => ({ val: document.getElementById('searchKeyword').value, search: location.search, page: currentPage, total: getCatalogView().totalModels }));
       check('W5 输入框清空、地址栏无 search / focus、跳到第 2 页（#6 所在组页）、列表恢复 36 行', st.val === '' && st.search === '' && st.page === 2 && st.total === 36, st);
-      // C4c-2：高亮 = 条目 [data-id] 上的 data-focus-highlight 属性（页面 CSS 给底色 var(--row-sel)，C4e-a 起是 E 值 #eef0ff = rgb(238, 240, 255)，带 0.3s 底色过渡），不再写行内 style。
+      // C4c-2：高亮 = 条目 [data-id] 上的 data-focus-highlight 属性（页面 CSS 给底色 var(--row-sel)，C4e-a 起是 E 值 #eef0ff = rgb(241, 245, 249)，带 0.3s 底色过渡），不再写行内 style。
       //   属性的有无由页面定时器（假时钟）决定，同步可读；计算底色有 CSS 过渡，所以颜色用「等到计算样式到位」读（有界等待到出口层状态，超时 = 判红），不用固定 sleep。
       const hasAttr = () => page.evaluate(() => document.querySelector('#modelListBody [data-id="6"]').hasAttribute('data-focus-highlight'));
-      const bgIs = (yes) => page.waitForFunction((y) => { const e = document.querySelector('#modelListBody [data-id="6"]'); return !!e && (getComputedStyle(e).backgroundColor === 'rgb(238, 240, 255)') === y; }, yes, { timeout: WAIT }).then(() => true, () => false);
-      check('W5 高亮前：条目无 data-focus-highlight 属性、计算底色不是 --row-sel 的 E 值 rgb(238, 240, 255)', !(await hasAttr()) && (await bgIs(false)));
+      const bgIs = (yes) => page.waitForFunction((y) => { const e = document.querySelector('#modelListBody [data-id="6"]'); return !!e && (getComputedStyle(e).backgroundColor === 'rgb(241, 245, 249)') === y; }, yes, { timeout: WAIT }).then(() => true, () => false);
+      check('W5 高亮前：条目无 data-focus-highlight 属性、计算底色不是 --row-sel 的 E 值 rgb(241, 245, 249)', !(await hasAttr()) && (await bgIs(false)));
       // B2-3：消失后要等计算底色回到「高亮前的基准」（绑在这个条目上），不是只等「不再是 #fef3c7」——过渡中途的插值色也满足后者
       const bgNow = () => page.evaluate(() => getComputedStyle(document.querySelector('#modelListBody [data-id="6"]')).backgroundColor);
       const bgBase = await bgNow();
       const bgEq = (c) => page.waitForFunction((want) => { const e = document.querySelector('#modelListBody [data-id="6"]'); return !!e && getComputedStyle(e).backgroundColor === want; }, c, { timeout: WAIT }).then(() => true, () => false);
-      check('W5 高亮前基准底色已读到，且不是 rgb(238, 240, 255)', bgBase !== 'rgb(238, 240, 255)', bgBase);
+      check('W5 高亮前基准底色已读到，且不是 rgb(241, 245, 249)', bgBase !== 'rgb(241, 245, 249)', bgBase);
       await page.clock.runFor(100);
-      check('W5 100ms 后高亮出现（data-focus-highlight 属性在、计算底色 rgb(238, 240, 255) = --row-sel）', (await hasAttr()) && (await bgIs(true)));
+      check('W5 100ms 后高亮出现（data-focus-highlight 属性在、计算底色 rgb(241, 245, 249) = --row-sel）', (await hasAttr()) && (await bgIs(true)));
       await page.clock.runFor(2999);
-      check('W5 再 2999ms 仍在高亮（属性在、底色仍 rgb(238, 240, 255)）', (await hasAttr()) && (await bgIs(true)));
+      check('W5 再 2999ms 仍在高亮（属性在、底色仍 rgb(241, 245, 249)）', (await hasAttr()) && (await bgIs(true)));
       await page.clock.runFor(1);
       check('W5 再 1ms（满 3000ms）高亮消失（属性去掉、计算底色回到高亮前的基准底色 ' + bgBase + '，不是过渡中途的插值色）', !(await hasAttr()) && (await bgEq(bgBase)), { bgBase, now: await bgNow() });
       }
@@ -1918,14 +2058,14 @@ async function main(dbPath) {
     const readEntry = (page, id) => page.evaluate((id) => {
       const e = document.querySelector(`#modelListBody [data-id="${id}"]`); if (!e) return null;
       const t = (sel) => { const x = e.querySelector(sel); return x ? x.textContent : null; };
-      const badge = e.querySelector('.u-status-badge'); const open = e.querySelector('.model-open-btn'); const impl = e.querySelector('.catalog-impl');
+      const badge = e.querySelector('.u-status-badge'); const open = e.querySelector('.model-open-btn');
       return {
         layer: t('.catalog-layer'), layerCls: e.querySelector('.catalog-layer').className, name: open.textContent, nameTitle: open.getAttribute('title'), modelIdAttr: open.getAttribute('data-model-id'),
         comment: t('.catalog-comment'), tags: Array.from(e.querySelectorAll('.catalog-tag')).map((x) => x.textContent),
         status: badge ? badge.textContent : null, statusCls: badge ? badge.className : null, owner: t('.catalog-owner'),
-        id2: t('.catalog-id'), impl: impl.textContent, implTitle: impl.getAttribute('title'), implEmpty: impl.classList.contains('catalog-impl-empty'),
-        domain: t('.catalog-domain'), updated: t('.catalog-updated'), rel: t('.catalog-rel'), isCompanion: e.classList.contains('is-companion'), hasNotes: !!e.querySelector('[data-entry="design-notes"]'),
-        padLeft: parseFloat(getComputedStyle(e).paddingLeft),
+        id2: t('.catalog-row1 > .catalog-id'),   // R2c：#id 是首行第 2 格（直接子节点），不在模型格里
+        domain: t('.catalog-domain'), updated: t('.catalog-updated'), rel: ((u, d) => (u === '—' && d === '—' ? '—' : '上游 ' + u + ' · 下游 ' + d))(t('.catalog-rel-up'), t('.catalog-rel-down')), isCompanion: e.classList.contains('is-companion'), hasNotes: !!e.querySelector('[data-entry="design-notes"]'),
+        padLeft: parseFloat(getComputedStyle(e.querySelector('.catalog-main')).paddingLeft),   // R2b 第 2 批：伴生缩进从条目整行 padding-left 改到模型格（.catalog-main）左内边距——读缩进量的位置随之换；比较方向（伴生 > 主条目）不变
       };
     }, id);
     const readAcc = (page, id) => page.evaluate((id) => {
@@ -1962,18 +2102,18 @@ async function main(dbPath) {
     const ASC_ALL = [6, 8, 50, 52, 53, 55, 58, 59, 60, 62, 65].concat(range(101, 125));
 
     // ===== W20 c1 迁入（c1 已退役，其契约在新结构下的等价物）=====
-    // 它锁的是：①每个条目（含伴生）第二行 #id 文本 === "#" + data-id；②viewer 没有 .model-row-actions / data-act / data-menu 且操作列头隐藏（节点保留）、空态文案；
+    // 它锁的是：①每个条目（含伴生）首行 #id 文本 === "#" + data-id（R2b 前在第二行）；②viewer 没有 .model-row-actions / data-act / data-menu 且操作列头隐藏（节点保留）、空态文案；
     //   ③ID 排序三态（desc → asc → 清除）的手写序列：主模型按数值序（非字符串序）、伴生紧跟主模型，aria-sort 与图标跟随。
     if (want('W20')) console.log('W20 c1 迁入');
     if (want('W20')) {
       const { page } = await open(adminN, 'W20');
-      const pairs = await page.$$eval('#modelListBody [data-id]', (els) => els.map((e) => [Number(e.getAttribute('data-id')), (e.querySelector('.catalog-row2 .catalog-id') || { textContent: null }).textContent]));
-      check('W20 第二行 #id：第 1 页 21 个条目（手写 PAGE1_21，含伴生 #53）的 .catalog-id 文本都等于 "#" + data-id', J(pairs.map((p) => p[0])) === J(PAGE1_21) && pairs.every((p) => p[1] === '#' + p[0]), pairs.filter((p) => p[1] !== '#' + p[0]));
+      const pairs = await page.$$eval('#modelListBody [data-id]', (els) => els.map((e) => [Number(e.getAttribute('data-id')), (e.querySelector('.catalog-row1 > .catalog-id') || { textContent: null }).textContent]));
+      check('W20 首行 #id（#250 R2c：#id 是首行第 2 格 .catalog-row1 > .catalog-id，不在模型格里）：第 1 页 21 个条目（手写 PAGE1_21，含伴生 #53）的 .catalog-id 文本都等于 "#" + data-id', J(pairs.map((p) => p[0])) === J(PAGE1_21) && pairs.every((p) => p[1] === '#' + p[0]), pairs.filter((p) => p[1] !== '#' + p[0]));
       await page.fill('#searchKeyword', 'dwd_w0001_w0060_change_di');
       const cp = await page.$$eval('#modelListBody [data-id]', (els) => els.map((e) => [Number(e.getAttribute('data-id')), e.classList.contains('is-companion'), (e.querySelector('.catalog-id') || { textContent: null }).textContent]));
-      check('W20 搜伴生表名：#53 在结果里、带 is-companion、第二行显示自己的 #53（伴生行同显自己的 id）；结果只含 #52 / #53', cp.some((r) => r[0] === 53 && r[1] === true && r[2] === '#53') && cp.every((r) => r[0] === 52 || r[0] === 53), cp);
+      check('W20 搜伴生表名：#53 在结果里、带 is-companion、首行显示自己的 #53（伴生行同显自己的 id；R2b 起 #id 在首行）；结果只含 #52 / #53', cp.some((r) => r[0] === 53 && r[1] === true && r[2] === '#53') && cp.every((r) => r[0] === 52 || r[0] === 53), cp);
       await page.fill('#searchKeyword', 'zzz_no_such_model_xyz');
-      check('W20 admin 空态：.catalog-empty 文案「暂无模型数据」、没有任何 [data-id] 条目（旧：colspan=11 的空行）', (await page.$$eval('#modelListBody .catalog-empty', (e) => e.map((x) => x.textContent))).join() === '暂无模型数据' && (await domIds(page)).length === 0);
+      check('W20 admin 空态（R4 三分后：四组都是「全部」、只有搜索词）：.catalog-empty 文案「没有符合搜索的模型」（旧：「暂无模型数据」）、没有任何 [data-id] 条目（旧：colspan=11 的空行）', (await page.$$eval('#modelListBody .catalog-empty', (e) => e.map((x) => x.textContent))).join() === '没有符合搜索的模型' && (await domIds(page)).length === 0);
       await page.fill('#searchKeyword', '');
       check('W20 admin：操作列头 #modelListOpHeader 可见且文本含「操作」', await page.$eval('#modelListOpHeader', (e) => getComputedStyle(e).display !== 'none' && /操作/.test(e.textContent)));
       const st = () => page.evaluate(() => { const b = document.querySelector('button[data-sort-by="id"]'); return { icon: b.querySelector('.sort-icon').textContent, aria: b.getAttribute('aria-sort'), by: currentSortBy, dir: currentSortDir }; });
@@ -1994,17 +2134,17 @@ async function main(dbPath) {
       const vcnt = await vp.evaluate(() => ({ actions: document.querySelectorAll('#modelListBody .model-row-actions').length, acts: document.querySelectorAll('#modelListBody [data-act]').length, menus: document.querySelectorAll('#modelListBody [data-menu]').length, roleMenus: document.querySelectorAll('#modelListBody [role="menu"]').length, op: getComputedStyle(document.getElementById('modelListOpHeader')).display, opIn: !!document.getElementById('modelListOpHeader') }));
       check('W20 viewer：列表里没有 .model-row-actions / data-act / data-menu / role=menu（含伴生 #53 所在的第 1 页）；操作列头节点保留但 display:none', J(await domIds(vp)) === J(PAGE1_21) && vcnt.actions === 0 && vcnt.acts === 0 && vcnt.menus === 0 && vcnt.roleMenus === 0 && vcnt.op === 'none' && vcnt.opIn, vcnt);
       const vpairs = await vp.$$eval('#modelListBody [data-id]', (els) => els.every((e) => (e.querySelector('.catalog-id') || { textContent: '' }).textContent === '#' + e.getAttribute('data-id')));
-      check('W20 viewer：第二行 #id 同样可见（含伴生）', vpairs);
+      check('W20 viewer：首行 #id 同样可见（含伴生）', vpairs);
       await vp.locator('button[data-sort-by="id"]').click();
       check('W20 viewer：ID 排序可用（desc 全量序列 = DESC_ALL）', J((await view(vp)).orderedIds) === J(DESC_ALL));
       await vp.fill('#searchKeyword', 'zzz_no_such_model_xyz');
-      check('W20 viewer 空态：「暂无模型数据」、无条目', (await vp.$$eval('#modelListBody .catalog-empty', (e) => e.map((x) => x.textContent))).join() === '暂无模型数据' && (await domIds(vp)).length === 0);
+      check('W20 viewer 空态（R4 三分后，只有搜索词）：「没有符合搜索的模型」、无条目', (await vp.$$eval('#modelListBody .catalog-empty', (e) => e.map((x) => x.textContent))).join() === '没有符合搜索的模型' && (await domIds(vp)).length === 0);
       await vp.close(); await vctx.close();
     }
 
     // ===== W21 字段（#50 DIM、#58 custom、#52 core + #53 伴生缩进、#6 ODS、填充 ODS）=====
     // 它锁的是：分层徽章大写 + 分层 class；表名按钮的文字 / title / data-model-id；中文短名；标签「核心」「自定义脚本」「伴生」的有无与次序；状态徽章文案与 class（五态 + 未知状态原样显示）；
-    //   负责人空值显示「-」；实现说明首句（。 ； 截断）与占位「（未填写实现说明）」；rel 对象 / null；伴生条目缩进大于主条目。
+    //   负责人空值显示「—」（R4 起 U+2014，旧为「-」）；rel 上游 / 下游 / null（R2c 起列表行没有实现说明与对象两格）；伴生条目缩进大于主条目。
     if (want('W21')) console.log('W21 字段');
     if (want('W21')) {
       const patches = {
@@ -2017,15 +2157,15 @@ async function main(dbPath) {
       const { page } = await open(adminN, 'W21', '', { beforeGoto: rewriteList(patchRows(patches)) });
       check('W21 前置：业务域映射已到达（#52 显示「域甲」）', await waitDomain(page, 52, '域甲'));
       const e50 = await readEntry(page, 50); const e52 = await readEntry(page, 52); const e53 = await readEntry(page, 53); const e58 = await readEntry(page, 58);
-      check('W21 #50 DIM：分层 DIM + catalog-layer-dim；表名 dim_w0007_w0008、title「…（点击查看详情）」、data-model-id=50；短名「字段说明3」；无标签；状态「开发中」+ u-status-badge sem-active；负责人「测试负责人」；第二行 #50；实现说明首句「先说结论」（title=全文）；业务域「未设置」；rel「对象 1 · 上游 2 · 下游 3」',
+      check('W21 #50 DIM：分层 DIM + catalog-layer-dim；表名 dim_w0007_w0008、title「…（点击查看详情）」、data-model-id=50；短名「字段说明3」；无标签；状态「开发中」+ u-status-badge sem-active；负责人「测试负责人」；首行第 2 格 #50（R2c 起 .catalog-id 是 .catalog-row1 的直接子节点）；业务域「未设置」；rel「上游 2 · 下游 3」',
         e50.layer === 'DIM' && /catalog-layer-dim/.test(e50.layerCls) && e50.name === 'dim_w0007_w0008' && e50.nameTitle === 'dim_w0007_w0008（点击查看详情）' && e50.modelIdAttr === '50' && e50.comment === '字段说明3' && e50.tags.length === 0
-        && e50.status === '开发中' && /\bu-status-badge\b/.test(e50.statusCls) && /\bsem-active\b/.test(e50.statusCls) && e50.owner === '测试负责人' && e50.id2 === '#50' && e50.impl === '先说结论' && e50.implTitle === '先说结论。再说细节；还有补充' && !e50.implEmpty && e50.domain === '未设置' && e50.rel === '对象 1 · 上游 2 · 下游 3' && !e50.isCompanion && !e50.hasNotes, e50);
-      check('W21 #52 core DWD：分层 DWD + catalog-layer-dwd；标签恰为「核心」；状态「规划中」sem-wait；实现说明首句按「；」截成「主表实现」；业务域映射为「域甲」；rel「对象 0 · 上游 12 · 下游 1」',
-        e52.layer === 'DWD' && /catalog-layer-dwd/.test(e52.layerCls) && J(e52.tags) === J(['核心']) && e52.status === '规划中' && /\bsem-wait\b/.test(e52.statusCls) && e52.impl === '主表实现' && e52.domain === '域甲' && e52.rel === '对象 0 · 上游 12 · 下游 1' && !e52.isCompanion, e52);
-      check('W21 #53 伴生：is-companion；标签恰为「核心」「伴生」（次序）；表名 title 带「 [变更追踪伴生表]」；实现说明全空白 → 占位「（未填写实现说明）」且带 catalog-impl-empty、无 title；rel 为 null → 显示「—」；第二行 #53；业务域「域甲」；缩进大于主条目 #52',
-        e53.isCompanion && J(e53.tags) === J(['核心', '伴生']) && e53.nameTitle === 'dwd_w0001_w0060_change_di [变更追踪伴生表]（点击查看详情）' && e53.impl === '（未填写实现说明）' && e53.implEmpty && e53.implTitle === null && e53.rel === '—' && e53.id2 === '#53' && e53.domain === '域甲' && e53.padLeft > e52.padLeft && e53.comment === '字段说明1 - 字段说明235', { e53, e52pad: e52.padLeft });
-      check('W21 #58 custom：标签恰为「自定义脚本」；表名 title 带「 [手工模式]」；有设计说明按钮；负责人为空 → 「-」；实现说明为 null → 占位；rel 全 0 → 「对象 0 · 上游 0 · 下游 0」',
-        J(e58.tags) === J(['自定义脚本']) && e58.nameTitle === 'dim_w0153 [手工模式]（点击查看详情）' && e58.hasNotes && e58.owner === '-' && e58.impl === '（未填写实现说明）' && e58.implEmpty && e58.rel === '对象 0 · 上游 0 · 下游 0', e58);
+        && e50.status === '开发中' && /\bu-status-badge\b/.test(e50.statusCls) && /\bsem-active\b/.test(e50.statusCls) && e50.owner === '测试负责人' && e50.id2 === '#50' && e50.domain === '未设置' && e50.rel === '上游 2 · 下游 3' && !e50.isCompanion && !e50.hasNotes, e50);
+      check('W21 #52 core DWD：分层 DWD + catalog-layer-dwd；标签恰为「核心」；状态「规划中」sem-wait；业务域映射为「域甲」；rel「上游 12 · 下游 1」',
+        e52.layer === 'DWD' && /catalog-layer-dwd/.test(e52.layerCls) && J(e52.tags) === J(['核心']) && e52.status === '规划中' && /\bsem-wait\b/.test(e52.statusCls) && e52.domain === '域甲' && e52.rel === '上游 12 · 下游 1' && !e52.isCompanion, e52);
+      check('W21 #53 伴生：is-companion；标签恰为「核心」「伴生」（次序）；表名 title 带「 [变更追踪伴生表]」；rel 为 null → 显示「—」；首行第 2 格 #53；业务域「域甲」；缩进大于主条目 #52',
+        e53.isCompanion && J(e53.tags) === J(['核心', '伴生']) && e53.nameTitle === 'dwd_w0001_w0060_change_di [变更追踪伴生表]（点击查看详情）' && e53.rel === '—' && e53.id2 === '#53' && e53.domain === '域甲' && e53.padLeft > e52.padLeft && e53.comment === '字段说明1 - 字段说明235', { e53, e52pad: e52.padLeft });
+      check('W21 #58 custom：标签恰为「自定义脚本」；表名 title 带「 [手工模式]」；有设计说明按钮；负责人为空 → 「—」（R4：U+2014，旧为「-」）；rel 全 0 → 「上游 0 · 下游 0」',
+        J(e58.tags) === J(['自定义脚本']) && e58.nameTitle === 'dim_w0153 [手工模式]（点击查看详情）' && e58.hasNotes && e58.owner === '—' && e58.rel === '上游 0 · 下游 0', e58);
       const s60 = await readEntry(page, 60); const s62 = await readEntry(page, 62); const s65 = await readEntry(page, 65); const s55 = await readEntry(page, 55);
       check('W21 状态徽章五态：REVIEWING「待验收」sem-review、OFFLINE「已下线」恰好是 u-status-badge 与 sem-wait 两个类（2026-11-19 改灰；全等比较，多挂别的类也算错）、ONLINE「已上线」sem-done；未知状态 WEIRD 原样显示、只有 u-status-badge 一个 class',
         s60.status === '待验收' && /\bsem-review\b/.test(s60.statusCls) && s62.status === '已下线' && s62.statusCls.trim().split(/\s+/).sort().join(' ') === 'sem-wait u-status-badge' && s65.status === '已上线' && /\bsem-done\b/.test(s65.statusCls) && s55.status === 'WEIRD' && s55.statusCls.trim() === 'u-status-badge', { s60: s60.statusCls, s62: s62.statusCls, s65: s65.statusCls, s55: s55.statusCls });
@@ -2182,12 +2322,18 @@ async function main(dbPath) {
       }
       await clickC(page, '[data-id="52"] [data-menu="more"]');
       const wasOpen3 = (await onlyOpen(page, ['catalog-menu-more-52'])) === true;   // 2e：前提——点之前 #52 的菜单确实是唯一开着的（否则「点完是关着的」恒真）
-      await page.locator('[data-id="55"] .catalog-row2').click();   // 另一个条目的非交互区：关菜单，同时按 C7 打开 #55 的抽屉
-      const outsideOk = wasOpen3 && (await onlyOpen(page, [])) === true;
+      // FB-e B1-L1：原先点 #55 首行（.catalog-row1）的几何中心，落在哪个格上取决于布局（可能是按钮）；改成点一个明确的非交互格——业务域格（1440 可见），先核它自己和祖先都不是交互元素，
+      //   并用 openModelDrawer 调用记录核对「打开的是 #55」（记录先于点击装好）
+      await page.evaluate(() => { window.__omd24 = []; const orig = window.openModelDrawer; window.openModelDrawer = function (id) { window.__omd24.push(id); return orig.apply(this, arguments); }; });
+      const dom55 = page.locator('#modelListBody [data-id="55"] .catalog-domain').first();
+      const dom55Ok = (await dom55.isVisible()) && (await dom55.evaluate((el) => !el.closest('button,a,input,select,textarea,label') && !el.querySelector('button,a,input,select,textarea,label')));
+      await dom55.click();   // 另一个条目的非交互格：关菜单，同时按 C7 打开 #55 的抽屉
+      const outsideOk = wasOpen3 && dom55Ok && (await onlyOpen(page, [])) === true;
       await page.waitForSelector('#modelDetailDrawer.open', { timeout: WAIT });
+      const omd24 = await page.evaluate(() => window.__omd24);
       await page.keyboard.press('Escape');
       await page.waitForFunction(() => !document.getElementById('modelDetailDrawer').classList.contains('open'), null, { timeout: WAIT });
-      check('W24 点外部关闭：点另一个条目（#55 的第二行）→ 菜单关闭（该点击同时按 C7 打开 #55 的抽屉，已 Esc 关掉）', outsideOk);
+      check('W24 点外部关闭：点另一个条目（#55 的业务域格——首行里明确的非交互格，前提：可见、自己与祖先都不是交互元素）→ 菜单关闭，该点击同时按 C7 打开 #55 的抽屉（openModelDrawer 调用记录恰为 [55]），已 Esc 关掉', outsideOk && J(omd24) === J([55]), { wasOpen3, dom55Ok, omd24 });
       // Esc：焦点在菜单项上 / 在触发按钮上
       await clickC(page, '[data-id="50"] [data-menu="more"]');
       await page.locator('#catalog-menu-more-50 [data-act="open"]').focus();
@@ -2312,8 +2458,8 @@ async function main(dbPath) {
       await page.close();
     }
 
-    // ===== W28 新排序键 acceptance_at / domain =====
-    // 它锁的是：acceptance_at 按 acceptance.at 排序、domain 按业务域「代码」排序（不是显示名：W28d 用路由把名称改写成 dom_a=Z域 / dom_b=A域 / dom_c=M域，码点序与 zh 拼音序下按名称排都是 b,c,a，与代码序 a,b,c 相反；种子里的 域甲 / 域乙 只在码点比较下相反，拼音序下相同，区分不了按显示名 localeCompare 排序的错误实现）；
+    // ===== W28 新排序键 acceptance_at =====
+    // 它锁的是：acceptance_at 按 acceptance.at 排序（#250 R2c：业务域 domain 排序键不再有界面入口，原 W28d 整块删除）；
     //   空值恒排末尾（升降序都是）、并列按输入序、伴生 #53 紧跟主模型 #52；aria-sort 跟随、第三击清排序。
     if (want('W28')) console.log('W28 新排序键');
     if (want('W28')) {
@@ -2332,37 +2478,6 @@ async function main(dbPath) {
       await page.locator('button[data-sort-by="acceptance_at"]').click();
       v = await view(page);
       check('W28 acceptance_at 三击：清排序回默认序 ALL36，aria-sort 去掉', J(v.orderedIds) === J(ALL36) && (await aria('acceptance_at')) === null, v.orderedIds);
-      await page.close();
-    }
-    if (want('W28')) {
-      const DOM_NAMES = { dom_a: 'Z域', dom_b: 'A域', dom_c: 'M域' };
-      const { page } = await open(adminN, 'W28d', '', { beforeGoto: async (pg) => {
-        await pg.route(isDomains, async (route) => {
-          if (route.request().method() !== 'GET') return route.continue();
-          const resp = await route.fetch(); const j = await resp.json();
-          await route.fulfill({ response: resp, body: JSON.stringify(j.map((d) => (DOM_NAMES[d.code] ? Object.assign({}, d, { name: DOM_NAMES[d.code] }) : d))) });
-        });
-      } });
-      const DOM_ASC = [52, 53, 6, 55, 60, 50, 58, 62, 65, 59].concat(range(101, 125), [8]);
-      const DOM_DESC = [55, 52, 53, 6, 60, 50, 58, 62, 65, 59].concat(range(101, 125), [8]);
-      const prem = await pageEvalBounded(page, async () => {
-        const ds = await (await authFetch('/api/domains')).json(); const nm = {}; ds.forEach((d) => { nm[d.code] = d.name; });
-        const codes = ['dom_a', 'dom_b', 'dom_c'];
-        const cmps = { codepoint: (x, y) => (x < y ? -1 : x > y ? 1 : 0), zh: (x, y) => x.localeCompare(y, 'zh-Hans-CN') };
-        const out = {}; Object.keys(cmps).forEach((k) => { out[k] = { byCode: codes.slice().sort((p, q) => cmps[k](p, q)), byName: codes.slice().sort((p, q) => cmps[k](nm[p], nm[q])) }; });
-        return { nm, out };
-      });
-      check('W28 前提：路由改写后 dom_a=Z域 / dom_b=A域 / dom_c=M域；按代码排是 a,b,c；按名称排（码点比较与 zh-Hans-CN localeCompare 两种口径）都是 b,c,a，与代码序相反——能区分代码序和名称序',
-        J(prem.nm.dom_a) === J('Z域') && J(prem.nm.dom_b) === J('A域') && J(prem.nm.dom_c) === J('M域') && ['codepoint', 'zh'].every((k) => J(prem.out[k].byCode) === J(['dom_a', 'dom_b', 'dom_c']) && J(prem.out[k].byName) === J(['dom_b', 'dom_c', 'dom_a'])), prem);
-      check('W28 业务域映射已到达：#55 显示「A域」、#52 显示「Z域」（排序在映射到达后才点，按显示名排序的实现此刻才有名称可用）', (await waitDomain(page, 55, 'A域')) && (await waitDomain(page, 52, 'Z域')), { d55: await domainText(page, 55), d52: await domainText(page, 52) });
-      await page.locator('button[data-sort-by="domain"]').click();
-      let v = await view(page);
-      check('W28 domain 首击 desc（按代码）：dom_b:55 → dom_a:52+53,6（并列按输入序）→ 无业务域（null / 空串）按输入序排末尾；DOM = 前 21 行', J(v.orderedIds) === J(DOM_DESC) && J(await domIds(page)) === J(DOM_DESC.slice(0, 21)) && (await page.getAttribute('button[data-sort-by="domain"]', 'aria-sort')) === 'descending', v.orderedIds);
-      await page.locator('button[data-sort-by="domain"]').click();
-      v = await view(page);
-      check('W28 domain 二击 asc（按代码）：dom_a:52+53,6 → dom_b:55 → 无业务域排末尾（即使 asc 也在最后）', J(v.orderedIds) === J(DOM_ASC) && J(await domIds(page)) === J(DOM_ASC.slice(0, 21)) && (await page.getAttribute('button[data-sort-by="domain"]', 'aria-sort')) === 'ascending', v.orderedIds);
-      await page.locator('button[data-sort-by="domain"]').click();
-      check('W28 domain 三击：清排序回 ALL36', J((await view(page)).orderedIds) === J(ALL36));
       await page.close();
     }
 
@@ -2386,8 +2501,8 @@ async function main(dbPath) {
       });
       check('W29 载入后：window.__xss 未赋值、全页没有 onerror 属性、列表里没有 img；列表区所有元素只有白名单属性（无 on* / src / href / style）', st.xss && st.onerrorAttr === 0 && st.imgs === 0 && st.bad.length === 0, st);
       const m = await readEntry(page, 50); const c = await readEntry(page, 53);
-      check('W29 主模型行 #50 全是字面文本：表名按钮文字 / title、短名、实现说明首句（title=全文）、业务域', m.name === 'M' + XS && m.nameTitle === 'M' + XS + '（点击查看详情）' && m.comment === XS + 'M' && m.impl === XS + 'M' && m.implTitle === XS + 'M。后半句' && m.domain === XS + 'M', m);
-      check('W29 伴生行 #53 全是字面文本（同上，且 title 带伴生标注）', c.name === 'C' + XS && c.nameTitle === 'C' + XS + ' [变更追踪伴生表]（点击查看详情）' && c.comment === XS + 'C' && c.impl === XS + 'C' && c.domain === XS + 'C', c);
+      check('W29 主模型行 #50 全是字面文本：表名按钮文字 / title、短名、业务域（R2c：列表行已无实现说明格）', m.name === 'M' + XS && m.nameTitle === 'M' + XS + '（点击查看详情）' && m.comment === XS + 'M' && m.domain === XS + 'M', m);
+      check('W29 伴生行 #53 全是字面文本（同上，且 title 带伴生标注）', c.name === 'C' + XS && c.nameTitle === 'C' + XS + ' [变更追踪伴生表]（点击查看详情）' && c.comment === XS + 'C' && c.domain === XS + 'C', c);
       // 行副本分发：含引号的表名（#121 C5b-1：原走 ODS「DDL」菜单项，该项已删；「编辑信息」同样把行副本交给处理函数，改点它）
       await clickC(page, '[data-id="101"] [data-menu="more"]');
       await page.locator('#catalog-menu-more-101 [data-act="edit-info"]').click();
@@ -2750,7 +2865,7 @@ async function main(dbPath) {
 
     // ===== W36 展开按钮与面板结构 =====
     // 它锁的是（DOM 契约 1 / 3，方案 §3.1 / §3.5）：①第 1 页 21 个条目（含伴生 #53）每个恰有 1 个 button[data-expand-toggle]，是首行的第一个子元素，aria-expanded="false"、aria-controls="pane-<id>"，不带 data-act / data-entry；
-    //   ②点击同步展开：aria-expanded=true、条目内第二行之后出现 div.pane#pane-<id>（loading「加载中…」），面板及其后代不带 data-id / data-entry / data-act；发出恰 1 次 GET /api/models/<id>/relations；点展开按钮不开抽屉、按 P30 选中该条目（先把选中清空再点）；
+    //   ②点击同步展开：aria-expanded=true、条目内首行之后出现 div.pane#pane-<id>（R2b 起没有第二行）（loading「加载中…」），面板及其后代不带 data-id / data-entry / data-act；发出恰 1 次 GET /api/models/<id>/relations；点展开按钮不开抽屉、按 P30 选中该条目（先把选中清空再点）；
     //   ③响应到达后 loaded；再点收起（面板撤掉、不发请求），再点展开重新请求且先显示加载态；④伴生 #53 同样可展开（上游「随主模型 #52 生成」，D-34）；⑤viewer 也有展开按钮并可展开。
     if (want('W36')) console.log('W36 展开按钮与面板');
     if (want('W36')) {
@@ -2771,7 +2886,7 @@ async function main(dbPath) {
         const bad = []; if (p) [p].concat(Array.from(p.querySelectorAll('*'))).forEach((x) => ['data-id', 'data-entry', 'data-act'].forEach((a) => { if (x.hasAttribute(a)) bad.push(x.tagName + '@' + a); }));
         return { exp: e.querySelector('[data-expand-toggle]').getAttribute('aria-expanded'), kids: kids.map((c) => c.className.split(' ')[0]), tag: p ? p.tagName : null, pid: p ? p.id : null, prev: p && p.previousElementSibling ? p.previousElementSibling.className : null, cls: p ? p.className : null, text: p ? p.textContent : null, bad, selected: Array.from(document.querySelectorAll('#modelListBody .selected-row')).map((x) => Number(x.getAttribute('data-id'))), omd: window.__omd.length, drawer: document.getElementById('modelDetailDrawer').classList.contains('open') };
       });
-      check('W36 点 #50 的展开按钮（同步读）：aria-expanded=true；条目子元素依次为 row1 / row2 / pane；面板是 div#pane-50、紧跟在第二行之后、加载态「加载中…」', sync1.exp === 'true' && J(sync1.kids) === J(['catalog-row1', 'catalog-row2', 'pane']) && sync1.tag === 'DIV' && sync1.pid === 'pane-50' && /catalog-row2/.test(sync1.prev) && /catalog-pane-loading/.test(sync1.cls) && sync1.text === '加载中…', sync1);
+      check('W36 点 #50 的展开按钮（同步读）：aria-expanded=true；条目子元素依次为 row1 / pane（R2b：第二行退役）；面板是 div#pane-50、紧跟在首行之后、加载态「加载中…」', sync1.exp === 'true' && J(sync1.kids) === J(['catalog-row1', 'pane']) && sync1.tag === 'DIV' && sync1.pid === 'pane-50' && /catalog-row1/.test(sync1.prev) && /catalog-pane-loading/.test(sync1.cls) && sync1.text === '加载中…', sync1);
       check('W36 面板及其全部后代不带 data-id / data-entry / data-act（DOM 契约 1 / 3）', sync1.bad.length === 0, sync1.bad);
       check('W36 P30：点展开按钮选中该条目（全表只有 #50 .selected-row），且没有打开抽屉（openModelDrawer 0 次、抽屉无 open 类）', J(sync1.selected) === J([50]) && sync1.omd === 0 && sync1.drawer === false, sync1);
       const req = await reqP.catch(() => null);
@@ -3044,7 +3159,7 @@ async function main(dbPath) {
     }
 
     // ===== W42 全部收起 =====
-    // 它锁的是（D-22）：按钮 button[data-catalog-act="collapse-all"] 在工具条里（C4c-4 起；3b 时在排序条）、文字「全部收起」、不带 data-act；点击收起当前页所有展开项（含伴生 #53）并清掉令牌：
+    // 它锁的是（D-22）：按钮 button[data-catalog-act="collapse-all"] 在筛选带第二行最右（R2c 起；此前在工具条 / 排序条）、文字「全部收起」、不带 data-act；点击收起当前页所有展开项（含伴生 #53）并清掉令牌：
     //   正在加载的条目（请求被扣住）也被收起，其迟到响应被核心丢弃（旁听器 discarded=true），不会让面板再冒出来。
     if (want('W42')) console.log('W42 全部收起');
     if (want('W42')) {
@@ -3052,11 +3167,11 @@ async function main(dbPath) {
       const g = gate();
       const counts = await routeRel(page, async (id, n) => { if (id === 52) await g.p; return { json: id === 53 ? REL_COMP : tagRel(id, n) }; });
       await spyArrived(page);
-      const btn = await page.$$eval('.catalog-toolbar [data-catalog-act="collapse-all"]', (bs) => bs.map((b) => ({ text: b.textContent, act: b.hasAttribute('data-act'), entry: b.hasAttribute('data-entry'), tag: b.tagName })));
-      check('W42 工具条里恰有 1 个 button[data-catalog-act="collapse-all"]，文字「全部收起」，不带 data-act / data-entry', btn.length === 1 && btn[0].tag === 'BUTTON' && btn[0].text === '全部收起' && !btn[0].act && !btn[0].entry, btn);
+      const btn = await page.$$eval('#catalogFilterRow2 > [data-catalog-act="collapse-all"]', (bs) => bs.map((b) => ({ text: b.textContent, act: b.hasAttribute('data-act'), entry: b.hasAttribute('data-entry'), tag: b.tagName })));
+      check('W42 筛选带第二行里恰有 1 个直接子节点 button[data-catalog-act="collapse-all"]（R2c：工具条已删），文字「全部收起」，不带 data-act / data-entry', btn.length === 1 && btn[0].tag === 'BUTTON' && btn[0].text === '全部收起' && !btn[0].act && !btn[0].entry, btn);
       await toggleOf(page, 50); await toggleOf(page, 53); await toggleOf(page, 52);
       check('W42 前置：#50 / #53 loaded，#52 请求被扣住（loading）', (await waitPane(page, 50, 'loaded')) && (await waitPane(page, 53, 'loaded')) && (await untilTrue(() => counts[52] === 1)) && (await paneInfo(page, 52)).state === 'loading' && J(await expandedIdsDom(page)) === J([50, 52, 53]), await expandedIdsDom(page));
-      await page.locator('.catalog-toolbar [data-catalog-act="collapse-all"]').click();
+      await page.locator('#catalogFilterRow2 > [data-catalog-act="collapse-all"]').click();
       check('W42 点「全部收起」：展开按钮全部 false、没有面板（含 loading 的 #52 与伴生 #53）、状态展开集合 / 令牌 / 关系数据全空', J(await expandedIdsDom(page)) === J([]) && (await paneCount(page)) === 0 && J(await stateExpanded(page)) === J([]) && (await page.evaluate(() => Object.keys(catalogEventState.expandTokens).length + Object.keys(catalogEventState.relations).length + Object.keys(catalogEventState.expandStatus).length)) === 0);
       g.release();
       check('W42 放行被扣住的 #52 响应后核心收到到达记录（#50 / #53 的两条在前，第 3 条是 #52）', await waitArrived(page, 3));
@@ -3244,7 +3359,7 @@ async function main(dbPath) {
       await page.fill('#searchKeyword', '');
       const f5 = await page.evaluate(() => ({ rm: window.__rm, empty: document.querySelectorAll('#modelListBody .catalog-empty').length, rows: document.querySelectorAll('#modelListBody [data-id]').length }));
       const f6 = await noticeInfo(page);
-      check('W46 从未加载成功时重渲染（输入搜索词再清空，renderModelsPage ≥ 2 次）：列表区不显示「暂无模型数据」（与「列表加载失败」提示矛盾），没有条目，提示仍在、仍是 error', f5.rm >= 2 && f5.empty === 0 && f5.rows === 0 && !!f6 && f6.shown === true && f6.text === MSG_FIRST + '重试' && f6.state === 'error', { f5, f6 });
+      check('W46 从未加载成功时重渲染（输入搜索词再清空，renderModelsPage ≥ 2 次）：列表区没有任何空态节点（.catalog-empty 个数为 0；不显示任何一种空态文案，与「列表加载失败」提示矛盾），没有条目，提示仍在、仍是 error', f5.rm >= 2 && f5.empty === 0 && f5.rows === 0 && !!f6 && f6.shown === true && f6.text === MSG_FIRST + '重试' && f6.state === 'error', { f5, f6 });
       await page.unroute(isList);
       await clickIf(page, '#catalogListNotice [data-catalog-act="retry-list"]', 'W46 前提：提示里有重试按钮');
       check('W46 点重试成功：data-catalog-state=ready，条目出现（第 1 页 21 个 = PAGE1_21），提示消失', (await page.waitForSelector('#modelListBody[data-catalog-state="ready"]', { timeout: WAIT }).then(() => true, () => false)) && J(await domIds(page)) === J(PAGE1_21) && (await noticeInfo(page)).hidden === true);
@@ -3326,7 +3441,7 @@ async function main(dbPath) {
       await page.fill('#searchKeyword', 'dim_');
       await page.locator('button[data-sort-by="id"]').click();
       const pre = await page.evaluate(() => ({ rm: window.__rm, state: document.getElementById('modelListBody').getAttribute('data-catalog-state'), rows: document.querySelectorAll('#modelListBody [data-id]').length, empty: document.querySelectorAll('#modelListBody .catalog-empty').length, applied: catalogListApplied, len: allModelsData.length }));
-      check('W47 数据到达前输入搜索词并点排序：renderModelsPage 被调用 ≥ 2 次（交互确实触发了渲染），data-catalog-state 不存在（不是 ready，也不是 error）、没有条目、不显示「暂无模型数据」（数据还没到，不是空）、allModelsData 为空', pre.rm >= 2 && pre.state === null && pre.rows === 0 && pre.empty === 0 && pre.applied === false && pre.len === 0, pre);
+      check('W47 数据到达前输入搜索词并点排序：renderModelsPage 被调用 ≥ 2 次（交互确实触发了渲染），data-catalog-state 不存在（不是 ready，也不是 error）、没有条目、没有任何空态节点（.catalog-empty 个数为 0，三种空态文案都不显示；数据还没到，不是空）、allModelsData 为空', pre.rm >= 2 && pre.state === null && pre.rows === 0 && pre.empty === 0 && pre.applied === false && pre.len === 0, pre);
       gH.release();
       check('W47 放行后数据到达：data-catalog-state=ready，有条目', (await page.waitForSelector('#modelListBody[data-catalog-state="ready"]', { timeout: WAIT }).then(() => true, () => false)) && (await page.$$eval('#modelListBody [data-id]', (e) => e.length)) > 0);
       await page.close();
@@ -3389,7 +3504,7 @@ async function main(dbPath) {
       await page.close();
     }
     // ===== W50 列表成功返回空数组 =====
-    // 它锁的是（预筛 LOW-4）：列表请求成功但返回 []——这是「成功套用」，不是失败也不是没到：data-catalog-state=ready，列表区显示「暂无模型数据」，没有条目，P28 提示隐藏且为空。
+    // 它锁的是（预筛 LOW-4）：列表请求成功但返回 []——这是「成功套用」，不是失败也不是没到：data-catalog-state=ready，列表区显示「暂无模型」，没有条目，P28 提示隐藏且为空。
     //   把 ready 写成按 allModelsData.length > 0 的诚实错误实现（ready-needs-rows）会在这里判红。
     if (want('W50')) console.log('W50 列表为空');
     if (want('W50')) {
@@ -3398,7 +3513,7 @@ async function main(dbPath) {
       const info = await noticeInfo(page);
       const empties = await page.$$eval('#modelListBody .catalog-empty', (e) => e.map((x) => x.textContent));
       const cnt = await page.evaluate(() => ({ len: allModelsData.length, applied: catalogListApplied, err: catalogListError }));
-      check('W50 列表成功返回 []：data-catalog-state=ready（等待有界；不是 error，也不是缺省）、列表区显示「暂无模型数据」、没有条目、allModelsData 为空且已套用、P28 提示隐藏且为空', okReady && J(empties) === J(['暂无模型数据']) && (await domIds(page)).length === 0 && cnt.len === 0 && cnt.applied === true && cnt.err === false && !!info && info.hidden === true && info.shown === false && info.kids === 0 && info.state === 'ready', { okReady, empties, cnt, info });
+      check('W50 列表成功返回 []：data-catalog-state=ready（等待有界；不是 error，也不是缺省）、列表区显示「暂无模型」（R4 三分：库里没有模型；旧文案「暂无模型数据」）、没有条目、allModelsData 为空且已套用、P28 提示隐藏且为空', okReady && J(empties) === J(['暂无模型']) && (await domIds(page)).length === 0 && cnt.len === 0 && cnt.applied === true && cnt.err === false && !!info && info.hidden === true && info.shown === false && info.kids === 0 && info.state === 'ready', { okReady, empties, cnt, info });
       await page.close();
     }
 
@@ -3439,13 +3554,14 @@ async function main(dbPath) {
       const gH = gate(); let nH = 0;
       const { page } = await open(adminN, 'W52a', '', { noRows: true, noIdle: true, beforeGoto: async (pg) => { await pg.route(isList, async (route) => { if (route.request().method() !== 'GET') return route.continue(); nH++; await gH.p; return route.continue(); }); if (MUT === 'err-domains-500-in-w52a') await pg.route(isDomains, (route) => route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"桩"}' })); } });
       check('W52 前置：首次列表请求已到达路由（被扣住）', await untilTrue(() => nH >= 1));
-      const pre = await page.evaluate(() => ({ h1: Array.from(document.querySelectorAll('h1')).map((h) => h.textContent), sub: (document.querySelector('.catalog-pagesub') || { textContent: null }).textContent, n: (document.getElementById('catalogTotalCount') || { textContent: null }).textContent, inMain: !!document.querySelector('main.workbench-container > .catalog-pagehead h1'),
+      // #250 R2a：副标题末尾多了 span#catalogRecheckInfo（「，其中 M 个需复验」，数据到达后才有，由 W123 单独核；FB-c 141-B1 L2 改正出处，原写 W56c）；sub 读的是去掉它之后的原有文案，rc 单独读它（数据到达前必须是空的）
+      const pre = await page.evaluate(() => ({ h1: Array.from(document.querySelectorAll('h1')).map((h) => h.textContent), sub: (() => { const p = document.querySelector('.catalog-pagesub'); if (!p) return null; const c = p.cloneNode(true); const r = c.querySelector('#catalogRecheckInfo'); if (r) r.remove(); return c.textContent; })(), rc: (document.getElementById('catalogRecheckInfo') || { textContent: null }).textContent, n: (document.getElementById('catalogTotalCount') || { textContent: null }).textContent, inMain: !!document.querySelector('main.workbench-container > .catalog-pagehead h1'),
         vis: (() => { const h = document.querySelector('.catalog-pagehead h1'); if (!h) return null; const cs = getComputedStyle(h); const r = h.getBoundingClientRect(); return { display: cs.display, align: cs.textAlign, w: Math.round(r.width), hgt: Math.round(r.height) }; })() }));
-      check('W52 数据到达前：全页恰 1 个 h1「模型中心」（在 main 的页头里）；在册数是「—」（不是 0），副标题「数仓模型登记与验收 · 在册 — 个模型」', J(pre.h1) === J(['模型中心']) && pre.inMain === true && pre.n === '—' && pre.sub === '数仓模型登记与验收 · 在册 — 个模型', pre);
+      check('W52 数据到达前：全页恰 1 个 h1「模型中心」（在 main 的页头里）；在册数是「—」（不是 0），副标题「数仓模型登记与验收 · 在册 — 个模型」', J(pre.h1) === J(['模型中心']) && pre.inMain === true && pre.n === '—' && pre.sub === '数仓模型登记与验收 · 在册 — 个模型' && pre.rc === '', pre);
       check('W52 h1 真的可见：计算样式 display 不是 none（style.css 有全局 h1 { display: none }，页头必须显式覆盖）、有宽高、文字靠左（全局 h1 是居中）', !!pre.vis && pre.vis.display !== 'none' && pre.vis.w > 0 && pre.vis.hgt > 0 && (pre.vis.align === 'left' || pre.vis.align === 'start'), pre.vis);
       gH.release();
       await page.waitForSelector('#modelListBody [data-id]', { timeout: WAIT });
-      const post = await page.evaluate(() => ({ sub: document.querySelector('.catalog-pagesub').textContent, n: document.getElementById('catalogTotalCount').textContent }));
+      const post = await page.evaluate(() => ({ sub: (() => { const c = document.querySelector('.catalog-pagesub').cloneNode(true); const r = c.querySelector('#catalogRecheckInfo'); if (r) r.remove(); return c.textContent; })(), n: document.getElementById('catalogTotalCount').textContent }));
       check('W52 数据到达后：在册数 36（夹具 36 行含伴生 #53；按组计数会得 35），副标题「数仓模型登记与验收 · 在册 36 个模型」', post.n === '36' && post.sub === '数仓模型登记与验收 · 在册 36 个模型', post);
       await page.route(isList, (route) => (route.request().method() !== 'GET' ? route.continue() : route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"桩"}' })));
       const rFail = await loadBounded(page);
@@ -3470,12 +3586,30 @@ async function main(dbPath) {
         const head = document.querySelector('.catalog-pagehead'); const sec = document.getElementById('modelListSection');
         return { regN: document.querySelectorAll('#registerNewModelBtn').length, regIn: !!(reg && reg.closest('.catalog-pageactions')), regText: reg && reg.textContent, regOn: reg && reg.getAttribute('onclick'), regVis: vis(reg),
           bi: !!bi, biVis: vis(bi), biOn: bi && bi.getAttribute('onclick'), biText: bi && bi.textContent.trim(),
-          zones: ['.catalog-toolbar', '.catalog-head', '#modelListBody', '#paginationContainer', '#catalogListNotice'].map((z) => sec.querySelectorAll(z + ' input, ' + z + ' button').length),
-          stray: Array.from(sec.querySelectorAll('input, button')).filter((e) => !e.closest('.catalog-toolbar, .catalog-head, #modelListBody, #paginationContainer, #catalogListNotice')).map((e) => e.tagName + '#' + e.id + ':' + e.textContent.slice(0, 12)), regInSec: !!sec.querySelector('#registerNewModelBtn'), biInSec: Array.from(sec.querySelectorAll('button')).some((x) => /批量导入/.test(x.textContent)),
-          before: !!(head && sec && (head.compareDocumentPosition(sec) & Node.DOCUMENT_POSITION_FOLLOWING)) };
+          zones: ['.catalog-head', '#modelListBody', '#paginationContainer', '#catalogListNotice'].map((z) => sec.querySelectorAll(z + ' input, ' + z + ' button').length),
+          stray: Array.from(sec.querySelectorAll('input, button')).filter((e) => !e.closest('.catalog-head, #modelListBody, #paginationContainer, #catalogListNotice')).map((e) => e.tagName + '#' + e.id + ':' + e.textContent.slice(0, 12)), regInSec: !!sec.querySelector('#registerNewModelBtn'), biInSec: Array.from(sec.querySelectorAll('button')).some((x) => /批量导入/.test(x.textContent)),
+          before: !!(head && sec && (head.compareDocumentPosition(sec) & Node.DOCUMENT_POSITION_FOLLOWING)),
+          // FB-a 未覆盖 1：筛选带里的可交互控件恰为预期集合（游离控件探针的筛选带部分）——只允许：胶囊 button[data-rail]、未归属开关 #catalogRailUnowned、两个下拉 #catalogFilterStatus / #catalogFilterDomain、「清除 N 项」；默认态没有「清除 N 项」
+          // FB-c 141-B1 M1：每个控件取 标签 + id + data-rail + data-rail-group + type，由断言端按「元素类型 + id + data-rail 值」共同校验（不再按 data-rail 归类就算胶囊）
+          barCtl: Array.from(document.querySelectorAll('#catalogFilterbar button, #catalogFilterbar input, #catalogFilterbar select, #catalogFilterbar textarea, #catalogFilterbar a, #catalogFilterbar [tabindex], #catalogFilterbar [contenteditable], #catalogFilterbar [data-rail], #catalogFilterbar [data-rail-group]')).map((e) => ({ tag: e.tagName, id: e.id, rail: e.getAttribute('data-rail'), group: e.getAttribute('data-rail-group'), type: e.getAttribute('type'), tab: e.getAttribute('tabindex'), act: e.getAttribute('data-catalog-act') })) };   // R2b 补强 1：再取 tabindex 属性（白名单控件一个都不许带显式 tabindex）
       });
       check('W52 admin 页头：#registerNewModelBtn 恰 1 个、在页头右上、文字「新建模型」（#121 C5b-1：原「＋ 注册新模型」）、onclick 仍是跳 Model_Workbench.html、可见', b.regN === 1 && b.regIn === true && b.regText === '新建模型' && b.regOn === "window.location.href='Model_Workbench.html'" && b.regVis === true, b);
-      check('W52 admin 页头：「批量导入」按钮在页头右上、onclick 仍是 openBatchImportModal()、可见；两个入口都不在列表区块（#modelListSection）里；列表区块里的 input / button 只出现在工具条、列头、列表条目、分页、列表提示里（4d：旧断言查 .section-title，该节点早已删除、恒为 0 是死断言，改为统计区块内不在这五处的 input / button，并带正向计数：工具条 6 个控件〔搜索框 + 搜索按钮 + 3 个排序键 + 全部收起〕、列头 5 个排序键、列表与分页非空）；页头在列表区块之前', b.bi === true && b.biVis === true && b.biOn === 'openBatchImportModal()' && b.biText === '批量导入' && b.regInSec === false && b.biInSec === false && b.stray.length === 0 && b.zones[0] === 6 && b.zones[1] === 5 && b.zones[2] > 0 && b.zones[3] > 0 && b.before === true, b);
+      {
+        // FB-c 141-B1 M1：筛选带控件白名单按「元素类型 + id + data-rail 值」共同校验，固定夹具（默认 36 行）下胶囊的 data-rail 值集合全等手写值——带 data-rail 的 input / a / 未知分组按钮、同名 id 的错类型元素都冒充不了；未归属入口须是 button#catalogRailUnowned（type=button），状态 / 业务域须是 select 且 data-rail-group 各自正确
+        const pillCtl = b.barCtl.filter((c) => c.rail !== null);
+        const viewSet = pillCtl.filter((c) => c.rail.indexOf('view:') === 0).map((c) => c.rail).sort();
+        const layerSet = pillCtl.filter((c) => c.rail.indexOf('layer:') === 0).map((c) => c.rail).sort();
+        const nonPill = b.barCtl.filter((c) => c.rail === null);
+        const find = (id) => nonPill.filter((c) => c.id === id);
+        const pillsOk = pillCtl.length === viewSet.length + layerSet.length && pillCtl.every((c) => c.tag === 'BUTTON' && c.type === 'button' && c.id === '' && c.group === null);
+        const unOk = find('catalogRailUnowned').length === 1 && find('catalogRailUnowned')[0].tag === 'BUTTON' && find('catalogRailUnowned')[0].type === 'button' && find('catalogRailUnowned')[0].group === null;
+        const stOk = find('catalogFilterStatus').length === 1 && find('catalogFilterStatus')[0].tag === 'SELECT' && find('catalogFilterStatus')[0].group === 'status';
+        const dmOk = find('catalogFilterDomain').length === 1 && find('catalogFilterDomain')[0].tag === 'SELECT' && find('catalogFilterDomain')[0].group === 'domain';
+        const seOk = find('searchKeyword').length === 1 && find('searchKeyword')[0].tag === 'INPUT' && find('searchKeyword')[0].type === 'text';   // R2c：搜索框挪进筛选带第二行
+        const caOk = nonPill.filter((c) => c.act === 'collapse-all').length === 1 && nonPill.filter((c) => c.act === 'collapse-all')[0].tag === 'BUTTON' && nonPill.filter((c) => c.act === 'collapse-all')[0].type === 'button';   // R2c：「全部收起」挪进筛选带第二行
+        check('W52 筛选带控件集合（FB-a、FB-c 141-B1 M1）：#catalogFilterbar 内带 data-rail 的控件全是 button[type=button] 胶囊（无 id、无 data-rail-group）；视图胶囊 data-rail 值集合全等 [view:, view:custom, view:pending, view:stale]，分层胶囊值集合全等夹具的 [layer:DIM, layer:DWD, layer:ODS]（默认 36 行只有 ODS 27 / DIM 6 / DWD 3 三种分层）；其余控件恰 5 个 = button#catalogRailUnowned（type=button）+ select#catalogFilterStatus（data-rail-group=status）+ select#catalogFilterDomain（data-rail-group=domain）+ input#searchKeyword（type=text）+ button[data-catalog-act=collapse-all]（type=button）（R2c：后两个从工具条挪进筛选带第二行）；默认态没有「清除 N 项」，没有别的输入框 / 链接 / tabindex 元素 / 别的按钮；R2b 补强 1：上述每个白名单控件都不带显式 tabindex 属性（取值须为 null，tabindex="0" 也不行——它们是原生 button / select，本来就在 Tab 序里）', pillsOk && b.barCtl.every((c) => c.tab === null) && J(viewSet) === J(['view:', 'view:custom', 'view:pending', 'view:stale']) && J(layerSet) === J(['layer:DIM', 'layer:DWD', 'layer:ODS']) && nonPill.length === 5 && unOk && stOk && dmOk && seOk && caOk, b.barCtl);
+      }
+      check('W52 admin 页头：「批量导入」按钮在页头右上、onclick 仍是 openBatchImportModal()、可见；两个入口都不在列表区块（#modelListSection）里；列表区块里的 input / button 只出现在列头、列表条目、分页、列表提示里（4d：旧断言查 .section-title，该节点早已删除、恒为 0 是死断言，改为统计区块内不在这四处的 input / button，并带正向计数：列头 6 个排序键〔R2c：工具条已删，搜索框 / 全部收起在筛选带里，不在列表区块内〕、列表与分页非空）；页头在列表区块之前', b.bi === true && b.biVis === true && b.biOn === 'openBatchImportModal()' && b.biText === '批量导入' && b.regInSec === false && b.biInSec === false && b.stray.length === 0 && b.zones[0] === 6 && b.zones[1] > 0 && b.zones[2] > 0 && b.before === true, b);
       // 按文字找按钮（不按 onclick 属性找：onclick 被改坏时按钮仍要能被点到，红在「点击后的行为」上而不是找不到元素抛超时）；前提不成立判红并跳过，不空转
       if (await clickIf(page, '.catalog-pageactions button:has-text("批量导入")', 'W52 前提：页头里有可点的「批量导入」按钮')) {
         const modalOpen = await page.waitForSelector('#batchImportModal', { state: 'visible', timeout: WAIT }).then(() => true, () => false);
@@ -3507,56 +3641,40 @@ async function main(dbPath) {
       await page.close(); await vctx.close();
     }
 
-    // ===== W53 工具条 =====
-    // 它锁的是：#modelListSection 里的 div.catalog-toolbar 依次是 搜索框（#searchKeyword 元素原样迁移：id / placeholder / oninput / onkeyup 不变）→「搜索」按钮 →「排序：」→ 三个排序键 updated_at / domain / id →「全部收起」；
-    //   列头恰 5 个排序键（layer / table_name / status / acceptance_at / tech_owner），全页 button[data-sort-by] 恰这 8 个键；旧排序条（.catalog-sortbar）已不存在；工具条在列头之前；工具条里的排序键可用。
-    if (want('W53')) console.log('W53 工具条');
+    // ===== W53 筛选带第二行与列头排序键（#250 R2c：原「工具条」已删）=====
+    // 它锁的是：工具条 .catalog-toolbar 与「搜索」按钮已不存在；#catalogFilterRow2 的直接子节点依次是 动态段 #catalogFilterRow2Dyn → 搜索框 #searchKeyword（属性原样）→「全部收起」；
+    //   全页 button[data-sort-by] 恰 6 个，全在列头，文档顺序 id / layer / table_name / status / acceptance_at / tech_owner，updated_at / domain 没有界面入口；id 键在列头「编号」格里；
+    //   旧排序条（.catalog-sortbar）不存在；筛选带在列头之前；点列头「编号」排序键后立即核列表顺序。
+    if (want('W53')) console.log('W53 筛选带第二行与列头排序键');
     if (want('W53')) {
-      // codex 41Tb-M1：工具条排序键点击后立即断言手写的 DOM 序。夹具：路由把每个组主模型的 updated_at 逐个补丁——UPD_ORDER 是「最旧 → 最新」的组主模型序列（伴生 #53 与主模型 #52 同时间）。
-      //   默认序是 ALL36（table_name 升序：60,50,55,58,62,65,52+53,59,101…125,6,8），UPD_ORDER 取「默认序的组列表向左旋转 5 位」：65,52,59 | 101…125 | 6,8 | 60,50,55,58,62，所以 updated_at 升序、降序都与默认序不同，
-      //   也与 id 升降序、domain 升降序（下面手写）都不同。降序 = UPD_ORDER 反序（伴生仍紧跟主模型）；第 1 页 = 前 20 组。
-      const UPD_ORDER = [65, 52, 59].concat(range(101, 125), [6, 8, 60, 50, 55, 58, 62]);
-      const dayOf = (k) => (k < 31 ? '2026-05-' : '2026-06-') + String(k < 31 ? k + 1 : k - 30).padStart(2, '0') + ' 10:00:00';
-      const updPatch = {}; UPD_ORDER.forEach((id, k) => { updPatch[id] = { updated_at: dayOf(k) }; if (id === 52) updPatch[53] = { updated_at: dayOf(k) }; });
-      const U_ASC = [65, 52, 53, 59].concat(range(101, 125), [6, 8, 60, 50, 55, 58, 62]);
-      const U_DESC = [62, 58, 55, 50, 60, 8, 6].concat(range(101, 125).reverse(), [59, 52, 53, 65]);
-      const D_DESC = [55, 52, 53, 6, 60, 50, 58, 62, 65, 59].concat(range(101, 125), [8]);   // domain 降序（按代码）：同 W28d 的手写序列（业务域字段没被补丁，名称映射不影响按代码排序）
       const I_DESC = range(101, 125).reverse().concat([65, 62, 60, 59, 58, 55, 52, 53, 50, 8, 6]);   // id 降序：组主模型 id 125…101, 65, 62, 60, 59, 58, 55, 52(+53), 50, 8, 6
-      const { page } = await open(adminN, 'W53', '', { beforeGoto: rewriteList(patchRows(updPatch)) });
+      const { page } = await open(adminN, 'W53');
       const t = await page.evaluate(() => {
-        const sec = document.getElementById('modelListSection'); const tb = sec.querySelector('.catalog-toolbar'); const head = sec.querySelector('.catalog-head');
-        const keysOf = (root) => Array.from(root.querySelectorAll('button[data-sort-by]')).map((b) => b.getAttribute('data-sort-by'));
+        const sec = document.getElementById('modelListSection'); const head = sec.querySelector('.catalog-head'); const bar = document.getElementById('catalogFilterbar'); const row2 = document.getElementById('catalogFilterRow2');
         const si = document.getElementById('searchKeyword');
         const collapse = Array.from(document.querySelectorAll('[data-catalog-act="collapse-all"]'));
+        const idBtn = document.querySelector('button[data-sort-by="id"]');
         return {
-          tb: !!tb, tbKeys: tb ? keysOf(tb) : null, headKeys: head ? keysOf(head) : null, allKeys: keysOf(document).slice().sort(),
-          seq: tb ? Array.from(tb.querySelectorAll('input, button')).map((e) => e.id || e.getAttribute('data-sort-by') || e.getAttribute('data-catalog-act') || (e.getAttribute('onclick') === 'applyCatalogSearch()' ? 'search-btn' : '?')) : null,
-          label: tb ? Array.from(tb.querySelectorAll('span')).filter((s) => s.textContent === '排序：').length : -1,
-          searchN: document.querySelectorAll('#searchKeyword').length, searchIn: !!(tb && tb.contains(si)), type: si.type, ph: si.getAttribute('placeholder'), oninput: si.getAttribute('oninput'), onkeyup: si.getAttribute('onkeyup'),
-          collapseN: collapse.length, collapseIn: collapse.every((b) => !!tb && tb.contains(b)), collapseText: collapse.map((b) => b.textContent),
-          before: !!(tb && head && (tb.compareDocumentPosition(head) & Node.DOCUMENT_POSITION_FOLLOWING)), oldBar: document.querySelectorAll('.catalog-sortbar').length };
+          toolbarN: document.querySelectorAll('.catalog-toolbar').length, searchBtnN: document.querySelectorAll('button[onclick="applyCatalogSearch()"]').length, updDomN: document.querySelectorAll('[data-sort-by="updated_at"], [data-sort-by="domain"]').length,
+          seq: row2 ? Array.from(row2.children).map((e) => e.id || e.getAttribute('data-catalog-act') || '?') : null,
+          headKeys: head ? Array.from(head.querySelectorAll('button[data-sort-by]')).map((b) => b.getAttribute('data-sort-by')) : null,
+          allKeys: Array.from(document.querySelectorAll('button[data-sort-by]')).map((b) => b.getAttribute('data-sort-by')), allSortAttrN: document.querySelectorAll('[data-sort-by]').length,
+          idInCell: !!(idBtn && idBtn.closest('.catalog-head-cell.catalog-col-id')), idText: idBtn ? idBtn.querySelector('.sort-label').textContent : null,
+          searchN: document.querySelectorAll('#searchKeyword').length, searchIn: !!(row2 && si && si.parentElement === row2), type: si.type, ph: si.getAttribute('placeholder'), oninput: si.getAttribute('oninput'), onkeyup: si.getAttribute('onkeyup'),
+          collapseN: collapse.length, collapseIn: collapse.every((b) => !!row2 && b.parentElement === row2), collapseText: collapse.map((b) => b.textContent),
+          before: !!(bar && head && (bar.compareDocumentPosition(head) & Node.DOCUMENT_POSITION_FOLLOWING)), barOutside: !!bar && !sec.contains(bar), oldBar: document.querySelectorAll('.catalog-sortbar').length };
       });
-      check('W53 工具条存在，内部按钮 / 输入框顺序恰为 [searchKeyword, search-btn, updated_at, domain, id, collapse-all]（手写），文字「排序：」恰 1 个', t.tb === true && J(t.seq) === J(['searchKeyword', 'search-btn', 'updated_at', 'domain', 'id', 'collapse-all']) && t.label === 1, t);
-      check('W53 工具条里恰 3 个排序键 [updated_at, domain, id]；列头恰 5 个 [layer, table_name, status, acceptance_at, tech_owner]；全页 button[data-sort-by] 恰这 8 个键（无重复）', J(t.tbKeys) === J(['updated_at', 'domain', 'id']) && J(t.headKeys) === J(['layer', 'table_name', 'status', 'acceptance_at', 'tech_owner']) && J(t.allKeys) === J(['acceptance_at', 'domain', 'id', 'layer', 'status', 'table_name', 'tech_owner', 'updated_at']), t);
-      check('W53 #searchKeyword 页面上恰 1 个、在工具条里，属性原样（type=text、placeholder / oninput / onkeyup 与迁移前逐字相同）', t.searchN === 1 && t.searchIn === true && t.type === 'text' && t.ph === '搜索表名 / 描述 / 源表 / 上游表 / 对象名 / #ID...' && t.oninput === 'if (!event.isComposing) applyCatalogSearch()' && t.onkeyup === "if(event.key==='Enter') applyCatalogSearch()", t);
-      check('W53 「全部收起」恰 1 个、在工具条里、文字「全部收起」；工具条在列头之前；旧排序条 .catalog-sortbar 已不存在', t.collapseN === 1 && t.collapseIn === true && J(t.collapseText) === J(['全部收起']) && t.before === true && t.oldBar === 0, t);
-      await page.locator('.catalog-toolbar button[data-sort-by="updated_at"]').click();
-      const s = await page.evaluate(() => { const b = document.querySelector('.catalog-toolbar button[data-sort-by="updated_at"]'); return { by: currentSortBy, dir: currentSortDir, active: b.classList.contains('active'), aria: b.getAttribute('aria-sort'), icon: b.querySelector('.sort-icon').textContent }; });
-      check('W53 点工具条里的「最后更新」排序键：currentSortBy=updated_at、desc，按钮 active、aria-sort=descending、图标 ↓（排序逻辑随按钮迁移后仍接着）', s.by === 'updated_at' && s.dir === 'desc' && s.active === true && s.aria === 'descending' && s.icon === '↓', s);
-      check('W53 「最后更新」首击后立即核列表顺序（降序，手写 U_DESC = UPD_ORDER 反序：62,58,55,50,60,8,6,125…101,59,52+53,65）：全量序列与第 1 页 DOM（前 20 组 = 20 行）逐项相等——排序点击自己重画了列表（只更新状态与图标的实现在这里判红）', J((await view(page)).orderedIds) === J(U_DESC) && J(await domIds(page)) === J(U_DESC.slice(0, 20)), { ids: (await view(page)).orderedIds, dom: await domIds(page) });
-      await page.locator('.catalog-toolbar button[data-sort-by="updated_at"]').click();
-      check('W53 「最后更新」二击后立即核列表顺序（升序，手写 U_ASC = UPD_ORDER：65,52+53,59,101…125,6,8,60,50,55,58,62）：全量序列与第 1 页 DOM（前 20 组 = 21 行）逐项相等', J((await view(page)).orderedIds) === J(U_ASC) && J(await domIds(page)) === J(U_ASC.slice(0, 21)), { ids: (await view(page)).orderedIds, dom: await domIds(page) });
-      await page.locator('.catalog-toolbar button[data-sort-by="updated_at"]').click();
-      check('W53 「最后更新」三击清排序后立即核列表顺序（回默认序 ALL36）', J((await view(page)).orderedIds) === J(ALL36) && J(await domIds(page)) === J(PAGE1_21), { ids: (await view(page)).orderedIds });
-      await page.locator('.catalog-toolbar button[data-sort-by="domain"]').click();
-      check('W53 工具条「业务域」首击后立即核列表顺序（降序，按代码，手写 D_DESC：55,52+53,6,60,50,58,62,65,59,101…125,8；无业务域的排末尾）：全量序列与第 1 页 DOM（前 20 组 = 21 行）逐项相等', J((await view(page)).orderedIds) === J(D_DESC) && J(await domIds(page)) === J(D_DESC.slice(0, 21)), { ids: (await view(page)).orderedIds, dom: await domIds(page) });
-      await page.locator('.catalog-toolbar button[data-sort-by="id"]').click();
-      check('W53 工具条「ID」首击（换键 → 降序）后立即核列表顺序（手写 I_DESC：125…101,65,62,60,59,58,55,52+53,50,8,6）：全量序列与第 1 页 DOM（前 20 组 = 125…106）逐项相等', J((await view(page)).orderedIds) === J(I_DESC) && J(await domIds(page)) === J(I_DESC.slice(0, 20)), { ids: (await view(page)).orderedIds, dom: await domIds(page) });
+      check('W53 工具条 .catalog-toolbar 与「搜索」按钮 button[onclick="applyCatalogSearch()"] 已不存在；#catalogFilterRow2 直接子节点顺序恰为 [catalogFilterRow2Dyn, searchKeyword, collapse-all]（手写）', t.toolbarN === 0 && t.searchBtnN === 0 && J(t.seq) === J(['catalogFilterRow2Dyn', 'searchKeyword', 'collapse-all']), t);
+      check('W53 全页 button[data-sort-by] 恰 6 个、全在列头、文档顺序 [id, layer, table_name, status, acceptance_at, tech_owner]（手写）；updated_at / domain 没有任何 data-sort-by 元素；全页 data-sort-by 属性元素也恰 6 个；id 键在 .catalog-head-cell.catalog-col-id 里、文字「编号」', J(t.headKeys) === J(['id', 'layer', 'table_name', 'status', 'acceptance_at', 'tech_owner']) && J(t.allKeys) === J(t.headKeys) && t.updDomN === 0 && t.allSortAttrN === 6 && t.idInCell === true && t.idText === '编号', t);
+      check('W53 #searchKeyword 页面上恰 1 个、是 #catalogFilterRow2 的直接子节点，属性原样（type=text、placeholder / oninput / onkeyup）', t.searchN === 1 && t.searchIn === true && t.type === 'text' && t.ph === '搜索表名 / 描述 / 源表 / 上游表 / 对象名 / #ID...' && t.oninput === 'if (!event.isComposing) applyCatalogSearch()' && t.onkeyup === "if(event.key==='Enter') applyCatalogSearch()", t);
+      check('W53 「全部收起」恰 1 个、是 #catalogFilterRow2 的直接子节点、文字「全部收起」；筛选带在列表区外、在列头之前；旧排序条 .catalog-sortbar 已不存在', t.collapseN === 1 && t.collapseIn === true && J(t.collapseText) === J(['全部收起']) && t.before === true && t.barOutside === true && t.oldBar === 0, t);
+      await page.locator('button[data-sort-by="id"]').click();
+      check('W53 列头「编号」首击（降序）后立即核列表顺序（手写 I_DESC：125…101,65,62,60,59,58,55,52+53,50,8,6）：全量序列与第 1 页 DOM（前 20 组 = 125…106）逐项相等', J((await view(page)).orderedIds) === J(I_DESC) && J(await domIds(page)) === J(I_DESC.slice(0, 20)), { ids: (await view(page)).orderedIds, dom: await domIds(page) });
       await page.close();
     }
 
     // ===== W54 P36 页面层 =====
-    // 它锁的是（P36，用户 10-09 同意）：「改」指实际变化——展开一个条目后，在搜索框「原词」上按回车 / 点「搜索」按钮 / 首尾空格不同 / 输入法 compositionend，以及点当前页码，条目都仍展开（不收起、不重新请求关系、不作废在途令牌）；
+    // 它锁的是（P36，用户 10-09 同意）：「改」指实际变化——展开一个条目后，在搜索框「原词」上按回车 / 首尾空格不同 / 输入法 compositionend，以及点当前页码，条目都仍展开（不收起、不重新请求关系、不作废在途令牌）；
     //   真的改了才收起：只差大小写（DIM_ → 不同于 dim_）、换词、翻到别的页（翻回来也不恢复）。旧词取「当前画面所用的词」（catalogRenderedQuery），而不是 catalogSyncState().query（那已经是输入框的新词）；
     //   ?search= 预填的词也算「当前画面所用的词」（预填后展开，回车仍展开）。
     // 页内变异（首红落在本段）：w99-w54-old-page（分页当前页底色改回 #d97706，C4e-a 之前的值）
@@ -3575,8 +3693,6 @@ async function main(dbPath) {
       };
       await page.press('#searchKeyword', 'Enter');
       await still('原词按回车');
-      await page.locator('button[onclick="applyCatalogSearch()"]').click();
-      await still('原词点「搜索」按钮');
       await page.fill('#searchKeyword', 'dim_ ');
       await still('词尾多一个空格（trim 后同词）');
       await page.fill('#searchKeyword', ' dim_');
@@ -3603,7 +3719,7 @@ async function main(dbPath) {
       const before113 = await pInfo(page, 113);   // ODS 的上游行取自列表行（源系统 · 源表），不显示 tagRel 的标记名——用点击前后面板文字逐字相等 + 请求次数判「沿用」
       // C4e-a：当前页底色在行内样式里写成 var(--color-accent)（CAT renderPagination），行内 style.background 读到的是变量文本，不是色值——改读该按钮的计算样式（读的是页码 2 按钮自身的 backgroundColor / borderTopColor）
       const cur = await page.evaluate(() => { const b = Array.from(document.querySelectorAll('#paginationControls button')).find((x) => x.textContent.trim() === '2'); if (!b) return null; const cs = getComputedStyle(b); return { bg: cs.backgroundColor, border: cs.borderTopColor, weight: b.style.fontWeight }; });
-      check('W54 前置：页码 2 的按钮是当前页样式（计算底色与边框色都是 accent rgb(79, 70, 229)、字重 600）', !!cur && cur.bg === 'rgb(79, 70, 229)' && cur.border === 'rgb(79, 70, 229)' && cur.weight === '600', cur);
+      check('W54 前置：页码 2 的按钮是当前页样式（计算底色为琥珀浅底、边框色为 accent rgb(180, 83, 9)、字重 600）', !!cur && cur.bg === 'rgb(255, 251, 235)' && cur.border === 'rgb(180, 83, 9)' && cur.weight === '600', cur);
       await clickC(page, '#paginationControls button:text-is("2")');
       const pi = await pInfo(page, 113);
       check('W54 点当前页码（第 2 页）：仍在第 2 页、#113 仍展开且 loaded（面板文字与点击前逐字相同）、没有重新请求（共 1 次）', (await page.evaluate(() => currentPage)) === 2 && J(await expandedIdsDom(page)) === J([113]) && pi.state === 'loaded' && pi.text === before113.text && J(relIds) === J([113]), { pi, before113, relIds });
@@ -3642,7 +3758,7 @@ async function main(dbPath) {
     }
 
     // ===== W54e 同词搜索不回第 1 页（codex 41Tb-M2）=====
-    // 它锁的是：结果有两页的查询（ods_filler：25 组，默认序 101…125，第 1 页 101…120、第 2 页 121…125）下翻到第 2 页并展开 #121 后，原词回车 / 点「搜索」按钮 / 输入 trim 后同词（词尾、词首加空格）——
+    // 它锁的是：结果有两页的查询（ods_filler：25 组，默认序 101…125，第 1 页 101…120、第 2 页 121…125）下翻到第 2 页并展开 #121 后，原词回车 / 输入 trim 后同词（词尾、词首加空格）——
     //   都不回第 1 页：currentPage 仍为 2、DOM 仍是 121…125、#121 仍展开且面板文字逐字不变、状态展开集合不变、关系请求次数不变。（W54a 的同词用例都在第 1 页，实现若同词时把页码置 1 分不出来。）
     if (want('W54e')) console.log('W54e 同词搜索留在第 2 页');
     if (want('W54e')) {
@@ -3663,8 +3779,6 @@ async function main(dbPath) {
       };
       await page.press('#searchKeyword', 'Enter');
       await stay('原词回车');
-      await page.locator('button[onclick="applyCatalogSearch()"]').click();
-      await stay('点「搜索」按钮');
       await page.fill('#searchKeyword', 'ods_filler ');
       await stay('输入 trim 后同词（词尾加空格）');
       await page.fill('#searchKeyword', ' ods_filler');
@@ -3754,18 +3868,50 @@ async function main(dbPath) {
     const RAIL35 = (rows) => RAIL11(rows).concat(range(301, 325).map((i) => railRow(rows, i, { layer: 'ods', status: 'ONLINE', domain: 'dom_a' })));   // 再加 25 个 ODS / ONLINE / dom_a 的单行组：共 35 组 2 页
     const RAIL_IDS = [201, 202, 203, 204, 205, 206, 209, 207, 208, 210, 211];   // 默认序：组按主模型在输入里的位置排，伴生 #209 紧跟 #206
     const RV = ['全部模型11', '需复验3', '未接入登记1', '自定义脚本3'];
-    const RL = ['全部11', 'ODS3', 'DIM2', 'DWD3', 'DWS1', 'ADS1'];
-    const RS = ['全部11', '规划中3', '开发中2', '已上线4', 'WEIRD1'];
-    const RD = ['全部11', '域甲3', '域乙2', '域丙2', 'dom_zzz1', '未设置3'];
-    const RAIL_SPECS = ['view:', 'view:stale', 'view:pending', 'view:custom', 'layer:', 'layer:ODS', 'layer:DIM', 'layer:DWD', 'layer:DWS', 'layer:ADS', 'status:', 'status:CREATED', 'status:DEVELOPING', 'status:ONLINE', 'status:WEIRD', 'domain:', 'domain:dom_a', 'domain:dom_b', 'domain:dom_c', 'domain:dom_zzz', 'domain:__none__'];
+    // #250 R2a：分层没有「全部」胶囊（RL 少首项）；状态 / 业务域是下拉，首项「全部」没有计数（按 railTexts 的规整读法，其余 `名称 (计数)` 规整成 `名称计数`）
+    const RL = ['ODS3', 'DIM2', 'DWD3', 'DWS1', 'ADS1'];
+    const RS = ['全部', '规划中3', '开发中2', '已上线4', 'WEIRD1'];
+    const RD = ['全部', '域甲3', '域乙2', '域丙2', 'dom_zzz1', '未设置3'];
+    const RAIL_SPECS = ['view:', 'view:stale', 'view:pending', 'view:custom', 'layer:ODS', 'layer:DIM', 'layer:DWD', 'layer:DWS', 'layer:ADS', 'status:', 'status:CREATED', 'status:DEVELOPING', 'status:ONLINE', 'status:WEIRD', 'domain:', 'domain:dom_a', 'domain:dom_b', 'domain:dom_c', 'domain:dom_zzz', 'domain:__none__'];
     const D0 = ['view:', 'layer:', 'status:', 'domain:'];   // 四组都在「全部」时按下的四个项
-    const railTexts = (page, key) => page.$$eval('#catalogRail [data-rail]', (bs, k) => bs.filter((b) => b.getAttribute('data-rail').startsWith(k + ':')).map((b) => b.textContent), key);
+    // #250 R2a：左栏退役，筛选带 #catalogFilterbar 取代。读法：视图 / 分层是胶囊 button[data-rail]（textContent = 名称 + 计数，与旧左栏同形）；状态 / 业务域是下拉 select[data-rail-group]，读 option：首项「全部」原文（无计数），其余 `名称 (计数)` 规整成 `名称计数`（与旧左栏同形；option 原文格式由 W56 另有断言）。分层没有「全部」胶囊。
+    const FBAR = '#catalogFilterbar';
+    const railTexts = (page, key) => page.evaluate((k) => {
+      if (k === 'view' || k === 'layer') return Array.from(document.querySelectorAll('#catalogFilterbar button[data-rail]')).filter((b) => b.getAttribute('data-rail').startsWith(k + ':')).map((b) => b.textContent);
+      const sel = document.querySelector('#catalogFilterbar select[data-rail-group="' + k + '"]');
+      return sel ? Array.from(sel.options).map((o) => (o.value === '' ? o.textContent : o.textContent.replace(/ \((\d+)\)$/, '$1'))) : [];
+    }, key);
     const railAll = async (page) => ({ v: await railTexts(page, 'view'), l: await railTexts(page, 'layer'), s: await railTexts(page, 'status'), d: await railTexts(page, 'domain') });
-    const railSpecs = (page) => page.$$eval('#catalogRail [data-rail]', (bs) => bs.map((b) => b.getAttribute('data-rail')));
-    const railPressed = (page) => page.$$eval('#catalogRail [data-rail]', (bs) => bs.filter((b) => b.getAttribute('aria-pressed') === 'true').map((b) => b.getAttribute('data-rail')));
-    const railHead = (page) => page.$eval('#catalogRail .catalog-rail-head', (e) => e.textContent);
-    const railClick = (page, spec) => clickC(page, '#catalogRail [data-rail="' + spec + '"]');
-    const waitRailDomains = (page, want) => page.waitForFunction((w) => Array.from(document.querySelectorAll('#catalogRail [data-rail^="domain:"]')).map((b) => b.textContent).join('|') === w, want.join('|'), { timeout: WAIT }).then(() => true, () => false);
+    // railSpecs：筛选带里所有可选项的 <组>:<值> 清单，DOM 顺序——胶囊（view / layer）读 data-rail，下拉（status / domain）读各 option 的 value；未归属开关没有 data-rail，不在清单里
+    const railSpecs = (page) => page.evaluate(() => Array.from(document.querySelectorAll('#catalogFilterbar button[data-rail], #catalogFilterbar select[data-rail-group] option')).map((e) => (e.tagName === 'OPTION' ? e.parentNode.getAttribute('data-rail-group') + ':' + e.value : e.getAttribute('data-rail'))));
+    // railPressed：四组各自的当前取值，按 view / layer / status / domain 顺序，每组一项 <组>:<值>——视图 / 分层读按下的胶囊（没有按下的胶囊 = 该组「全部」，写成 <组>:）；状态 / 业务域读下拉的 value。与旧左栏「每组恰一项按下」同形，所以 D0 与各处期望数组沿用
+    //   FB-a M2：还原时不替产品遮丑——视图组恰有一个胶囊按下是产品契约（「全部模型」胶囊也是按下态），没有按下项返回 'view:<none>'（不再合成 'view:'）；任一胶囊组按下项多于一个返回 '<组>:<多选>'（让「每组恰好按下一个」重新被锁住）；分层组没有「全部」胶囊，没有按下项仍合成 'layer:'
+    const railPressed = (page) => page.evaluate(() => ['view', 'layer', 'status', 'domain'].map((g) => {
+      const ons = Array.from(document.querySelectorAll('#catalogFilterbar button[data-rail][aria-pressed="true"]')).filter((b) => b.getAttribute('data-rail').startsWith(g + ':'));
+      if (ons.length > 1) return g + ':<多选>';
+      if (ons.length === 1) return ons[0].getAttribute('data-rail');
+      if (g === 'view') return 'view:<none>';
+      if (g === 'layer') return 'layer:';   // 分层没有「全部」胶囊、没有下拉：没有按下项即「全部」
+      // FB-c 141-B2 M1：下拉组不替产品遮丑——只有「恰一个对应 select、selectedIndex ≥ 0」才读取值（选中项 value 为空串 = 「全部」→ '<组>:'）；缺失返回 '<组>:<缺失>'，多个返回 '<组>:<多个>'，没有选中项（selectedIndex = -1）返回 '<组>:<未选>'
+      const sels = document.querySelectorAll('#catalogFilterbar select[data-rail-group="' + g + '"]');
+      if (sels.length === 0) return g + ':<缺失>';
+      if (sels.length > 1) return g + ':<多个>';
+      if (sels[0].selectedIndex < 0) return g + ':<未选>';
+      return g + ':' + sels[0].options[sels[0].selectedIndex].value;
+    }));
+    // railHead：旧左栏头部「筛选 + 全部 / 清除 N 项」退役；筛选带里只有「清除 N 项」按钮（有筛选才出现）。这里按「有清除按钮 = 清除 N 项，没有 = 全部」还原成旧形，供沿用的期望字符串；按钮存在与否由 W56 / W58 的结构断言单独核
+    // FB-c 141-B2 L1：railHead 只读第一个清除按钮；railClearTexts 读全部清除按钮的文字，供「恰一个且文案正确」断言
+    const railClearTexts = (page) => page.evaluate(() => Array.from(document.querySelectorAll('#catalogFilterbar [data-catalog-act="rail-clear"]')).map((b) => b.textContent));
+    // R2b 补强 2：清除按钮出现多个时不再静默只读第一个——返回带数量与各自文字的诊断值（「筛选［清除按钮 2 个：…］」），任何和「筛选全部 / 筛选清除 N 项」的比较都会判红，失败信息里直接看到个数
+    const railHead = (page) => page.evaluate(() => { const bs = Array.from(document.querySelectorAll('#catalogFilterbar [data-catalog-act="rail-clear"]')); if (bs.length > 1) return '筛选［清除按钮 ' + bs.length + ' 个：' + bs.map((x) => x.textContent).join(' / ') + '］'; const b = bs[0]; return '筛选' + (b ? b.textContent : '全部'); });
+    // railClick：胶囊（view / layer）点击；下拉（status / domain）选 option（spec 的值部分，空串 = 「全部」）。分层没有「全部」胶囊，spec 'layer:' 不可点（抛错，用例改为再点已按下的分层胶囊）
+    const railClick = async (page, spec) => {
+      const g = spec.slice(0, spec.indexOf(':')); const v = spec.slice(spec.indexOf(':') + 1);
+      if (g === 'status' || g === 'domain') { await page.locator('#catalogFilterbar select[data-rail-group="' + g + '"]').selectOption(v, { timeout: WAIT }); return; }
+      if (g === 'layer' && v === '') throw new Error('分层没有「全部」胶囊，不可点 layer:');
+      await clickC(page, '#catalogFilterbar button[data-rail="' + spec + '"]');
+    };
+    const waitRailDomains = (page, want) => page.waitForFunction((w) => { const sel = document.querySelector('#catalogFilterbar select[data-rail-group="domain"]'); return !!sel && Array.from(sel.options).map((o) => (o.value === '' ? o.textContent : o.textContent.replace(/ \((\d+)\)$/, '$1'))).join('|') === w; }, want.join('|'), { timeout: WAIT }).then(() => true, () => false);
     // 探针只记 [筛选键, 取值]（setFilter 的第 2、3 实参）：核对的是「点击 → 哪个筛选键、什么取值」；第 1 实参（状态）：Pick 的首参 catalogSyncState()、Clear 的首参 acc 由 VCC W:rail（catalogRailPick / catalogRailClear 两条正则）负责；catalogAdoptFilters( 的实参与 acc 的种子 / 累积来源由 W:filters 负责（41Tb-L1：不再称为「完整参数向量」）。
     const spySetFilter = (page) => page.evaluate(() => { window.__sf = []; const o = ModelCatalogCore.setFilter; ModelCatalogCore.setFilter = function (S, k, v) { window.__sf.push([k, v]); return o.apply(this, arguments); }; });
     const sfCalls = (page) => page.evaluate(() => window.__sf);
@@ -3797,8 +3943,9 @@ async function main(dbPath) {
     });
     /** 左栏底部虚线框的读数：是否左栏最后一个区块、边框样式、标题、说明、框内可点元素（id 或标签名） */
     const unBox = (page) => page.evaluate(() => {
-      const r = document.getElementById('catalogRail'); const b = document.getElementById('catalogRailUnowned'); const o = b ? b.closest('.catalog-rail-orphan') : null;
-      return o ? { last: r.lastElementChild === o, bs: getComputedStyle(o).borderTopStyle, h5: o.querySelector('h5').textContent, fine: o.querySelector('.catalog-rail-fine').textContent, ctl: Array.from(o.querySelectorAll('button, a, input, select, [data-rail], [role="button"], [tabindex]')).map((e) => e.id || e.tagName) } : null;
+      // #250 R2a：「未归属对象」不再是左栏底部虚线框，改成筛选带第一行最右端的开关胶囊（#catalogRailUnowned）：读它在不在筛选带里、是不是第一行最后一个子元素、是不是第一行里唯一一个没有 data-rail 的胶囊、里面的文字（名称 + 计数）
+      const bar = document.getElementById('catalogFilterbar'); const b = document.getElementById('catalogRailUnowned'); const row1 = bar ? bar.querySelector('.catalog-filter-row') : null;
+      return b ? { inBar: !!bar && bar.contains(b), inRow1: !!row1 && b.parentNode === row1, lastOfRow1: !!row1 && row1.lastElementChild === b, cls: b.className, lbl: (b.querySelector('.catalog-pill-lbl') || {}).textContent, plain: row1 ? Array.from(row1.querySelectorAll('button')).filter((x) => !x.hasAttribute('data-rail')).map((x) => x.id) : null } : null;
     });
     /** 未归属面板的读数（面板可见性、标题、说明、返回按钮、状态块文字、重试按钮、表头与逐行逐格） */
     const unPanel = (page) => page.evaluate(() => {
@@ -3816,8 +3963,8 @@ async function main(dbPath) {
         retry: retry ? { tag: retry.tagName, text: retry.textContent, disabled: retry.disabled, hasDataAct: retry.hasAttribute('data-act') } : null,
         tables: p.querySelectorAll('table').length, heads: Array.from(p.querySelectorAll('thead th')).map((th) => th.textContent), rows };
     });
-    /** 列表区各部分是否可见（Playwright 可见性：祖先 display:none 即不可见） */
-    const listParts = async (page) => { const o = {}; for (const [k, sel] of [['toolbar', '.catalog-toolbar'], ['head', '.catalog-head'], ['body', '#modelListBody'], ['pager', '#paginationContainer'], ['notice', '#catalogListNotice'], ['search', '#searchKeyword']]) o[k] = await page.locator(sel).first().isVisible(); return o; };
+    /** 列表区各部分是否可见（Playwright 可见性：祖先 display:none 即不可见） */   // R2c：key toolbar = 筛选带第二行的「全部收起」按钮（工具条已删；未归属模式下随列表隐藏）
+    const listParts = async (page) => { const o = {}; for (const [k, sel] of [['toolbar', '#catalogFilterRow2 > [data-catalog-act="collapse-all"]'], ['head', '.catalog-head'], ['body', '#modelListBody'], ['pager', '#paginationContainer'], ['notice', '#catalogListNotice'], ['search', '#searchKeyword']]) o[k] = await page.locator(sel).first().isVisible(); return o; };
     const UN_ROWS = [
       { id: 901, obj_type: 'PROC', schema_name: 'dbo', obj_name: 'usp_orphan_a', summary: '孤儿过程 A', verified_at: '2026-03-01 08:00:00', badges: { doc: 'consistent', reg: 'inconsistent' } },
       { id: 902, obj_type: 'VIEW', schema_name: null, obj_name: 'v_orphan_b', summary: null, verified_at: null, badges: { doc: 'unverified', reg: 'unverified' } },
@@ -3842,59 +3989,97 @@ async function main(dbPath) {
       && r.badges.every((b, k) => b.c === (w[3][k][1] === 'none' ? 'catalog-cons-none' : 'catalog-cons-badge catalog-cons-' + w[3][k][1])) && J(r.badges.map((b) => b.title)) === J(w[3].map((x) => x[2]));
 
     // （W62 排在 W56 之前运行：布局错位时，后面的左栏点击会被遮挡而超时抛出，脚本异常退出、没有 FAIL 行；先跑布局才能在目标用例上给出 FAIL。）
-    // ===== W62 两栏布局（1440 宽度）=====
-    // 它锁的是：页头之下是两栏——左栏（宽 200–220px）在左、列表区在右且不与左栏重叠、两者顶端对齐、页头标题在它们上方；1440 宽度下列表区没有横向滚动（#modelListSection 的 scrollWidth ≤ clientWidth，整页也没有横向滚动）；
-    //   搜索框在 1440 宽度下完整显示占位文字（按同字体量出占位文字宽度，不超过输入框内宽）；左栏自身没有横向溢出。
-    if (want('W62')) console.log('W62 两栏布局');
+    // ===== W62 筛选带与列表区的上下版式（1440 宽度；#250 R2a 起代替「两栏布局」）=====
+    // 它锁的是：页头之下是筛选带（#catalogFilterbar）在上、列表区（#modelListSection）在下——筛选带在列表区上方且不与它重叠（筛选带下缘 ≤ 列表区上缘）、两者左缘对齐（差 ≤ 2px）、筛选带宽度 = 列表区宽度（差 ≤ 2px，不是缩在一角的窄条）、页头标题在筛选带上方；1440 宽度下列表区没有横向滚动（#modelListSection 的 scrollWidth ≤ clientWidth，整页也没有横向滚动）；
+    //   搜索框在 1440 宽度下完整显示占位文字（按同字体量出占位文字宽度，不超过输入框内宽）；筛选带自身没有横向溢出。
+    if (want('W62')) console.log('W62 筛选带与列表区上下版式');
     if (want('W62')) {
       const { page } = await open(adminN, 'W62');
       await page.setViewportSize({ width: 1440, height: 900 });
       await pageEvalBounded(page, () => new Promise((r) => requestAnimationFrame(() => r())));   // 42Ta-M4：全文件扫出的无界单帧等待改有界
       const m = await page.evaluate(() => {
         const r = (e) => { const b = e.getBoundingClientRect(); return { x: b.x, y: b.y, w: b.width, h: b.height, right: b.right, bottom: b.bottom }; };
-        const sec = document.getElementById('modelListSection'); const rail = document.getElementById('catalogRail'); const h1 = document.querySelector('.catalog-pagehead h1'); const si = document.getElementById('searchKeyword');
+        // FB-c 141-B2 L3：必需节点缺失时不抛错——先记 missing 清单，再用空节点顶替读空值（各 check 各自判红，不让整段在此抛出）
+        const missing = [['modelListSection', document.getElementById('modelListSection')], ['catalogFilterbar', document.getElementById('catalogFilterbar')], ['.catalog-pagehead h1', document.querySelector('.catalog-pagehead h1')], ['searchKeyword', document.getElementById('searchKeyword')]].filter((x) => !x[1]).map((x) => x[0]);
+        const sec = document.getElementById('modelListSection') || document.createElement('div'); const rail = document.getElementById('catalogFilterbar') || document.createElement('div'); const h1 = document.querySelector('.catalog-pagehead h1') || document.createElement('div'); const si = document.getElementById('searchKeyword') || document.createElement('input');
         const cs = getComputedStyle(si); const cv = document.createElement('canvas').getContext('2d'); cv.font = cs.fontStyle + ' ' + cs.fontWeight + ' ' + cs.fontSize + ' ' + cs.fontFamily;
-        return { vw: window.innerWidth, sec: { scrollW: sec.scrollWidth, clientW: sec.clientWidth, rect: r(sec) }, rail: { scrollW: rail.scrollWidth, clientW: rail.clientWidth, rect: r(rail) }, h1: r(h1), doc: { scrollW: document.documentElement.scrollWidth, clientW: document.documentElement.clientWidth },
+        return { missing, vw: window.innerWidth, sec: { scrollW: sec.scrollWidth, clientW: sec.clientWidth, rect: r(sec) }, rail: { scrollW: rail.scrollWidth, clientW: rail.clientWidth, rect: r(rail) }, h1: r(h1), doc: { scrollW: document.documentElement.scrollWidth, clientW: document.documentElement.clientWidth },
           ph: { textW: cv.measureText(si.placeholder).width, inner: si.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight), text: si.placeholder } };
       });
-      check('W62 视口 1440：左栏在左、宽 200–220px，列表区在它右边且不重叠（列表区左缘 ≥ 左栏右缘），两者顶端对齐（差 ≤ 2px），页头标题在它们上方（标题下缘 ≤ 左栏上缘）', m.vw === 1440 && m.rail.rect.x < m.sec.rect.x && m.rail.rect.w >= 200 && m.rail.rect.w <= 220 && m.sec.rect.x >= m.rail.rect.right && Math.abs(m.rail.rect.y - m.sec.rect.y) <= 2 && m.h1.bottom <= m.rail.rect.y, m);
-      check('W62 1440 宽度下列表区没有横向滚动（#modelListSection 的 scrollWidth ≤ clientWidth），整页也没有（documentElement 同），左栏自身不溢出', m.sec.scrollW <= m.sec.clientW && m.doc.scrollW <= m.doc.clientW && m.rail.scrollW <= m.rail.clientW, m);
+      check('W62 前置：必需节点齐全（#modelListSection / #catalogFilterbar / 页头 h1 / #searchKeyword；缺失的清单见详情，缺失时下面的几何读数按空节点处理、各自判红）', m.missing.length === 0, { missing: m.missing });
+      check('W62 视口 1440：筛选带在列表区上方且不重叠（筛选带下缘 ≤ 列表区上缘），左缘对齐（差 ≤ 2px）、宽度相等（差 ≤ 2px），页头标题在筛选带上方（标题下缘 ≤ 筛选带上缘）；筛选带有高度（> 40px，两行）', m.vw === 1440 && m.rail.rect.bottom <= m.sec.rect.y && Math.abs(m.rail.rect.x - m.sec.rect.x) <= 2 && Math.abs(m.rail.rect.w - m.sec.rect.w) <= 2 && m.h1.bottom <= m.rail.rect.y && m.rail.rect.h > 40, m);
+      check('W62 1440 宽度下列表区没有横向滚动（#modelListSection 的 scrollWidth ≤ clientWidth），整页也没有（documentElement 同），筛选带自身不溢出', m.sec.scrollW <= m.sec.clientW && m.doc.scrollW <= m.doc.clientW && m.rail.scrollW <= m.rail.clientW, m);
       check('W62 1440 宽度下搜索框完整显示占位文字（占位文字宽度 ≤ 输入框内宽，同字体量出）', m.ph.textW > 0 && m.ph.textW <= m.ph.inner, m.ph);
       await page.close();
     }
 
-    // ===== W56 左栏：结构与计数 =====
-    // 它锁的是：①数据到达前左栏已在（aside#catalogRail[aria-label=筛选与分组]，视图四项恒显示，分层 / 状态 / 业务域各只有「全部」），所有计数显示「—」而不是 0；
-    //   ②数据到达后：五个分区标题 [视图, 分层, 状态, 业务域, 未归属对象]、每项 data-rail 与文案（含计数）逐项等于上表的手算值（含伴生、分层大写合并、业务域名称 / 未知代码 / 「未设置」、未知状态原值、「全部」取总数）、
-    //   四组「全部」按下、头部「筛选 全部」；③「未归属对象」置底，是虚线框（4c 起框里恰 1 个按钮 #catalogRailUnowned：数据到达前计数「—」，之后等于未归属清单条数——测试库没有实现对象，真实服务端返回 []，计数「0」；4b 的「占位无按钮」断言已被补充派单取代，行为见 W64）；④业务域映射晚到时按代码显示，到达后就地换成名称（不需要别的触发）。
+    // ===== W56 筛选带：结构与计数（#250 R2a 起代替「左栏」）=====
+    // 它锁的是：①数据到达前筛选带已在（div#catalogFilterbar[role=group][aria-label=筛选与分组]，视图四枚胶囊恒显示，没有分层胶囊，状态 / 业务域下拉各只有「全部」），所有计数显示「—」而不是 0；
+    //   ②数据到达后：每项 data-rail / option value 与文案（含计数）逐项等于上表的手算值（含伴生、分层大写合并、业务域名称 / 未知代码 / 「未设置」、未知状态原值）、四组都在「全部」、没有「清除 N 项」；下拉 option 原文「名称 (计数)」；③「未归属运维对象」是第一行最右端的开关胶囊（#catalogRailUnowned：数据到达前计数「—」，之后等于未归属清单条数——测试库没有实现对象，真实服务端返回 []，计数「0」；行为见 W64）；④业务域映射晚到时按代码显示，到达后就地换成名称（不需要别的触发）。
     //   4c：数据到达前的用例同时扣住未归属请求（同一个闸门），否则它的计数会先于列表数据变成 0，「全部 8 个计数都是「—」」不成立。
-    if (want('W56')) console.log('W56 左栏：结构与计数');
+    // 页内变异（#250 R2b 收口批 FB-e / R3a 新增；首红落在本段的「1440 视觉位置」那条）：w56-unowned-wraps-line（未归属开关独占一行：不在第一视觉行）
+    //   w56-unowned-visibility-hidden（R3a：未归属开关 visibility:hidden，保留盒子但看不见；原先只核正尺寸会漏）
+    if (want('W56')) console.log('W56 筛选带：结构与计数');
     if (want('W56')) {
       const g = gate(); let hit = 0;
+      try {   // FB-c 141-B2 L3：任何一步抛错（筛选带缺失等）都在 finally 里放行请求闸门，不留挂起的路由
       const { page } = await open(adminN, 'W56a', '', { noRows: true, noIdle: true, beforeGoto: async (pg) => { await pg.route(isUnowned, async (route) => { await g.p; return route.continue(); }); await pg.route(isList, async (route) => { if (route.request().method() !== 'GET') return route.continue(); hit++; await g.p; const resp = await route.fetch(); const rows = await resp.json(); return route.fulfill({ response: resp, body: JSON.stringify(RAIL11(rows)) }); }); } });
       check('W56 前置：首次列表请求已到达路由（被扣住，数据还没到）', await untilTrue(() => hit >= 1));
-      const pre = await page.evaluate(() => { const r = document.getElementById('catalogRail'); return { n: document.querySelectorAll('#catalogRail').length, tag: r && r.tagName, label: r && r.getAttribute('aria-label'), h5: Array.from(r.querySelectorAll('h5')).map((h) => h.textContent), counts: Array.from(r.querySelectorAll('.catalog-rail-n')).map((e) => e.textContent), specs: Array.from(r.querySelectorAll('[data-rail]')).map((b) => b.getAttribute('data-rail')), head: r.querySelector('.catalog-rail-head').textContent }; });
-      check('W56 数据到达前：左栏已渲染（恰 1 个 aside#catalogRail，aria-label「筛选与分组」），分区标题 [视图, 分层, 状态, 业务域, 未归属对象]，头部「筛选全部」', pre.n === 1 && pre.tag === 'ASIDE' && pre.label === '筛选与分组' && J(pre.h5) === J(['视图', '分层', '状态', '业务域', '未归属对象']) && pre.head === '筛选全部', pre);
-      check('W56 数据到达前：视图四项恒显示，分层 / 状态 / 业务域只有各自的「全部」；全部 8 个计数都是「—」（不是 0）', J(pre.specs) === J(['view:', 'view:stale', 'view:pending', 'view:custom', 'layer:', 'status:', 'domain:']) && J(pre.counts) === J(Array(8).fill('—')), pre);
+      // #250 R2a：左栏（aside#catalogRail）退役，筛选带 div#catalogFilterbar[role=group][aria-label=筛选与分组] 取代：第一行 视图胶囊 + 分层胶囊 + 未归属开关，第二行 状态下拉 + 业务域下拉（+ 有筛选时的「清除 N 项」）；分区小标题、头部「筛选 全部」随左栏退役
+      // FB-c 141-B2 L3：必需节点缺失时不抛错——用空 div 顶替读空值，由下面的存在性 check 输出诊断（缺失的节点清单）
+      const pre = await page.evaluate(() => { const r = document.getElementById('catalogFilterbar') || document.createElement('div'); return { present: !!document.getElementById('catalogFilterbar'), missingIds: ['catalogFilterbar', 'catalogRailUnowned', 'catalogRecheckInfo', 'modelListSection'].filter((i) => !document.getElementById(i)), n: document.querySelectorAll('#catalogFilterbar').length, aside: document.querySelectorAll('#catalogRail, aside.catalog-rail').length, tag: r && r.tagName, role: r && r.getAttribute('role'), label: r && r.getAttribute('aria-label'), rows: r ? r.querySelectorAll(':scope > .catalog-filter-row').length : -1, counts: Array.from(r.querySelectorAll('.catalog-pill-n')).map((e) => e.textContent), specs: Array.from(r.querySelectorAll('button[data-rail]')).map((b) => b.getAttribute('data-rail')), sels: Array.from(r.querySelectorAll('select[data-rail-group]')).map((s) => s.getAttribute('data-rail-group') + ':' + Array.from(s.options).map((o) => o.value + '/' + o.textContent).join(',')), lbls: Array.from(r.querySelectorAll('.catalog-filter-lbl')).map((e) => e.textContent), clr: r.querySelectorAll('[data-catalog-act="rail-clear"]').length, divider: r.querySelectorAll('.catalog-filter-divider').length }; });
+      check('W56 前置：必需节点都在文档里（#catalogFilterbar / #catalogRailUnowned / #catalogRecheckInfo / #modelListSection；缺失的清单见详情，缺失时下面的读数按空值处理、各自判红）', pre.present === true && pre.missingIds.length === 0, { present: pre.present, missingIds: pre.missingIds });
+      check('W56 数据到达前：筛选带已渲染（恰 1 个 div#catalogFilterbar，role=group、aria-label「筛选与分组」，两行），旧左栏（#catalogRail / aside.catalog-rail）一个都没有；没有「清除 N 项」', pre.n === 1 && pre.aside === 0 && pre.tag === 'DIV' && pre.role === 'group' && pre.label === '筛选与分组' && pre.rows === 2 && pre.clr === 0, pre);
+      check('W56 数据到达前：视图四枚胶囊恒显示、没有分层胶囊（也没有分隔线）、两个下拉各只有「全部」一项（value 空串、无计数）、两个下拉前的名称是「状态」「业务域」；视图 4 枚 + 未归属开关共 5 个计数都是「—」（不是 0）', J(pre.specs) === J(['view:', 'view:stale', 'view:pending', 'view:custom']) && pre.divider === 0 && J(pre.sels) === J(['status:/全部', 'domain:/全部']) && J(pre.lbls) === J(['状态', '业务域']) && J(pre.counts) === J(Array(5).fill('—')), pre);
       g.release();
       await page.waitForSelector('#modelListBody [data-id]', { timeout: WAIT });
       check('W56 前置：业务域映射到达（域名替换代码）', await waitRailDomains(page, RD));
       const post = await railAll(page);
       check('W56 视图四项文案与计数（手算）：全部模型 11 / 需复验 3 / 未接入登记 1 / 自定义脚本 3', J(post.v) === J(RV), post.v);
-      check('W56 分层（大写归一、含伴生）：全部 11（取总数，#211 没有层）/ ODS 3（ods + ODS + Ods 合并）/ DIM 2 / DWD 3（含伴生 #209）/ DWS 1 / ADS 1', J(post.l) === J(RL), post.l);
-      check('W56 状态：全部 11 / 规划中 3 / 开发中 2 / 已上线 4（含伴生 #209）/ WEIRD 1（映射表里没有的状态显示原值）；只列出现过的值，顺序规划中 → 开发中 → 已上线 → 未知', J(post.s) === J(RS), post.s);
-      check('W56 业务域：全部 11 / 域甲 3 / 域乙 2 / 域丙 2 / dom_zzz 1（查不到名称显示代码）/ 未设置 3（null、空串、纯空白合并，不显示 __none__）', J(post.d) === J(RD), post.d);
+      check('W56 分层胶囊（大写归一、含伴生；没有「全部」胶囊，#211 没有层不进任何胶囊）：ODS 3（ods + ODS + Ods 合并）/ DIM 2 / DWD 3（含伴生 #209）/ DWS 1 / ADS 1', J(post.l) === J(RL), post.l);
+      check('W56 状态下拉：全部（无计数）/ 规划中 3 / 开发中 2 / 已上线 4（含伴生 #209）/ WEIRD 1（映射表里没有的状态显示原值）；只列出现过的值，顺序规划中 → 开发中 → 已上线 → 未知', J(post.s) === J(RS), post.s);
+      check('W56 业务域下拉：全部（无计数）/ 域甲 3 / 域乙 2 / 域丙 2 / dom_zzz 1（查不到名称显示代码）/ 未设置 3（null、空串、纯空白合并，不显示 __none__）', J(post.d) === J(RD), post.d);
       check('W56 前置：未归属计数到达（真实服务端：测试库没有实现对象 → 空数组 → 0）', await waitUnCount(page, '0'));
-      const st = await page.evaluate(() => { const r = document.getElementById('catalogRail'); const b = document.getElementById('catalogRailUnowned'); const o = b ? b.closest('.catalog-rail-orphan') : null; return { specs: Array.from(r.querySelectorAll('[data-rail]')).map((b) => b.getAttribute('data-rail')), noPressed: r.querySelectorAll('[data-rail]:not([aria-pressed])').length, tags: Array.from(r.querySelectorAll('[data-rail]')).map((b) => b.tagName).filter((t) => t !== 'BUTTON').length, last: r.lastElementChild === o, ctl: o ? Array.from(o.querySelectorAll('button, a, input, select, [data-rail], [role="button"], [tabindex]')).map((e) => e.id || e.tagName) : [], cnt: (document.getElementById('catalogRailUnownedCount') || {}).textContent, fine: o && o.querySelector('.catalog-rail-fine').textContent, bs: o && getComputedStyle(o).borderTopStyle, h5: o && o.querySelector('h5').textContent }; });
-      check('W56 data-rail 值（<组>:<值>，「全部」项的值为空）逐项等于手写清单；每项都是 button 且带 aria-pressed', J(st.specs) === J(RAIL_SPECS) && st.noPressed === 0 && st.tags === 0, st);
-      check('W56 默认：四组「全部」按下（view: / layer: / status: / domain:），其余都未按下；头部「筛选全部」', J(await railPressed(page)) === J(D0) && (await railHead(page)) === '筛选全部', await railPressed(page));
-      check('W56 「未归属对象」：是左栏最后一个区块、虚线框、标题「未归属对象」+ 说明「登记了但没挂到任何模型的运维对象」+ 计数「0」（4c：数据到达后 = 未归属清单条数，测试库为空）；区块里恰 1 个可点元素 = 入口按钮 #catalogRailUnowned（4b 的「占位无按钮」断言由补充派单取代；入口细节见 W64）', st.last === true && st.bs === 'dashed' && st.h5 === '未归属对象' && st.fine === '登记了但没挂到任何模型的运维对象' && st.cnt === '0' && J(st.ctl) === J(['catalogRailUnowned']), st);
+      const st = await page.evaluate(() => { const r = document.getElementById('catalogFilterbar') || document.createElement('div'); const rows = Array.from(r.querySelectorAll(':scope > .catalog-filter-row')); const selRows = Array.from(r.querySelectorAll('select')).map((s) => rows.indexOf(s.closest('.catalog-filter-row'))); const specs =Array.from(r.querySelectorAll('button[data-rail], select[data-rail-group] option')).map((e) => (e.tagName === 'OPTION' ? e.parentNode.getAttribute('data-rail-group') + ':' + e.value : e.getAttribute('data-rail'))); return { specs, selRows, nRows: rows.length, noPressed: r.querySelectorAll('button[data-rail]:not([aria-pressed])').length, tags: Array.from(r.querySelectorAll('[data-rail]')).map((b) => b.tagName).filter((t) => t !== 'BUTTON').length, cnt: (document.getElementById('catalogRailUnownedCount') || {}).textContent, optRaw: Array.from(r.querySelectorAll('select[data-rail-group="status"] option')).map((o) => o.textContent), dom: Array.from(r.querySelectorAll('select[data-rail-group="domain"] option')).map((o) => o.textContent).slice(0, 2), selIds: Array.from(r.querySelectorAll('select')).map((s) => s.id), aria: Array.from(r.querySelectorAll('select')).map((s) => s.getAttribute('aria-label')), clr: r.querySelectorAll('[data-catalog-act="rail-clear"]').length }; });
+      check('W56 筛选项 <组>:<值>（胶囊读 data-rail，下拉读 option 的 value，「全部」值为空）按 DOM 顺序逐项等于手写清单；胶囊都是 button 且带 aria-pressed；data-rail 只出现在 button 上（option 不带）', J(st.specs) === J(RAIL_SPECS) && st.noPressed === 0 && st.tags === 0, st);
+      check('W56 默认：四组都在「全部」（view: 胶囊按下，layer 没有胶囊按下，下拉 value 都是空串），其余胶囊都未按下；没有「清除 N 项」按钮（头部读法还原为「筛选全部」）', J(await railPressed(page)) === J(D0) && (await railHead(page)) === '筛选全部' && st.clr === 0, await railPressed(page));
+      check('W56 下拉结构：状态 / 业务域各一个 select（id catalogFilterStatus / catalogFilterDomain，aria-label「按状态筛选」「按业务域筛选」）；option 原文格式「名称 (计数)」（状态：全部 / 规划中 (3) / 开发中 (2) / 已上线 (4) / WEIRD (1)；业务域前两项：全部 / 域甲 (3)）', J(st.selIds) === J(['catalogFilterStatus', 'catalogFilterDomain']) && J(st.aria) === J(['按状态筛选', '按业务域筛选']) && J(st.optRaw) === J(['全部', '规划中 (3)', '开发中 (2)', '已上线 (4)', 'WEIRD (1)']) && J(st.dom) === J(['全部', '域甲 (3)']), st);
+      // FB-c 141-B2 L2：两个下拉都在第二行容器内（筛选带的第 2 个 .catalog-filter-row；下标 1），不在第一行
+      check('W56 两个下拉（状态 / 业务域）都在筛选带的第二行容器（:scope > .catalog-filter-row 的第 2 个）内，不在第一行；筛选带恰两行', st.nRows === 2 && J(st.selRows) === J([1, 1]), { nRows: st.nRows, selRows: st.selRows });
+      const ub = await unBox(page);
+      check('W56 「未归属运维对象」开关（#250 R2a：原左栏底部虚线框退役）：在筛选带第一行（DOM 顺序上最后一个；视觉位置由 W124 管）、是第一行唯一一个没有 data-rail 的胶囊按钮、计数「0」（4c：数据到达后 = 未归属清单条数，测试库为空）；入口细节见 W64', !!ub && ub.inRow1 === true && ub.lastOfRow1 === true && J(ub.plain) === J(['catalogRailUnowned']) && st.cnt === '0', { ub, st });
+      // R2b 补强 5：1440 宽直接判视觉位置——未归属开关在第一视觉行最右：与最后一枚分层胶囊同一行（纵向中心差 ≤ 4px），整个在它右边（左沿 ≥ 它的右沿），右沿是第一行所有按钮里最靠右的，且不越出筛选带右沿（+0.5）
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await pageEvalBounded(page, () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+      // FB-e B1-M3：先核筛选带 / 第一行容器 / 相关按钮都存在且盒子正尺寸（判空在解引用之前，缺了就返回 missing 判红，不抛异常）；以第一行容器里第一个可见按钮（视图「全部模型」）确定「第一视觉行」（纵向中心 ± 4px），
+      //   未归属开关与最后一枚分层胶囊都必须在这一行上（只比「开关与最后一枚分层胶囊的中心差」会漏掉两者一起被挤到下一行）；右沿判据只在第一视觉行的按钮里比；保留左右边界检查
+      const vis56 = await page.evaluate(() => {
+        const R = (e) => e.getBoundingClientRect(); const r = (n) => Math.round(n * 10) / 10;
+        // R3a 142-R-M2：参与测量的节点要求计算 visibility 为 visible 且 display 非 none（visibility:hidden 保留盒子，只看正尺寸会漏）
+        const posBox = (e) => { if (!e) return false; const b = R(e); const cs = getComputedStyle(e); return b.width > 0 && b.height > 0 && cs.visibility === 'visible' && cs.display !== 'none'; };
+        const bar = document.getElementById('catalogFilterbar'); const un = document.getElementById('catalogRailUnowned');
+        const row1 = bar ? bar.querySelector('.catalog-filter-row') : null;
+        const layers = bar ? Array.from(bar.querySelectorAll('button[data-rail^="layer:"]')) : []; const last = layers[layers.length - 1];
+        const btns = row1 ? Array.from(row1.querySelectorAll('button')).filter(posBox) : [];
+        const present = { bar: posBox(bar), row1: posBox(row1), un: posBox(un), last: posBox(last), nBtns: btns.length };
+        if (!present.bar || !present.row1 || !present.un || !present.last || btns.length === 0) return { missing: present };
+        // R3a 142-R-M2：第一视觉行按实际纵向位置定（取参与测量的按钮里纵向中心最小者所在的行），不按 DOM 顺序取第一个按钮
+        const cy = (e) => { const b = R(e); return (b.top + b.bottom) / 2; };
+        const fcTop = Math.min(...btns.map(cy)); const frBtn = btns.filter((b) => Math.abs(cy(b) - fcTop) <= 4)[0] || btns[0];
+        const fr = R(frBtn); const fc = fcTop;
+        const onFirstRow = (e) => { const b = R(e); return Math.abs((b.top + b.bottom) / 2 - fc) <= 4; };
+        const rowBtns = btns.filter(onFirstRow);
+        const ur = R(un); const lr = R(last); const br = R(bar);
+        return { nLayers: layers.length, firstRowN: rowBtns.length, unOnFirstRow: onFirstRow(un), lastOnFirstRow: onFirstRow(last), sameRow: Math.abs((ur.top + ur.bottom) / 2 - (lr.top + lr.bottom) / 2) <= 4, rightOfLast: ur.left >= lr.right, rightmost: rowBtns.every((b) => R(b).right <= ur.right + 0.5), inBar: ur.right <= br.right + 0.5, un: [r(ur.left), r(ur.right), r(ur.top)], last: [r(lr.left), r(lr.right), r(lr.top)], first: r(fr.top), barRight: r(br.right) };
+      });
+      check('W56 1440 视觉位置：筛选带 / 第一行容器 / 开关 / 最后一枚分层胶囊都存在、盒子正尺寸且计算 visibility 为 visible（R3a 142-R-M2）；第一视觉行（按参与测量的按钮实际纵向位置定，不按 DOM 顺序）上有未归属开关与最后一枚分层胶囊（两者纵向中心差 ≤ 4px）、开关整个在最后一枚分层胶囊右边、右沿是第一视觉行按钮里最靠右的、不越出筛选带右沿', !vis56.missing && vis56.nLayers === 5 && vis56.unOnFirstRow === true && vis56.lastOnFirstRow === true && vis56.sameRow === true && vis56.rightOfLast === true && vis56.rightmost === true && vis56.inBar === true, vis56);
       await page.close();
+      } finally { g.release(); }
     }
     if (want('W56')) {
       const gd = gate();
       const { page } = await open(adminN, 'W56b', '', { noIdle: true, beforeGoto: both(rewriteList(RAIL11), async (pg) => { await pg.route(isDomains, async (route) => { await gd.p; return route.continue(); }); }) });
-      check('W56 业务域映射还没到：业务域项显示代码（dom_a / dom_b / dom_c / dom_zzz），未设置照常显示「未设置」', J(await railTexts(page, 'domain')) === J(['全部11', 'dom_a3', 'dom_b2', 'dom_c2', 'dom_zzz1', '未设置3']), await railTexts(page, 'domain'));
+      check('W56 业务域映射还没到：业务域项显示代码（dom_a / dom_b / dom_c / dom_zzz），未设置照常显示「未设置」', J(await railTexts(page, 'domain')) === J(['全部', 'dom_a3', 'dom_b2', 'dom_c2', 'dom_zzz1', '未设置3']), await railTexts(page, 'domain'));
       gd.release();
       check('W56 映射到达后：业务域项就地换成名称（域甲 / 域乙 / 域丙），dom_zzz 仍显示代码', await waitRailDomains(page, RD), await railTexts(page, 'domain'));
       await page.close();
@@ -3903,7 +4088,8 @@ async function main(dbPath) {
     // ===== W57 左栏：点击筛选 =====
     // 它锁的是：点击经核心 setFilter（函数名 + 筛选键与取值由页内探针记录——第 1 实参：Pick 的首参 catalogSyncState()、Clear 的首参 acc 由 VCC W:rail 负责，catalogAdoptFilters( 实参与 acc 的种子 / 累积来源由 W:filters 负责；期望手写）；同组单选；再点已选中项回到该组「全部」；该组本来就是「全部」时再点「全部」不调核心；多组 AND；
     //   计数不随筛选联动（D-8）；P23 对照例（#206 主模型 CREATED、伴生 #209 ONLINE：DWD ∧ 已上线 按「同一成员须同时满足」留下该组 → [206, 209]，按「主模型决定」会得 []）；与搜索词也是 AND。
-    if (want('W57')) console.log('W57 左栏：点击筛选');
+    // 页内变异（#250 R2b 收口批 FB-e 新增）：w57-clear-tabindex-0（「清除 N 项」按钮带显式 tabindex="0"：筛选激活后唯一清除按钮不得带显式 tabindex）
+    if (want('W57')) console.log('W57 筛选带：点击筛选');
     if (want('W57')) {
       const { page } = await open(adminN, 'W57', '', { beforeGoto: rewriteList(RAIL11) });
       await spySetFilter(page);
@@ -3911,17 +4097,21 @@ async function main(dbPath) {
       const same = async () => { const a = await railAll(page); return J(a) === J({ v: RV, l: RL, s: RS, d: RD }); };
       check('W57 前置：默认 11 行 10 组全部显示（伴生 #209 紧跟 #206），四组「全部」按下，头部「筛选全部」，核心 setFilter 一次都没被调用', J(await domIds(page)) === J(RAIL_IDS) && J(await railPressed(page)) === J(D0) && (await railHead(page)) === '筛选全部' && J(await sfCalls(page)) === J([]), { ids: await domIds(page), sf: await sfCalls(page) });
       await railClick(page, 'layer:DWD');
-      check('W57 点「DWD」：setFilter(layer, DWD) 恰 1 次；列表 = 3 个 DWD 成员所在的 2 组 [206, 209, 207]；DWD 按下、分层的「全部」释放；头部「清除 1 项」；四组计数一个都没变（D-8）', J(await sfCalls(page)) === J([['layer', 'DWD']]) && J(await domIds(page)) === J([206, 209, 207]) && J(await railPressed(page)) === J(['view:', 'layer:DWD', 'status:', 'domain:']) && (await railHead(page)) === '筛选清除 1 项' && (await same()), { sf: await sfCalls(page), ids: await domIds(page), pressed: await railPressed(page) });
+      check('W57 点「DWD」：setFilter(layer, DWD) 恰 1 次；列表 = 3 个 DWD 成员所在的 2 组 [206, 209, 207]；DWD 按下、分层的「全部」释放；头部「清除 1 项」；四组计数一个都没变（D-8）', J(await sfCalls(page)) === J([['layer', 'DWD']]) && J(await domIds(page)) === J([206, 209, 207]) && J(await railPressed(page)) === J(['view:', 'layer:DWD', 'status:', 'domain:']) && (await railHead(page)) === '筛选清除 1 项' && (await same()), { sf: await sfCalls(page), ids: await domIds(page), pressed: await railPressed(page), head: await railHead(page) });   // R2b 补强 2：失败信息里带 railHead 的读数（清除按钮多于一个时是「筛选［清除按钮 N 个：…］」）
+      // FB-c 141-B2 L1：railHead 只读第一个清除按钮——这里补「清除按钮恰一个且文案正确」（激活态：DWD 已按下）
+      check('W57 激活态（DWD 按下）：筛选带里「清除 N 项」按钮恰 1 个，文案「清除 1 项」', J(await railClearTexts(page)) === J(['清除 1 项']), await railClearTexts(page));
+      // FB-e B1-L2：「清除 N 项」是原生 button，本来就在 Tab 序里，不该再加 tabindex（给它写 tabindex=0 / 正数会改变键盘顺序）；节点就是上一条数出来的那一个（恰 1 个），getAttribute('tabindex') 必须是 null（没有这个属性）
+      check('W57 激活态：筛选带里恰 1 个「清除 N 项」按钮（.catalog-filter-clear），它没有 tabindex 属性（getAttribute(\'tabindex\') === null）', J(await page.$$eval('#catalogFilterbar .catalog-filter-clear', (els) => els.map((e) => e.getAttribute('tabindex')))) === J([null]), await page.$$eval('#catalogFilterbar .catalog-filter-clear', (els) => els.map((e) => e.getAttribute('tabindex'))));
       await railClick(page, 'status:ONLINE');
       check('W57 再点「已上线」（DWD ∧ 已上线，P23 对照例）：列表 [206, 209]——组命中看同一成员（#209 同时是 DWD 和已上线），主模型 #206 是规划中也随组显示；按「主模型决定」会得 []（「各条件分别命中」口径在这个夹具上区分不出——#207 没有已上线成员，由 W80 负例组负责）；头部「清除 2 项」；计数不变', J(await sfCalls(page)) === J([['layer', 'DWD'], ['status', 'ONLINE']]) && J(await domIds(page)) === J([206, 209]) && J(await railPressed(page)) === J(['view:', 'layer:DWD', 'status:ONLINE', 'domain:']) && (await railHead(page)) === '筛选清除 2 项' && (await same()), { ids: await domIds(page), pressed: await railPressed(page) });
       await railClick(page, 'status:CREATED');
       check('W57 同组单选：点「规划中」→ 已上线释放、规划中按下（AND 不是并集）；列表 [206, 209, 207]；头部仍「清除 2 项」', J(await sfCalls(page)) === J([['layer', 'DWD'], ['status', 'ONLINE'], ['status', 'CREATED']]) && J(await domIds(page)) === J([206, 209, 207]) && J(await railPressed(page)) === J(['view:', 'layer:DWD', 'status:CREATED', 'domain:']) && (await railHead(page)) === '筛选清除 2 项', { pressed: await railPressed(page), ids: await domIds(page) });
-      await railClick(page, 'status:CREATED');
-      check('W57 再点已选中的「规划中」→ 回到状态的「全部」：setFilter(status, \'\')；列表 [206, 209, 207]（只剩 DWD）；头部「清除 1 项」', J((await sfCalls(page)).slice(3)) === J([['status', '']]) && J(await domIds(page)) === J([206, 209, 207]) && J(await railPressed(page)) === J(['view:', 'layer:DWD', 'status:', 'domain:']) && (await railHead(page)) === '筛选清除 1 项', { sf: await sfCalls(page), pressed: await railPressed(page) });
-      await railClick(page, 'layer:');
-      check('W57 点分层的「全部」（当前是 DWD）→ setFilter(layer, \'\')；列表回到全部 11 行；四组「全部」按下；头部「筛选全部」', J((await sfCalls(page)).slice(4)) === J([['layer', '']]) && J(await domIds(page)) === J(RAIL_IDS) && J(await railPressed(page)) === J(D0) && (await railHead(page)) === '筛选全部', { sf: await sfCalls(page), ids: await domIds(page) });
-      await railClick(page, 'layer:');
-      check('W57 该组本来就是「全部」时再点「全部」：核心 setFilter 不再被调用（共仍是 5 次）、列表与按下状态不变', (await sfCalls(page)).length === 5 && J(await domIds(page)) === J(RAIL_IDS) && J(await railPressed(page)) === J(D0), await sfCalls(page));
+      await railClick(page, 'status:');
+      check('W57 下拉选回「全部」（#250 R2a：原「再点已选中的规划中」；下拉没有「再点取消」，改选首项）→ 回到状态的「全部」：setFilter(status, \'\')；列表 [206, 209, 207]（只剩 DWD）；头部「清除 1 项」', J((await sfCalls(page)).slice(3)) === J([['status', '']]) && J(await domIds(page)) === J([206, 209, 207]) && J(await railPressed(page)) === J(['view:', 'layer:DWD', 'status:', 'domain:']) && (await railHead(page)) === '筛选清除 1 项', { sf: await sfCalls(page), pressed: await railPressed(page) });
+      await railClick(page, 'layer:DWD');
+      check('W57 再点已按下的分层「DWD」（#250 R2a：分层没有「全部」胶囊，原「点分层的全部」改为再点当前胶囊取消）→ setFilter(layer, \'\')；列表回到全部 11 行；四组「全部」；头部「筛选全部」', J((await sfCalls(page)).slice(4)) === J([['layer', '']]) && J(await domIds(page)) === J(RAIL_IDS) && J(await railPressed(page)) === J(D0) && (await railHead(page)) === '筛选全部', { sf: await sfCalls(page), ids: await domIds(page) });
+      await railClick(page, 'view:');
+      check('W57 该组本来就是「全部」时再点「全部」（#250 R2a：视图的「全部模型」胶囊，分层 / 状态 / 业务域没有可点的「全部」胶囊）：核心 setFilter 不再被调用（共仍是 5 次）、列表与按下状态不变', (await sfCalls(page)).length === 5 && J(await domIds(page)) === J(RAIL_IDS) && J(await railPressed(page)) === J(D0), await sfCalls(page));
       // 视图四项
       await railClick(page, 'view:stale');
       check('W57 视图「需复验」→ [203, 205, 207]（验收摘要陈旧的 3 个）；头部「清除 1 项」', J(await domIds(page)) === J([203, 205, 207]) && J(await railPressed(page)) === J(['view:stale', 'layer:', 'status:', 'domain:']) && (await railHead(page)) === '筛选清除 1 项', { ids: await domIds(page) });
@@ -3952,8 +4142,8 @@ async function main(dbPath) {
       check('W57 筛选与搜索词 AND：DWD + 搜索 rail_207 → [207]', J(await domIds(page)) === J([207]), { ids: await domIds(page) });
       await railClick(page, 'status:ONLINE');
       check('W57 再加「已上线」→ []（#207 是规划中；筛选不会绕过搜索词，搜索词也不会绕过筛选）', J(await domIds(page)) === J([]) && (await page.inputValue('#searchKeyword')) === 'rail_207', { ids: await domIds(page) });
-      await railClick(page, 'status:ONLINE');
-      check('W57 取消「已上线」→ 回到 [207]', J(await domIds(page)) === J([207]), { ids: await domIds(page) });
+      await railClick(page, 'status:');
+      check('W57 下拉选回「全部」（取消「已上线」）→ 回到 [207]', J(await domIds(page)) === J([207]), { ids: await domIds(page) });
       await page.close();
     }
 
@@ -3979,8 +4169,8 @@ async function main(dbPath) {
       check('W80 状态「已上线」→ [501, 502, 503, 504]（#501 组经伴生 #502 命中；#503、#504 自身已上线）', J(await domIds(page)) === J([501, 502, 503, 504]), await domIds(page));
       await railClick(page, 'view:stale');
       check('W80 再加视图「需复验」（状态 ∧ 视图）：[503]——#501 组里没有任何单个成员同时满足（主模型需复验但不是已上线，伴生已上线但不需复验）整组排除；「各条件分别由任意成员满足」口径会得 [501, 502, 503]；#504 已上线但验收通过，不需复验', J(await domIds(page)) === J([503]), await domIds(page));
-      await railClick(page, 'status:ONLINE');
-      check('W80 取消状态后只剩视图「需复验」→ [501, 502, 503]（#501 主模型自身需复验，伴生 #502 随组显示；#503 需复验）', J(await domIds(page)) === J([501, 502, 503]), await domIds(page));
+      await railClick(page, 'status:');
+      check('W80 状态下拉选回「全部」后只剩视图「需复验」→ [501, 502, 503]（#501 主模型自身需复验，伴生 #502 随组显示；#503 需复验）', J(await domIds(page)) === J([501, 502, 503]), await domIds(page));
       await page.close();
     }
 
@@ -3988,14 +4178,14 @@ async function main(dbPath) {
     // 它锁的是：改筛选（点项 / 取消 / 清除）都回第 1 页、收起全部展开（核心负责，页面不覆盖）；「清除 N 项」对取值非「全部」的组逐个调核心 setFilter(组, '')，最后列表回第 1 页、展开收起；
     //   只清筛选：搜索框的词、排序（id 降序）都不变。夹具 RAIL35 = RAIL11 + 25 个 ODS / 已上线单行组（#301…#325）：共 35 组；id 降序的第 1 页 = 325…306，第 2 页 = 305…301, 211, 210, 208, 207, 206, 209, 205, 204, 203, 202, 201（15 组 16 行）。
     //   已上线 ∧ 无其他条件的 29 组：id 降序第 2 页 = 305…301, 206, 209, 204, 202, 201；再加 ODS 的 27 组：第 2 页 = 305…301, 202, 201。
-    if (want('W58')) console.log('W58 左栏：回第 1 页 / 收起展开 / 清除 N 项');
+    if (want('W58')) console.log('W58 筛选带：回第 1 页 / 收起展开 / 清除 N 项');
     if (want('W58')) {
       const { page } = await open(adminN, 'W58', '', { beforeGoto: rewriteList(RAIL35) });
       const relIds = trackRel(page);
       await routeRel(page, async (id, n) => ({ json: tagRel(id, n) }));
       await spySetFilter(page);
       const P1 = range(306, 325).reverse();
-      await clickC(page, '.catalog-toolbar button[data-sort-by="id"]');
+      await clickC(page, 'button[data-sort-by="id"]');
       // fix41b（预筛 LOW-1，41Tb-M1 点名 W58）：点「ID」后、填搜索词之前立即核顺序——搜索引发的重画会掩盖排序点击自己没重画的错误。手写：RAIL35 共 35 组，按组主模型 id 降序 = 325…301, 211, 210, 208, 207, 206(+209), 205…201，第 1 页前 20 组 = 325…306 = P1
       check('W58 点「ID」排序后立即核列表顺序（RAIL35、id 降序，第 1 页 = 325…306，手写 P1）；状态是 id / desc；之后才填搜索词', J(await domIds(page)) === J(P1) && (await page.evaluate(() => currentSortBy + '/' + currentSortDir)) === 'id/desc', { ids: await domIds(page) });
       await page.fill('#searchKeyword', 'rail');
@@ -4015,17 +4205,17 @@ async function main(dbPath) {
       check('W58 前置：已上线 ∧ ODS 第 2 页 = 305…301, 202, 201', J(await domIds(page)) === J([305, 304, 303, 302, 301, 202, 201]), await domIds(page));
       await toggleOf(page, 304);
       check('W58 前置：展开 #304 → loaded（关系请求累计 [305, 304]）', (await waitPane(page, 304, 'loaded')) && J(relIds) === J([305, 304]));
-      await clickC(page, '#catalogRail [data-catalog-act="rail-clear"]');
-      const b = await page.evaluate(() => ({ page: currentPage, st: catalogEventState.expanded.map(String), panes: document.querySelectorAll('#modelListBody .pane').length, q: document.getElementById('searchKeyword').value, by: currentSortBy, dir: currentSortDir, aria: document.querySelector('.catalog-toolbar button[data-sort-by="id"]').getAttribute('aria-sort'), filters: Object.keys(catalogFilters).filter((k) => catalogFilters[k] !== '' && catalogFilters[k] !== null && catalogFilters[k] !== undefined) }));
+      await clickC(page, '#catalogFilterbar [data-catalog-act="rail-clear"]');
+      const b = await page.evaluate(() => ({ page: currentPage, st: catalogEventState.expanded.map(String), panes: document.querySelectorAll('#modelListBody .pane').length, q: document.getElementById('searchKeyword').value, by: currentSortBy, dir: currentSortDir, aria: document.querySelector('button[data-sort-by="id"]').getAttribute('aria-sort'), filters: Object.keys(catalogFilters).filter((k) => catalogFilters[k] !== '' && catalogFilters[k] !== null && catalogFilters[k] !== undefined) }));
       check('W58 「清除 2 项」：回第 1 页（35 组仍有第 2 页，不回第 1 页就停在第 2 页）= 325…306、展开全部收起、面板 0 个', b.page === 1 && J(b.st) === J([]) && b.panes === 0 && J(await domIds(page)) === J(P1), b);
       check('W58 「清除 2 项」只清筛选：搜索框仍是 rail、排序仍是 id 降序（按钮 aria-sort=descending）、catalogFilters 里没有非空取值；四组「全部」按下，头部「筛选全部」', b.q === 'rail' && b.by === 'id' && b.dir === 'desc' && b.aria === 'descending' && J(b.filters) === J([]) && J(await railPressed(page)) === J(D0) && (await railHead(page)) === '筛选全部', b);
-      check('W58 核心 setFilter 的调用序列（函数名 + 筛选键与取值）：点已上线、点 ODS、清除时对非「全部」的两组逐个清（layer 在前 status 在后，按左栏组顺序）= [[status,ONLINE],[layer,ODS],[layer,\'\'],[status,\'\']]；展开请求没有因收起而重发（[305, 304]）', J(await sfCalls(page)) === J([['status', 'ONLINE'], ['layer', 'ODS'], ['layer', ''], ['status', '']]) && J(relIds) === J([305, 304]), { sf: await sfCalls(page), relIds });
+      check('W58 核心 setFilter 的调用序列（函数名 + 筛选键与取值）：点已上线、点 ODS、清除时对非「全部」的两组逐个清（layer 在前 status 在后，按筛选带组顺序）= [[status,ONLINE],[layer,ODS],[layer,\'\'],[status,\'\']]；展开请求没有因收起而重发（[305, 304]）', J(await sfCalls(page)) === J([['status', 'ONLINE'], ['layer', 'ODS'], ['layer', ''], ['status', '']]) && J(relIds) === J([305, 304]), { sf: await sfCalls(page), relIds });
       await page.close();
     }
 
     // ===== W59 左栏：?focus= 深链 =====
     // 它锁的是：核心 focus 清空搜索与筛选后，左栏回到「全部」（选中态与 catalogFilters、搜索框一致）；目标 #65（开发中，筛选里是规划中所以原本看不到）出现在第 1 页并高亮；之后点左栏仍正常；「清除 N 项」在真实夹具上同样回第 1 页。
-    if (want('W59')) console.log('W59 左栏：?focus= 深链');
+    if (want('W59')) console.log('W59 筛选带：?focus= 深链');
     if (want('W59')) {
       const { page } = await open(adminN, 'W59');
       await railClick(page, 'layer:DIM');
@@ -4034,26 +4224,26 @@ async function main(dbPath) {
       check('W59 前置：DIM ∧ 规划中 ∧ 搜索 dim_ → [60, 55, 58, 62]（#50 / #65 是开发中，被筛掉）；按下 layer:DIM / status:CREATED；头部「清除 2 项」', J(await domIds(page)) === J([60, 55, 58, 62]) && J(await railPressed(page)) === J(['view:', 'layer:DIM', 'status:CREATED', 'domain:']) && (await railHead(page)) === '筛选清除 2 项', { ids: await domIds(page) });
       await page.evaluate(() => focusCatalogModel(65));
       const f = await page.evaluate(() => ({ q: document.getElementById('searchKeyword').value, filters: Object.keys(catalogFilters).filter((k) => catalogFilters[k] !== '' && catalogFilters[k] !== null && catalogFilters[k] !== undefined), st: Object.keys(catalogEventState.filters).filter((k) => catalogEventState.filters[k] !== '' && catalogEventState.filters[k] !== null && catalogEventState.filters[k] !== undefined) }));
-      check('W59 focusCatalogModel(65) 之后：搜索框清空、catalogFilters 与事件态里都没有非空筛选；左栏四组「全部」按下、头部「筛选全部」（左栏与筛选状态一致）', f.q === '' && J(f.filters) === J([]) && J(f.st) === J([]) && J(await railPressed(page)) === J(D0) && (await railHead(page)) === '筛选全部', f);
+      check('W59 focusCatalogModel(65) 之后：搜索框清空、catalogFilters 与事件态里都没有非空筛选；筛选带四组「全部」按下、头部「筛选全部」（筛选带与筛选状态一致）', f.q === '' && J(f.filters) === J([]) && J(f.st) === J([]) && J(await railPressed(page)) === J(D0) && (await railHead(page)) === '筛选全部', f);
       const hl = await page.waitForSelector('#modelListBody [data-id="65"][data-focus-highlight]', { timeout: WAIT }).then(() => true, () => false);
       check('W59 focus 之后列表回到第 1 页的 21 行（含原本被筛掉的 #65）、#65 带高亮', hl && J(await domIds(page)) === J(PAGE1_21), await domIds(page));
       await railClick(page, 'layer:DWD');
-      check('W59 focus 之后点左栏仍正常：DWD → [52, 53, 59]，头部「清除 1 项」', J(await domIds(page)) === J([52, 53, 59]) && (await railHead(page)) === '筛选清除 1 项', await domIds(page));
-      await clickC(page, '#catalogRail [data-catalog-act="rail-clear"]');
+      check('W59 focus 之后点筛选带仍正常：DWD → [52, 53, 59]，头部「清除 1 项」', J(await domIds(page)) === J([52, 53, 59]) && (await railHead(page)) === '筛选清除 1 项', await domIds(page));
+      await clickC(page, '#catalogFilterbar [data-catalog-act="rail-clear"]');
       check('W59 「清除 1 项」→ 回到第 1 页的 21 行，头部「筛选全部」', J(await domIds(page)) === J(PAGE1_21) && (await railHead(page)) === '筛选全部' && J(await railPressed(page)) === J(D0), await domIds(page));
       await page.close();
     }
     if (want('W59')) {
       const { page } = await open(adminN, 'W59b', '?focus=65');
       const hl = await page.waitForSelector('#modelListBody [data-id="65"][data-focus-highlight]', { timeout: WAIT }).then(() => true, () => false);
-      check('W59 地址带 ?focus=65 直接打开：#65 高亮、第 1 页 21 行；左栏四组「全部」按下、头部「筛选全部」', hl && J(await domIds(page)) === J(PAGE1_21) && J(await railPressed(page)) === J(D0) && (await railHead(page)) === '筛选全部', { ids: await domIds(page), pressed: await railPressed(page) });
+      check('W59 地址带 ?focus=65 直接打开：#65 高亮、第 1 页 21 行；筛选带四组「全部」按下、头部「筛选全部」', hl && J(await domIds(page)) === J(PAGE1_21) && J(await railPressed(page)) === J(D0) && (await railHead(page)) === '筛选全部', { ids: await domIds(page), pressed: await railPressed(page) });
       await page.close();
     }
 
     // ===== W60 左栏：数据重载（失败保留计数 / 选中值消失仍可取消）=====
     // 它锁的是：①列表刷新失败（HTTP 500）不动左栏计数与选中态；②一次成功重载（路由去掉 #210、#211，业务域 dom_c 不再出现）按新数据重算计数（总数 9、DWS / WEIRD 项消失）；
     //   ③当前选中的「域丙」已不在计数里，仍列在业务域末尾、计数 0、保持按下，头部「清除 1 项」，列表为空——不让用户困在看不见的筛选里；再点它取消，列表回到 9 行。
-    if (want('W60')) console.log('W60 左栏：数据重载');
+    if (want('W60')) console.log('W60 筛选带：数据重载');
     if (want('W60')) {
       expectErr('W60', U_LIST);
       const { page } = await open(adminN, 'W60', '', { beforeGoto: rewriteList(RAIL11) });
@@ -4063,37 +4253,42 @@ async function main(dbPath) {
       await page.route(isList, (route) => (route.request().method() !== 'GET' ? route.continue() : route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"桩"}' })));
       const rFail = await loadBounded(page);
       const aFail = await railAll(page);
-      check("W60 列表刷新失败（HTTP 500，loadModels 返回 'failed'）：左栏计数一个都没变（仍是 11 行的手算值）、域丙仍按下、头部「清除 1 项」、列表仍是 [210, 211]", rFail === 'failed' && J(aFail) === J({ v: RV, l: RL, s: RS, d: RD }) && J(await railPressed(page)) === J(['view:', 'layer:', 'status:', 'domain:dom_c']) && (await railHead(page)) === '筛选清除 1 项' && J(await domIds(page)) === J([210, 211]), { rFail, aFail });
+      check("W60 列表刷新失败（HTTP 500，loadModels 返回 'failed'）：筛选带计数一个都没变（仍是 11 行的手算值）、域丙仍按下、头部「清除 1 项」、列表仍是 [210, 211]", rFail === 'failed' && J(aFail) === J({ v: RV, l: RL, s: RS, d: RD }) && J(await railPressed(page)) === J(['view:', 'layer:', 'status:', 'domain:dom_c']) && (await railHead(page)) === '筛选清除 1 项' && J(await domIds(page)) === J([210, 211]), { rFail, aFail });
       await page.unroute(isList);
       await rewriteList((rows) => RAIL11(rows).filter((r) => r.id !== 210 && r.id !== 211))(page);
       const rOk = await loadBounded(page);
       const aOk = await railAll(page);
-      check("W60 一次成功重载（去掉 #210 / #211）：'arrived'；计数按新数据重算——视图 [9, 3, 1, 3]、分层 [全部 9, ODS 3, DIM 2, DWD 3, ADS 1]（DWS 消失）、状态 [全部 9, 规划中 3, 开发中 2, 已上线 4]（WEIRD 消失）", rOk === 'arrived' && J(aOk.v) === J(['全部模型9', '需复验3', '未接入登记1', '自定义脚本3']) && J(aOk.l) === J(['全部9', 'ODS3', 'DIM2', 'DWD3', 'ADS1']) && J(aOk.s) === J(['全部9', '规划中3', '开发中2', '已上线4']), { rOk, aOk });
-      check('W60 选中的「域丙」已不在计数里：仍列在业务域末尾、计数 0（域甲 3 / 域乙 2 / dom_zzz 1 / 未设置 3 / 域丙 0），保持按下；头部「清除 1 项」；列表为空', J(aOk.d) === J(['全部9', '域甲3', '域乙2', 'dom_zzz1', '未设置3', '域丙0']) && J(await railPressed(page)) === J(['view:', 'layer:', 'status:', 'domain:dom_c']) && (await railHead(page)) === '筛选清除 1 项' && J(await domIds(page)) === J([]), { d: aOk.d, pressed: await railPressed(page) });
-      await railClick(page, 'domain:dom_c');
-      check('W60 再点那个 0 计数的「域丙」→ 取消：列表回到 9 行 [201…208 含 209]，域丙项消失，头部「筛选全部」', J(await domIds(page)) === J([201, 202, 203, 204, 205, 206, 209, 207, 208]) && J(await railTexts(page, 'domain')) === J(['全部9', '域甲3', '域乙2', 'dom_zzz1', '未设置3']) && (await railHead(page)) === '筛选全部', { ids: await domIds(page), d: await railTexts(page, 'domain') });
+      check("W60 一次成功重载（去掉 #210 / #211）：'arrived'；计数按新数据重算——视图 [9, 3, 1, 3]、分层胶囊 [ODS 3, DIM 2, DWD 3, ADS 1]（DWS 消失；#250 R2a 分层没有「全部」胶囊）、状态下拉 [全部, 规划中 3, 开发中 2, 已上线 4]（WEIRD 消失）", rOk === 'arrived' && J(aOk.v) === J(['全部模型9', '需复验3', '未接入登记1', '自定义脚本3']) && J(aOk.l) === J(['ODS3', 'DIM2', 'DWD3', 'ADS1']) && J(aOk.s) === J(['全部', '规划中3', '开发中2', '已上线4']), { rOk, aOk });
+      check('W60 选中的「域丙」已不在计数里：仍列在业务域末尾、计数 0（域甲 3 / 域乙 2 / dom_zzz 1 / 未设置 3 / 域丙 0），保持按下；头部「清除 1 项」；列表为空', J(aOk.d) === J(['全部', '域甲3', '域乙2', 'dom_zzz1', '未设置3', '域丙0']) && J(await railPressed(page)) === J(['view:', 'layer:', 'status:', 'domain:dom_c']) && (await railHead(page)) === '筛选清除 1 项' && J(await domIds(page)) === J([]), { d: aOk.d, pressed: await railPressed(page) });
+      await railClick(page, 'domain:');
+      check('W60 下拉选回「全部」（#250 R2a：下拉没有「再点取消」；那个 0 计数的「域丙」选项随之消失）→ 取消：列表回到 9 行 [201…208 含 209]，域丙项消失，头部「筛选全部」', J(await domIds(page)) === J([201, 202, 203, 204, 205, 206, 209, 207, 208]) && J(await railTexts(page, 'domain')) === J(['全部', '域甲3', '域乙2', 'dom_zzz1', '未设置3']) && (await railHead(page)) === '筛选全部', { ids: await domIds(page), d: await railTexts(page, 'domain') });
       await page.close();
     }
 
-    // ===== W61 左栏：XSS =====
-    // 它锁的是：业务域代码 / 分层 / 状态里的 '、"、&#39;、<img onerror>、<b> 只经 textContent 与 data-rail 属性写入：window.__xss 始终未赋值、左栏里没有 img / onerror / 内联事件 / style，属性只有白名单，文案与 data-rail 值逐字等于原文；
-    //   业务域代码里的冒号（a:b）按第一个冒号拆「组:值」，点击后筛选值逐字等于原值，列表按它过滤。
-    if (want('W61')) console.log('W61 左栏：XSS 与值里带冒号');
+    // ===== W61 筛选带：XSS（#250 R2a：胶囊 + 下拉 option）=====
+    // 它锁的是：业务域代码 / 分层 / 状态里的 '、"、&#39;、<img onerror>、<b> 只经 textContent 与 data-rail / option value 属性写入：window.__xss 始终未赋值、筛选带里没有 img / onerror / 内联事件 / style，属性只有白名单（class / type / id / data-rail / data-catalog-act / data-rail-group / value / aria-*），文案与 data-rail、option value 逐字等于原文；
+    //   业务域代码里的冒号（a:b）按第一个冒号拆「组:值」，选中 / 点击后筛选值逐字等于原值，列表按它过滤。
+    if (want('W61')) console.log('W61 筛选带：XSS 与值里带冒号');
     if (want('W61')) {
       const XS = `'"&#39;<img src=x onerror="window.__xss=1">`;
       const { page } = await open(adminN, 'W61', '', { beforeGoto: rewriteList((rows) => [railRow(rows, 401, { layer: 'ods', status: 'ONLINE', domain: XS }), railRow(rows, 402, { layer: 'ods', status: 'ONLINE', domain: 'a:b' }), railRow(rows, 403, { layer: '<b>x</b>', status: '<i>s</i>', domain: 'dom_a' })]) });
-      check('W61 前置：业务域映射到达（域甲）', await page.waitForFunction(() => Array.from(document.querySelectorAll('#catalogRail [data-rail^="domain:"]')).some((b) => b.textContent === '域甲1'), null, { timeout: WAIT }).then(() => true, () => false));
+      check('W61 前置：业务域映射到达（域甲）', await page.waitForFunction(() => Array.from(document.querySelectorAll('#catalogFilterbar select[data-rail-group="domain"] option')).some((o) => o.textContent === '域甲 (1)'), null, { timeout: WAIT }).then(() => true, () => false));
       const x = await page.evaluate(() => {
-        const ok = new Set(['class', 'type', 'id', 'data-rail', 'data-catalog-act']);
+        const ok = new Set(['class', 'type', 'id', 'data-rail', 'data-catalog-act', 'data-rail-group', 'value']);
         const bad = [];
-        document.querySelectorAll('#catalogRail, #catalogRail *').forEach((e) => { Array.from(e.attributes).forEach((a) => { if (!(ok.has(a.name) || a.name.startsWith('aria-'))) bad.push(e.tagName + '@' + a.name); }); });
-        return { xss: window.__xss === undefined, imgs: document.querySelectorAll('#catalogRail img, #catalogRail i, #catalogRail .catalog-rail-lbl b').length, onerr: document.querySelectorAll('#catalogRail [onerror]').length, bad, specs: Array.from(document.querySelectorAll('#catalogRail [data-rail]')).map((b) => b.getAttribute('data-rail')) };
+        document.querySelectorAll('#catalogFilterbar, #catalogFilterbar *').forEach((e) => { if (e.id === 'searchKeyword') return; Array.from(e.attributes).forEach((a) => { if (!(ok.has(a.name) || a.name.startsWith('aria-') || a.name === 'role' || (e.tagName === 'LABEL' && a.name === 'for' && /^catalogFilter(Status|Domain)$/.test(a.value)))) bad.push(e.tagName + '@' + a.name); }); });   // FB-c 141-A L2：可见标签改原生 <label for>——只放行 LABEL 上、值是两个固定下拉 id 的 for，其余元素的 for 仍判红   // R2c：静态的搜索框 #searchKeyword（带 placeholder / oninput / onkeyup，属性由 W53 逐字核）不在这条白名单扫描范围内
+        return { xss: window.__xss === undefined, imgs: document.querySelectorAll('#catalogFilterbar img, #catalogFilterbar i, #catalogFilterbar .catalog-pill-lbl b, #catalogFilterbar option *').length, onerr: document.querySelectorAll('#catalogFilterbar [onerror]').length, bad, specs: Array.from(document.querySelectorAll('#catalogFilterbar button[data-rail], #catalogFilterbar select[data-rail-group] option')).map((e) => (e.tagName === 'OPTION' ? e.parentNode.getAttribute('data-rail-group') + ':' + e.value : e.getAttribute('data-rail'))) };
       });
-      check('W61 载入后：window.__xss 未赋值、左栏里没有 img / b / i 节点、没有 onerror 属性；左栏所有元素只有白名单属性（class / type / id / data-rail / data-catalog-act / aria-*）', x.xss && x.imgs === 0 && x.onerr === 0 && x.bad.length === 0, x);
-      check('W61 data-rail 值逐字等于「<组>:<原值>」（业务域含 XSS 串、a:b；分层大写 <B>X</B>；状态 <i>s</i>）', J(x.specs) === J(['view:', 'view:stale', 'view:pending', 'view:custom', 'layer:', 'layer:ODS', 'layer:<B>X</B>', 'status:', 'status:ONLINE', 'status:<i>s</i>', 'domain:', 'domain:' + XS, 'domain:a:b', 'domain:dom_a']), x.specs);
+      check('W61 载入后：window.__xss 未赋值、筛选带里没有 img / b / i 节点（option 里也没有子元素）、没有 onerror 属性；筛选带里除静态搜索框 #searchKeyword（其属性由 W53 核）外所有元素只有白名单属性（class / type / id / data-rail / data-catalog-act / data-rail-group / value / role / aria-*；另只放行 LABEL 上值为 catalogFilterStatus / catalogFilterDomain 的 for）', x.xss && x.imgs === 0 && x.onerr === 0 && x.bad.length === 0, x);
+      check('W61 data-rail 与 option value 逐字等于「<组>:<原值>」（业务域含 XSS 串、a:b；分层大写 <B>X</B>；状态 <i>s</i>）', J(x.specs) === J(['view:', 'view:stale', 'view:pending', 'view:custom', 'layer:ODS', 'layer:<B>X</B>', 'status:', 'status:ONLINE', 'status:<i>s</i>', 'domain:', 'domain:' + XS, 'domain:a:b', 'domain:dom_a']), x.specs);
       const t = await railAll(page);
-      check('W61 文案逐字等于原文：分层 [全部 3, ODS 2, <B>X</B> 1]、状态 [全部 3, 已上线 2, <i>s</i> 1]、业务域 [全部 3, XSS 串 1, a:b 1, 域甲 1]', J(t.l) === J(['全部3', 'ODS2', '<B>X</B>1']) && J(t.s) === J(['全部3', '已上线2', '<i>s</i>1']) && J(t.d) === J(['全部3', XS + '1', 'a:b1', '域甲1']), t);
-      const clickSpec = (spec) => page.evaluate((s) => { Array.from(document.querySelectorAll('#catalogRail [data-rail]')).find((b) => b.getAttribute('data-rail') === s).click(); }, spec);
+      check('W61 文案逐字等于原文：分层 [ODS 2, <B>X</B> 1]、状态 [全部, 已上线 2, <i>s</i> 1]、业务域 [全部, XSS 串 1, a:b 1, 域甲 1]（option 原文「名称 (计数)」经 railTexts 规整）', J(t.l) === J(['ODS2', '<B>X</B>1']) && J(t.s) === J(['全部', '已上线2', '<i>s</i>1']) && J(t.d) === J(['全部', XS + '1', 'a:b1', '域甲1']), t);
+      // 胶囊用 click()；下拉用「设 value + 派发 change」（值里有引号 / 尖括号，不走选择器拼接）；取值为空串 = 选回「全部」
+      const clickSpec = (spec) => page.evaluate((s) => {
+        const at = s.indexOf(':'); const g = s.slice(0, at); const v = s.slice(at + 1);
+        if (g === 'status' || g === 'domain') { const sel = document.querySelector('#catalogFilterbar select[data-rail-group="' + g + '"]'); sel.value = v; sel.dispatchEvent(new Event('change', { bubbles: true })); return; }
+        Array.from(document.querySelectorAll('#catalogFilterbar button[data-rail]')).find((b) => b.getAttribute('data-rail') === s).click();
+      }, spec);
       await clickSpec('domain:' + XS);
       const c1 = await page.evaluate(() => ({ v: catalogFilters.domain, xss: window.__xss === undefined }));
       check('W61 点 XSS 业务域项：筛选值逐字等于原串，列表 [401]，window.__xss 仍未赋值', c1.v === XS && c1.xss && J(await domIds(page)) === J([401]), { c1, ids: await domIds(page) });
@@ -4103,18 +4298,18 @@ async function main(dbPath) {
       await clickSpec('layer:<B>X</B>');
       const c3 = await page.evaluate(() => ({ layer: catalogFilters.layer, domain: catalogFilters.domain }));
       check('W61 再点分层「<B>X</B>」（与业务域 a:b 同时生效，两组 AND）：筛选值逐字是 <B>X</B>，业务域仍是 a:b，列表 []（#402 是 ODS、#403 的业务域是 dom_a）', c3.layer === '<B>X</B>' && c3.domain === 'a:b' && J(await domIds(page)) === J([]), { c3, ids: await domIds(page) });
-      await clickSpec('domain:a:b');
-      check('W61 取消业务域「a:b」后只剩分层筛选：列表 [403]（行里的 <b>x</b> 与筛选值 <B>X</B> 不分大小写命中）', J(await domIds(page)) === J([403]), { ids: await domIds(page) });
+      await clickSpec('domain:');
+      check('W61 业务域下拉选回「全部」后只剩分层筛选：列表 [403]（行里的 <b>x</b> 与筛选值 <B>X</B> 不分大小写命中）', J(await domIds(page)) === J([403]), { ids: await domIds(page) });
       await page.close();
     }
 
     // ===== W63 viewer 也能用左栏（只读筛选，不涉及权限）=====
-    if (want('W63')) console.log('W63 viewer 左栏');
+    if (want('W63')) console.log('W63 viewer 筛选带');
     if (want('W63')) {
       const vctx = await mkCtx(USERS[1]);
       const { page } = await open(vctx, 'W63v', '', { beforeGoto: rewriteList(RAIL11) });
       await railClick(page, 'layer:DWD');
-      check('W63 viewer：左栏可见、点「DWD」→ [206, 209, 207]，头部「清除 1 项」；计数照常（视图 [11, 3, 1, 3]）', J(await domIds(page)) === J([206, 209, 207]) && (await railHead(page)) === '筛选清除 1 项' && J(await railTexts(page, 'view')) === J(RV), { ids: await domIds(page) });
+      check('W63 viewer：筛选带可见、点「DWD」→ [206, 209, 207]，头部「清除 1 项」；计数照常（视图 [11, 3, 1, 3]）', J(await domIds(page)) === J([206, 209, 207]) && (await railHead(page)) === '筛选清除 1 项' && J(await railTexts(page, 'view')) === J(RV), { ids: await domIds(page) });
       await page.close(); await vctx.close();
     }
 
@@ -4135,15 +4330,15 @@ async function main(dbPath) {
       check('W64 前置：初始化请求已到达路由（被扣住，数据还没到）', await untilTrue(() => un.n >= 1));
       const pre = await unBtn(page); const box = await unBox(page);
       check('W64 入口：button#catalogRailUnowned（type=button）、data-catalog-act="unowned"、aria-pressed="false"；不带 data-rail / data-act / data-entry；计数 span 在按钮内；数据到达前计数「—」（不是 0）', !!pre && pre.tag === 'BUTTON' && pre.type === 'button' && pre.act === 'unowned' && pre.pressed === 'false' && !pre.hasRail && !pre.hasDataAct && !pre.hasEntry && pre.cntInside && pre.count === '—', pre);
-      check('W64 入口所在区块：左栏最后一个区块、虚线框、标题「未归属对象」、说明「登记了但没挂到任何模型的运维对象」；框内恰 1 个可点元素（入口按钮本身）', !!box && box.last === true && box.bs === 'dashed' && box.h5 === '未归属对象' && box.fine === '登记了但没挂到任何模型的运维对象' && J(box.ctl) === J(['catalogRailUnowned']), box);
+      check('W64 入口位置（#250 R2a，原「左栏最后一个区块、虚线框」退役）：入口在筛选带 #catalogFilterbar 里、是第一行的直接子元素且在 DOM 顺序上是第一行最后一个（FB-c 141-B2 L2 澄清：这里只核 DOM 顺序；视觉位置——最右端 / 与相邻控件不重叠 / 阅读顺序 = Tab 顺序——由 W124 的落点矩形断言管）、是第一行里唯一一个没有 data-rail 的胶囊按钮、名称文字「未归属运维对象」、带 catalog-pill-unowned 类', !!box && box.inBar === true && box.inRow1 === true && box.lastOfRow1 === true && J(box.plain) === J(['catalogRailUnowned']) && box.lbl === '未归属运维对象' && /(^| )catalog-pill-unowned( |$)/.test(box.cls), box);
       await clickC(page, '#catalogRailUnowned');
       const e1 = await unPanel(page); const lp1 = await listParts(page); const b1 = await unBtn(page);
-      check('W64 数据未到就点入口：进入未归属模式——入口 aria-pressed="true"；面板可见、状态块「加载中…」、没有表格 / 重试按钮；工具条 / 列头 / 列表体 / 分页都不可见', !!b1 && b1.pressed === 'true' && !!e1 && e1.vis && e1.state === '加载中…' && e1.tables === 0 && e1.retry === null && lp1.toolbar === false && lp1.head === false && lp1.body === false && lp1.pager === false, { b1, e1, lp1 });
+      check('W64 数据未到就点入口：进入未归属模式——入口 aria-pressed="true"；面板可见、状态块「加载中…」、没有表格 / 重试按钮；「全部收起」按钮 / 列头 / 列表体 / 分页都不可见', !!b1 && b1.pressed === 'true' && !!e1 && e1.vis && e1.state === '加载中…' && e1.tables === 0 && e1.retry === null && lp1.toolbar === false && lp1.head === false && lp1.body === false && lp1.pager === false, { b1, e1, lp1 });
       g.release();
       check('W64 响应到达：就地换成表格（5 行）、入口计数「5」、仍在未归属模式（aria-pressed 仍为 true）、状态块消失', (await waitUnRows(page, 5)) && (await waitUnCount(page, '5')) && (await unBtn(page)).pressed === 'true' && (await unPanel(page)).state === null, await unPanel(page));
       await clickIf(page, '#catalogUnownedPanel [data-catalog-act="unowned-back"]', '4c 返回按钮存在且可见（第 1 处点击）');
       const b2 = await unBtn(page); const lp2 = await listParts(page); const e2 = await unPanel(page);
-      check('W64 返回后：入口 aria-pressed="false"、计数仍「5」、面板隐藏、工具条 / 列头 / 列表体 / 分页恢复可见', b2.pressed === 'false' && b2.count === '5' && e2.vis === false && lp2.toolbar && lp2.head && lp2.body && lp2.pager, { b2, lp2 });
+      check('W64 返回后：入口 aria-pressed="false"、计数仍「5」、面板隐藏、「全部收起」按钮 / 列头 / 列表体 / 分页恢复可见', b2.pressed === 'false' && b2.count === '5' && e2.vis === false && lp2.toolbar && lp2.head && lp2.body && lp2.pager, { b2, lp2 });
       check('W64 初始化期间未归属请求恰 1 次，方法与路径逐字为 GET /api/model-impl-objects?unowned=1', un.n === 1 && J(un.reqs) === J(['GET /api/model-impl-objects?unowned=1']), un);
       const rl = await loadBounded(page);
       check("W64 模型列表重载（loadModels，返回 'arrived'）不重新取未归属清单：请求仍恰 1 次、计数仍「5」", rl === 'arrived' && un.n === 1 && (await unBtn(page)).count === '5', { rl, n: un.n });
@@ -4190,8 +4385,8 @@ async function main(dbPath) {
       check('W65 前置：计数「5」（= 响应数组长度）', await waitUnCount(page, '5'));
       await clickC(page, '#catalogRailUnowned');
       const b = await unBtn(page); const p = await unPanel(page); const lp = await listParts(page);
-      const keep = await page.evaluate(() => ({ rail: document.getElementById('catalogRail').getBoundingClientRect().width > 0, h1: !!document.querySelector('.catalog-pagehead h1') && document.querySelector('.catalog-pagehead h1').getBoundingClientRect().height > 0, total: document.getElementById('catalogTotalCount').textContent }));
-      check('W65 进入后：入口 aria-pressed="true"；工具条 / 列头 / 列表体 / 分页 / 搜索框都不可见；左栏与页头标题仍可见，在册数仍是 36', b.pressed === 'true' && lp.toolbar === false && lp.head === false && lp.body === false && lp.pager === false && lp.search === false && keep.rail && keep.h1 && keep.total === '36', { b, lp, keep });
+      const keep = await page.evaluate(() => ({ rail: document.getElementById('catalogFilterbar').getBoundingClientRect().width > 0 && document.getElementById('catalogFilterbar').getBoundingClientRect().height > 0, h1: !!document.querySelector('.catalog-pagehead h1') && document.querySelector('.catalog-pagehead h1').getBoundingClientRect().height > 0, total: document.getElementById('catalogTotalCount').textContent }));
+      check('W65 进入后：入口 aria-pressed="true"；「全部收起」按钮 / 列头 / 列表体 / 分页 / 搜索框都不可见；筛选带与页头标题仍可见，在册数仍是 36', b.pressed === 'true' && lp.toolbar === false && lp.head === false && lp.body === false && lp.pager === false && lp.search === false && keep.rail && keep.h1 && keep.total === '36', { b, lp, keep });
       check('W65 面板：可见；标题「未归属对象」；有说明（含「登记了但没挂到任何模型的运维对象」）；返回按钮是 button、文字「返回模型列表」、不带 data-act；恰 1 个表格', !!p && p.vis && p.title === '未归属对象' && typeof p.desc === 'string' && p.desc.includes('登记了但没挂到任何模型的运维对象') && !!p.back && p.back.tag === 'BUTTON' && p.back.type === 'button' && p.back.text === '返回模型列表' && p.back.hasDataAct === false && p.tables === 1 && p.state === null, p);
       check('W65 表头恰为 [类型, 名称, 摘要, 徽章, 核验时间]；表格 5 行（顺序 = 响应顺序）', J(p.heads) === J(['类型', '名称', '摘要', '徽章', '核验时间']) && p.rows.length === 5, { heads: p.heads, n: p.rows.length });
       UN_WANT.forEach((w, i) => {
@@ -4295,7 +4490,7 @@ async function main(dbPath) {
       const relIds = trackRel(page);
       await routeRel(page, async (id, n) => ({ json: { upstream: [{ source_system: 'SYS_A', source_table: 'ods_src_' + id + '_' + n }], downstream: [], objects: [], objectState: 'standard' } }));
       check('W69 前置：未归属计数「5」', await waitUnCount(page, '5'));
-      await clickC(page, '.catalog-toolbar button[data-sort-by="id"]');
+      await clickC(page, 'button[data-sort-by="id"]');
       await railClick(page, 'layer:ODS');
       await page.fill('#searchKeyword', 'ods_filler');
       await clickC(page, '#paginationControls button:text-is("2")');
@@ -4312,21 +4507,22 @@ async function main(dbPath) {
           expanded: catalogEventState.expanded.map(String), status104: catalogEventState.expandStatus['104'] || null, rel104: JSON.stringify(catalogEventState.relations['104'] || null),
           ids: Array.from(document.querySelectorAll('#modelListBody [data-id]')).map((e) => Number(e.getAttribute('data-id'))),
           paneText: pane ? pane.textContent : null, paneCls: pane ? pane.className : null,
-          pressed: Array.from(document.querySelectorAll('#catalogRail [data-rail][aria-pressed="true"]')).map((b) => b.getAttribute('data-rail')), head: document.querySelector('#catalogRail .catalog-rail-head').textContent,
+          pressed: ['view', 'layer', 'status', 'domain'].map((g) => { const ons = Array.from(document.querySelectorAll('#catalogFilterbar button[data-rail][aria-pressed="true"]')).filter((b) => b.getAttribute('data-rail').startsWith(g + ':')); if (ons.length > 1) return g + ':<多选>'; if (ons.length === 1) return ons[0].getAttribute('data-rail'); if (g === 'view') return 'view:<none>'; if (g === 'layer') return 'layer:'; const ss =document.querySelectorAll('#catalogFilterbar select[data-rail-group="' + g + '"]'); if (ss.length === 0) return g + ':<缺失>'; if (ss.length > 1) return g + ':<多个>'; if (ss[0].selectedIndex < 0) return g + ':<未选>'; return g + ':' + ss[0].options[ss[0].selectedIndex].value; }),   // FB-c 141-B2 M1：与 railPressed 同口径
+          head: '筛选' + ((c) => (c ? c.textContent : '全部'))(document.querySelector('#catalogFilterbar [data-catalog-act="rail-clear"]')),
           notice: n ? { hidden: n.hidden, text: n.textContent } : null,
         };
       });
       const S0 = await cap();
       const WANT0 = { page: 2, sortBy: 'id', sortDir: 'desc', query: 'ods_filler', filters: ['layer=ODS'], expanded: ['104'], status104: 'loaded', ids: [105, 104, 103, 102, 101], pressed: ['view:', 'layer:ODS', 'status:', 'domain:'], head: '筛选清除 1 项' };
-      check("W69 前置（进入前的画面，手写期望）：第 2 页 / id 降序 / 搜索 ods_filler / 分层 ODS / #104 展开 loaded / 条目 [105, 104, 103, 102, 101] / 左栏 ODS 按下；刷新失败（返回 'failed'）后失败提示可见", rFail === 'failed' && S0.page === WANT0.page && S0.sortBy === WANT0.sortBy && S0.sortDir === WANT0.sortDir && S0.query === WANT0.query && J(S0.filters) === J(WANT0.filters) && J(S0.expanded) === J(WANT0.expanded) && S0.status104 === WANT0.status104 && J(S0.ids) === J(WANT0.ids) && J(S0.pressed) === J(WANT0.pressed) && S0.head === WANT0.head && !!S0.notice && S0.notice.hidden === false && S0.notice.text.includes('列表刷新失败，显示的是上次数据') && !!S0.paneText && S0.paneText.includes('SYS_A · ods_src_104_1') && (await listParts(page)).notice === true, { rFail, S0 });
+      check("W69 前置（进入前的画面，手写期望）：第 2 页 / id 降序 / 搜索 ods_filler / 分层 ODS / #104 展开 loaded / 条目 [105, 104, 103, 102, 101] / 筛选带 ODS 按下；刷新失败（返回 'failed'）后失败提示可见", rFail === 'failed' && S0.page === WANT0.page && S0.sortBy === WANT0.sortBy && S0.sortDir === WANT0.sortDir && S0.query === WANT0.query && J(S0.filters) === J(WANT0.filters) && J(S0.expanded) === J(WANT0.expanded) && S0.status104 === WANT0.status104 && J(S0.ids) === J(WANT0.ids) && J(S0.pressed) === J(WANT0.pressed) && S0.head === WANT0.head && !!S0.notice && S0.notice.hidden === false && S0.notice.text.includes('列表刷新失败，显示的是上次数据') && !!S0.paneText && S0.paneText.includes('SYS_A · ods_src_104_1') && (await listParts(page)).notice === true, { rFail, S0 });
       const nList0 = reqs.n; const nUn0 = un.n;
       await clickC(page, '#catalogRailUnowned');
       const S1 = await cap(); const lp = await listParts(page);
-      check('W69 进入未归属模式后：页内状态（页码 / 排序 / 搜索词 / 筛选 / 展开集合 / 关系数据 / 条目 DOM / 展开内容 / 左栏按下项 / 失败提示文字）与进入前逐项相同；工具条 / 列头 / 列表体 / 分页 / 失败提示都不可见', J(S1) === J(S0) && lp.toolbar === false && lp.head === false && lp.body === false && lp.pager === false && lp.notice === false, { S1, lp });
+      check('W69 进入未归属模式后：页内状态（页码 / 排序 / 搜索词 / 筛选 / 展开集合 / 关系数据 / 条目 DOM / 展开内容 / 筛选带按下项 / 失败提示文字）与进入前逐项相同；「全部收起」按钮 / 列头 / 列表体 / 分页 / 失败提示都不可见', J(S1) === J(S0) && lp.toolbar === false && lp.head === false && lp.body === false && lp.pager === false && lp.notice === false, { S1, lp });
       for (const [how, sel] of [['返回按钮', '#catalogUnownedPanel [data-catalog-act="unowned-back"]'], ['再点一次入口', '#catalogRailUnowned']]) {
         const S2 = await (async () => { await clickIf(page, sel, 'W69 ' + how + '：点击目标存在且可见'); return cap(); })();
         const lp2 = await listParts(page); const b2 = await unBtn(page);
-        check('W69 ' + how + '：入口 aria-pressed="false"；页码 2 / id 降序 / 搜索 ods_filler / 分层 ODS / 展开 [104] loaded / 条目 [105…101] / 展开内容 / 失败提示可见 逐项等于进入前；工具条 / 列头 / 列表体 / 分页 / 失败提示都可见', J(S2) === J(S0) && b2.pressed === 'false' && lp2.toolbar && lp2.head && lp2.body && lp2.pager && lp2.notice, { S2, b2, lp2 });
+        check('W69 ' + how + '：入口 aria-pressed="false"；页码 2 / id 降序 / 搜索 ods_filler / 分层 ODS / 展开 [104] loaded / 条目 [105…101] / 展开内容 / 失败提示可见 逐项等于进入前；「全部收起」按钮 / 列头 / 列表体 / 分页 / 失败提示都可见', J(S2) === J(S0) && b2.pressed === 'false' && lp2.toolbar && lp2.head && lp2.body && lp2.pager && lp2.notice, { S2, b2, lp2 });
         check('W69 ' + how + '：没有重发请求——关系请求仍 [104]、列表请求数不变、未归属请求数不变', J(relIds) === J([104]) && reqs.n === nList0 && un.n === nUn0, { relIds, list: reqs.n, nList0, un: un.n });
         if (how === '返回按钮') await clickC(page, '#catalogRailUnowned');
       }
@@ -4336,7 +4532,7 @@ async function main(dbPath) {
     // ===== W70 未归属模式下点左栏 =====
     // 它锁的是（补充派单 §2.4）：未归属模式下点左栏任一筛选项 / 「清除 N 项」→ 先退出模式（面板隐藏、入口 aria-pressed="false"、列表区恢复），再按 4b 现行为执行（核心 setFilter 调用向量、回第 1 页、收起展开）；
     //   该组本来就是「全部」时点「全部」：照样先退出，筛选动作是空操作（setFilter 不被调用、页码与展开保持）。
-    if (want('W70')) console.log('W70 未归属模式下点左栏');
+    if (want('W70')) console.log('W70 未归属模式下点筛选带');
     if (want('W70')) {
       const un = { n: 0 };
       const { page } = await open(adminN, 'W70', '', { beforeGoto: both(initSpies([]), unRoute(un, async () => ({ json: UN_ROWS }))) });
@@ -4353,15 +4549,15 @@ async function main(dbPath) {
       const a = await page.evaluate(() => ({ page: currentPage, st: catalogEventState.expanded.map(String), panes: document.querySelectorAll('#modelListBody .pane').length }));
       check('W70 未归属模式下点「DWD」：先退出模式（面板隐藏、入口 aria-pressed="false"、列表体可见）；再执行筛选：setFilter(layer, DWD) 恰 1 次、列表 [52, 53, 59]、回第 1 页、展开全部收起（状态展开集合空、面板 0 个）；DWD 按下，头部「清除 1 项」', (await unPanel(page)).vis === false && (await unBtn(page)).pressed === 'false' && (await listParts(page)).body === true && J(await sfCalls(page)) === J([['layer', 'DWD']]) && J(await domIds(page)) === J([52, 53, 59]) && a.page === 1 && J(a.st) === J([]) && a.panes === 0 && J(await railPressed(page)) === J(['view:', 'layer:DWD', 'status:', 'domain:']) && (await railHead(page)) === '筛选清除 1 项', { a, sf: await sfCalls(page), ids: await domIds(page) });
       await clickC(page, '#catalogRailUnowned');
-      await clickC(page, '#catalogRail [data-catalog-act="rail-clear"]');
+      await clickC(page, '#catalogFilterbar [data-catalog-act="rail-clear"]');
       check('W70 未归属模式下点「清除 1 项」：先退出模式；再清筛选：setFilter 序列追加 [layer, \'\']、列表回到 PAGE1_21、头部「筛选全部」、四组「全部」按下', (await unPanel(page)).vis === false && (await unBtn(page)).pressed === 'false' && J(await sfCalls(page)) === J([['layer', 'DWD'], ['layer', '']]) && J(await domIds(page)) === J(PAGE1_21) && (await railHead(page)) === '筛选全部' && J(await railPressed(page)) === J(D0), { sf: await sfCalls(page), ids: await domIds(page) });
       await clickC(page, '#paginationControls button:text-is("2")');
       await toggleOf(page, 113);
       check('W70 前置：回到第 2 页并展开 #113（关系请求累计 [113, 113]）', (await page.evaluate(() => currentPage)) === 2 && (await waitPane(page, 113, 'loaded')) && J(relIds) === J([113, 113]));
       await clickC(page, '#catalogRailUnowned');
-      await railClick(page, 'layer:');
+      await railClick(page, 'view:');
       const c = await page.evaluate(() => ({ page: currentPage, st: catalogEventState.expanded.map(String), panes: document.querySelectorAll('#modelListBody .pane').length }));
-      check('W70 未归属模式下点已是「全部」的分层「全部」：先退出模式（面板隐藏、入口未按下）；筛选动作是空操作——setFilter 仍只被调用过 2 次、页码仍是 2、展开 [113] 保留（面板 1 个）、没有重发关系请求', (await unPanel(page)).vis === false && (await unBtn(page)).pressed === 'false' && (await sfCalls(page)).length === 2 && c.page === 2 && J(c.st) === J(['113']) && c.panes === 1 && J(relIds) === J([113, 113]), { c, sf: await sfCalls(page), relIds });
+      check('W70 未归属模式下点已是「全部」的视图「全部模型」胶囊（#250 R2a：分层没有「全部」胶囊，原点分层「全部」改点视图「全部模型」）：先退出模式（面板隐藏、入口未按下）；筛选动作是空操作——setFilter 仍只被调用过 2 次、页码仍是 2、展开 [113] 保留（面板 1 个）、没有重发关系请求', (await unPanel(page)).vis === false && (await unBtn(page)).pressed === 'false' && (await sfCalls(page)).length === 2 && c.page === 2 && J(c.st) === J(['113']) && c.panes === 1 && J(relIds) === J([113, 113]), { c, sf: await sfCalls(page), relIds });
       await page.close();
     }
 
@@ -4379,7 +4575,7 @@ async function main(dbPath) {
       const r = await loadBounded(page);
       const p = await unPanel(page); const b = await unBtn(page);
       check("W71 模式下重载（loadModels 返回 'arrived'）：仍在未归属模式——面板可见、入口 aria-pressed=\"true\"、表格仍是 5 行且逐行等于手写期望（抽查第 1 / 5 行）、计数仍「5」、未归属请求仍恰 1 次", r === 'arrived' && p.vis && b.pressed === 'true' && p.rows.length === 5 && unRowOk(p.rows[0], UN_WANT[0]) && unRowOk(p.rows[4], UN_WANT[4]) && b.count === '5' && un.n === 1, { r, p: { vis: p.vis, n: p.rows.length }, b, n: un.n });
-      check('W71 页头在册数更新为 4（含伴生 #53）、左栏「全部模型」计数更新为 4；隐藏着的列表 DOM 已是新数据 [60, 50, 52, 53]', (await page.evaluate(() => document.getElementById('catalogTotalCount').textContent)) === '4' && (await railTexts(page, 'view'))[0] === '全部模型4' && J(await domIds(page)) === J([60, 50, 52, 53]), { total: await page.evaluate(() => document.getElementById('catalogTotalCount').textContent), v: await railTexts(page, 'view'), ids: await domIds(page) });
+      check('W71 页头在册数更新为 4（含伴生 #53）、筛选带「全部模型」计数更新为 4；隐藏着的列表 DOM 已是新数据 [60, 50, 52, 53]', (await page.evaluate(() => document.getElementById('catalogTotalCount').textContent)) === '4' && (await railTexts(page, 'view'))[0] === '全部模型4' && J(await domIds(page)) === J([60, 50, 52, 53]), { total: await page.evaluate(() => document.getElementById('catalogTotalCount').textContent), v: await railTexts(page, 'view'), ids: await domIds(page) });
       await clickIf(page, '#catalogUnownedPanel [data-catalog-act="unowned-back"]', '4c 返回按钮存在且可见（第 3 处点击）');
       const lp = await listParts(page);
       check('W71 返回后：列表区可见，条目 [60, 50, 52, 53]（新数据），分页信息「共 3 组（4 个模型）」，入口未按下', lp.body && lp.pager && J(await domIds(page)) === J([60, 50, 52, 53]) && (await page.$eval('#paginationInfo', (e) => e.textContent)).replace(/\s+/g, '').startsWith('共3组（4个模型）') && (await unBtn(page)).pressed === 'false', { lp, info: await page.$eval('#paginationInfo', (e) => e.textContent) });
@@ -4511,7 +4707,7 @@ async function main(dbPath) {
       g.release();
       const hl = await page.waitForSelector('#modelListBody [data-id="65"][data-focus-highlight]', { state: 'attached', timeout: WAIT }).then(() => true, () => false);
       const lp = await listParts(page); const p = await unPanel(page); const b = await unBtn(page);
-      check('W74 放行列表后 focusCatalogModel 先退出未归属模式：面板隐藏、入口 aria-pressed="false"、列表体 / 工具条 / 分页可见；目标 #65 在列表里可见且带高亮属性', hl && p.vis === false && b.pressed === 'false' && lp.body && lp.toolbar && lp.pager && (await page.locator('#modelListBody [data-id="65"]').first().isVisible()), { hl, p: p.vis, b, lp });
+      check('W74 放行列表后 focusCatalogModel 先退出未归属模式：面板隐藏、入口 aria-pressed="false"、列表体 / 「全部收起」按钮 / 分页可见；目标 #65 在列表里可见且带高亮属性', hl && p.vis === false && b.pressed === 'false' && lp.body && lp.toolbar && lp.pager && (await page.locator('#modelListBody [data-id="65"]').first().isVisible()), { hl, p: p.vis, b, lp });
       check('W74 focus 的其余效果照旧：搜索框为空、第 1 页、筛选为空', (await page.inputValue('#searchKeyword')) === '' && (await page.evaluate(() => currentPage)) === 1 && J(await page.evaluate(() => catalogFilters)) === J({}));
       await page.close();
     }
@@ -4569,7 +4765,7 @@ async function main(dbPath) {
     //   b. 数据不变时重画：每个 [data-rail] 节点、入口按钮节点逐个与重画前是同一个节点；数据变化（路由去掉全部 DIM 行）后：DIM 项被删除、其余节点（ODS / DWD / 「全部模型」）仍是同一个节点且计数就地更新，数据还原后 DIM 项插回原位置（data-rail 序列等于变化前）；
     //   c. 焦点在左栏项上时重画，焦点仍在同一个节点上。
     // 页内变异（首红落在本段；逐个变异的首红见 fix42b 报告 §变异首红表与 mutlogs/sweep_*.log）：w86-rail-pressed-false（左栏 aria-pressed 恒为 false）
-    if (want('W76')) console.log('W76 左栏就地更新');
+    if (want('W76')) console.log('W76 筛选带就地更新');
     if (want('W76')) {
       let dropDim = false;
       const un = { n: 0 };
@@ -4598,36 +4794,94 @@ async function main(dbPath) {
       for (const [how, src] of Object.entries(rerender)) {
         const fn = src.fn; const want = src.want;
         // 左栏项：按下 layer:DWD → 重画 → 抬起
-        await pressAcross('#catalogRail [data-rail="layer:DWD"]', 'W76 左栏项（' + how + '）', fn, { want });
+        await pressAcross('#catalogFilterbar [data-rail="layer:DWD"]', 'W76 左栏项（' + how + '）', fn, { want });
         const a = await page.evaluate(() => ({ layer: catalogFilters.layer, pick: window.__pick.slice() }));
-        check('W76 左栏项（' + how + '）：按下 → 重画 → 抬起，点击仍生效——catalogRailPick("layer:DWD") 被调用、筛选 layer=DWD、DWD 按下；按钮节点还是原来那个', a.layer === 'DWD' && a.pick[a.pick.length - 1] === 'layer:DWD' && (await same('#catalogRail [data-rail="layer:DWD"]')) && J(await railPressed(page)) === J(['view:', 'layer:DWD', 'status:', 'domain:']), a);
+        check('W76 筛选带胶囊（' + how + '）：按下 → 重画 → 抬起，点击仍生效——catalogRailPick("layer:DWD") 被调用、筛选 layer=DWD、DWD 按下；按钮节点还是原来那个', a.layer === 'DWD' && a.pick[a.pick.length - 1] === 'layer:DWD' && (await same('#catalogFilterbar [data-rail="layer:DWD"]')) && J(await railPressed(page)) === J(['view:', 'layer:DWD', 'status:', 'domain:']), a);
         // 「清除 1 项」
-        await pressAcross('#catalogRail [data-catalog-act="rail-clear"]', 'W76 「清除 1 项」（' + how + '）', fn, { want, beforeUp: async () => { check('W76 「清除 1 项」（' + how + '）：重画完成、抬起之前按钮仍是原来的节点（codex 41Tc-L1）', await same('#catalogRail [data-catalog-act="rail-clear"]')); } });
-        check('W76 「清除 1 项」（' + how + '）：按下 → 重画 → 抬起，点击仍生效——筛选清空、头部「筛选全部」、四组「全部」按下', (await page.evaluate(() => Object.keys(catalogFilters).filter((k) => catalogFilters[k] !== '' && catalogFilters[k] != null).length)) === 0 && (await railHead(page)) === '筛选全部' && J(await railPressed(page)) === J(D0));
+        await pressAcross('#catalogFilterbar [data-catalog-act="rail-clear"]', 'W76 「清除 1 项」（' + how + '）', fn, { want, beforeUp: async () => { check('W76 「清除 1 项」（' + how + '）：重画完成、抬起之前按钮仍是原来的节点（codex 41Tc-L1）', await same('#catalogFilterbar [data-catalog-act="rail-clear"]')); } });
+        check('W76 「清除 1 项」（' + how + '）：按下 → 重画 → 抬起，点击仍生效——筛选清空、头部「筛选全部」、四组「全部」按下', (await page.evaluate(() => Object.keys(catalogFilters).filter((k) => catalogFilters[k] !== '' && catalogFilters[k] != null).length)) === 0 && (await railHead(page)) === '筛选全部' && J(await railPressed(page)) === J(D0), { pressed: await railPressed(page), head: await railHead(page) });
         // 入口按钮：按下 → 重画 → 抬起 → 进入未归属模式
         await pressAcross('#catalogRailUnowned', 'W76 未归属入口（' + how + '）', fn, { want });
         check('W76 未归属入口（' + how + '）：按下 → 重画 → 抬起，点击仍生效——进入未归属模式（入口 aria-pressed="true"、面板可见）；按钮节点还是原来那个', (await unBtn(page)).pressed === 'true' && (await unPanel(page)).vis === true && (await same('#catalogRailUnowned')), await unBtn(page));
         await clickIf(page, '#catalogUnownedPanel [data-catalog-act="unowned-back"]', 'W76 返回按钮存在且可见（' + how + '）');
       }
       // b. 数据不变：节点逐个相同
-      await page.evaluate(() => { window.__nodes = new Map(Array.from(document.querySelectorAll('#catalogRail [data-rail], #catalogRail #catalogRailUnowned')).map((e) => [e.getAttribute('data-rail') || e.id, e])); window.__specs0 = Array.from(document.querySelectorAll('#catalogRail [data-rail]')).map((e) => e.getAttribute('data-rail')); });
+      await page.evaluate(() => { window.__nodes = new Map(Array.from(document.querySelectorAll('#catalogFilterbar [data-rail], #catalogFilterbar #catalogRailUnowned')).map((e) => [e.getAttribute('data-rail') || e.id, e])); window.__specs0 = Array.from(document.querySelectorAll('#catalogFilterbar [data-rail]')).map((e) => e.getAttribute('data-rail')); });
       await page.evaluate(() => catalogRefreshRail());
-      const nodesSame = await page.evaluate(() => { const bad = []; document.querySelectorAll('#catalogRail [data-rail], #catalogRail #catalogRailUnowned').forEach((e) => { if (window.__nodes.get(e.getAttribute('data-rail') || e.id) !== e) bad.push(e.getAttribute('data-rail') || e.id); }); return { bad, n: window.__nodes.size, now: document.querySelectorAll('#catalogRail [data-rail], #catalogRail #catalogRailUnowned').length }; });
-      check('W76 数据不变时重画（catalogRefreshRail）：每个 [data-rail] 项与入口按钮都还是重画前的同一个节点（共 ' + nodesSame.n + ' 个，节点数不变）', nodesSame.bad.length === 0 && nodesSame.n === nodesSame.now && nodesSame.n >= 10, nodesSame);
+      const nodesSame = await page.evaluate(() => { const bad = []; document.querySelectorAll('#catalogFilterbar [data-rail], #catalogFilterbar #catalogRailUnowned').forEach((e) => { if (window.__nodes.get(e.getAttribute('data-rail') || e.id) !== e) bad.push(e.getAttribute('data-rail') || e.id); }); return { bad, n: window.__nodes.size, now: document.querySelectorAll('#catalogFilterbar [data-rail], #catalogFilterbar #catalogRailUnowned').length }; });
+      // 夹具 36 行的分层只有 ODS 27 / DIM 6 / DWD 3 三种：视图 4 枚 + 分层 3 枚 + 未归属开关 = 8 个节点（#250 R2a：分层没有「全部」胶囊，状态 / 业务域是下拉不计；下拉节点与 option 节点另在 W76b 核）
+      check('W76 数据不变时重画（catalogRefreshRail）：每个胶囊与入口按钮都还是重画前的同一个节点（共 ' + nodesSame.n + ' 个，手算 8 个，节点数不变）', nodesSame.bad.length === 0 && nodesSame.n === nodesSame.now && nodesSame.n === 8, nodesSame);
       // b. 数据变化：去掉全部 DIM 行
       const before = await railTexts(page, 'layer');
       dropDim = true;
       const r1 = await loadBounded(page);
-      const after = await page.evaluate(() => ({ specs: Array.from(document.querySelectorAll('#catalogRail [data-rail]')).map((e) => e.getAttribute('data-rail')), keep: ['view:', 'layer:ODS', 'layer:DWD'].map((k) => window.__nodes.get(k) === document.querySelector('#catalogRail [data-rail="' + k + '"]')), txt: ['view:', 'layer:ODS', 'layer:DWD'].map((k) => document.querySelector('#catalogRail [data-rail="' + k + '"]').textContent) }));
+      const after = await page.evaluate(() => ({ specs: Array.from(document.querySelectorAll('#catalogFilterbar [data-rail]')).map((e) => e.getAttribute('data-rail')), keep: ['view:', 'layer:ODS', 'layer:DWD'].map((k) => window.__nodes.get(k) === document.querySelector('#catalogFilterbar [data-rail="' + k + '"]')), txt: ['view:', 'layer:ODS', 'layer:DWD'].map((k) => document.querySelector('#catalogFilterbar [data-rail="' + k + '"]').textContent) }));
       check("W76 数据变化（路由去掉 6 个 DIM 行，loadModels 返回 'arrived'）：DIM 项被删除；「全部模型」/ ODS / DWD 仍是同一个节点，计数就地更新（全部模型 30、ODS 27、DWD 3）", r1 === 'arrived' && !after.specs.includes('layer:DIM') && J(after.keep) === J([true, true, true]) && J(after.txt) === J(['全部模型30', 'ODS27', 'DWD3']), { r1, after, before });
       dropDim = false;
       const r2 = await loadBounded(page);
-      const back = await page.evaluate(() => ({ specs: Array.from(document.querySelectorAll('#catalogRail [data-rail]')).map((e) => e.getAttribute('data-rail')), keep: window.__nodes.get('layer:ODS') === document.querySelector('#catalogRail [data-rail="layer:ODS"]') }));
+      const back = await page.evaluate(() => ({ specs: Array.from(document.querySelectorAll('#catalogFilterbar [data-rail]')).map((e) => e.getAttribute('data-rail')), keep: window.__nodes.get('layer:ODS') === document.querySelector('#catalogFilterbar [data-rail="layer:ODS"]') }));
       check("W76 数据还原（loadModels 返回 'arrived'）：DIM 项插回原位置——data-rail 序列等于变化前；ODS 仍是同一个节点", r2 === 'arrived' && J(back.specs) === J(await page.evaluate(() => window.__specs0)) && back.keep === true, back);
-      // c. 焦点
-      await page.locator('#catalogRail [data-rail="layer:DWD"]').first().focus({ timeout: WAIT });
+      // W76b（#250 R2a 新增，方案 §4.2「筛选带就地更新」的下拉部分）：状态 / 业务域两个 select 与它们的每个 option 也是同一个节点——数据不变时重画、数据变化（去掉全部 DIM 行，状态 / 业务域计数随之变）时，下拉节点不换、仍存在的 option 不换；焦点在下拉上时重画，焦点仍在同一个下拉上
+      await page.evaluate(() => { window.__selNodes = new Map(Array.from(document.querySelectorAll('#catalogFilterbar select')).map((s) => [s.getAttribute('data-rail-group'), { s, opts: new Map(Array.from(s.options).map((o) => [o.value, o])) }])); });
+      // FB-c 141-B2 M2：两个下拉的有序选项清单按固定夹具手写（value|含计数的 option 原文），删减前 / 删减后 / 还原后各核一次全等；节点身份按「删减前后都在的选项」（手写的 SURV）与两个 select 本身比较；选项总数由清单长度钉住
+      //   夹具 36 行：状态 规划中 7 / 开发中 2 / 已上线 27；业务域 域甲 3 / 域乙 1 / 未设置 32。去掉 6 个 DIM 行后（DIM 行里有 4 个规划中、2 个开发中、域乙 1、5 个未设置）：状态 规划中 3 / 已上线 27（开发中消失）；业务域 域甲 3 / 未设置 27（域乙消失）
+      const OPT_BEFORE = { status: ['|全部', 'CREATED|规划中 (7)', 'DEVELOPING|开发中 (2)', 'ONLINE|已上线 (27)'], domain: ['|全部', 'dom_a|域甲 (3)', 'dom_b|域乙 (1)', '__none__|未设置 (32)'] };
+      const OPT_DROP = { status: ['|全部', 'CREATED|规划中 (3)', 'ONLINE|已上线 (27)'], domain: ['|全部', 'dom_a|域甲 (3)', '__none__|未设置 (27)'] };
+      const SURV = ['status:', 'status:CREATED', 'status:ONLINE', 'domain:', 'domain:dom_a', 'domain:__none__'];   // 删减前后都在的选项（节点身份要求相同）
+      // FB-d 141-R-B M3：数据不变的重画按重画前保存的全部 8 个 option 节点核身份（ALL = OPT_BEFORE 的每一项：状态 4 + 业务域 4）；删减 / 还原两步仍只核两边都在的 6 个存续节点（SURV）。selNow 的参数 = 要求节点身份不变的键清单
+      const ALL = ['status:', 'status:CREATED', 'status:DEVELOPING', 'status:ONLINE', 'domain:', 'domain:dom_a', 'domain:dom_b', 'domain:__none__'];
+      const selNow = (surv) => page.evaluate((surv) => { const bad = []; let kept = 0; const lists = {}; const nodes = document.querySelectorAll('#catalogFilterbar select'); nodes.forEach((s) => { const g = s.getAttribute('data-rail-group'); const m = window.__selNodes.get(g); if (!m || m.s !== s) bad.push('select:' + g); lists[g] = Array.from(s.options).map((o) => o.value + '|' + o.textContent); Array.from(s.options).forEach((o) => { const k = g + ':' + o.value; if (surv.indexOf(k) >= 0) { kept++; if (!m || m.opts.get(o.value) !== o) bad.push(k); } }); }); return { bad, kept, lists, selects: nodes.length }; }, surv);
+      await page.evaluate(() => catalogRefreshRail());
+      const sNow0 = await selNow(ALL);
+      check('W76b 数据不变时重画（catalogRefreshRail）：两个下拉节点与重画前保存的全部 ' + ALL.length + ' 个 option 节点（含后面会消失的 DEVELOPING / dom_b）都还是重画前的同一个节点；两个下拉的有序选项清单全等手写（状态 ' + OPT_BEFORE.status.length + ' 个、业务域 ' + OPT_BEFORE.domain.length + ' 个，value|含计数原文，不多不少）', sNow0.bad.length === 0 && sNow0.selects === 2 && sNow0.kept === ALL.length && J(sNow0.lists) === J(OPT_BEFORE), { sNow0 });
+      dropDim = true;
+      const rs1 = await loadBounded(page);
+      const sNow1 = await selNow(SURV);
+      check("W76b 数据变化（路由去掉 6 个 DIM 行，loadModels 返回 'arrived'）：两个下拉节点不换，存续 option 节点不换；有序选项清单全等手写删减后清单（开发中、域乙消失，计数就地更新；旧计数旧选项不得残留）", rs1 === 'arrived' && sNow1.bad.length === 0 && sNow1.selects === 2 && sNow1.kept === SURV.length && J(sNow1.lists) === J(OPT_DROP), { rs1, sNow1 });
+      dropDim = false;
+      const rs2 = await loadBounded(page);
+      const sNow2 = await selNow(SURV);
+      check("W76b 数据还原（loadModels 返回 'arrived'）：两个下拉节点仍是同一个节点、存续 option 仍是同一个节点；有序选项清单全等手写还原前清单", rs2 === 'arrived' && sNow2.bad.length === 0 && sNow2.selects === 2 && sNow2.kept === SURV.length && J(sNow2.lists) === J(OPT_BEFORE), { rs2, sNow2 });
+      // FB-c 141-B2 M3：焦点按重画前保存的节点引用核（不只核标签与分组属性——被同值新节点替换后再聚焦也会通过后者）
+      await page.evaluate(() => { window.__stSel = document.querySelector('#catalogFilterbar select[data-rail-group="status"]'); window.__stSel.focus(); });
       await page.evaluate(() => catalogRenderRail());
-      check('W76 焦点在左栏项（layer:DWD）上时重画：焦点仍在该节点上', await page.evaluate(() => !!document.activeElement && document.activeElement.getAttribute('data-rail') === 'layer:DWD'));
+      check('W76b 焦点在状态下拉上时重画：document.activeElement 仍是重画前保存的那个下拉节点（引用相同），分组属性 status', await page.evaluate(() => document.activeElement === window.__stSel && !!document.activeElement && document.activeElement.getAttribute('data-rail-group') === 'status'));
+      // c. 焦点
+      await page.locator('#catalogFilterbar [data-rail="layer:DWD"]').first().focus({ timeout: WAIT });
+      await page.evaluate(() => catalogRenderRail());
+      check('W76 焦点在筛选带胶囊（layer:DWD）上时重画：焦点仍在该节点上', await page.evaluate(() => !!document.activeElement && document.activeElement.getAttribute('data-rail') === 'layer:DWD'));
+      // W76c（#250 R2a 新增）：重画把「有焦点的胶囊」搬到别的位置时，焦点要还回去（codex 41-L1 的归还逻辑在新版里只剩这一条真实路径：当前选中的分层从数据里消失 → 胶囊挪到分层末尾、计数 0；数据回来 → 挪回原位）。
+      //   手写：夹具分层 ODS / DIM / DWD。选中 DIM 并聚焦 DIM 胶囊；路由去掉全部 DIM 行 → DIM 胶囊仍在（选中、计数 0）且排到分层末尾 [ODS, DWD, DIM]；还原 → 回到 [ODS, DIM, DWD]，期间焦点一直在 DIM 胶囊上。
+      const layerOrder = () => page.evaluate(() => Array.from(document.querySelectorAll('#catalogFilterbar [data-rail^="layer:"]')).map((b) => b.getAttribute('data-rail')));
+      const focusedRail = () => page.evaluate(() => (document.activeElement && document.activeElement.getAttribute('data-rail')) || 'none');
+      await page.evaluate(() => catalogRailPick('layer:DIM'));
+      await page.locator('#catalogFilterbar [data-rail="layer:DIM"]').first().focus({ timeout: WAIT });
+      // FB-c 141-B2 M3：重载前保存 DIM 按钮引用；删减后与还原后都核 document.activeElement === 该引用（不只核 data-rail 值——被同值新按钮替换后再聚焦也会通过后者），并核按下态与计数文字（手写：删减后 DIM 仍按下、计数 0；还原后仍按下、夹具计数 6）
+      await page.evaluate(() => { window.__dimBtn = document.querySelector('#catalogFilterbar [data-rail="layer:DIM"]'); });
+      const dimState = () => page.evaluate(() => { const b = document.querySelector('#catalogFilterbar [data-rail="layer:DIM"]'); return { same: !!b && b === window.__dimBtn, focused: document.activeElement === window.__dimBtn, pressed: b && b.getAttribute('aria-pressed'), text: b && b.textContent }; });
+      const lo0 = await layerOrder();
+      dropDim = true;
+      const rc1 = await loadBounded(page);
+      const lo1 = await layerOrder(); const f1 = await focusedRail(); const d1 = await dimState();
+      check('W76c 选中的分层（DIM）从数据里消失后：DIM 胶囊仍在、被挪到分层末尾 [ODS, DWD, DIM]，焦点仍在 DIM 胶囊上', rc1 === 'arrived' && J(lo0) === J(['layer:ODS', 'layer:DIM', 'layer:DWD']) && J(lo1) === J(['layer:ODS', 'layer:DWD', 'layer:DIM']) && f1 === 'layer:DIM', { rc1, lo0, lo1, f1 });
+      check('W76c 删减后：DIM 按钮仍是重载前保存的同一个节点、document.activeElement 就是它（引用相同），aria-pressed="true"，文字 DIM0（计数 0）', d1.same === true && d1.focused === true && d1.pressed === 'true' && d1.text === 'DIM0', d1);
+      dropDim = false;
+      const rc2 = await loadBounded(page);
+      const lo2 = await layerOrder(); const f2 = await focusedRail(); const d2 = await dimState();
+      check('W76c 数据回来后：DIM 胶囊挪回原位 [ODS, DIM, DWD]（节点被搬动过），焦点仍在 DIM 胶囊上（不是 body）', rc2 === 'arrived' && J(lo2) === J(['layer:ODS', 'layer:DIM', 'layer:DWD']) && f2 === 'layer:DIM', { rc2, lo2, f2 });
+      check('W76c 还原后：DIM 按钮仍是重载前保存的同一个节点、document.activeElement 就是它（引用相同），aria-pressed="true"，文字 DIM6（夹具计数 6）', d2.same === true && d2.focused === true && d2.pressed === 'true' && d2.text === 'DIM6', d2);
+      // W76d（FB-c 141-A M1，方案 §4.2「再点已选中的胶囊 → 焦点留在该胶囊上」）：已选中的分层胶囊（DIM）从数据里消失（补回成计数 0）后，键盘激活它取消选中——分层组回到「全部」、焦点仍在该胶囊上、aria-pressed="false"；焦点离开后的下一次重画才把它移除。
+      //   手写：此刻 DIM 选中且持焦点（上面的 W76c 收尾）；路由去掉全部 DIM 行 → DIM 胶囊仍在（按下、DIM0）；Enter 取消 → 分层「全部」（没有按下的分层胶囊）、DIM 胶囊仍在、焦点在它上、aria-pressed="false"、文字 DIM0；Tab 走开（焦点离开分层组）并触发一次重画 → 分层胶囊序列 [ODS, DWD]（DIM 消失）。
+      dropDim = true;
+      const rd0 = await loadBounded(page);
+      await page.keyboard.press('Enter');
+      const rd1 = await page.evaluate(() => { const b = document.querySelector('#catalogFilterbar [data-rail="layer:DIM"]'); return { exists: !!b, focusedRail: (document.activeElement && document.activeElement.getAttribute('data-rail')) || 'none', pressed: b && b.getAttribute('aria-pressed'), text: b && b.textContent, layerPressed: Array.from(document.querySelectorAll('#catalogFilterbar [data-rail^="layer:"][aria-pressed="true"]')).map((x) => x.getAttribute('data-rail')), filterLayer: catalogFilters.layer }; });
+      check("W76d 已消失的选中分层（DIM，计数 0）用键盘取消选中：分层回到「全部」（筛选 layer 空、没有按下的分层胶囊），DIM 胶囊仍在且 aria-pressed=\"false\"、文字 DIM0，焦点仍在 [data-rail=\"layer:DIM\"] 上（不是 body）", rd0 === 'arrived' && rd1.exists === true && rd1.pressed === 'false' && rd1.text === 'DIM0' && rd1.focusedRail === 'layer:DIM' && J(rd1.layerPressed) === J([]) && rd1.filterLayer === '', { rd0, rd1 });
+      await page.keyboard.press('Tab');
+      await page.evaluate(() => catalogRefreshRail());
+      const rd2 = await layerOrder();
+      check('W76d 焦点离开（Tab）后再重画一次：持焦点才补回的 DIM 胶囊被移除，分层胶囊序列 [ODS, DWD]', J(rd2) === J(['layer:ODS', 'layer:DWD']), rd2);
+      dropDim = false;
       await page.close();
     }
 
@@ -4674,7 +4928,7 @@ async function main(dbPath) {
         check('W77a 响应到达、面板更新（表格 2 行、刷新按钮恢复可用）而鼠标仍按着：返回按钮仍是原来的节点、焦点仍在它上面；刷新按钮是同一个节点（ok → ok 就地更新，disabled 恢复）；标题区 / 操作区 / 标题仍是原节点', upd && post.back && post.refresh && post.head && post.actions && post.title && post.activeIsBack === true, post);
       } finally { if (pressed) await page.mouse.up(); }
       const after = await unBtn(page); const lp = await listParts(page); const pl = await unPanel(page);
-      check('W77a 抬起鼠标：点击生效——退出未归属模式（入口 aria-pressed="false"、面板隐藏、工具条 / 列表体 / 分页恢复可见）', !!after && after.pressed === 'false' && !!pl && pl.vis === false && lp.body && lp.toolbar && lp.pager, { after, pl, lp });
+      check('W77a 抬起鼠标：点击生效——退出未归属模式（入口 aria-pressed="false"、面板隐藏、「全部收起」按钮 / 列表体 / 分页恢复可见）', !!after && after.pressed === 'false' && !!pl && pl.vis === false && lp.body && lp.toolbar && lp.pager, { after, pl, lp });
       await page.close();
     }
     if (want('W77')) {
@@ -4712,23 +4966,28 @@ async function main(dbPath) {
     // 它锁的是：选中的业务域消失后补在末尾（计数 0），用户聚焦它；数据恢复使它回到排序位置时，reconcile 用 insertBefore 搬动这个按钮——节点身份保留了，但搬动即失焦。catalogRenderRail 对齐前记下焦点元素、
     //   对齐后归还。夹具 RAIL11（dom_b 的两行 #203 #204）：选中「域乙」→ 重载去掉这两行 → 业务域列表 = 全部 9 / 域甲 3 / 域丙 2 / dom_zzz 1 / 未设置 3 / 域乙 0（手写：总数 11-2=9；dom_a 201,202,209；dom_c 210,211；dom_zzz 205；空值 206,207,208）→
     //   聚焦末尾的「域乙 0」→ 数据恢复 → 业务域列表回到 RD（域乙回到第二位）；document.activeElement 仍是那个节点。
-    if (want('W78')) console.log('W78 左栏：选中值消失又恢复后焦点仍在按钮上');
+    // #250 R2a 改写：业务域是下拉（select#catalogFilterDomain），焦点与选中值落在 select 上；option 补回 / 搬动时 select 节点、焦点、选中值都保持。
+    if (want('W78')) console.log('W78 筛选带：选中值消失又恢复后下拉焦点与选中值保持');
     if (want('W78')) {
       let dropB = false;
       const { page } = await open(adminN, 'W78', '', { beforeGoto: rewriteList((rows) => RAIL11(rows).filter((r) => !(dropB && r.domain === 'dom_b'))) });
       check('W78 前置：业务域映射到达', await waitRailDomains(page, RD));
       await railClick(page, 'domain:dom_b');
       check('W78 前置：选中「域乙」→ 列表 [203, 204]，域乙按下', J(await domIds(page)) === J([203, 204]) && J(await railPressed(page)) === J(['view:', 'layer:', 'status:', 'domain:dom_b']), { ids: await domIds(page), pressed: await railPressed(page) });
+      // FB-c 141-B3 M：第一次重载「之前」就聚焦下拉并保存 select 引用（补入 0 计数选项这一步也要核到——之前引用在重载后才取，补入时被重建的 select 看不出来）；「消失」与「恢复」两个节点各断言 元素身份 / document.activeElement / select.value / 选中项文案
+      await page.locator('#catalogFilterbar select[data-rail-group="domain"]').focus();
+      await page.evaluate(() => { window.__b0 = document.querySelector('#catalogFilterbar select[data-rail-group="domain"]'); });
+      const w78 = () => page.evaluate(() => { const s = document.querySelector('#catalogFilterbar select[data-rail-group="domain"]'); return { same: s === window.__b0, isActive: document.activeElement === window.__b0, active: document.activeElement && document.activeElement.getAttribute ? document.activeElement.getAttribute('data-rail-group') : null, value: window.__b0.value, selText: window.__b0.selectedOptions.length === 1 ? window.__b0.selectedOptions[0].textContent : '<' + window.__b0.selectedOptions.length + '>', last: window.__b0.options.length ? window.__b0.options[window.__b0.options.length - 1].value + '|' + window.__b0.options[window.__b0.options.length - 1].textContent : null }; });
       dropB = true;
       const r1 = await loadBounded(page);
-      check("W78 重载去掉 #203 #204（'arrived'）：业务域列表 = [全部 9, 域甲 3, 域丙 2, dom_zzz 1, 未设置 3, 域乙 0]（选中值消失，补在末尾、计数 0）", r1 === 'arrived' && J(await railTexts(page, 'domain')) === J(['全部9', '域甲3', '域丙2', 'dom_zzz1', '未设置3', '域乙0']), { r1, d: await railTexts(page, 'domain') });
-      await page.locator('#catalogRail [data-rail="domain:dom_b"]').focus();
-      await page.evaluate(() => { window.__b0 = document.querySelector('#catalogRail [data-rail="domain:dom_b"]'); });
-      check('W78 前置：焦点在末尾的「域乙 0」按钮上', await page.evaluate(() => document.activeElement === window.__b0));
+      check("W78 重载去掉 #203 #204（'arrived'）：业务域列表 = [全部 9, 域甲 3, 域丙 2, dom_zzz 1, 未设置 3, 域乙 0]（选中值消失，补在末尾、计数 0）", r1 === 'arrived' && J(await railTexts(page, 'domain')) === J(['全部', '域甲3', '域丙2', 'dom_zzz1', '未设置3', '域乙0']), { r1, d: await railTexts(page, 'domain') });
+      // #250 R2a：业务域是下拉，焦点落在 select 上（不再是按钮）；关心的是「选项补回 / 搬动时 select 节点、焦点、选中值都不丢」
+      const w78a = await w78();
+      check('W78 补入 0 计数选项后（消失）：业务域下拉仍是重载前保存的同一个节点、document.activeElement 就是它、value 仍是 dom_b、选中项文案「域乙 (0)」（补在末尾，value|文案 = dom_b|域乙 (0)）', w78a.same && w78a.isActive && w78a.value === 'dom_b' && w78a.selText === '域乙 (0)' && w78a.last === 'dom_b|域乙 (0)', w78a);
       dropB = false;
       const r2 = await loadBounded(page);
-      const st = await page.evaluate(() => ({ active: document.activeElement && document.activeElement.getAttribute ? document.activeElement.getAttribute('data-rail') : null, same: window.__b0 === document.querySelector('#catalogRail [data-rail="domain:dom_b"]'), isActive: document.activeElement === window.__b0 }));
-      check("W78 数据恢复（'arrived'）：域乙回到排序位置 [全部 11, 域甲 3, 域乙 2, 域丙 2, dom_zzz 1, 未设置 3]（节点被 reconcile 搬动）；焦点仍在「域乙」按钮上（document.activeElement 就是那个节点——不是 body）", r2 === 'arrived' && J(await railTexts(page, 'domain')) === J(RD) && st.same && st.isActive && st.active === 'domain:dom_b', { r2, st, d: await railTexts(page, 'domain') });
+      const st = await w78();
+      check("W78 数据恢复（'arrived'）：域乙回到排序位置 [全部, 域甲 3, 域乙 2, 域丙 2, dom_zzz 1, 未设置 3]（option 被 reconcile 搬动）；业务域下拉仍是重载前保存的同一个节点、焦点仍在它上面（document.activeElement 就是那个节点——不是 body）、value 仍是 dom_b、选中项文案「域乙 (2)」", r2 === 'arrived' && J(await railTexts(page, 'domain')) === J(RD) && st.same && st.isActive && st.active === 'domain' && st.value === 'dom_b' && st.selText === '域乙 (2)', { r2, st, d: await railTexts(page, 'domain') });
       await page.close();
     }
 
@@ -4813,9 +5072,13 @@ async function main(dbPath) {
     //   w82-btn-shrinkable（表名恢复可收缩（已知等价变异：单独不判红，见 C4d_fix_report.md §1-2；它是 w82-main-nowrap-btn-shrink 的对照）） / w82-main-nowrap（主列不换行） / w82-main-nowrap-btn-shrink（主列不换行且表名可收缩）
     //   w82-tag-no-shrink（只删标签收缩） / w82-btn-hidden-1024（≤1024 隐藏表名按钮） / w82-objtable-th-only（对象表只隐藏表头） / w82-objtable-first-row-only（对象表只隐藏表头与第一条数据行） / w82-arrow-rot0（关系流箭头 rotate(0deg)）
     //   w82-arrow-rot180（关系流箭头 rotate(180deg)） / w82-arrow-second-unrotated（第二个箭头不旋转） / w84-no-toggle（不渲染折叠按钮）
+    // #250 R2b 改写（单行版式，断点 1200 / 768；上面「它锁的是」里的 1024 / 640 / 第二行 / 折叠按钮是 C4d-a 的原文，以本段落为准）：
+    //   ≥1200 首行 11 格全显示（R2c：展开 / 编号 / 分层 / 模型 / 业务域 / 上游 / 下游 / 状态 / 最近验收 / 负责人·最后更新 / 操作；R2b 的实现说明与对象两格已删）；768–1199 隐藏 上游 / 下游 两格（首行 9 格）；
+    //   <768 再隐藏 业务域 与 负责人·最后更新（首行 7 格，flex 换行）；排序键 DOM 里恒 6 个（R2c），可见数 ≥768 为 6、<768 为 5（tech_owner 随负责人列隐藏）；关系流 ≥1200 五列并排、<1200 单列且箭头转 90°；
+    //   实现对象表 / 未归属表 ≥768 五列、<768 隐藏第 3、5 列；W82_WIDTHS 在两个断点两侧各取 767 / 768 与 1199 / 1200。
     if (want('W82')) console.log('W82–W85 C4d-a 窄屏两档断点与桌面宽度');
     if (want('W82')) await segGuard('W82–W85', async () => {
-      const W82_WIDTHS = [390, 640, 641, 700, 768, 1024, 1025, 1040, 1280, 1440];
+      const W82_WIDTHS = [390, 641, 700, 767, 768, 1024, 1040, 1199, 1200, 1280, 1440];
       const REL82 = { upstream: [{ name: 'ods_w0001_df' }, { name: 'ods_w0001' }], downstream: [{ id: 50, table_name: 'dim_w0007_w0008', table_comment: '字段说明3' }, { id: 55, table_name: 'dim_w0037', table_comment: '字段说明236' }], objects: REL_LISTED.objects, objectState: 'listed' };
       const settleW = (page) => pageEvalBounded(page, () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));   // 42Ta-M4：有界页内调用，超时记明确失败
       const setW = async (page, w) => { await page.setViewportSize({ width: w, height: 900 }); await settleW(page); };
@@ -4826,13 +5089,13 @@ async function main(dbPath) {
         const desc = (e) => e.tagName + (e.id ? '#' + e.id : '') + (e.className && typeof e.className === 'string' ? '.' + e.className.split(' ')[0] : '');
         const q = (s) => document.querySelector(s);
         const iw = window.innerWidth;
-        const rail = q('#catalogRail'); const sec = q('#modelListSection');
+        const bar = q('#catalogFilterbar'); const sec = q('#modelListSection');
         const over = [];
         document.querySelectorAll('main, main *').forEach((e) => { if (e.closest('.navbar')) return; if (!vis(e)) return; const r = R(e); if (r.width === 0 && r.height === 0) return; if (r.right > iw + 0.5) over.push(desc(e) + ' right=' + Math.round(r.right)); });
         const inter = (a, b) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0.5 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0.5;
         const overlaps = [];
         Array.from(document.querySelectorAll('#modelListBody .catalog-entry')).slice(0, 8).forEach((en) => {
-          [en.querySelector('.catalog-row1'), en.querySelector('.catalog-row2'), en.querySelector('.catalog-main')].forEach((box) => {
+          [en.querySelector('.catalog-row1'), en.querySelector('.catalog-main')].forEach((box) => {
             const kids = Array.from(box.children).filter(vis);
             for (let i = 0; i < kids.length; i++) for (let j = i + 1; j < kids.length; j++) if (inter(R(kids[i]), R(kids[j]))) overlaps.push('#' + en.getAttribute('data-id') + ' ' + desc(box) + '：' + desc(kids[i]) + ' × ' + desc(kids[j]));
           });
@@ -4848,7 +5111,7 @@ async function main(dbPath) {
         const entriesAll = Array.from(document.querySelectorAll('#modelListBody .catalog-entry'));
         entriesAll.forEach((en) => {
           const eid = en.getAttribute('data-id'); const row1 = en.querySelector('.catalog-row1');
-          ['.catalog-main', '.catalog-status', '.catalog-acc', '.catalog-owner', '.model-row-actions'].forEach((sel) => {
+          ['.catalog-main', '.catalog-domain', '.catalog-status', '.catalog-acc', '.catalog-ownerbox', '.model-row-actions'].forEach((sel) => {
             const cell = row1.querySelector(':scope > ' + sel);
             if (!cell || !vis(cell)) return;
             const cr = R(cell);
@@ -4868,14 +5131,17 @@ async function main(dbPath) {
         });
         const nEntries = entriesAll.length;
         const first = q('#modelListBody .catalog-entry') || document.createElement('div');   // fix42b：没有任何条目时用空节点占位，下面的读取得到「缺失」而不是抛异常
-        const toggle = q('.catalog-rail-toggle');
-        const rr = R(rail); const sr = R(sec);
+        const br = R(bar); const sr = R(sec);
         const sortBtns = Array.from(document.querySelectorAll('button[data-sort-by]'));
-        const h5s = Array.from(rail.querySelectorAll('h5'));
-        const layerSec = Array.from(rail.querySelectorAll('.catalog-rail-sec')).find((s) => s.querySelector('h5') && s.querySelector('h5').textContent === '分层');
         const ZR = { top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0 }; const RZ = (e) => (e ? R(e) : ZR);   // fix42b：缺节点给零矩形（对应判据判红），不抛异常
-        const li = Array.from(layerSec ? layerSec.querySelectorAll('[data-rail]') : []); const l0 = RZ(li[0]); const l1 = RZ(li[1]); const lh = RZ(layerSec && layerSec.querySelector('h5'));
-        const orphan = q('#catalogRail .catalog-rail-orphan'); const orR = RZ(orphan);
+        // #250 R2a：筛选带（顶部融合，D1 = F：单独一条，在 #modelListSection 外、紧挨其上方）。控件 = 4 个视图胶囊 + 分层胶囊 + 未归属开关 + 状态 / 业务域下拉 +（有筛选时）「清除 N 项」，
+        //   全部可见、互不重叠（两行内逐对比较）、每个控件的右沿 ≤ 筛选带右沿 + 0.5（窄屏换行而不是溢出）
+        const barCtls = Array.from(bar.querySelectorAll('button, select')); const barVisCtls = barCtls.filter(vis);
+        const barOverlaps = [];
+        for (let i = 0; i < barVisCtls.length; i++) for (let j = i + 1; j < barVisCtls.length; j++) if (inter(R(barVisCtls[i]), R(barVisCtls[j]))) barOverlaps.push(desc(barVisCtls[i]) + '[' + (barVisCtls[i].getAttribute('data-rail') || barVisCtls[i].getAttribute('data-rail-group') || barVisCtls[i].getAttribute('data-catalog-act')) + '] × ' + desc(barVisCtls[j]) + '[' + (barVisCtls[j].getAttribute('data-rail') || barVisCtls[j].getAttribute('data-rail-group') || barVisCtls[j].getAttribute('data-catalog-act')) + ']');
+        const barOut = barVisCtls.filter((e) => R(e).right > br.right + 0.5 || R(e).left < br.left - 0.5).map((e) => desc(e));
+        const barSizes = barVisCtls.filter((e) => !(R(e).width > 0 && R(e).height > 0)).map((e) => desc(e));
+        const barRows = Array.from(bar.children).map((c) => ({ id: c.id, vis: vis(c), top: Math.round(R(c).top) }));
         const pane = first.querySelector('.pane'); const flow = pane ? pane.querySelector('.catalog-flow') : null;
         let fl = null;
         if (flow) { const cols = flow.querySelectorAll('.catalog-flow-col'); const me = flow.querySelector('.catalog-flow-me'); const ar0 = flow.querySelector('.catalog-flow-arrow'); const a = RZ(cols[0]); const m = RZ(me); const d = RZ(cols[1]); fl = { n: getComputedStyle(flow).gridTemplateColumns.split(' ').length, rowLike: !!cols[0] && !!me && !!cols[1] && Math.abs(a.top - m.top) < 30 && a.right <= m.left + 0.5 && m.right <= d.left + 0.5, stacked: !!cols[0] && !!me && !!cols[1] && a.bottom <= m.top + 0.5 && m.bottom <= d.top + 0.5, arrow: ar0 ? getComputedStyle(ar0).transform : null }; }
@@ -4884,13 +5150,16 @@ async function main(dbPath) {
         const objRows = pane ? Array.from(pane.querySelectorAll('.catalog-objtable tr')).map((tr) => Array.from(tr.children).map(vis)) : null;
         return {
           iw, secSW: sec.scrollWidth, secCW: sec.clientWidth, over, overlaps, align, bleed, btnLow, foc, nEntries,
-          railLeft: rr.right <= sr.left + 0.5, railAbove: rr.bottom <= sr.top + 0.5, railW: Math.round(rr.width), secW: Math.round(sr.width), railLeftEdge: Math.round(rr.left), secLeftEdge: Math.round(sr.left),
-          railPos: getComputedStyle(rail).position, railMaxH: getComputedStyle(rail).maxHeight,
-          ownerHead: vis(q('.catalog-col-owner')), ownerCell: vis(first.querySelector('.catalog-owner')), toggleVis: vis(toggle), mobileVis: vis(first.querySelector('.catalog-mobile-meta')),
+          barAbove: br.bottom <= sr.top + 0.5, barW: Math.round(br.width), secW: Math.round(sr.width), barLeftEdge: Math.round(br.left), secLeftEdge: Math.round(sr.left),
+          barPos: getComputedStyle(bar).position, barVisible: vis(bar), barCtlN: barCtls.length, barVisN: barVisCtls.length, barOverlaps, barOut, barSizes, barRows,
+          // FB-c 141-A L2：可见标签与对应下拉成组（span.catalog-filter-field）、同一行——中心点纵向差 < 4px（标签与下拉不会各自换行）；缺节点记 missing
+          fieldPairs: ['Status', 'Domain'].map((n) => { const l = document.getElementById('catalogFilter' + n + 'Lbl'); const s = document.getElementById('catalogFilter' + n); const f = document.getElementById('catalogFilter' + n + 'Field'); if (!l || !s || !f) return { n, missing: true }; const a = R(l); const b = R(s); return { n, grouped: l.parentNode === f && s.parentNode === f, dy: Math.round(Math.abs((a.top + a.height / 2) - (b.top + b.height / 2)) * 10) / 10 }; }),
+          barInsideSec: sec.contains(bar), railGone: document.querySelectorAll('#catalogRail, .catalog-rail, .catalog-rail-toggle').length === 0,
+          ownerHead: vis(q('.catalog-col-owner')), ownerCell: vis(first.querySelector('.catalog-owner')), ownerBoxVis: vis(first.querySelector('.catalog-ownerbox')), domHead: vis(q('.catalog-col-domain')), domCell: vis(first.querySelector('.catalog-domain')),
+          relHeads: ['.catalog-col-up', '.catalog-col-down'].map((s) => vis(q(s))), relCells: ['.catalog-rel-up', '.catalog-rel-down'].map((s) => vis(first.querySelector(s))),
+          rowKidsN: first.querySelector('.catalog-row1').children.length, rowSpans: Array.from(first.querySelector('.catalog-row1').children).filter(vis).length,
           sortTotal: sortBtns.length, sortVis: sortBtns.filter(vis).length, objTh: pane ? Array.from(pane.querySelectorAll('.catalog-objtable th')).map((e) => [e.textContent, vis(e)]) : null, ownerSortVis: vis(q('button[data-sort-by="tech_owner"]')),
           row1Vis: Array.from(row1 ? row1.children : []).filter(vis).length,
-          h5Vis: h5s.map(vis), itemsVis: Array.from(rail.querySelectorAll('[data-rail]')).map(vis), orphanVis: vis(orphan),
-          layerSide: Math.abs(l0.top - l1.top) < 3 && l1.left >= l0.right - 0.5, layerBelowTitle: l0.top >= lh.bottom - 0.5, itemAuto: !!layerSec && l0.width < R(layerSec).width - 20, orphanFull: orR.width >= rr.width - 24,
           fl, arrows, objRows,
         };
       };
@@ -4910,9 +5179,9 @@ async function main(dbPath) {
         const g = GEOS[w] = await page.evaluate(GEO82);
         check(`W82 ${w}：#modelListSection.scrollWidth ≤ clientWidth（无横向滚动）`, g.iw === w && g.secSW <= g.secCW, { iw: g.iw, sw: g.secSW, cw: g.secCW });
         check(`W82 ${w}：main 内（.navbar 除外）所有可见元素右沿 ≤ innerWidth + 0.5`, g.over.length === 0, g.over.slice(0, 10));
-        check(`W82 ${w}：首行 / 第二行 / 主列里的可见元素互不重叠（前 8 个条目）`, g.overlaps.length === 0, g.overlaps.slice(0, 6));
+        check(`W82 ${w}：首行各格 / 主列里的可见元素互不重叠（前 8 个条目；R2b 起没有第二行）`, g.overlaps.length === 0, g.overlaps.slice(0, 6));
         check(`W82 ${w}：列头与首行同一网格（可见列数相等、各列左沿误差 ≤ 0.5）`, g.align.headN === g.align.rowN && g.align.maxDx !== null && g.align.maxDx <= 0.5, g.align);
-        check(`W82 ${w} [判据 a 不越界]：第 1 页全部 ${g.nEntries} 个条目（含伴生缩进行与构造的核心 + 自定义脚本 + ⓘ 条目）的 row1 网格项（主列 / 状态 / 最近验收 / 负责人 / 操作区）内可见后代右沿 ≤ 网格项右沿 + 0.5，主列 scrollWidth ≤ clientWidth + 1`, g.nEntries === 21 && g.bleed.length === 0, { n: g.nEntries, bleed: g.bleed.slice(0, 8) });
+        check(`W82 ${w} [判据 a 不越界]：第 1 页全部 ${g.nEntries} 个条目（含伴生缩进行与构造的核心 + 自定义脚本 + ⓘ 条目）的 row1 网格项（主列 / 业务域 / 状态 / 最近验收 / 负责人格 / 操作区，共 6 格，不可见的跳过）内可见后代右沿 ≤ 网格项右沿 + 0.5，主列 scrollWidth ≤ clientWidth + 1`, g.nEntries === 21 && g.bleed.length === 0, { n: g.nEntries, bleed: g.bleed.slice(0, 8) });
         check(`W82 ${w} [判据 b 表名下限]：全部条目的表名按钮存在、display 不为 none、visibility 为 visible、文本非空、宽高 > 0，且可见宽度 ≥ min(40, 其内容宽度)`, g.nEntries === 21 && g.btnLow.length === 0, { n: g.nEntries, low: g.btnLow.slice(0, 8) });
         check(`W82 ${w} [判据 c 无零尺寸可聚焦元素]：#modelListBody 内有盒子、不在 hidden / inert 祖先下的 button / a[href] / [tabindex≠-1] 宽与高都 > 0`, g.nEntries === 21 && g.foc.length === 0, { n: g.nEntries, zero: g.foc.slice(0, 8) });
         if (w === 641) {
@@ -4929,108 +5198,96 @@ async function main(dbPath) {
           check('W82 641 [判据 c Tab 走查]：从第 1 个条目起 Tab 走过 ≥ 3 个条目（实走 ' + seen641.join('、') + '，用了 ' + tabs641 + ' 次 Tab），每次焦点所在元素的可见宽高都 > 0', seen641.length >= 3 && zero641.length === 0 && !left641, { seen: seen641, zero: zero641, tabs: tabs641, left: left641 });
         }
       }
-      for (const w of [1025, 1280, 1440]) {
+      for (const w of [1200, 1280, 1440]) {
         const g = GEOS[w];
-        check(`W83 ${w}（>1024）：左栏在列表区左侧、宽 208、sticky；负责人列（列头与首行）可见；折叠按钮与第二行开头容器不可见`, g.railLeft && !g.railAbove && g.railW === 208 && g.railPos === 'sticky' && g.ownerHead && g.ownerCell && !g.toggleVis && !g.mobileVis, g);
-        check(`W83 ${w}（>1024）：首行 7 列可见、button[data-sort-by] 共 8 个且 8 个可见；关系流五列并排`, g.row1Vis === 7 && g.sortTotal === 8 && g.sortVis === 8 && g.fl && g.fl.n === 5 && g.fl.rowLike && !g.fl.stacked, { row1Vis: g.row1Vis, sort: [g.sortTotal, g.sortVis], fl: g.fl });
-        check(`W83 ${w}（>1024）：关系流全部箭头（≥ 2 个）不旋转（计算 transform 是单位矩阵）`, rot0(g.arrows), g.arrows);
+        check(`W83 ${w}（≥1200）：筛选带在列表区上方（#modelListSection 外、不是 sticky、与列表同左沿同宽），旧左栏 / 折叠按钮不存在；负责人·最后更新 / 业务域 / 上游 / 下游 四类格（列头与首行）全部可见`, g.barAbove && !g.barInsideSec && g.barPos === 'static' && g.barLeftEdge === g.secLeftEdge && Math.abs(g.barW - g.secW) <= 1 && g.railGone && g.ownerHead && g.ownerCell && g.ownerBoxVis && g.domHead && g.domCell && g.relHeads.every((v) => v === true) && g.relCells.every((v) => v === true), g);
+        check(`W83 ${w}（≥1200）：首行 11 格可见、列头 11 格可见（可见列数一致）、button[data-sort-by] 共 6 个且 6 个可见；关系流五列并排`, g.row1Vis === 11 && g.align.headN === 11 && g.sortTotal === 6 && g.sortVis === 6 && g.fl && g.fl.n === 5 && g.fl.rowLike && !g.fl.stacked, { row1Vis: g.row1Vis, headN: g.align.headN, sort: [g.sortTotal, g.sortVis], fl: g.fl });
+        check(`W83 ${w}（≥1200）：关系流全部箭头（≥ 2 个）不旋转（计算 transform 是单位矩阵）`, rot0(g.arrows), g.arrows);
       }
-      for (const w of [390, 640, 641, 768, 1024]) {
+      // 768–1199：隐藏 上游 / 下游 两格（列头与首行同步），业务域与负责人·最后更新仍在；<768 再隐藏 业务域 与 负责人·最后更新
+      for (const w of [390, 641, 700, 767, 768, 1024, 1040, 1199]) {
         const g = GEOS[w];
-        check(`W83 ${w}（≤1024）：左栏在列表区上方（不 sticky、不限高）、与列表同左沿同宽；负责人列（列头与首行）隐藏；排序键仍是 8 个 button[data-sort-by]（在 DOM 里），可见数 641–1024 为 7（负责人那个不可见），≤640 为 5（状态 / 最近验收 / 负责人三个列头随列隐藏）`, g.railAbove && !g.railLeft && g.railPos === 'static' && g.railMaxH === 'none' && g.railLeftEdge === g.secLeftEdge && Math.abs(g.railW - g.secW) <= 1 && !g.ownerHead && !g.ownerCell && g.sortTotal === 8 && g.sortVis === (w <= 640 ? 5 : 7) && !g.ownerSortVis, g);
-        check(`W83 ${w}（≤1024）：关系流单列、三块自上而下`, !!g.fl && g.fl.n === 1 && g.fl.stacked && !g.fl.rowLike, g.fl);
-        check(`W83 ${w}（≤1024）：关系流全部箭头（≥ 2 个）的计算 transform 都是 90° 旋转矩阵（DOMMatrix：a≈0、b≈1、c≈−1、d≈0，容差 0.01）`, rot90(g.arrows), g.arrows);
+        const mid = w >= 768;
+        check(`W83 ${w}（<1200）：筛选带仍在列表区上方（不 sticky）、与列表同左沿同宽，旧左栏 / 折叠按钮不存在；上游 / 下游（列头与首行）隐藏；${mid ? '业务域与负责人·最后更新仍可见、排序键 6 个全可见' : '业务域与负责人·最后更新也隐藏、排序键 DOM 里 6 个、可见 5 个（tech_owner 随负责人列隐藏）'}`, g.barAbove && !g.barInsideSec && g.barPos === 'static' && g.barLeftEdge === g.secLeftEdge && Math.abs(g.barW - g.secW) <= 1 && g.railGone && g.relHeads.every((v) => v === false) && g.relCells.every((v) => v === false) && g.ownerHead === mid && g.ownerCell === mid && g.ownerBoxVis === mid && g.domHead === mid && g.domCell === mid && g.sortTotal === 6 && g.sortVis === (mid ? 6 : 5) && g.ownerSortVis === mid, g);
+        check(`W83 ${w}（<1200）：首行与列头的可见格数一致（${mid ? '9 格：展开 / 编号 / 分层 / 模型 / 业务域 / 状态 / 最近验收 / 负责人·最后更新 / 操作' : '7 格：展开 / 编号 / 分层 / 模型 / 状态 / 最近验收 / 操作'}）`, g.row1Vis === (mid ? 9 : 7) && g.align.headN === (mid ? 9 : 7), { row1Vis: g.row1Vis, headN: g.align.headN });
+        check(`W83 ${w}（<1200）：关系流单列、三块自上而下`, !!g.fl && g.fl.n === 1 && g.fl.stacked && !g.fl.rowLike, g.fl);
+        check(`W83 ${w}（<1200）：关系流全部箭头（≥ 2 个）的计算 transform 都是 90° 旋转矩阵（DOMMatrix：a≈0、b≈1、c≈−1、d≈0，容差 0.01）`, rot90(g.arrows), g.arrows);
       }
-      for (const w of [641, 768, 1024, 1025, 1280, 1440]) {
+      for (const w of [768, 1024, 1040, 1199, 1200, 1280, 1440]) {
         const g = GEOS[w];
-        check(`W83 ${w}（>640）：展开面板里的实现对象表五列全部可见`, J(g.objTh) === J([['类型', true], ['对象', true], ['职责', true], ['三端一致性', true], ['核验', true]]), g.objTh);
-        check(`W83 ${w}（>640）：实现对象表全部 9 行（表头 + 8 个对象）每个单元格五列都可见`, rowsAre(g.objRows, [true, true, true, true, true]), g.objRows);
+        check(`W83 ${w}（≥768）：展开面板里的实现对象表五列全部可见`, J(g.objTh) === J([['类型', true], ['对象', true], ['职责', true], ['三端一致性', true], ['核验', true]]), g.objTh);
+        check(`W83 ${w}（≥768）：实现对象表全部 9 行（表头 + 8 个对象）每个单元格五列都可见`, rowsAre(g.objRows, [true, true, true, true, true]), g.objRows);
       }
-      for (const w of [641, 768, 1024]) {
+      for (const w of [390, 641, 700, 767]) {
         const g = GEOS[w];
-        check(`W83 ${w}（641–1024）：左栏始终展开（四个标题与全部选项可见、不显示折叠按钮）；分区横排换行：标题占一行、「全部」与「ODS」并排、选项宽度自适应、未归属区占满一行；第二行开头容器不可见、首行 6 列`, g.h5Vis.length === 5 && g.h5Vis.every(Boolean) && g.itemsVis.every(Boolean) && g.orphanVis && !g.toggleVis && g.layerSide && g.layerBelowTitle && g.itemAuto && g.orphanFull && !g.mobileVis && g.row1Vis === 6, g);
+        check(`W83 ${w}（<768）：展开面板里的实现对象表隐藏第 3、5 列（职责、核验），类型 / 对象 / 三端一致性可见`, J(g.objTh) === J([['类型', true], ['对象', true], ['职责', false], ['三端一致性', true], ['核验', false]]), g.objTh);
+        check(`W83 ${w}（<768）：实现对象表全部 9 行（表头 + 8 个对象）逐格：第 3、5 列隐藏，其余三列可见`, rowsAre(g.objRows, [true, true, false, true, false]), g.objRows);
       }
-      for (const w of [390, 640]) {
+      // #250 R2a：筛选带在每个宽度下的可达与排布（取代旧左栏「≤1024 横排换行 / ≤640 折叠按钮」三条）：控件 4 视图 + 3 分层 + 未归属开关 + 2 下拉 = 10 个（手写：W83 用的夹具只出现 ODS / DIM / DWD 三个分层，所以 4 + 3 + 1 + 2；判据 barCtlN === 10），全部可见、宽高 > 0、互不重叠、
+      //   右沿不越出筛选带；筛选带自己在列表区上方（上面的 barAbove）；窄屏靠换行而不是折叠（高度随换行增长，但不越过 #modelListSection 顶）
+      for (const w of W82_WIDTHS) {
         const g = GEOS[w];
-        check(`W83 ${w}（≤640）：展开面板里的实现对象表隐藏第 3、5 列（职责、核验），类型 / 对象 / 三端一致性可见`, J(g.objTh) === J([['类型', true], ['对象', true], ['职责', false], ['三端一致性', true], ['核验', false]]), g.objTh);
-        check(`W83 ${w}（≤640）：实现对象表全部 9 行（表头 + 8 个对象）逐格：第 3、5 列隐藏，其余三列可见`, rowsAre(g.objRows, [true, true, false, true, false]), g.objRows);
-      check(`W83 ${w}（≤640）：折叠按钮可见、第二行开头容器可见、首行只有 4 列（展开 / 分层 / 模型 / 操作）、列头也是 4 列；分区默认收起（标题与选项都不可见）`, g.toggleVis && g.mobileVis && g.row1Vis === 4 && g.align.headN === 4 && g.h5Vis.every((v) => !v) && g.itemsVis.every((v) => !v) && !g.orphanVis, g);
+        check(`W83 ${w} [筛选带可达]：11 个控件（4 视图胶囊 + 本夹具里出现的 3 个分层胶囊 + 未归属开关 + 状态 / 业务域两个下拉 + 「全部收起」；R2c 起「全部收起」在筛选带第二行）全部可见、宽高 > 0、互不重叠、右沿 / 左沿不越出筛选带`, g.barCtlN === 11 && g.barVisN === 11 && g.barSizes.length === 0 && g.barOverlaps.length === 0 && g.barOut.length === 0, { n: g.barCtlN, vis: g.barVisN, sizes: g.barSizes, overlaps: g.barOverlaps.slice(0, 4), out: g.barOut.slice(0, 4) });
+        check(`W83 ${w} [标签与下拉同一行]：「状态」「业务域」可见标签各与自己的下拉成组（同一个 span.catalog-filter-field 的子节点），标签与下拉的中心点纵向差 < 4px（FB-c 141-A L2；390 宽也不各自换行）`, g.fieldPairs.length === 2 && g.fieldPairs.every((p) => !p.missing && p.grouped === true && p.dy < 4), g.fieldPairs);
       }
       await page.close();
     });
 
     // 页内变异（首红落在本段；逐个变异的首红见 fix42b 报告 §变异首红表与 mutlogs/sweep_*.log）：w82-toggle-stuck（点击不翻转） / w82-toggle-aria-false（aria-expanded 恒 false） / w82-meta-owner-blank（第二行负责人为空）
     //   w82-meta-no-status（第二行缺状态徽章） / w84-ctl-dup（aria-controls 重复同一 id） / w84-ctl-wrong（aria-controls 含错误 id） / w84-ctl-data-section（某区块的 id 属性改成 title）
-    if (want('W84')) console.log('W84 ≤640 折叠按钮与第二行开头容器');
+    // #250 R2b：第二行与第二行开头容器退役，这一段改锁「<768 首行状态 / 最近验收格仍在首行（flex 换行排布）、负责人·最后更新与业务域格隐藏；767 / 768 边界」与窄屏筛选带可用。
+    if (want('W84')) console.log('W84 <768 首行格收放（状态 / 最近验收留在首行）与窄屏筛选带');
     if (want('W84')) await segGuard('W84', async () => {
       const { page } = await open(adminN, 'W84', '');
       const HAND84 = { 60: { st: '规划中', acc: '无验收', own: '管理员' }, 50: { st: '开发中', acc: '无验收', own: '测试负责人' }, 55: { st: '规划中', acc: '无验收', own: '管理员' }, 53: { st: '规划中', acc: '随主模型', own: '测试负责人' } }; // M-2：先前主表52的信息保存已同步伴生53负责人。
       const sett = (pg) => pageEvalBounded(pg, () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));   // 42Ta-M4：有界页内调用
       const vwset = async (w) => { await page.setViewportSize({ width: w, height: 900 }); await sett(page); };
-      const secVis = () => page.evaluate(() => { const rail = document.getElementById('catalogRail'); const vis = (e) => { if (!e) return false; const cs = getComputedStyle(e); return cs.display !== 'none' && cs.visibility !== 'hidden' && e.getClientRects().length > 0; }; return { h5: Array.from(rail.querySelectorAll('h5')).filter(vis).length, items: Array.from(rail.querySelectorAll('[data-rail]')).filter(vis).length, itemsAll: rail.querySelectorAll('[data-rail]').length, head: vis(rail.querySelector('.catalog-rail-head')), orphan: vis(rail.querySelector('.catalog-rail-orphan')), isOpen: rail.classList.contains('is-open') }; });
-      // 42Ta-L1 / 42Tc-M1：aria-controls 与预期 6 个区块 id 做集合相等（Set 大小 6、成员全等），并核每个目标元素真的存在于左栏内；缺节点 / 缺子节点返回可判定的缺失信息（不抛异常，42Ta-L2）
-      const EXP84 = ['catalogRailHead', 'catalogRailSecView', 'catalogRailSecLayer', 'catalogRailSecStatus', 'catalogRailSecDomain', 'catalogRailOrphan'];
-      const tg = () => page.evaluate((EXP) => { const t = document.querySelector('.catalog-rail-toggle'); const rail = document.getElementById('catalogRail'); if (!t) return { missing: 'toggle' }; const cs = getComputedStyle(t); const ids = (t.getAttribute('aria-controls') || '').split(/\s+/).filter(Boolean); return { first: rail.firstElementChild === t, tag: t.tagName, type: t.getAttribute('type'), exp: t.getAttribute('aria-expanded'), ctl: ids, ctlOk: ids.length === 6 && new Set(ids).size === 6 && JSON.stringify(ids.slice().sort()) === JSON.stringify(EXP.slice().sort()) && ids.every((i) => !!document.getElementById(i) && rail.contains(document.getElementById(i))), lbl: t.firstElementChild ? t.firstElementChild.textContent : null, n: t.lastElementChild ? t.lastElementChild.textContent : null, shown: cs.display !== 'none' && t.getClientRects().length > 0 }; }, EXP84);
+      // #250 R2a：左栏的折叠按钮（.catalog-rail-toggle）与分区折叠（secVis / tg / aria-controls 六区块）随左栏退役，这一段只剩「第二行开头容器」与「窄屏筛选带可用」。
       // —— 宽屏首行三格文案（手写期望对照）
       await vwset(1280);
-      const wide = await page.evaluate(() => { const o = {}; document.querySelectorAll('#modelListBody .catalog-entry').forEach((e) => { const id = e.getAttribute('data-id'); const tx = (s) => { const x = e.querySelector(s); return x ? x.textContent : null; }; o[id] = { st: tx('.catalog-row1 > .catalog-status'), acc: tx('.catalog-row1 > .catalog-acc'), own: tx('.catalog-row1 > .catalog-owner') }; }); return o; });
+      const wide = await page.evaluate(() => { const o = {}; document.querySelectorAll('#modelListBody .catalog-entry').forEach((e) => { const id = e.getAttribute('data-id'); const tx = (s) => { const x = e.querySelector(s); return x ? x.textContent : null; }; o[id] = { st: tx('.catalog-row1 > .catalog-status'), acc: tx('.catalog-row1 > .catalog-acc'), own: tx('.catalog-row1 .catalog-owner') }; }); return o; });
       check('W84 前置（1280）：首行状态 / 最近验收 / 负责人文案等于手写期望（#60 / #50 / #55 / #53）', [60, 50, 55, 53].every((id) => J(wide[id]) === J(HAND84[id])), wide);
-      // —— 390：折叠按钮
+      // —— 390：筛选带没有折叠态，全部控件直接可点（取代旧折叠按钮链：展开 → 点 DIM → 收起 → 再展开 → 清除）
       await vwset(390);
-      const t0 = await tg();
-      check('W84 390：折叠按钮是左栏第一个子元素的 button[type=button]，aria-expanded="false"，aria-controls 指向左栏里 6 个存在的区块 id，文字「筛选 ▾」+「全部」，可见', !!t0 && t0.first && t0.tag === 'BUTTON' && t0.type === 'button' && t0.exp === 'false' && t0.ctlOk && t0.lbl === '筛选 ▾' && t0.n === '全部' && t0.shown, t0);
-      const s0 = await secVis();
-      check('W84 390：默认收起——分区标题 / 选项 / 头部 / 未归属区都不可见（只显示折叠按钮），rail 没有 is-open 类', s0.h5 === 0 && s0.items === 0 && s0.itemsAll === 16 && !s0.head && !s0.orphan && !s0.isOpen, s0);
+      const bar0 = await page.evaluate(() => { const vis = (e) => !!e && getComputedStyle(e).display !== 'none' && e.getClientRects().length > 0; const b = document.getElementById('catalogFilterbar'); return { n: b.querySelectorAll('button, select').length, vis: Array.from(b.querySelectorAll('button, select')).filter(vis).length, toggle: document.querySelectorAll('.catalog-rail-toggle').length, clear: !!b.querySelector('[data-catalog-act="rail-clear"]') }; });
+      check('W84 390：筛选带 11 个控件（含 R2c 挪进来的「全部收起」）默认全部可见（没有折叠态），旧折叠按钮不存在，没有筛选时没有「清除 N 项」', bar0.n === 11 && bar0.vis === 11 && bar0.toggle === 0 && !bar0.clear, bar0);
       // 点击一律有界（元素不可见 / 点不到 = 判红，不等 30 秒默认超时、不让用例整体崩掉）
       const clickSafe = async (sel, label) => { try { await page.locator(sel).first().waitFor({ state: 'visible', timeout: 3000 }); await clickC(page, sel, { timeout: 3000 }); return true; } catch (e) { check(label + '：可点击（点不到 = 判红）', false, String(e && e.message).split(String.fromCharCode(10))[0]); return false; } };
-      // 42Ta-L2：点击链——每一步点击成功才继续依赖它的后续步骤（点不到已由 clickSafe 记一条失败；这里不再让后续读取抛异常崩掉整个用例）；与点击无关的独立检查（第二行容器、640 / 641 边界、新开页面默认收起）照常进行
-      let chain84 = await clickSafe('.catalog-rail-toggle', 'W84 点折叠按钮（展开）');
-      if (!chain84) console.log('  （W84：折叠按钮点不到，依赖该点击的展开 / 筛选 / 收起 / 清除步骤已跳过，独立检查继续）');
+      // 点击链：每一步点击成功才继续依赖它的后续步骤；与点击无关的独立检查照常进行
+      let chain84 = await clickSafe('#catalogFilterbar [data-rail="layer:DIM"]', 'W84 点 DIM 分层胶囊');
       if (chain84) {
-      const t1 = await tg(); const s1 = await secVis();
-      check('W84 390：点折叠按钮 → aria-expanded="true"、文字「筛选 ▴」；分区全部可见（5 个标题 / 16 个选项 / 头部 / 未归属区）、rail 有 is-open 类', !!t1 && t1.exp === 'true' && t1.lbl === '筛选 ▴' && s1.h5 === 5 && s1.items === 16 && s1.head && s1.orphan && s1.isOpen, { t1, s1 });
-      chain84 = await clickSafe('#catalogRail [data-rail="layer:DIM"]', 'W84 点 DIM 筛选项');
+        const idsDim = await domIds(page); const clr1 = await page.evaluate(() => { const b = document.querySelector('#catalogFilterbar [data-catalog-act="rail-clear"]'); return b ? { text: b.textContent, shown: b.getClientRects().length > 0 } : null; });
+        check('W84 390：直接点「DIM」分层胶囊 → 列表只剩 DIM 的 6 个模型 [60, 50, 55, 58, 62, 65]（落到 DOM），筛选带出现可见的「清除 1 项」', J(idsDim) === J([60, 50, 55, 58, 62, 65]) && !!clr1 && clr1.text === '清除 1 项' && clr1.shown, { ids: idsDim, clr1 });
+        chain84 = await clickSafe('#catalogFilterbar [data-catalog-act="rail-clear"]', 'W84 点「清除 1 项」');
       }
       if (chain84) {
-      const idsDim = await domIds(page); const t1b = await tg();
-      check('W84 390：展开态下点「DIM」筛选项 → 列表只剩 DIM 的 6 个模型 [60, 50, 55, 58, 62, 65]（落到 DOM），折叠按钮右侧变「1 项」', J(idsDim) === J([60, 50, 55, 58, 62, 65]) && t1b.n === '1 项', { ids: idsDim, t: t1b });
-      chain84 = await clickSafe('.catalog-rail-toggle', 'W84 点折叠按钮（收起）');
+        const idsClr = await domIds(page); const clr2 = await page.evaluate(() => document.querySelectorAll('#catalogFilterbar [data-catalog-act="rail-clear"]').length);
+        check('W84 390：点「清除 1 项」→ 列表恢复（含 #53）、清除按钮消失', idsClr.includes(53) && idsClr.length > 6 && clr2 === 0, { ids: idsClr.slice(0, 10), clr2 });
       }
-      if (chain84) {
-      const t2 = await tg(); const s2 = await secVis();
-      check('W84 390：再点折叠按钮 → 收起（aria-expanded="false"、分区不可见），筛选仍在（列表仍是 DIM 的 6 个、按钮右侧仍是「1 项」）', t2.exp === 'false' && t2.lbl === '筛选 ▾' && t2.n === '1 项' && s2.h5 === 0 && s2.items === 0 && !s2.isOpen && J(await domIds(page)) === J([60, 50, 55, 58, 62, 65]), { t2, s2 });
-      chain84 = await clickSafe('.catalog-rail-toggle', 'W84 点折叠按钮（再展开）');
-      }
-      if (chain84) chain84 = await clickSafe('#catalogRail [data-catalog-act="rail-clear"]', 'W84 点「清除 1 项」');
-      if (chain84) {
-      const idsClr = await domIds(page); const t1c = await tg();
-      check('W84 390：展开后点「清除 1 项」→ 列表恢复（含 #53）、按钮右侧回「全部」', idsClr.includes(53) && idsClr.length > 6 && t1c.n === '全部', { ids: idsClr.slice(0, 10), t: t1c });
-      }
-      // —— 第二行最前：状态 / 最近验收 / 负责人（手写期望）
-      const mob = await page.evaluate(() => { const o = {}; document.querySelectorAll('#modelListBody .catalog-entry').forEach((e) => { const id = e.getAttribute('data-id'); const r2 = e.querySelector('.catalog-row2'); const m = r2 && r2.querySelector('.catalog-mobile-meta'); if (!r2 || !m) { o[id] = { missing: true }; return; } const R = (x) => x.getBoundingClientRect(); const disp = (s) => { const x = e.querySelector(s); return x ? getComputedStyle(x).display : 'missing'; }; const others = Array.from(r2.children).filter((c) => c !== m && getComputedStyle(c).display !== 'none'); o[id] = { st: ((x) => (x ? x.textContent : null))(m.querySelector('.u-status-badge')), acc: ((x) => (x ? x.textContent : null))(m.querySelector('.catalog-acc-m')), own: ((x) => (x ? x.textContent : null))(m.querySelector('.catalog-owner-m')), firstChild: r2.firstElementChild === m, topMost: others.every((c) => R(m).top <= R(c).top + 0.5), leftMost: R(m).left <= Math.min(...others.map((c) => R(c).left)) + 0.5, below: R(m).top >= R(e.querySelector('.catalog-row1')).bottom - 0.5, rowSt: disp('.catalog-row1 > .catalog-status'), rowAcc: disp('.catalog-row1 > .catalog-acc'), rowOwn: disp('.catalog-row1 > .catalog-owner') }; }); return o; });
-      check('W84 390：第二行最前的容器里 状态 / 最近验收 / 负责人 文案 = 宽屏首行文案（手写期望：#60 规划中·无验收·管理员 / #50 开发中·无验收·测试负责人 / #55 / #53 规划中·随主模型·管理员）', [60, 50, 55, 53].every((id) => mob[id] && mob[id].st === HAND84[id].st && mob[id].acc === HAND84[id].acc && mob[id].own === HAND84[id].own), mob);
-      check('W84 390：该容器是第二行第一个子元素、位置在第二行其余内容的最上最左、在首行之下；首行里的状态 / 最近验收 / 负责人三格都是 display:none', Object.keys(mob).every((id) => mob[id].firstChild && mob[id].topMost && mob[id].leftMost && mob[id].below && mob[id].rowSt === 'none' && mob[id].rowAcc === 'none' && mob[id].rowOwn === 'none'), mob[60]);
-      // —— 640 / 641 的边界
-      await vwset(640);
-      const t640 = await tg();
-      check('W84 640（边界，≤640 含 640）：折叠按钮可见（折叠状态是页面变量，沿用本页前面展开过的值 true；默认收起见 W84b）', !!t640 && t640.shown && t640.exp === 'true' && t640.lbl === '筛选 ▴', t640);
-      await vwset(641);
-      const t641 = await tg();
-      const f641 = await page.evaluate(() => { const t = document.querySelector('.catalog-rail-toggle'); if (!t) return null; t.focus(); return document.activeElement === t; });
-      check('W84 641（>640）：折叠按钮不显示、不可聚焦（不进 Tab 序列）；分区可见（左栏始终展开）；首行状态 / 最近验收格可见', !!t641 && !t641.shown && f641 === false && (await secVis()).h5 === 5 && (await page.evaluate(() => { const e = document.querySelector('#modelListBody .catalog-entry'); const v = (x) => getComputedStyle(x).display !== 'none'; return v(e.querySelector('.catalog-row1 > .catalog-status')) && v(e.querySelector('.catalog-row1 > .catalog-acc')) && !v(e.querySelector('.catalog-mobile-meta')); })), { t641, f641 });
+      // —— <768 首行：状态 / 最近验收仍是首行的直接子格、可见、文案 = 宽屏首行文案（手写期望）；负责人·最后更新格与业务域格隐藏（DOM 里文案不变）；首行里没有第二行容器
+      const mob = await page.evaluate(() => { const o = {}; document.querySelectorAll('#modelListBody .catalog-entry').forEach((e) => { const id = e.getAttribute('data-id'); const r1 = e.querySelector('.catalog-row1'); if (!r1) { o[id] = { missing: true }; return; } const R = (x) => x.getBoundingClientRect(); const disp = (s) => { const x = e.querySelector(s); return x ? getComputedStyle(x).display : 'missing'; }; const tx = (s) => { const x = r1.querySelector(':scope > ' + s); return x ? x.textContent : null; }; const mn = r1.querySelector(':scope > .catalog-main'); const stc = r1.querySelector(':scope > .catalog-status'); const acc = r1.querySelector(':scope > .catalog-acc'); const ow = e.querySelector('.catalog-owner'); o[id] = { st: tx('.catalog-status'), acc: tx('.catalog-acc'), own: ow ? ow.textContent : null, stVis: !!stc && stc.getClientRects().length > 0 && R(stc).width > 0, accVis: !!acc && acc.getClientRects().length > 0 && R(acc).width > 0, inRow: !!stc && !!acc && !!mn && R(stc).left >= R(r1).left - 0.5 && R(acc).right <= R(r1).right + 0.5 && R(stc).top >= R(mn).top - 0.5, rowOwn: disp('.catalog-row1 .catalog-ownerbox'), rowDom: disp('.catalog-row1 > .catalog-domain'), noRow2: e.querySelectorAll('.catalog-row2, .catalog-mobile-meta').length === 0 }; }); return o; });
+      // FB-c 141-B3 L：诊断文案由 HAND84 生成（逐个写清四个模型的期望，不再手写一句概括——原文案把 #53 写成「管理员」，与 HAND84 的「测试负责人」不符）；断言照用 HAND84
+      const HAND84_TXT = [60, 50, 55, 53].map((id) => '#' + id + ' ' + HAND84[id].st + '·' + HAND84[id].acc + '·' + HAND84[id].own).join(' / ');
+      check('W84 390：首行直接子格里 状态 / 最近验收 文案 = 宽屏首行文案，负责人格文案（DOM 里）不变（手写期望 HAND84：' + HAND84_TXT + '）', [60, 50, 55, 53].every((id) => mob[id] && mob[id].st === HAND84[id].st && mob[id].acc === HAND84[id].acc && mob[id].own === HAND84[id].own), mob);
+      check('W84 390：状态 / 最近验收格在首行里可见（宽 > 0、落在首行盒内、位置不高于主列）；负责人·最后更新格与业务域格是 display:none；条目里没有第二行容器 / 第二行开头容器', Object.keys(mob).every((id) => mob[id].stVis && mob[id].accVis && mob[id].inRow && mob[id].rowOwn === 'none' && mob[id].rowDom === 'none' && mob[id].noRow2), mob[60]);
+      // —— 767 / 768 的边界（负责人·最后更新格与业务域格的显隐；状态 / 最近验收格两侧都可见；筛选带没有边界行为）
+      const edge84 = async (w) => { await vwset(w); return page.evaluate(() => { const e = document.querySelector('#modelListBody .catalog-entry'); const v = (x) => !!x && getComputedStyle(x).display !== 'none'; return { ownerbox: v(e.querySelector('.catalog-row1 .catalog-ownerbox')), domain: v(e.querySelector('.catalog-row1 > .catalog-domain')), st: v(e.querySelector('.catalog-row1 > .catalog-status')), acc: v(e.querySelector('.catalog-row1 > .catalog-acc')), toggle: document.querySelectorAll('.catalog-rail-toggle').length }; }); };
+      const m767 = await edge84(767);
+      check('W84 767（边界，<768 含 767）：负责人·最后更新格与业务域格隐藏、状态 / 最近验收格可见，旧折叠按钮不存在', !m767.ownerbox && !m767.domain && m767.st && m767.acc && m767.toggle === 0, m767);
+      const t768 = await edge84(768);
+      check('W84 768（≥768）：负责人·最后更新格与业务域格可见、状态 / 最近验收格可见，旧折叠按钮不存在', t768.ownerbox && t768.domain && t768.st && t768.acc && t768.toggle === 0, t768);
       await page.close();
-      // 折叠状态不持久化：新页面 390 宽度打开 → 默认收起（即使上一个页面把它展开过）
-      const p2 = await open(adminN, 'W84b', '', { beforeGoto: async (pg) => { await pg.setViewportSize({ width: 390, height: 900 }); } });
-      const t2b = await p2.page.evaluate(() => { const t = document.querySelector('.catalog-rail-toggle'); if (!t) return { missing: 'toggle' }; return { exp: t.getAttribute('aria-expanded'), open: document.getElementById('catalogRail').classList.contains('is-open'), shown: getComputedStyle(t).display !== 'none' }; });
-      check('W84b 新开页面（390 宽）：折叠按钮默认收起（页面变量，不持久化：aria-expanded="false"、无 is-open）', t2b.shown && t2b.exp === 'false' && !t2b.open, t2b);
-      await p2.page.close();
-      const p3 = await open(adminN, 'W84c', '', { beforeGoto: async (pg) => { await pg.setViewportSize({ width: 640, height: 900 }); } });
-      const t3b = await p3.page.evaluate(() => { const t = document.querySelector('.catalog-rail-toggle'); const rail = document.getElementById('catalogRail'); if (!t) return { missing: 'toggle' }; const vis = (e) => getComputedStyle(e).display !== 'none' && e.getClientRects().length > 0; return { exp: t.getAttribute('aria-expanded'), shown: vis(t), h5: Array.from(rail.querySelectorAll('h5')).filter(vis).length }; });
-      check('W84c 新开页面（640 宽，边界）：折叠按钮可见、默认收起（aria-expanded="false"、分区标题都不可见）', t3b.shown && t3b.exp === 'false' && t3b.h5 === 0, t3b);
-      await p3.page.close();
+      // 新页面直接以 390 / 640 宽打开：筛选带控件全部可见（没有「默认收起」这回事；取代旧 W84b / W84c 的折叠状态不持久化用例）。
+      // 说明（R2b 第 3 批）：这里的 640 只是「某个 <768 的窄宽度」——筛选带在 R2a 起没有断点，640 与 390 一样只验「窄屏下控件全部可见」，不对应旧 640 断点，也不换成 767（767 / 768 边界已在上面 edge84 两条覆盖）
+      for (const [wid, tag] of [[390, 'W84b'], [640, 'W84c']]) {
+        const pn = await open(adminN, tag, '', { beforeGoto: async (pg) => { await pg.setViewportSize({ width: wid, height: 900 }); } });
+        const bn = await pn.page.evaluate(() => { const vis = (e) => !!e && getComputedStyle(e).display !== 'none' && e.getClientRects().length > 0; const b = document.getElementById('catalogFilterbar'); return { n: b.querySelectorAll('button, select').length, vis: Array.from(b.querySelectorAll('button, select')).filter(vis).length, toggle: document.querySelectorAll('.catalog-rail-toggle').length }; });
+        check(tag + ' 新开页面（' + wid + ' 宽）：筛选带 11 个控件（含「全部收起」）全部可见（无折叠态），旧折叠按钮不存在', bn.n === 11 && bn.vis === 11 && bn.toggle === 0, bn);
+        await pn.page.close();
+      }
     });
 
-    if (want('W85')) console.log('W85 ≤640 未归属表隐藏「摘要」与「核验时间」');
+    if (want('W85')) console.log('W85 <768 未归属表隐藏「摘要」与「核验时间」（#250 R2b：断点 640 → 768）');
     if (want('W85')) await segGuard('W85', async () => {
       const ROWS85 = [
         { id: 951, obj_type: 'PROC', schema_name: 'dbo', obj_name: 'usp_w85a', summary: '摘要甲', verified_at: '2026-03-01 08:00:00', badges: { doc: 'consistent', reg: 'consistent' } },
@@ -5040,11 +5297,15 @@ async function main(dbPath) {
       const { page } = await open(adminN, 'W85', '', { beforeGoto: unRoute(un, async () => ({ json: ROWS85 })) });
       check('W85 前置：2 行合法响应，计数「2」', await waitUnCount(page, '2'));
       const colsVis = () => page.evaluate(() => { const t = document.querySelector('#catalogUnownedPanel table'); if (!t) return { th: [], tdAll: [], sw: false, missing: 'table' }; const vis = (e) => getComputedStyle(e).display !== 'none'; return { th: Array.from(t.querySelectorAll('th')).map((e) => [e.textContent, vis(e)]), tdAll: Array.from(t.querySelectorAll('tbody tr')).map((tr) => Array.from(tr.querySelectorAll('td')).map((e) => vis(e))), sw: document.getElementById('modelListSection').scrollWidth <= document.getElementById('modelListSection').clientWidth }; });
-      await page.setViewportSize({ width: 641, height: 900 });
-      await clickB(page, '.catalog-rail [data-catalog-act="unowned"]');
+      await page.setViewportSize({ width: 768, height: 900 });
+      await clickB(page, '#catalogFilterbar [data-catalog-act="unowned"]');
       check('W85 前置：表格 2 行', await waitUnRows(page, 2));
-      const c641 = await colsVis();
-      check('W85 641：未归属表五列（类型 / 名称 / 摘要 / 徽章 / 核验时间）表头与单元格全部可见', J(c641.th) === J([['类型', true], ['名称', true], ['摘要', true], ['徽章', true], ['核验时间', true]]) && c641.tdAll.length === 2 && c641.tdAll.every((r) => J(r) === J([true, true, true, true, true])), c641);
+      const c768 = await colsVis();
+      check('W85 768（≥768）：未归属表五列（类型 / 名称 / 摘要 / 徽章 / 核验时间）表头与单元格全部可见', J(c768.th) === J([['类型', true], ['名称', true], ['摘要', true], ['徽章', true], ['核验时间', true]]) && c768.tdAll.length === 2 && c768.tdAll.every((r) => J(r) === J([true, true, true, true, true])), c768);
+      await page.setViewportSize({ width: 767, height: 900 });
+      await pageEvalBounded(page, () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+      const c767 = await colsVis();
+      check('W85 767（<768）：「摘要」与「核验时间」两列（表头与单元格）隐藏，类型 / 名称 / 徽章三列可见；无横向滚动', J(c767.th) === J([['类型', true], ['名称', true], ['摘要', false], ['徽章', true], ['核验时间', false]]) && c767.tdAll.length === 2 && c767.tdAll.every((r) => J(r) === J([true, true, false, true, false])) && c767.sw === true, c767);
       await page.setViewportSize({ width: 390, height: 900 });
       await pageEvalBounded(page, () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
       const c390 = await colsVis();
@@ -5109,12 +5370,12 @@ async function main(dbPath) {
       const { page } = await open(adminN, 'W87', '');
       const sortState = () => page.evaluate(() => ({ withAria: Array.from(document.querySelectorAll('[aria-sort]')).map((e) => e.tagName + ':' + (e.getAttribute('data-sort-by') || '-') + '=' + e.getAttribute('aria-sort')), tags: Array.from(document.querySelectorAll('[data-sort-by]')).map((e) => e.tagName).filter((t) => t !== 'BUTTON').length, n: document.querySelectorAll('button[data-sort-by]').length }));
       const s0 = await sortState();
-      check('A11Y-3 初始：全页恰 8 个 button[data-sort-by]（列头 5 + 工具条 3），都是 button，没有任何元素带 aria-sort', s0.n === 8 && s0.tags === 0 && s0.withAria.length === 0, s0);
-      for (const key of ['layer', 'table_name', 'status', 'acceptance_at', 'tech_owner', 'updated_at', 'domain', 'id']) {
+      check('A11Y-3 初始：全页恰 6 个 button[data-sort-by]（R2c：全在列头，工具条已删），都是 button，没有任何元素带 aria-sort', s0.n === 6 && s0.tags === 0 && s0.withAria.length === 0, s0);
+      for (const key of ['layer', 'table_name', 'status', 'acceptance_at', 'tech_owner', 'id']) {
         const sel = `button[data-sort-by="${key}"]`;
         await clickB(page, sel);
         const a = await sortState();
-        check(`A11Y-3 ${key} 首击：恰这一个键带 aria-sort="descending"，其余 7 个键与其他元素都不带`, J(a.withAria) === J([`BUTTON:${key}=descending`]), a);
+        check(`A11Y-3 ${key} 首击：恰这一个键带 aria-sort="descending"，其余 5 个键与其他元素都不带`, J(a.withAria) === J([`BUTTON:${key}=descending`]), a);
         await clickB(page, sel);
         const b = await sortState();
         check(`A11Y-3 ${key} 二击：恰这一个键带 aria-sort="ascending"`, J(b.withAria) === J([`BUTTON:${key}=ascending`]), b);
@@ -5125,37 +5386,46 @@ async function main(dbPath) {
       await page.close();
     });
 
-    if (want('W88')) console.log('W88 A11Y-4 左栏 aria-pressed 与折叠按钮 aria-expanded');
+    if (want('W88')) console.log('W88 A11Y-4 筛选带 aria-pressed / 下拉可访问名称 / 未归属开关（#250 R2a：折叠按钮 aria-expanded 随左栏退役）');
     if (want('W88')) await segGuard('W88', async () => {
       const un = { n: 0 };
       const { page } = await open(adminN, 'W88', '', { beforeGoto: unRoute(un, async () => ({ json: [] })) });
-      const pressed = () => page.evaluate(() => ({ p: Array.from(document.querySelectorAll('#catalogRail [data-rail]')).filter((b) => b.getAttribute('aria-pressed') === 'true').map((b) => b.getAttribute('data-rail')), bad: Array.from(document.querySelectorAll('#catalogRail [data-rail]')).filter((b) => ['true', 'false'].indexOf(b.getAttribute('aria-pressed')) < 0 || (b.getAttribute('aria-pressed') === 'true') !== b.classList.contains('is-on')).length, un: ((x) => (x ? x.getAttribute('aria-pressed') : 'missing'))(document.getElementById('catalogRailUnowned')) }));
+      const pressed = () => page.evaluate(() => { const btns = Array.from(document.querySelectorAll('#catalogFilterbar button[data-rail]')); const sv = (g) => { const s = document.querySelector('#catalogFilterbar select[data-rail-group="' + g + '"]'); return s ? s.value : 'missing'; }; return { p: btns.filter((b) => b.getAttribute('aria-pressed') === 'true').map((b) => b.getAttribute('data-rail')), bad: btns.filter((b) => ['true', 'false'].indexOf(b.getAttribute('aria-pressed')) < 0).length, n: btns.length, sel: { status: sv('status'), domain: sv('domain') }, un: ((x) => (x ? x.getAttribute('aria-pressed') : 'missing'))(document.getElementById('catalogRailUnowned')) }; });
       const p0 = await pressed();
-      check('A11Y-4 初始：aria-pressed="true" 的只有四组「全部」（view: / layer: / status: / domain:），每个选项的 aria-pressed 都是 "true" / "false" 且与 .is-on 类一致；未归属入口 "false"', J(p0.p) === J(['view:', 'layer:', 'status:', 'domain:']) && p0.bad === 0 && p0.un === 'false', p0);
-      await clickB(page, '#catalogRail [data-rail="layer:DIM"]');
-      await clickB(page, '#catalogRail [data-rail="status:ONLINE"]');
+      check('A11Y-4 初始：aria-pressed="true" 的只有视图组的「全部模型」（view:；分层组没有「全部」胶囊，没有分层被按下），7 个胶囊（4 视图 + 本夹具里出现的 3 个分层）的 aria-pressed 都是 "true" / "false"；状态 / 业务域下拉都是「全部」（value 空串）；未归属开关 "false"', J(p0.p) === J(['view:']) && p0.bad === 0 && p0.n === 7 && J(p0.sel) === J({ status: '', domain: '' }) && p0.un === 'false', p0);
+      await clickB(page, '#catalogFilterbar [data-rail="layer:DIM"]');
+      await page.selectOption('#catalogFilterbar select[data-rail-group="status"]', 'ONLINE');
       const p1 = await pressed();
-      check('A11Y-4 点「DIM」「已上线」后：按下的是 view: / layer:DIM / status:ONLINE / domain:（同组单选，原「layer:」释放）', J(p1.p) === J(['view:', 'layer:DIM', 'status:ONLINE', 'domain:']) && p1.bad === 0, p1);
-      await clickB(page, '#catalogRail [data-rail="layer:DIM"]');
+      check('A11Y-4 点「DIM」胶囊、状态下拉选「已上线」后：按下的是 view: / layer:DIM（同组单选），状态下拉的 value 是 ONLINE', J(p1.p) === J(['view:', 'layer:DIM']) && p1.bad === 0 && p1.sel.status === 'ONLINE' && p1.sel.domain === '', p1);
+      await clickB(page, '#catalogFilterbar [data-rail="layer:DIM"]');
       const p2 = await pressed();
-      check('A11Y-4 再点已选中的「DIM」回到该组「全部」：按下的是 view: / layer: / status:ONLINE / domain:', J(p2.p) === J(['view:', 'layer:', 'status:ONLINE', 'domain:']) && p2.bad === 0, p2);
-      await clickB(page, '#catalogRail [data-catalog-act="rail-clear"]');
+      check('A11Y-4 再点已选中的「DIM」回到该组「全部」：按下的只剩 view:，状态下拉仍是 ONLINE', J(p2.p) === J(['view:']) && p2.bad === 0 && p2.sel.status === 'ONLINE', p2);
+      const names88 = await page.evaluate(() => Array.from(document.querySelectorAll('#catalogFilterbar select')).map((s) => ({ g: s.getAttribute('data-rail-group'), aria: s.getAttribute('aria-label'), lbl: s.previousElementSibling ? s.previousElementSibling.textContent : null })));
+      check('A11Y-4 两个下拉有可访问名称（aria-label「按状态筛选」「按业务域筛选」）且前面各有可见标签「状态」「业务域」（状态在前、业务域在后）', J(names88) === J([{ g: 'status', aria: '按状态筛选', lbl: '状态' }, { g: 'domain', aria: '按业务域筛选', lbl: '业务域' }]), names88);
+      // FB-c 141-B3 M（W88）：按无障碍角色 + 可访问名称定位（getByRole combobox + 精确名称），各断言恰好一个、就是预期的下拉；并断言对应的原生可见标签（label[for]）可见、文字与关联关系正确（点标签聚焦下拉另见 W83 / W124 的 label 点击断言）
+      {
+        const cbS = page.getByRole('combobox', { name: '按状态筛选', exact: true });
+        const cbD = page.getByRole('combobox', { name: '按业务域筛选', exact: true });
+        // R2b 补强 3：①角色定位恰 1 个才读属性（多于 1 个或为 0 时属性记 null，不再用 .first() 掩盖多匹配）；②标签可见性用 locator.isVisible()（Playwright 的可见判定：有盒子且 visibility 不是 hidden），不再手写 display / getClientRects
+        const nS88 = await cbS.count(); const nD88 = await cbD.count();
+        const role88 = { nS: nS88, nD: nD88, gS: nS88 === 1 ? await cbS.getAttribute('data-rail-group') : null, gD: nD88 === 1 ? await cbD.getAttribute('data-rail-group') : null };
+        const lbl88 = await page.evaluate(() => ['catalogFilterStatus', 'catalogFilterDomain'].map((id) => { const s = document.getElementById(id); const l = s && s.labels && s.labels.length === 1 ? s.labels[0] : null; return { id, labels: s && s.labels ? s.labels.length : -1, tag: l && l.tagName, text: l && l.textContent, forAttr: l && l.getAttribute('for'), vis: null }; }));
+        for (const x of lbl88) { const ll = page.locator('label[for="' + x.id + '"]'); x.vis = (await ll.count()) === 1 ? await ll.isVisible() : null; }
+        check('A11Y-4 按角色与名称定位：role=combobox + 名称「按状态筛选」恰 1 个且是 data-rail-group=status、「按业务域筛选」恰 1 个且是 domain；两个下拉各恰 1 个原生 <label for>（文字「状态」「业务域」）关联到自己且 locator.isVisible() 为真', role88.nS === 1 && role88.nD === 1 && role88.gS === 'status' && role88.gD === 'domain' && J(lbl88) === J([{ id: 'catalogFilterStatus', labels: 1, tag: 'LABEL', text: '状态', forAttr: 'catalogFilterStatus', vis: true }, { id: 'catalogFilterDomain', labels: 1, tag: 'LABEL', text: '业务域', forAttr: 'catalogFilterDomain', vis: true }]), { role88, lbl88 });
+      }
+      await clickB(page, '#catalogFilterbar [data-catalog-act="rail-clear"]');
       await clickB(page, '#catalogRailUnowned');
       const un1 = await page.evaluate(() => { const ub = document.getElementById('catalogRailUnowned'); const up = document.getElementById('catalogUnownedPanel'); return { pr: ub ? ub.getAttribute('aria-pressed') : 'missing', panel: !!up && !up.hidden && up.getClientRects().length > 0 }; });
       check('A11Y-4 未归属入口：点开后 aria-pressed="true" 且面板可见', un1.pr === 'true' && un1.panel, un1);
       await clickB(page, '#catalogRailUnowned');
       const un2 = await page.evaluate(() => { const ub = document.getElementById('catalogRailUnowned'); const up = document.getElementById('catalogUnownedPanel'); return { pr: ub ? ub.getAttribute('aria-pressed') : 'missing', panel: up ? !up.hidden : 'missing' }; });
       check('A11Y-4 未归属入口：再点回到列表后 aria-pressed="false" 且面板隐藏', un2.pr === 'false' && un2.panel === false, un2);
-      // ≤640 折叠按钮：aria-expanded 与分区可见性一致
+      // #250 R2a：≤640 折叠按钮（aria-expanded 与分区可见性一致）随左栏退役；窄宽下 aria-pressed 契约不变——390 宽点「DIM」，按下的是 view: / layer:DIM，且没有折叠按钮
       await page.setViewportSize({ width: 390, height: 900 });
       await pageEvalBounded(page, () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));   // 42Ta-M4：全文件扫出的无界双帧等待改有界
-      const tg4 = () => page.evaluate(() => { const t = document.querySelector('.catalog-rail-toggle'); const sec = document.getElementById('catalogRailSecLayer'); if (!t || !sec) return { exp: null, vis: null, missing: t ? 'section' : 'toggle' }; return { exp: t.getAttribute('aria-expanded'), vis: sec.getClientRects().length > 0 }; });
-      const c0 = await tg4();
-      await clickB(page, '.catalog-rail-toggle');
-      const c1 = await tg4();
-      await clickB(page, '.catalog-rail-toggle');
-      const c2 = await tg4();
-      check('A11Y-4 ≤640 折叠按钮：aria-expanded 与它控制的分区可见性一致（收起 false / 不可见 → 展开 true / 可见 → 收起 false / 不可见）', J([c0, c1, c2]) === J([{ exp: 'false', vis: false }, { exp: 'true', vis: true }, { exp: 'false', vis: false }]), [c0, c1, c2]);
+      await clickB(page, '#catalogFilterbar [data-rail="layer:DIM"]');
+      const p390 = await pressed();
+      check('A11Y-4 390 宽：点「DIM」胶囊后按下的是 view: / layer:DIM（aria-pressed 为 true / false），没有折叠按钮', J(p390.p) === J(['view:', 'layer:DIM']) && p390.bad === 0 && (await page.locator('.catalog-rail-toggle').count()) === 0, p390);
       await page.close();
     });
 
@@ -5166,7 +5436,7 @@ async function main(dbPath) {
     //   w86-focus-rule-transparent（焦点框颜色透明）
     if (want('W89')) console.log('W89 A11Y-5 Tab 走查 + 焦点框 + 隐藏元素不得获得焦点');
     if (want('W89')) await segGuard('W89', async () => {
-      const CATS = { pagehead: '.catalog-pagehead button', search: '#searchKeyword', toolbarBtn: '.catalog-toolbar button:not(.catalog-sort-btn):not(.catalog-collapse-btn)', toolbarSort: '.catalog-toolbar .catalog-sort-btn', collapseAll: '.catalog-collapse-btn', railItem: '#catalogRail [data-rail]', railClear: '#catalogRail .catalog-rail-clear', railToggle: '#catalogRail .catalog-rail-toggle', railUnowned: '#catalogRailUnowned', headSort: '.catalog-head .catalog-sort-btn', openBtn: '#modelListBody .model-open-btn', expand: '#modelListBody .catalog-expand-btn', menuTrigger: '#modelListBody .catalog-menu-trigger', actBtn: '#modelListBody .catalog-act-btn', notes: '#modelListBody .catalog-notes-btn', paneLink: '#modelListBody .catalog-model-link', paneRetry: '#modelListBody .catalog-pane-retry', paging: '#paginationControls button', listRetry: '#catalogListNotice .catalog-list-notice-retry', unBack: '#catalogUnownedPanel .catalog-unowned-back', unRefresh: '#catalogUnownedPanel .catalog-unowned-refresh', unRetry: '#catalogUnownedPanel .catalog-unowned-retry' };
+      const CATS = { pagehead: '.catalog-pagehead button', search: '#searchKeyword', collapseAll: '.catalog-collapse-btn', railItem: '#catalogFilterbar button[data-rail]', railSelect: '#catalogFilterbar select', railClear: '#catalogFilterbar [data-catalog-act="rail-clear"]', railUnowned: '#catalogRailUnowned', headSort: '.catalog-head .catalog-sort-btn', openBtn: '#modelListBody .model-open-btn', expand: '#modelListBody .catalog-expand-btn', menuTrigger: '#modelListBody .catalog-menu-trigger', actBtn: '#modelListBody .catalog-act-btn', notes: '#modelListBody .catalog-notes-btn', paneLink: '#modelListBody .catalog-model-link', paneRetry: '#modelListBody .catalog-pane-retry', paging: '#paginationControls button', listRetry: '#catalogListNotice .catalog-list-notice-retry', unBack: '#catalogUnownedPanel .catalog-unowned-back', unRefresh: '#catalogUnownedPanel .catalog-unowned-refresh', unRetry: '#catalogUnownedPanel .catalog-unowned-retry' };
       /** 页内：严格可见（display / visibility / hidden / inert、有盒子、没有被 overflow:hidden 的祖先整个裁掉） */
       const STRICT_VIS = (e) => { if (!e.isConnected || e.getClientRects().length === 0) return false; for (let p = e; p; p = p.parentElement) { const c = getComputedStyle(p); if (c.display === 'none' || c.visibility === 'hidden' || p.hasAttribute('hidden') || p.hasAttribute('inert')) return false; if (p !== e && /(hidden|clip)/.test(c.overflowX + c.overflowY)) { const pr = p.getBoundingClientRect(); const er = e.getBoundingClientRect(); if (pr.width < 1 || pr.height < 1 || er.right <= pr.left || er.left >= pr.right || er.bottom <= pr.top + 0.5 || er.top >= pr.bottom - 0.5) return false; } } const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
       // 起点：blur 不会重置「顺序焦点导航起点」（Chromium 保留上一次焦点 / 点击的位置）；在 body 最前面临时放一个 tabindex=-1 的节点、聚焦后移除，起点就落在文档开头
@@ -5219,13 +5489,13 @@ async function main(dbPath) {
       await page.waitForSelector('#modelListBody [data-id="60"] > .pane.catalog-pane-loaded', { timeout: WAIT });
       await page.waitForSelector('#modelListBody [data-id="55"] > .pane.catalog-pane-error', { timeout: WAIT });
       const w1 = await walk(page);
-      checkWalk('1440 默认态（#60 展开出链接、#55 展开失败出重试）', w1, ['pagehead', 'search', 'toolbarBtn', 'toolbarSort', 'collapseAll', 'railItem', 'railUnowned', 'headSort', 'openBtn', 'expand', 'menuTrigger', 'actBtn', 'notes', 'paneLink', 'paneRetry', 'paging'], ['railToggle', 'railClear']);
-      const rails = await page.evaluate(() => document.querySelectorAll('#catalogRail [data-rail]').length);
-      check('A11Y-5 1440 默认态：左栏 16 个选项（[data-rail]）每一个都被 Tab 走到', w1.recs.filter((r) => r.cats.includes('railItem')).length === rails && rails === 16, { reached: w1.recs.filter((r) => r.cats.includes('railItem')).length, rails });
+      checkWalk('1440 默认态（#60 展开出链接、#55 展开失败出重试）', w1, ['pagehead', 'search', 'collapseAll', 'railItem', 'railSelect', 'railUnowned', 'headSort', 'openBtn', 'expand', 'menuTrigger', 'actBtn', 'notes', 'paneLink', 'paneRetry', 'paging'], ['railClear']);
+      const rails = await page.evaluate(() => document.querySelectorAll('#catalogFilterbar button[data-rail]').length); const sels = await page.evaluate(() => document.querySelectorAll('#catalogFilterbar select').length);
+      check('A11Y-5 1440 默认态：筛选带 7 个胶囊（button[data-rail]：4 视图 + 本夹具里出现的 3 个分层）与 2 个下拉每一个都被 Tab 走到，未归属开关也走到', w1.recs.filter((r) => r.cats.includes('railItem')).length === rails && rails === 7 && w1.recs.filter((r) => r.cats.includes('railSelect')).length === sels && sels === 2 && w1.recs.filter((r) => r.cats.includes('railUnowned')).length === 1, { pills: w1.recs.filter((r) => r.cats.includes('railItem')).length, rails, sels });
       // 有筛选时出现「清除 N 项」
       await page.evaluate(() => catalogRailPick('layer:DIM'));
       const w2 = await walk(page);
-      checkWalk('1440 有筛选（「清除 1 项」出现）', w2, ['railClear', 'railItem', 'headSort', 'openBtn', 'expand'], ['railToggle']);
+      checkWalk('1440 有筛选（「清除 1 项」出现）', w2, ['railClear', 'railItem', 'railSelect', 'headSort', 'openBtn', 'expand']);
       await page.evaluate(() => catalogRailClear());
       // 列表刷新失败的提示与重试
       expectErr('W89', U_LIST);
@@ -5233,13 +5503,13 @@ async function main(dbPath) {
       const lr = await pageCallBounded(page, 'loadModels()', 'W89 列表刷新失败');
       check('A11Y-5 前置：列表刷新失败（loadModels 返回 \'failed\'），失败提示 #catalogListNotice 可见且带重试按钮', lr === 'failed' && (await page.locator('#catalogListNotice .catalog-list-notice-retry').isVisible()), { lr });
       const w3 = await walk(page);
-      checkWalk('1440 列表刷新失败态（失败提示的重试）', w3, ['listRetry', 'openBtn', 'railItem'], ['railToggle']);
+      checkWalk('1440 列表刷新失败态（失败提示的重试）', w3, ['listRetry', 'openBtn', 'railItem', 'railSelect']);
       await page.unroute(isList);
       // 未归属模式：列表区整块隐藏，其中的元素不得获得焦点；面板里的返回 / 刷新可达
       await page.evaluate(() => catalogToggleUnowned());
       await page.waitForSelector('#catalogUnownedPanel .catalog-unowned-refresh', { timeout: WAIT });
       const w4 = await walk(page);
-      checkWalk('1440 未归属模式（面板的返回 / 刷新；列表区被隐藏）', w4, ['unBack', 'unRefresh', 'railItem', 'railUnowned', 'pagehead'], ['openBtn', 'expand', 'menuTrigger', 'actBtn', 'headSort', 'toolbarSort', 'search', 'paging', 'paneLink', 'paneRetry']);
+      checkWalk('1440 未归属模式（面板的返回 / 刷新；列表区被隐藏）', w4, ['unBack', 'unRefresh', 'railItem', 'railSelect', 'railUnowned', 'pagehead'], ['openBtn', 'expand', 'menuTrigger', 'actBtn', 'headSort', 'collapseAll', 'search', 'paging', 'paneLink', 'paneRetry']);
       await page.close();
       // 未归属加载失败：重试按钮可达
       {
@@ -5254,14 +5524,14 @@ async function main(dbPath) {
         checkWalk('1440 未归属加载失败（重试按钮）', w5, ['unRetry', 'unBack'], ['openBtn', 'paging']);
         await p2.page.close();
       }
-      // 390 收起态：折叠的左栏里的元素不得获得焦点，折叠按钮可达
+      // 390：筛选带没有折叠态（旧「左栏收起态 / 展开态」两条随折叠按钮退役，合并成一条）——全部胶囊、下拉、未归属开关直接可达；有筛选时「清除 N 项」也可达
       {
         const p3 = await open(adminN, 'W89c', '', { beforeGoto: async (pg) => { await pg.setViewportSize({ width: 390, height: 900 }); } });
         const w6 = await walk(p3.page);
-        checkWalk('390 左栏收起态（折叠按钮可达；收起的分区 / 选项 / 清除 / 未归属入口不得获得焦点）', w6, ['railToggle', 'openBtn', 'expand', 'menuTrigger', 'toolbarSort'], ['railItem', 'railClear', 'railUnowned']);
-        await p3.page.evaluate(() => catalogToggleRail());
+        checkWalk('390 筛选带（没有折叠态：胶囊 / 下拉 / 未归属开关都直接可达，也没有折叠按钮）', w6, ['railItem', 'railSelect', 'railUnowned', 'openBtn', 'expand', 'menuTrigger', 'headSort'], ['railClear']);
+        await p3.page.evaluate(() => catalogRailPick('layer:DIM'));
         const w7 = await walk(p3.page);
-        checkWalk('390 左栏展开态（折叠按钮与全部选项都可达）', w7, ['railToggle', 'railItem', 'railUnowned', 'openBtn']);
+        checkWalk('390 有筛选（「清除 1 项」出现、可达）', w7, ['railItem', 'railSelect', 'railClear', 'railUnowned', 'openBtn']);
         await p3.page.close();
       }
     });
@@ -5319,13 +5589,13 @@ async function main(dbPath) {
       const esc1 = await st();
       check('A11Y-6 菜单打开且焦点在菜单项上按 Esc：菜单关闭（aria-expanded="false"）、焦点回到触发按钮、抽屉没有被打开', esc1.exp === 'false' && esc1.hidden === true && esc1.onTrigger && esc1.drawer === false, esc1);
       // 抽屉打开时 Esc 关抽屉
-      await clickB(page, '#modelListBody [data-id="50"] .catalog-row2 .catalog-id');
+      await clickB(page, '#modelListBody [data-id="50"] .catalog-row1 .catalog-id');
       await page.waitForSelector('#modelDetailDrawer.open', { timeout: WAIT });
       await page.keyboard.press('Escape');
       const dr1 = await page.waitForFunction(() => !document.getElementById('modelDetailDrawer').classList.contains('open'), null, { timeout: WAIT }).then(() => true, () => false);
       check('A11Y-6 抽屉打开（没有菜单）时按 Esc：抽屉关闭', dr1);
       // 抽屉与菜单同时打开：第一次 Esc 只关菜单、抽屉保持；第二次 Esc 关抽屉
-      await clickB(page, '#modelListBody [data-id="50"] .catalog-row2 .catalog-id');
+      await clickB(page, '#modelListBody [data-id="50"] .catalog-row1 .catalog-id');
       await page.waitForSelector('#modelDetailDrawer.open', { timeout: WAIT });
       await page.evaluate(() => catalogToggleMenu(document.querySelector('#modelListBody [data-id="50"] [data-menu="more"]')));
       const both0 = await st();
@@ -5369,7 +5639,7 @@ async function main(dbPath) {
       await page.fill('#searchKeyword', 'zzz_no_such_model_zzz', { timeout: 3000 });
       const r1 = await roles();
       const emp = await page.evaluate(() => Array.from(document.getElementById('modelListBody').children).map((c) => c.className + '|' + c.getAttribute('role') + '|' + c.textContent));
-      check('LOW-9 空态：搜索无结果时列表只有一个子元素「暂无模型数据」，它也是 role="listitem"', r1.nKids === 1 && r1.kidsOk && J(emp) === J(['catalog-empty|listitem|暂无模型数据']), emp);
+      check('LOW-9 空态：搜索无结果时列表只有一个子元素「没有符合搜索的模型」（R4 三分；旧「暂无模型数据」），它也是 role="listitem"', r1.nKids === 1 && r1.kidsOk && J(emp) === J(['catalog-empty|listitem|没有符合搜索的模型']), emp);
       await page.close();
     });
 
@@ -5377,24 +5647,24 @@ async function main(dbPath) {
     if (want('W93')) console.log('W93 P40 点「清除 N 项」后焦点到「全部模型」');
     if (want('W93')) await segGuard('W93', async () => {
       const { page } = await open(adminN, 'W93', '');
-      const foc = () => page.evaluate(() => { const a = document.activeElement; return { rail: a && a.getAttribute ? a.getAttribute('data-rail') : null, body: a === document.body, head: ((x) => (x ? x.textContent : null))(document.querySelector('#catalogRail .catalog-rail-head')) }; });
-      await clickB(page, '#catalogRail [data-rail="layer:DIM"]');
-      await clickB(page, '#catalogRail [data-catalog-act="rail-clear"]');
+      const foc = () => page.evaluate(() => { const a = document.activeElement; return { rail: a && a.getAttribute ? a.getAttribute('data-rail') : null, body: a === document.body, clear: ((x) => (x ? x.textContent : null))(document.querySelector('#catalogFilterbar [data-catalog-act="rail-clear"]')) }; });
+      await clickB(page, '#catalogFilterbar [data-rail="layer:DIM"]');
+      await clickB(page, '#catalogFilterbar [data-catalog-act="rail-clear"]');
       const f1 = await foc();
-      check('P40 鼠标点「清除 1 项」：焦点在左栏「全部模型」（data-rail="view:"）上，不在 body；头部变回「筛选全部」', f1.rail === 'view:' && !f1.body && f1.head === '筛选全部', f1);
+      check('P40 鼠标点「清除 1 项」：焦点在筛选带「全部模型」（data-rail="view:"）上，不在 body；「清除 N 项」按钮消失（没有筛选）', f1.rail === 'view:' && !f1.body && f1.clear === null, f1);
       await page.evaluate(() => { catalogRailPick('layer:DIM'); catalogRailPick('status:ONLINE'); });
-      check('P40 前置：两个筛选生效，头部按钮是「清除 2 项」', (await page.locator('#catalogRail .catalog-rail-clear').textContent({ timeout: 3000 })) === '清除 2 项');
-      await focusB(page, '#catalogRail .catalog-rail-clear');
+      check('P40 前置：两个筛选生效，头部按钮是「清除 2 项」', (await page.locator('#catalogFilterbar [data-catalog-act="rail-clear"]').textContent({ timeout: 3000 })) === '清除 2 项');
+      await focusB(page, '#catalogFilterbar [data-catalog-act="rail-clear"]');
       await page.keyboard.press('Enter');
       const f2 = await foc();
-      check('P40 键盘聚焦「清除 2 项」按回车：焦点在「全部模型」上、不在 body；两个筛选都清掉', f2.rail === 'view:' && !f2.body && f2.head === '筛选全部' && (await page.evaluate(() => Object.values(catalogFilters).filter((v) => v !== '' && v !== null && v !== undefined).length)) === 0, f2);
+      check('P40 键盘聚焦「清除 2 项」按回车：焦点在「全部模型」上、不在 body；两个筛选都清掉', f2.rail === 'view:' && !f2.body && f2.clear === null && (await page.evaluate(() => Object.values(catalogFilters).filter((v) => v !== '' && v !== null && v !== undefined).length)) === 0, f2);
       await page.setViewportSize({ width: 390, height: 900 });
-      await page.evaluate(() => { catalogRailPick('layer:DIM'); catalogToggleRail(); });
-      await focusB(page, '#catalogRail .catalog-rail-clear');
+      await page.evaluate(() => { catalogRailPick('layer:DIM'); });
+      await focusB(page, '#catalogFilterbar [data-catalog-act="rail-clear"]');
       await page.keyboard.press('Enter');
       const f3 = await foc();
-      const vis3 = await page.evaluate(() => { const x = document.querySelector('#catalogRail [data-rail="view:"]'); return !!x && x.getClientRects().length > 0; });
-      check('P40 390 宽、折叠按钮展开态：键盘清除后焦点在可见的「全部模型」上', f3.rail === 'view:' && !f3.body && vis3, { f3, vis3 });
+      const vis3 = await page.evaluate(() => { const x = document.querySelector('#catalogFilterbar [data-rail="view:"]'); return !!x && x.getClientRects().length > 0; });
+      check('P40 390 宽（筛选带没有折叠态）：键盘清除后焦点在可见的「全部模型」上', f3.rail === 'view:' && !f3.body && vis3, { f3, vis3 });
       await page.close();
     });
 
@@ -5410,18 +5680,18 @@ async function main(dbPath) {
         g.release();
         const hl = await page.waitForSelector(`#modelListBody [data-id="${id}"][data-focus-highlight]`, { state: 'attached', timeout: WAIT }).then(() => true, () => false);
         const lp = await listParts(page); const p = await unPanel(page); const b = await unBtn(page);
-        check(`${label} 放行列表后 highlightModel 先退出未归属模式：面板隐藏、入口 aria-pressed="false"、列表体 / 工具条 / 分页可见；目标 #${id} 在列表里可见且带高亮属性`, hl && p.vis === false && b.pressed === 'false' && lp.body && lp.toolbar && lp.pager && (await page.locator(`#modelListBody [data-id="${id}"]`).first().isVisible()), { hl, p: p.vis, b, lp });
+        check(`${label} 放行列表后 highlightModel 先退出未归属模式：面板隐藏、入口 aria-pressed="false"、列表体 / 「全部收起」按钮 / 分页可见；目标 #${id} 在列表里可见且带高亮属性`, hl && p.vis === false && b.pressed === 'false' && lp.body && lp.toolbar && lp.pager && (await page.locator(`#modelListBody [data-id="${id}"]`).first().isVisible()), { hl, p: p.vis, b, lp });
         await page.close();
       }
     });
 
     // ===== W95–W97 C4d 预筛修复批：LOW-3 窄列余量与 title / LOW-4 返回焦点回退 / LOW-5 验收摘要只算一次 =====
-    // W95 锁的是：①1440 下状态格 / 负责人格的 title 等于完整文字（状态显示文字；映射外原值原样；负责人全名；无负责人「-」不加 title），390 下第二行容器里的徽章与负责人同口径；
-    //   ②768 / 1024（≤1024 档最近验收列 132px）以及 1025 / 1440 下，带「◐ 缺数据验收 / 缺结构验收 + MM-DD」的条目最近验收格 scrollWidth ≤ clientWidth（不截断日期）；
+    // W95 锁的是：①1440 下状态格 / 负责人格的 title 等于完整文字（状态显示文字；映射外原值原样；负责人全名；无负责人「-」不加 title），390 下首行里的徽章（R2b 起没有第二行容器）与负责人格（<768 隐藏、DOM 保留）同口径；
+    //   ②767 / 768 / 1199 / 1200 / 1440（R2b 新断点；最近验收列 132px）下，带「◐ 缺数据验收 / 缺结构验收 + MM-DD」的条目最近验收格 scrollWidth ≤ clientWidth（不截断日期）；
     // W96：≤640 左栏收起时「返回模型列表」把焦点放到折叠按钮（原入口在 display:none 祖先下，focus() 静默失败落回 body）；左栏展开时仍回到 #catalogRailUnowned；
     // W97：验收摘要无法识别的条目，一次渲染只出现 1 条 warn（首行与第二行容器共用一份结果）。
-    // 页内变异（首红落在本段；逐个变异的首红见 fix42b 报告 §变异首红表与 mutlogs/sweep_*.log）：w82-acc-124（≤1024 最近验收列改回 124px） / w82-status-no-title（首行状态格去 title） / w82-badge-no-title（状态徽章去 title）
-    //   w82-owner-no-title（首行负责人格去 title） / w82-owner-m-no-title（第二行负责人去 title） / w95-date-hidden（日期节点隐藏） / w95-date-clip（日期节点固定 20px 裁剪）
+    // 页内变异（首红落在本段；逐个变异的首红见 fix42b 报告 §变异首红表与 mutlogs/sweep_*.log）：w82-acc-124（≤1199 最近验收列改回 124px） / w82-status-no-title（首行状态格去 title） / w82-badge-no-title（状态徽章去 title）
+    //   w82-owner-no-title（首行负责人格去 title） / （w82-owner-m-no-title 随第二行已退役，见 CAT_MUTS 退役块） / w95-date-hidden（日期节点隐藏） / w95-date-clip（日期节点固定 20px 裁剪）
     if (want('W95')) console.log('W95 LOW-3 状态 / 负责人格 title 与最近验收列余量');
     if (want('W95')) await segGuard('W95', async () => {
       const acc95 = (state, at, extra) => Object.assign({ state, at, rows: 1, stages: { structure: 'pass', data: 'pass' }, prevResult: null }, extra || {});
@@ -5436,12 +5706,12 @@ async function main(dbPath) {
       const settle95 = (pg) => pageEvalBounded(pg, () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
       const { page } = await open(adminN, 'W95', '', { beforeGoto: rewriteList(patchRows(P95)) });
       await page.setViewportSize({ width: 1440, height: 900 }); await settle95(page);
-      const T95 = await page.evaluate(() => { const o = {}; ['60', '50', '55'].forEach((id) => { const e = document.querySelector('#modelListBody [data-id="' + id + '"]'); const st = e && e.querySelector('.catalog-row1 > .catalog-status'); const ow = e && e.querySelector('.catalog-row1 > .catalog-owner'); const bg = st && st.querySelector('.u-status-badge'); if (!st || !ow || !bg) { o[id] = { missing: true }; return; } o[id] = { stText: st.textContent, stTitle: st.title, badgeTitle: bg.title, owText: ow.textContent, owTitle: ow.title }; }); return o; });
+      const T95 = await page.evaluate(() => { const o = {}; ['60', '50', '55'].forEach((id) => { const e = document.querySelector('#modelListBody [data-id="' + id + '"]'); const st = e && e.querySelector('.catalog-row1 > .catalog-status'); const ow = e && e.querySelector('.catalog-row1 .catalog-owner'); const bg = st && st.querySelector('.u-status-badge'); if (!st || !ow || !bg) { o[id] = { missing: true }; return; } o[id] = { stText: st.textContent, stTitle: st.title, badgeTitle: bg.title, owText: ow.textContent, owTitle: ow.title }; }); return o; });
       check('W95 1440：#60（状态 ARCHIVED，映射外原值）状态格 title 与徽章 title 都是「ARCHIVED」，负责人格 title 是完整全名「' + OWN95 + '」', T95[60].stText === 'ARCHIVED' && T95[60].stTitle === 'ARCHIVED' && T95[60].badgeTitle === 'ARCHIVED' && T95[60].owText === OWN95 && T95[60].owTitle === OWN95, T95[60]);
-      check('W95 1440：#55（ONLINE → 已上线）状态格 title「已上线」；#50 无负责人（显示「-」）不加 title', T95[55].stText === '已上线' && T95[55].stTitle === '已上线' && T95[55].badgeTitle === '已上线' && T95[50].owText === '-' && T95[50].owTitle === '', { t55: T95[55], t50: T95[50] });
-      for (const w of [768, 1024, 1025, 1440]) {
+      check('W95 1440：#55（ONLINE → 已上线）状态格 title「已上线」；#50 无负责人（显示「—」，R4 起 U+2014，旧为「-」）不加 title', T95[55].stText === '已上线' && T95[55].stTitle === '已上线' && T95[55].badgeTitle === '已上线' && T95[50].owText === '—' && T95[50].owTitle === '', { t55: T95[55], t50: T95[50] });
+      for (const w of [767, 768, 1199, 1200, 1440]) {   // R2b 第 3 批：宽度表按新断点 767 / 768 / 1199 / 1200 / 1440（原 768 / 1024 / 1025 / 1440 是旧 1024 / 640 断点）
         await page.setViewportSize({ width: w, height: 900 }); await settle95(page);
-        const A = await page.evaluate(() => { const o = {}; ['58', '62'].forEach((id) => { const c = document.querySelector('#modelListBody [data-id="' + id + '"] .catalog-row1 > .catalog-acc'); if (!c) { o[id] = { text: '', sw: 0, cw: 0, missing: true }; return; } o[id] = { text: c.textContent, sw: c.scrollWidth, cw: c.clientWidth }; }); return o; });
+        const A =await page.evaluate(() => { const o = {}; ['58', '62'].forEach((id) => { const c = document.querySelector('#modelListBody [data-id="' + id + '"] .catalog-row1 > .catalog-acc'); if (!c) { o[id] = { text: '', sw: 0, cw: 0, missing: true }; return; } o[id] = { text: c.textContent, sw: c.scrollWidth, cw: c.clientWidth }; }); return o; });
         check(`W95 ${w}：#58「◐ 缺数据验收 03-07」/ #62「◐ 缺结构验收 03-08」的最近验收格 scrollWidth ≤ clientWidth（日期不被截断；格宽 ≥ 132）`, A[58].text.indexOf('◐ 缺数据验收') === 0 && A[58].text.indexOf('03-07') > 0 && A[62].text.indexOf('◐ 缺结构验收') === 0 && A[62].text.indexOf('03-08') > 0 && A[58].sw <= A[58].cw && A[62].sw <= A[62].cw && A[58].cw >= 131.5, A);
         // 42Tb-M2：日期节点自己的可见性 / 尺寸 / 不溢出 / 不越出验收格（父格 textContent 与 scrollWidth 挡不住「日期被隐藏」或「日期被固定宽度子节点截断」）；用 Range 量日期文本矩形
         const D95 = await page.evaluate(() => { const o = {}; ['58', '62'].forEach((id) => { const c = document.querySelector('#modelListBody [data-id="' + id + '"] .catalog-row1 > .catalog-acc'); const d = c && c.querySelector('.catalog-acc-date'); if (!d) { o[id] = { missing: true }; return; } const cs = getComputedStyle(d); const dr = d.getBoundingClientRect(); const cr = c.getBoundingClientRect(); const rg = document.createRange(); rg.selectNodeContents(d); const tr = rg.getBoundingClientRect(); o[id] = { text: d.textContent, disp: cs.display, vis: cs.visibility, w: Math.round(dr.width * 10) / 10, h: Math.round(dr.height * 10) / 10, sw: d.scrollWidth, cw: d.clientWidth, dRight: Math.round(dr.right * 10) / 10, tRight: Math.round(tr.right * 10) / 10, tW: Math.round(tr.width * 10) / 10, cRight: Math.round(cr.right * 10) / 10 }; }); return o; });
@@ -5449,13 +5719,13 @@ async function main(dbPath) {
         check(`W95 ${w}：#58「03-07」/ #62「03-08」的日期节点（.catalog-acc-date）自己可见（display ≠ none、visibility = visible）、宽高 > 0、不溢出（scrollWidth ≤ clientWidth + 1、文本矩形宽 ≤ 节点宽）、右沿 ≤ 最近验收格右沿 + 0.5`, dateOk(D95[58], '03-07') && dateOk(D95[62], '03-08'), D95);
       }
       await page.setViewportSize({ width: 390, height: 900 }); await settle95(page);
-      const M95 = await page.evaluate(() => { const o = {}; ['60', '50'].forEach((id) => { const m = document.querySelector('#modelListBody [data-id="' + id + '"] .catalog-mobile-meta'); const bg = m && m.querySelector('.u-status-badge'); const ow = m && m.querySelector('.catalog-owner-m'); if (!bg || !ow) { o[id] = { missing: true }; return; } o[id] = { badgeTitle: bg.title, ownText: ow.textContent, ownTitle: ow.title }; }); return o; });
-      check('W95 390：第二行容器里 #60 的状态徽章 title「ARCHIVED」、负责人 title 是全名；#50 无负责人「-」不加 title（与首行同口径）', M95[60].badgeTitle === 'ARCHIVED' && M95[60].ownText === OWN95 && M95[60].ownTitle === OWN95 && M95[50].ownText === '-' && M95[50].ownTitle === '', M95);
+      const M95 = await page.evaluate(() => { const o = {}; ['60', '50'].forEach((id) => { const e = document.querySelector('#modelListBody [data-id="' + id + '"]'); const st = e && e.querySelector('.catalog-row1 > .catalog-status'); const bg = st && st.querySelector('.u-status-badge'); const ow = e && e.querySelector('.catalog-row1 .catalog-owner'); if (!bg || !ow) { o[id] = { missing: true }; return; } o[id] = { badgeTitle: bg.title, badgeShown: bg.getClientRects().length > 0, ownText: ow.textContent, ownTitle: ow.title, ownShown: ow.getClientRects().length > 0 }; }); return o; });
+      check('W95 390（<768）：首行里 #60 的状态徽章可见、title「ARCHIVED」；负责人格（<768 隐藏，DOM 里保留）title 是全名；#50 无负责人「—」不加 title（与宽屏同口径；R4 起 U+2014）', M95[60].badgeTitle === 'ARCHIVED' && M95[60].badgeShown === true && M95[60].ownShown === false && M95[60].ownText === OWN95 && M95[60].ownTitle === OWN95 && M95[50].ownText === '—' && M95[50].ownTitle === '', M95);
       await page.close();
     });
 
     // 页内变异（首红落在本段；逐个变异的首红见 fix42b 报告 §变异首红表与 mutlogs/sweep_*.log）：w86-leave-no-toggle-fallback（W96）
-    if (want('W96')) console.log('W96 LOW-4 ≤640 左栏收起时「返回模型列表」的焦点');
+    if (want('W96')) console.log('W96 LOW-4 390 宽「返回模型列表」的焦点（回到未归属开关）');
     if (want('W96')) await segGuard('W96', async () => {
       const ROWS96 = [
         { id: 961, obj_type: 'PROC', schema_name: 'dbo', obj_name: 'usp_w96a', summary: '摘要甲', verified_at: '2026-03-01 08:00:00', badges: { doc: 'consistent', reg: 'consistent' } },
@@ -5465,24 +5735,16 @@ async function main(dbPath) {
       const { page } = await open(adminN, 'W96', '', { beforeGoto: both(unRoute(un, async () => ({ json: ROWS96 })), async (pg) => { await pg.setViewportSize({ width: 390, height: 900 }); }) });
       // 点击一律有界：元素 3 秒内不可见 / 点不到 = 记一条失败并返回 false，依赖它的后续点击跳过（不等默认 30 秒、不抛异常崩掉用例）
       const clk96 = async (sel, label) => { try { await page.locator(sel).first().waitFor({ state: 'visible', timeout: 3000 }); await clickC(page, sel, { timeout: 3000 }); return true; } catch (e) { check(label + '：可点击（点不到 = 判红）', false, String(e && e.message).split(String.fromCharCode(10))[0]); return false; } };
-      const act96 = () => page.evaluate(() => { const a = document.activeElement; const un0 = document.getElementById('catalogRailUnowned'); return { onBody: a === document.body, onToggle: !!a && a.classList.contains('catalog-rail-toggle'), onUnowned: !!a && a.id === 'catalogRailUnowned', tag: a ? a.tagName + '#' + a.id + '.' + String(a.className).split(' ')[0] : null, unShown: !!un0 && un0.getClientRects().length > 0, mode: document.getElementById('modelListSection').classList.contains('is-unowned') }; });
+      const act96 = () => page.evaluate(() => { const a = document.activeElement; const un0 = document.getElementById('catalogRailUnowned'); return { onBody: a === document.body, onUnowned: !!a && a.id === 'catalogRailUnowned', tag: a ? a.tagName + '#' + a.id + '.' + String(a.className).split(' ')[0] : null, unShown: !!un0 && un0.getClientRects().length > 0, mode: document.getElementById('modelListSection').classList.contains('is-unowned') }; });
       check('W96 前置：390 打开、未归属对象 2 行已到达', await waitUnCount(page, '2'));
-      // 对照：左栏展开时返回 → 焦点仍在 #catalogRailUnowned
-      let ok96 = await clk96('.catalog-rail-toggle', 'W96 点折叠按钮（展开）');
-      if (ok96) ok96 = await clk96('#catalogRailUnowned', 'W96 点未归属入口（进入模式）');
+      // #250 R2a：筛选带没有折叠态，开关在 390 宽下一直可见，不再有「左栏收起 → 回焦折叠按钮」的退路；这里只验 390 宽下从面板「返回」回到开关
+      let ok96 = await clk96('#catalogRailUnowned', 'W96 点未归属开关（进入模式）');
       check('W96 前置：进入未归属模式（表格 2 行）', await waitUnRows(page, 2));
-      if (ok96) ok96 = await clk96('#catalogUnownedPanel [data-catalog-act="unowned-back"]', 'W96 点「返回模型列表」（左栏展开）');
-      const a1 = await act96();
-      check('W96 对照：左栏展开时点「返回模型列表」→ 已退出未归属模式，焦点回到左栏入口 #catalogRailUnowned（不是 body）', a1.unShown && !a1.mode && a1.onUnowned && !a1.onBody, a1);
-      // 目标场景：展开左栏 → 进入未归属模式 → 收起左栏 → 点「返回模型列表」
-      if (ok96) ok96 = await clk96('#catalogRailUnowned', 'W96 点未归属入口（再次进入模式）');
-      check('W96 前置：再次进入未归属模式', await waitUnRows(page, 2));
-      if (ok96) ok96 = await clk96('.catalog-rail-toggle', 'W96 点折叠按钮（收起）');
       const pre = await act96();
-      check('W96 前置：左栏已收起（#catalogRailUnowned 没有盒子）、仍在未归属模式', !pre.unShown && pre.mode, pre);
-      if (ok96) ok96 = await clk96('#catalogUnownedPanel [data-catalog-act="unowned-back"]', 'W96 点「返回模型列表」（左栏收起）');
+      check('W96 前置：390 宽下未归属开关有盒子（可见）、已在未归属模式', pre.unShown && pre.mode, pre);
+      if (ok96) ok96 = await clk96('#catalogUnownedPanel [data-catalog-act="unowned-back"]', 'W96 点「返回模型列表」（390 宽）');
       const a2 = await act96();
-      check('W96 ≤640 左栏收起时点「返回模型列表」→ 已退出未归属模式，document.activeElement 是左栏折叠按钮 .catalog-rail-toggle（不是 body）', !a2.mode && a2.onToggle && !a2.onBody, a2);
+      check('W96 390 宽点「返回模型列表」→ 已退出未归属模式，document.activeElement 是未归属开关 #catalogRailUnowned（不是 body）', a2.unShown && !a2.mode && a2.onUnowned && !a2.onBody, a2);
       await page.close();
     });
 
@@ -5499,8 +5761,8 @@ async function main(dbPath) {
         await settle97(page);
         const warnsAll = msgs97.filter((m) => m[0] === 'warning' && /验收摘要无法识别/.test(m[1]));
         const warns103 = warnsAll.filter((m) => /验收摘要无法识别（模型 103）/.test(m[1]));
-        const titles = await page.evaluate(() => { const e = document.querySelector('#modelListBody [data-id="103"]'); const a1 = e && e.querySelector('.catalog-row1 > .catalog-acc'); const a2 = e && e.querySelector('.catalog-mobile-meta .catalog-acc-m'); return { row1: a1 ? a1.title : null, mobile: a2 ? a2.title : null }; });
-        check(`W97 ${w}：#103 验收摘要无法识别——重画一次列表，「验收摘要无法识别（模型 103）」warn 恰 1 条（全部同类 warn 也恰 1 条）；首行与第二行容器的验收格都带 title「验收摘要无法识别」`, warns103.length === 1 && warnsAll.length === 1 && titles.row1 === '验收摘要无法识别' && titles.mobile === '验收摘要无法识别', { n103: warns103.length, nAll: warnsAll.length, titles });
+        const titles = await page.evaluate(() => { const e = document.querySelector('#modelListBody [data-id="103"]'); const a1 = e && e.querySelector('.catalog-row1 > .catalog-acc'); const n2 = e ? e.querySelectorAll('.catalog-acc').length : -1; return { row1: a1 ? a1.title : null, accCells: n2 }; });
+        check(`W97 ${w}：#103 验收摘要无法识别——重画一次列表，「验收摘要无法识别（模型 103）」warn 恰 1 条（全部同类 warn 也恰 1 条）；首行的验收格（R2b 起条目里只有这一份）带 title「验收摘要无法识别」`, warns103.length === 1 && warnsAll.length === 1 && titles.row1 === '验收摘要无法识别' && titles.accCells === 1, { n103: warns103.length, nAll: warnsAll.length, titles });
       }
       await page.close();
     });
@@ -5512,10 +5774,16 @@ async function main(dbPath) {
     //   ①第二行与元数据容器的全部可见子项右沿 ≤ 各自容器右沿 + 0.5、容器不越出条目、条目不越出列表区；②整页（documentElement）与列表区（#modelListSection / #modelListBody）无横向滚动；
     //   ③前提：长业务域元素真的被截断（scrollWidth > clientWidth），否则这个宽度没有判别力。业务域 title 在映射到达前（= 代码）与到达后（= 名称）都等于当时的完整显示文字；空值「未设置」不加 title。
     // 页内变异（首红落在本段；逐个变异的首红见 fix42b 报告 §变异首红表与 mutlogs/sweep_*.log）：w98-owner-m-no-constraint（删 owner-m 约束） / w98-badge-no-constraint（删 .catalog-status-m 约束）
-    //   w98-domain-no-constraint（删基础层 .catalog-domain 收缩规则） / w98-meta-no-min0（元数据容器去 min-width:0） / w98-badge-out-of-wrap（徽章挪出包装层） / w98-domain-no-title（首次渲染不写 title）
+    //   w98-meta-no-min0（元数据容器去 min-width:0） / w98-badge-out-of-wrap（徽章挪出包装层） / w98-domain-no-title（首次渲染不写 title）
     //   w98-domain-title-stale（映射到达后不同步 title） / w98-domain-unset-title（「未设置」也写 title）
-    //   w98-domain-title-rawcode（首次渲染把原始代码写进 title：只有映射到达后重渲染那条分得出） / w98-impl-auto（.catalog-impl 改回 1 1 auto：「未设置」在 641 及以上被挤出省略号）
-    if (want('W98')) console.log('W98 第二行长字符串不越界（长负责人 / 长状态 / 映射内外长业务域；320–1025）');
+    //   w98-domain-title-rawcode（首次渲染把原始代码写进 title：只有映射到达后重渲染那条分得出）
+    // #250 R2b 改写：第二行退役，长负责人 / 长状态 / 映射内外长业务域都在首行各自的格里；宽度矩阵改为 320 / 360 / 390 / 767 / 768 / 1024 / 1199 / 1200 / 1440，上面的「第二行 / 元数据容器 / ≤640」是 C4d-b 原文，以本改写为准；
+    //   w98-owner-m-no-constraint / w98-badge-no-constraint / w98-meta-no-min0 / w98-badge-out-of-wrap 已退役；w98-domain-no-constraint / w98-impl-auto 迁到单行格子的收缩规则（见 CAT_MUTS 退役说明）。
+    // #250 R2b 收口批 FB-e 新增（首红落在本段；逐个首红见 FB-e 报告变异表）：w98-status-fixed-72（<768 状态格改回固定 72px：长状态放不下） / w98-entry-overflow-hidden（条目加 overflow:hidden：同上，⋯ 菜单被切）
+    //   w98-comment-clip（中文名省略号改 clip：768 档中文名被裁看不出省略号）
+    //   R3a FB-f 新增：w98-menu-below-viewport（菜单 top:3000px，盒子可见但整个落在视口下方；只有「菜单纵向不越出视口」那一句判红，shown98 不变）
+    //   R3a 新增：w98-menu-visibility-hidden（⋯ 菜单 visibility:hidden，保留盒子与坐标；菜单可见性等待结果与计算 visibility 计入断言） / w98-status-badge-clip（<768 状态徽章 max-width:20px + overflow:hidden：状态格与徽章盒子都没越界，徽章内部文字被裁）
+    if (want('W98')) console.log('W98 首行长字符串不越界（长负责人 / 长状态 / 映射内外长业务域；320–1440）');
     if (want('W98')) await segGuard('W98', async () => {
       const LONGOWN = 'abcdefghijklmnopqrstuvwxyzabcdefghijklmn';
       const LONGDOM = 'dom_unmapped_long_code_xxxxxxxxxxxxxxxxxxxx';   // 映射外的长代码
@@ -5523,7 +5791,14 @@ async function main(dbPath) {
       const LONGNAME = '这是一个非常非常长的业务域名称用来测试省略号显示效果';   // 映射内的长名称（22 个汉字）
       const LONGST = 'STATUSSTATUSSTATUSSTATUSSTATUSSTATUSSTAT';
       const IDS98 = ['50', '53', '55', '58', '60', '62', '65'];
-      const P98 = { 50: { tech_owner: LONGOWN }, 53: { status: LONGST, domain: MAPCODE }, 55: { domain: LONGDOM }, 58: { status: LONGST }, 60: { domain: '' }, 62: { tech_owner: LONGOWN, domain: LONGDOM, status: LONGST }, 65: { domain: MAPCODE } };
+      // FB-e B2-M2：实现说明夹具 = 首句（≥ 60 个连续拉丁字符、没有句末符，1200 以上实现说明格 120px 放不下，保证被裁）+「。」+ 带独立标记的第二句；
+      //   产品的首句切分规则（ModelCatalogCore.firstSentence）= 第一个「。」或「；」之前，所以格内文字应 = 手写首句，title 应 = 手写全文
+      const LONGIMPL_FIRST = 'impl_note_long_text_without_any_sentence_stop_xxxxxxxxxxxxxxxxxxxxxxxx';
+      const LONGIMPL_SECOND = 'SECOND_SENTENCE_MARK_fb_e';
+      const LONGIMPL = LONGIMPL_FIRST + '。' + LONGIMPL_SECOND;
+      const LONGCMT = '这是一个很长很长的模型中文名称用来测试模型格被压窄后的省略号';   // 30 个汉字：768 档模型格内容宽约 96px，放不下
+      const MIDST = '待业务方核对口径';   // FB-e A-M2：映射外的 8 个汉字状态值（真实会出现的长度），<768 必须完整可读
+      const P98 = { 50: { tech_owner: LONGOWN, impl_note: LONGIMPL, table_comment: LONGCMT }, 53: { status: LONGST, domain: MAPCODE }, 55: { domain: LONGDOM }, 58: { status: LONGST }, 60: { domain: '', status: MIDST }, 62: { tech_owner: LONGOWN, domain: LONGDOM, status: LONGST }, 65: { domain: MAPCODE } };
       const g98 = gate();   // 扣住 /api/domains：先在「代码」状态下量一轮，放行后在「名称」状态下再量一轮
       const domStub = async (pg) => { await pg.route(isDomains, async (route) => { await g98.p; await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([{ code: MAPCODE, name: LONGNAME }]) }); }); };
       const settle98 = (pg) => pageEvalBounded(pg, () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
@@ -5533,41 +5808,140 @@ async function main(dbPath) {
         const R = (e) => e.getBoundingClientRect();
         const vis = (e) => { const cs = getComputedStyle(e); return cs.display !== 'none' && cs.visibility !== 'hidden' && e.getClientRects().length > 0; };
         const desc = (e) => e.tagName + (e.className && typeof e.className === 'string' ? '.' + e.className.split(' ')[0] : '');
-        const bad = []; const seen = {}; const dom = {};
+        const bad = []; const chainBad = []; const seen = {}; const dom = {}; const clipMap = {};
         const sec = document.getElementById('modelListSection'); const body = document.getElementById('modelListBody');
         const sr = R(sec);
         ids.forEach((id) => {
-          const en = document.querySelector('#modelListBody [data-id="' + id + '"]'); const row2 = en && en.querySelector('.catalog-row2'); const meta = en && en.querySelector('.catalog-mobile-meta'); const dm = en && en.querySelector('.catalog-domain');
-          if (!en || !row2 || !meta || !dm) { seen[id] = { missing: true }; return; }
-          const er = R(en);
+          // #250 R2b：第二行与元数据容器退役，长字符串都落在首行各自的格子里（业务域格 / 负责人格 / 状态格；R2c 起没有实现说明格）：格内可见后代右沿 ≤ 格右沿 + 0.5，格右沿 ≤ 首行右沿 + 0.5，首行不越出条目，条目不越出列表区
+          const en = document.querySelector('#modelListBody [data-id="' + id + '"]'); const row1 = en && en.querySelector('.catalog-row1'); const dm = en && en.querySelector('.catalog-domain'); const ow = en && en.querySelector('.catalog-owner'); const obox = en && en.querySelector('.catalog-ownerbox');
+          if (!en || !row1 || !dm || !ow || !obox) { seen[id] = { missing: true }; return; }
+          const er = R(en); const r1r = R(row1);
           if (er.right > sr.right + 0.5) bad.push('#' + id + ' 条目右沿 ' + Math.round(er.right * 10) / 10 + ' > 列表区右沿 ' + Math.round(sr.right * 10) / 10);
-          seen[id] = { meta: vis(meta), kids2: Array.from(row2.children).filter(vis).length, kidsM: Array.from(meta.children).filter(vis).length };
-          dom[id] = { sw: dm.scrollWidth, cw: dm.clientWidth };
-          [[row2, 'row2'], [meta, 'meta']].forEach(([box, nm]) => {
-            if (!vis(box)) return;
-            const br = R(box);
-            if (br.right > er.right + 0.5) bad.push('#' + id + ' ' + nm + ' 容器右沿 ' + Math.round(br.right * 10) / 10 + ' > 条目右沿 ' + Math.round(er.right * 10) / 10);
-            Array.from(box.children).filter(vis).forEach((k) => { const kr = R(k); if (kr.right > br.right + 0.5) bad.push('#' + id + ' ' + nm + ' > ' + desc(k) + ' 右沿 ' + Math.round(kr.right * 10) / 10 + ' > 容器右沿 ' + Math.round(br.right * 10) / 10); });
-          });
+          if (r1r.right > er.right + 0.5) bad.push('#' + id + ' 首行右沿 ' + Math.round(r1r.right * 10) / 10 + ' > 条目右沿 ' + Math.round(er.right * 10) / 10);
+          seen[id] = { domVis: vis(dm), ownVis: vis(ow), kids: Array.from(row1.children).filter(vis).length };
+          dom[id] = { sw: dm.scrollWidth, cw: dm.clientWidth, osw: ow.scrollWidth, ocw: ow.clientWidth };
+          // 每个格两支判据（主会话裁定，#250 R2b 第 1b 批）：
+          //   (a) 格的 overflow-x 不是 hidden / clip：可见后代右沿 ≤ 格右沿 + 0.5（原判据）；
+          //   (b) 格的 overflow-x 是 hidden / clip：只允许出现在白名单格上（状态 .catalog-status / 业务域 .catalog-domain / 负责人 .catalog-owner / 更新时间 .catalog-updated / 上游·下游 .catalog-rel / 最近验收 .catalog-acc；
+          //       表名所在的 .catalog-main、展开、分层、操作区本来就不裁剪，出现裁剪即判红——防止给任意格加 overflow:hidden 绕开 (a)）；白名单格里状态 / 业务域 / 负责人允许内容被裁，但被裁时格自己必须带 title 且 = 完整显示文字
+          //       （状态 = 徽章显示名，业务域 / 负责人 = 格文字）；更新时间 / 上游·下游 / 最近验收不允许被裁（scrollWidth ≤ clientWidth + 1 且后代不越出）
+          const WL98 = ['catalog-status', 'catalog-domain', 'catalog-owner', 'catalog-updated', 'catalog-rel', 'catalog-acc'];
+          const TITLED98 = ['catalog-status', 'catalog-domain', 'catalog-owner'];
+          const norm98 = (s) => String(s === null || s === undefined ? '' : s).replace(/\s+/g, '');
+          const clipB = [];
+          const checkCell = (cell, top) => {
+            const cr = R(cell);
+            if (top && cr.right > r1r.right + 0.5) bad.push('#' + id + ' 首行格 ' + desc(cell) + ' 右沿 ' + Math.round(cr.right * 10) / 10 + ' > 首行右沿 ' + Math.round(r1r.right * 10) / 10);
+            const ox = getComputedStyle(cell).overflowX; const clip = ox === 'hidden' || ox === 'clip';
+            let exceed = false; const exceedMsg = [];
+            cell.querySelectorAll('*').forEach((k) => { if (!vis(k)) return; const kr = R(k); if (kr.width === 0 && kr.height === 0) return; if (kr.right > cr.right + 0.5) { exceed = true; exceedMsg.push('#' + id + ' ' + desc(cell) + ' > ' + desc(k) + ' 右沿 ' + Math.round(kr.right * 10) / 10 + ' > 格右沿 ' + Math.round(cr.right * 10) / 10); } });
+            if (!clip) {
+              exceedMsg.forEach((m) => bad.push(m));
+              // 不裁剪的格自己的内容也不能外溢（文字溢出不产生元素后代，右沿判据看不到；overflow:visible 时 scrollWidth > clientWidth 就是文字压到了隔壁格）
+              if (cell.scrollWidth > cell.clientWidth + 1) bad.push('#' + id + ' ' + desc(cell) + ' 不裁剪但内容外溢：scrollWidth ' + cell.scrollWidth + ' > clientWidth ' + cell.clientWidth);
+              return;
+            }
+            const kind = WL98.filter((c) => cell.classList.contains(c))[0];
+            if (!kind) { bad.push('#' + id + ' ' + desc(cell) + ' 不在白名单却带 overflow-x:' + ox); return; }
+            const clipped = exceed || cell.scrollWidth > cell.clientWidth + 1;
+            if (!clipped) return;
+            if (TITLED98.indexOf(kind) < 0) { bad.push('#' + id + ' ' + kind + ' 格被裁剪（不允许）：scrollWidth ' + cell.scrollWidth + ' > clientWidth ' + cell.clientWidth); return; }
+            const ttl = cell.getAttribute('title'); const txt = cell.textContent.trim();
+            const titleOk = (ttl !== null && ttl !== '' && ttl === (kind === 'catalog-status' ? txt : cell.textContent));
+            clipB.push(kind.replace('catalog-', ''));
+            if (!titleOk) bad.push('#' + id + ' ' + kind + ' 格被裁剪但 title 不是完整显示文字：title=' + J98(ttl) + ' 文字=' + J98(txt));
+          };
+          const J98 = (v) => JSON.stringify(v);
+          Array.from(row1.children).filter(vis).forEach((cell) => checkCell(cell, true));
+          Array.from(obox.children).filter(vis).forEach((cell) => checkCell(cell, false));
+          clipMap[id] = clipB;
+          // FB-e B2-M1：祖先链——表名入口与 ⋯ 触发按钮各自的全部祖先（直到列表区 #modelListBody，含它）都不能带 overflow-x / overflow-y 为 hidden / clip：⋯ 菜单是条目内的绝对定位元素，
+          //   任何一层祖先裁剪都会把菜单（或表名入口的焦点框）切掉；字段文字自身（表名按钮本身、各数据格）的合法裁剪不在这条链上（链从按钮的父节点起算）
+          const chain = (el, label) => { for (let p = el.parentElement; p; p = p.parentElement) { const cs = getComputedStyle(p); const ox = cs.overflowX; const oy = cs.overflowY; if (ox === 'hidden' || ox === 'clip' || oy === 'hidden' || oy === 'clip') chainBad.push('#' + id + ' ' + label + ' 的祖先 ' + desc(p) + ' overflow=' + ox + '/' + oy); if (p === body) return true; } return false; };
+          const ob = en.querySelector('.model-open-btn'); const tg = en.querySelector('[data-menu="more"]');
+          if (!ob || !tg) chainBad.push('#' + id + ' 缺表名入口或 ⋯ 触发按钮（' + !!ob + '/' + !!tg + '）');
+          else { const a = chain(ob, '表名入口'); const b2 = chain(tg, '⋯ 触发按钮'); if (!a || !b2) chainBad.push('#' + id + ' 祖先链没有走到 #modelListBody（' + a + '/' + b2 + '）'); }
         });
         const de = document.documentElement;
-        return { bad, seen, dom, secSW: sec.scrollWidth, secCW: sec.clientWidth, bodySW: body.scrollWidth, bodyCW: body.clientWidth, docSW: de.scrollWidth, docCW: de.clientWidth, iw: window.innerWidth };
+        return { bad, chainBad, seen, dom, clipMap, secSW: sec.scrollWidth, secCW: sec.clientWidth, bodySW: body.scrollWidth, bodyCW: body.clientWidth, docSW: de.scrollWidth, docCW: de.clientWidth, iw: window.innerWidth };
+      };
+      // FB-e A-M2：<768 状态格读数（每个 id 一份）：格没被裁、徽章文字 = 期望、徽章落在格内、最近验收格有盒子且在条目内
+      const STATUS98 = (ids) => {
+        const R = (e) => e.getBoundingClientRect(); const out = {};
+        const WANT = { 60: '待业务方核对口径', 58: 'STATUSSTATUSSTATUSSTATUSSTATUSSTATUSSTAT' };
+        ids.forEach((id) => {
+          const en = document.querySelector('#modelListBody [data-id="' + id + '"]'); const st = en && en.querySelector('.catalog-status'); const b = st && st.querySelector('.u-status-badge'); const acc = en && en.querySelector('.catalog-acc');
+          if (!en || !st || !b || !acc) { out[id] = { missing: true }; return; }
+          const sr = R(st); const br = R(b); const ar = R(acc); const er = R(en);
+          // R3a 142-R-L2：徽章自己承载文字（.u-status-badge 直接含文字节点）——自身 scrollWidth ≤ clientWidth + 1，文字范围（Range）右沿也不越出徽章右沿；徽章带窄 max-width + overflow:hidden 时，状态格与徽章盒子都满足上面几条，内部长状态却已被裁掉
+          const brg = document.createRange(); brg.selectNodeContents(b); const trr = brg.getBoundingClientRect();
+          out[id] = { badgeNoClip: b.scrollWidth <= b.clientWidth + 1 && trr.right <= br.right + 0.5, bsw: b.scrollWidth, bcw: b.clientWidth, textRight: Math.round(trr.right), badgeRight: Math.round(br.right), clipped: st.scrollWidth > st.clientWidth + 1, textOk: b.textContent === WANT[id], badgeIn: br.left >= sr.left - 0.5 && br.right <= sr.right + 0.5, accVisible: ar.width > 0 && ar.height > 0 && ar.left >= er.left - 0.5 && ar.right <= er.right + 0.5, sw: st.scrollWidth, cw: st.clientWidth, cell: [Math.round(sr.left), Math.round(sr.right)], badge: [Math.round(br.left), Math.round(br.right)], acc: [Math.round(ar.left), Math.round(ar.right)] };
+        });
+        return out;
+      };
+      // FB-e B2-M1：⋯ 菜单矩形不被切
+      const MENU98 = (menuId) => {
+        const R = (e) => e.getBoundingClientRect(); const m = document.getElementById(menuId);
+        if (!m) return { missing: true };
+        const mr = R(m); const bad = [];
+        if (mr.width === 0 || mr.height === 0) bad.push('菜单矩形为 0');
+        // R3a 142-R-M1：计算可见性（visibility:hidden 的菜单保留盒子和坐标，只看矩形会漏）+ 纵向在视口内（菜单整个落到视口下方 / 上方、又没碰到祖先裁剪边界时，横向检查看不出来）
+        const mcs = getComputedStyle(m);
+        if (mcs.visibility !== 'visible') bad.push('菜单计算 visibility = ' + mcs.visibility);
+        if (mcs.display === 'none') bad.push('菜单计算 display = none');
+        if (mr.top < -0.5 || mr.bottom > window.innerHeight + 0.5) bad.push('菜单纵向越出视口：' + Math.round(mr.top) + '–' + Math.round(mr.bottom) + ' / ' + window.innerHeight);
+        if (mr.left < -0.5 || mr.right > window.innerWidth + 0.5) bad.push('菜单横向越出视口：' + Math.round(mr.left) + '–' + Math.round(mr.right) + ' / ' + window.innerWidth);
+        for (let p = m.parentElement; p && p !== document.documentElement; p = p.parentElement) {
+          const cs = getComputedStyle(p);
+          if (cs.overflowX !== 'visible' || cs.overflowY !== 'visible') { const pr = R(p); if (mr.left < pr.left - 0.5 || mr.right > pr.right + 0.5 || mr.top < pr.top - 0.5 || mr.bottom > pr.bottom + 0.5) bad.push('菜单被祖先 ' + p.tagName + (typeof p.className === 'string' && p.className ? '.' + p.className.split(' ')[0] : '') + ' 的裁剪矩形切掉'); }
+        }
+        return { bad, rect: [Math.round(mr.left), Math.round(mr.right), Math.round(mr.top), Math.round(mr.bottom)] };
       };
       const TIT98 = (ids) => { const o = {}; ids.forEach((id) => { const e = document.querySelector('#modelListBody [data-id="' + id + '"] .catalog-domain'); o[id] = e ? { text: e.textContent, title: e.getAttribute('title') } : { missing: true }; }); return o; };
-      const WIDTHS98 = [320, 360, 390, 640, 641, 768, 1025];
+      const WIDTHS98 = [320, 360, 390, 767, 768, 1024, 1199, 1200, 1440];
       check('W98 前提：映射内名称 ≥ 18 个汉字（' + LONGNAME.length + '）、映射外代码 ≥ 40 字符（' + LONGDOM.length + '）、长负责人 / 长状态 40 个连续拉丁字符', LONGNAME.length >= 18 && LONGDOM.length >= 40 && LONGOWN.length === 40 && LONGST.length === 40, { name: LONGNAME.length, dom: LONGDOM.length });
       const widthLoop98 = async (state) => {
         const tag = state === 'pre' ? '映射到达前（显示代码）' : '映射到达后（显示名称）';
         for (const w of WIDTHS98) {
           await page.setViewportSize({ width: w, height: 900 }); await settle98(page);
           const g = await page.evaluate(GEO98, IDS98);
-          const seenOk = g.iw === w && IDS98.every((id) => g.seen[id] && !g.seen[id].missing && g.seen[id].kids2 >= 4 && (w <= 640 ? g.seen[id].meta && g.seen[id].kidsM >= 3 : !g.seen[id].meta));
-          check(`W98 ${w} ${tag}：第二行${w <= 640 ? '与第二行元数据容器' : ''}的每个可见子项右沿 ≤ 各自容器右沿 + 0.5，容器不越出条目、条目不越出列表区（#50 #53 #55 #58 #60 #62 #65）；前提：${w <= 640 ? '元数据容器可见、两层子项都有' : '元数据容器不显示、第二行有 ≥ 4 个可见子项'}`, seenOk && g.bad.length === 0, { iw: g.iw, seen: g.seen, bad: g.bad.slice(0, 8) });
+          const seenOk = g.iw === w && IDS98.every((id) => g.seen[id] && !g.seen[id].missing && g.seen[id].domVis === (w >= 768) && g.seen[id].ownVis === (w >= 768) && g.seen[id].kids >= 6);
+          check(`W98 ${w} ${tag}：首行每个格（业务域 / 负责人·最后更新 / 状态 / 主列 / 操作）：不裁剪的格内可见后代右沿 ≤ 格右沿 + 0.5；裁剪（overflow-x hidden / clip）的格必须在白名单内，且被裁时 title = 完整显示文字；格不越出首行、首行不越出条目、条目不越出列表区（#50 #53 #55 #58 #60 #62 #65）；前提：${w >= 768 ? '业务域格与负责人格可见' : '业务域格与负责人格已隐藏（<768）'}、首行有 ≥ 6 个可见格`, seenOk && g.bad.length === 0, { iw: g.iw, seen: g.seen, bad: g.bad.slice(0, 8) });
+          // (b) 支前提：长状态值的 #53 #58 #62 在每个宽度下状态格真的走了被裁剪这一支（否则 (b) 支的 title 判据没被执行过，这一条是空过）
+          //   FB-e A-M2：<768 的状态格按内容伸缩（最宽不超过条目可用宽），不再固定 72px，所以 40 字符长值在 360–767 不再被裁；前提只在仍然会裁的宽度上要求——≥768（网格列 68px）与 320（可用宽 250px < 徽章 281px，实测）；
+          //   360 / 390 / 640 / 767 改由下面的「<768 状态格完整可读」检查（按内容伸缩、徽章完整、最近验收可见）负责
+          if (w >= 768 || w === 320) {
+            const noStatusClip = ['53', '58', '62'].filter((id) => !(g.clipMap[id] && g.clipMap[id].indexOf('status') >= 0));
+            check(`W98 ${w} ${tag}：前提——长状态值（#53 #58 #62）的状态格真的被裁剪（走 (b) 支：title = 状态显示名），(b) 支判据才有判别力`, noStatusClip.length === 0, { noStatusClip, clip: g.clipMap });
+          }
+          check(`W98 ${w} ${tag}：祖先链无裁剪——#50 #53 #55 #58 #60 #62 #65 的表名入口与 ⋯ 触发按钮，从各自父节点到 #modelListBody（含）的每一层祖先 overflow-x / overflow-y 都不是 hidden / clip（字段文字自身的合法裁剪不在链上；链走到了 #modelListBody）`, g.chainBad.length === 0, { chainBad: g.chainBad.slice(0, 6) });
+          if (w < 768) {
+            const wantIds = w >= 390 ? ['60', '58'] : ['60'];
+            const sr = await page.evaluate(STATUS98, wantIds);
+            check(`W98 ${w} ${tag}：<768 状态格按内容伸缩、长状态完整可读——#60（映射外状态「${MIDST}」）${w >= 390 ? '与 #58（40 字符长值）' : ''}的状态格 scrollWidth ≤ clientWidth + 1（没被裁）、徽章文字就是完整状态值、徽章整个落在格内、徽章文字节点自身无横向溢出（scrollWidth ≤ clientWidth + 1，文字右沿不越出徽章；R3a 142-R-L2）、最近验收格可见且在条目内`, wantIds.every((id) => sr[id] && !sr[id].missing && sr[id].clipped === false && sr[id].textOk && sr[id].badgeIn && sr[id].badgeNoClip && sr[id].accVisible), sr);
+          }
+          {
+            // FB-e B2-M1：打开 #50 的 ⋯ 菜单一次，菜单矩形完整可见——不被任何带裁剪（overflow 非 visible）的祖先矩形切掉，横向也在视口内
+            //   只在 PC 宽度（≥768）断言菜单矩形：用户 2026-12-06 15:02：不做移动端显示优化；平台口径见 docs/local/前端统一/DESIGN.md Layout 移动端条
+            //   （<768 的 320 宽下 ⋯ 菜单向左越出视口是既有行为，不属于本批要修的范围；祖先链禁裁剪检查仍是全宽度）
+            const trig98 = '#modelListBody [data-id="50"] [data-menu="more"]';
+            if (w >= 768 && await clickB(page, trig98, `W98 ${w} ${tag} 打开 #50 的 ⋯ 菜单`)) {
+              // R3a 142-R-M1：可见性等待的结果计入断言（超时 = 判红，不再吞掉）
+              const shown98 = await page.locator('#catalog-menu-more-50').waitFor({ state: 'visible', timeout: 3000 }).then(() => true, () => false);
+              const mr98 = await page.evaluate(MENU98, 'catalog-menu-more-50');
+              check(`W98 ${w} ${tag}：#50 的 ⋯ 菜单打开后矩形完整可见（等待「可见」成功、计算 visibility 为 visible；有宽高；不被带 overflow 的祖先矩形切掉；横向与纵向都不越出视口；仅 ≥768）`, shown98 && !mr98.missing && mr98.bad.length === 0, { shown98, ...mr98 });
+              await clickB(page, trig98, `W98 ${w} ${tag} 收起 #50 的 ⋯ 菜单`);
+            }
+          }
           check(`W98 ${w} ${tag}：整页无横向滚动（documentElement / #modelListSection / #modelListBody 的 scrollWidth ≤ clientWidth）`, g.docSW <= g.docCW && g.secSW <= g.secCW && g.bodySW <= g.bodyCW, { doc: [g.docSW, g.docCW], sec: [g.secSW, g.secCW], body: [g.bodySW, g.bodyCW] });
-          const trunc = ['55', '62'].concat(state === 'post' ? ['53', '65'] : []).filter((id) => !(g.dom[id] && g.dom[id].sw > g.dom[id].cw));
-          check(`W98 ${w} ${tag}：前提——长业务域元素真的被截断（scrollWidth > clientWidth：${state === 'post' ? '#55 #62 #53 #65' : '#55 #62'}），这个宽度才有判别力`, trunc.length === 0, { notTruncated: trunc, dom: g.dom });
-          // fix42b 复看 LOW-2：.catalog-impl 基准 0 保护的就是短域——「未设置」在 641 及以上不被挤出省略号（改回 1 1 auto 时 641 / 768 / 1025 会被截）
-          if (w >= 641) check(`W98 ${w} ${tag}：「未设置」（#60）完整显示不被截（scrollWidth ≤ clientWidth）`, !!g.dom['60'] && g.dom['60'].sw <= g.dom['60'].cw, g.dom['60']);
+          if (w >= 768) {
+            const trunc = ['55', '62'].concat(state === 'post' ? ['53', '65'] : []).filter((id) => !(g.dom[id] && g.dom[id].sw > g.dom[id].cw));
+            check(`W98 ${w} ${tag}：前提——长业务域元素真的被截断（scrollWidth > clientWidth：${state === 'post' ? '#55 #62 #53 #65' : '#55 #62'}），这个宽度才有判别力`, trunc.length === 0, { notTruncated: trunc, dom: g.dom });
+            const truncO = ['50', '62'].filter((id) => !(g.dom[id] && g.dom[id].osw > g.dom[id].ocw));
+            check(`W98 ${w} ${tag}：前提——长负责人格真的被截断（scrollWidth > clientWidth：#50 #62）`, truncO.length === 0, { notTruncated: truncO, dom: g.dom });
+            // 「未设置」（#60）在业务域格里完整显示、不被省略号截断（业务域格 72px 放得下 3 个汉字）
+            check(`W98 ${w} ${tag}：「未设置」（#60）完整显示不被截（scrollWidth ≤ clientWidth）`, !!g.dom['60'] && g.dom['60'].sw <= g.dom['60'].cw, g.dom['60']);
+          }
         }
       };
       const exp98 = (state) => ({ 53: state === 'pre' ? { text: MAPCODE, title: MAPCODE } : { text: LONGNAME, title: LONGNAME }, 55: { text: LONGDOM, title: LONGDOM }, 60: { text: '未设置', title: null }, 62: { text: LONGDOM, title: LONGDOM }, 65: state === 'pre' ? { text: MAPCODE, title: MAPCODE } : { text: LONGNAME, title: LONGNAME } });
@@ -5584,17 +5958,24 @@ async function main(dbPath) {
       check('W98 前置：映射到达后同步重渲染一次列表（renderModelsPage）', await page.evaluate(() => { renderModelsPage(); return document.querySelectorAll('#modelListBody [data-id] .catalog-domain').length > 0; }));
       const t98c = await page.evaluate(TIT98, IDS98);
       check('W98 映射到达后重渲染：业务域 title 仍 = 完整显示文字（首次渲染写入点与就地改写同口径：#53 #65 = 名称不是代码；映射外长代码 #55 #62；「未设置」#60 不加 title）', J(pickT(t98c, ['53', '55', '60', '62', '65'])) === J(exp98('post')), t98c);
-      const OWN98 = await page.evaluate(() => { const o = document.querySelector('#modelListBody [data-id="50"] .catalog-owner-m'); return o ? { title: o.title, text: o.textContent } : { missing: true }; });
+      const OWN98 = await page.evaluate(() => { const o = document.querySelector('#modelListBody [data-id="50"] .catalog-owner'); return o ? { title: o.title, text: o.textContent } : { missing: true }; });
       check('W98 长负责人的 title 仍是完整全名（省略号只影响显示）', OWN98.title === LONGOWN && OWN98.text === LONGOWN, OWN98);
+      // R2b 第 3 批：模型格里的中文名（.catalog-comment）被压窄的模型格截断时，完整中文名在 title 里（title = 全文，空中文名不加 title）；#50 的中文名补成 30 个汉字作夹具
+      for (const w of [768, 1440]) {
+        await page.setViewportSize({ width: w, height: 900 }); await settle98(page);
+        const cm = await page.evaluate(() => Array.from(document.querySelectorAll('#modelListBody [data-id]')).map((en) => { const c = en.querySelector('.catalog-comment'); return c ? { id: en.getAttribute('data-id'), text: c.textContent, title: c.getAttribute('title'), clipped: c.scrollWidth > c.clientWidth + 1, ellipsis: getComputedStyle(c).textOverflow === 'ellipsis' && getComputedStyle(c).overflowX === 'hidden' } : { id: en.getAttribute('data-id'), none: true }; }));
+        const withCmt = cm.filter((x) => !x.none);
+        check(`W98 ${w} 中文名 title：每个有中文名的条目（${withCmt.length} 个）.catalog-comment 的 title = 完整中文名（全等）；#50（${LONGCMT.length} 个汉字）${w === 768 ? '在 768 真的被省略号截断（前提）' : '的 title 同样是全文'}`, withCmt.length >= 8 && withCmt.every((x) => x.title === x.text) && withCmt.some((x) => x.id === '50' && x.text === LONGCMT) && (w !== 768 || withCmt.some((x) => x.id === '50' && x.clipped && x.ellipsis)), { w, sample: withCmt.slice(0, 3), n50: withCmt.filter((x) => x.id === '50') });   // FB-e B2-L2：768 的截断前提 = 宽度差（scrollWidth > clientWidth）且计算样式 text-overflow 为 ellipsis（overflow-x hidden）——改成 clip 时文字被硬切、没有省略号，只有 title 能看全，要判红
+      }
       await page.close();
     });
 
     // ===== W99 子批 C4e-a：配色 E 的页面级断言 ①②④ + 语义色保持（方案 v0.11 §7.1「页面级配色」，口径按 D-30 / D-31；一律读计算样式 getComputedStyle，不读类名或样式源码）=====
     // 它锁的是：①导航不变——模型中心页与 Task_Pool.html 的 .navbar 背景 / 下边框、未高亮导航项文字色、下拉菜单底色与边框（及 logo 标题 / 分隔线 / 头像 / 用户名四个读 accent·border·text 变量的部位）逐项相等，各页自身高亮项 = rgb(217, 119, 6)；
     //   html 与 body 上读不到本页的自定义属性（--c-link / --row-* / --rail-* / --drawer-head-* / --catalog-focus 为空，--color-accent 仍是平台 #d97706），main 与抽屉上读到 E 值（作用域 token 没挂在根上）；
-    //   ②E 取值——body 底 rgb(241, 245, 249)；左栏底 rgb(30, 41, 59)、默认项字 rgb(226, 232, 240)、计数胶囊 rgb(51, 65, 85) / rgb(203, 213, 225)；选中项（layer:DIM）底 rgb(51, 65, 85)、字 rgb(199, 210, 254)、色条（::before）rgb(129, 140, 248)、胶囊 rgb(67, 56, 202)；
-    //   列表表名 rgb(55, 48, 163)；分页当前页底 / 边框 rgb(79, 70, 229)、非当前页底白；「＋ 注册新模型」底 rgb(79, 70, 229) 字白、悬停 rgb(67, 56, 202)；条目悬停底 rgb(247, 248, 255)；⋯ 菜单项悬停底 rgb(238, 242, 255)；
-    //   展开面板：血缘本模型底 rgb(238, 242, 255) 边 rgb(199, 210, 254)、本模型表名与关联模型链接 rgb(55, 48, 163)；抽屉头底 rgb(30, 41, 59) 字白、副标题 rgb(199, 210, 254)、遮罩与抽屉根上 --color-accent = #4f46e5；
+    //   ②E 取值——body 底 rgb(241, 245, 249)；左栏底 rgb(30, 41, 59)、默认项字 rgb(226, 232, 240)、计数胶囊 rgb(51, 65, 85) / rgb(203, 213, 225)；选中项（layer:DIM）底 rgb(51, 65, 85)、字 rgb(226, 232, 240)、色条（::before）rgb(129, 140, 248)、胶囊 rgb(146, 64, 14)；
+    //   列表表名 rgb(180, 83, 9)；分页当前页底 / 边框 rgb(180, 83, 9)、非当前页底白；「＋ 注册新模型」底 rgb(180, 83, 9) 字白、悬停 rgb(146, 64, 14)；条目悬停底 rgb(255, 251, 235)；⋯ 菜单项悬停底 rgb(255, 251, 235)；
+    //   展开面板：血缘本模型底 rgb(255, 251, 235) 边 rgb(226, 232, 240)、本模型表名与关联模型链接 rgb(180, 83, 9)；抽屉头底 rgb(30, 41, 59) 字白、副标题 rgb(226, 232, 240)、遮罩与抽屉根上 --color-accent = #b45309；
     //   （④配置台不变——旧配置台 #registerBtn 四层底色——已随旧页面在 #121 C3g 退役，见本段末尾的说明。）
     //   语义色保持——DIM 分层徽章、自定义标签、验收「有警告」文字、「需复验」胶囊仍是原琥珀值（各取一个元素），过度替换时判红。
     // 页内变异（首红落在本段；另有两个变异的首红在 W5 与 W54，登记在那两段上方）：w99-scope-root（作用域选择器列表改成 :root） / w99-scope-no-drawer（抽屉从作用域清单删去）
@@ -5607,7 +5988,7 @@ async function main(dbPath) {
     //   fix43 新增 8 个（首红在 W99）：w99-selected-lowspec（选中条目规则去掉 id 与 !important，悬停色压过选中底色） / w99-selected-hover-wins（悬停规则加 id 与 !important，压过选中底色） / w99-body-row-open-leak（body 上多定义本页独有的 --row-open）
     //   w99-body-shared-leak（body 上多定义共享 --color-border-strong，值 = E 值） / w99-root-rail-leak（html 上多定义 --rail-on-pill） / w99-bar-content-none（左栏选中项色条 content:none） / w99-bar-display-none（色条 display:none） / w99-bar-zero-height（色条高度 0）
     //   等价变异（不判红，不计入上面任何数字）：eq99-selected-no-important——只去掉选中条目规则的 !important：该规则选择器是 #modelListBody .selected-row（1,1,0），悬停规则 .catalog-entry:hover 是（0,2,0），id 选择器本来就赢，!important 在现状下是冗余的，所以这个变异与原版行为相同；派单要的「去掉 !important 判红」做不到，改用上面 w99-selected-lowspec / w99-selected-hover-wins 两个真能改变层叠结果的变异
-    if (want('W99')) console.log('W99 C4e-a 配色 E 页面级断言（① 导航不变 / ② E 取值）与语义色保持');
+    if (want('W99')) console.log('W99 R3b 冻结配色（① 导航不变 / ② 作用域取值）与语义色保持');
     if (want('W99')) await segGuard('W99', async () => {
       /** 读导航各部位计算样式（取自 C40 的 NAV_PROBE_FN；缺节点返回 null） */
       const NAV99 = (hiSel) => {
@@ -5631,12 +6012,15 @@ async function main(dbPath) {
       const cs99 = (pg, sel, props, pseudo) => pg.evaluate(([s, ps, pse]) => { const e = document.querySelector(s); if (!e) return { missing: s }; const c = getComputedStyle(e, pse || null); return Object.fromEntries(ps.map((p) => [p, c[p]])); }, [sel, props, pseudo || '']);
       /** 等一个元素的计算属性到位（悬停 / 选中带 CSS 过渡；有界等待绑被断言元素本身，超时返回 false） */
       const waitCs99 = (pg, sel, prop, want) => pg.waitForFunction(([s, p, w]) => { const e = document.querySelector(s); return !!e && getComputedStyle(e)[p] === w; }, [sel, prop, want], { timeout: WAIT }).then(() => true, () => false);
-      const ACC = 'rgb(79, 70, 229)', ACC_H = 'rgb(67, 56, 202)', ACC_SOFT = 'rgb(238, 242, 255)', ACC_LINE = 'rgb(199, 210, 254)', LINK = 'rgb(55, 48, 163)', SLATE = 'rgb(30, 41, 59)', SLATE_ON = 'rgb(51, 65, 85)', WHITE = 'rgb(255, 255, 255)', AMBER = 'rgb(217, 119, 6)';
+      const textContrast99 = (fg, bg) => { const lum = s => s.match(/[\d.]+/g).slice(0, 3).map(Number).map(v => v / 255).map(v => v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0); const a = lum(fg), b = lum(bg); return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05); };
+      const ACC = 'rgb(180, 83, 9)', ACC_H = 'rgb(146, 64, 14)', ACC_SOFT = 'rgb(255, 251, 235)', ACC_LINE = 'rgb(226, 232, 240)', LINK = 'rgb(180, 83, 9)', SLATE = 'rgb(30, 41, 59)', SLATE_ON = 'rgb(51, 65, 85)', WHITE = 'rgb(255, 255, 255)', AMBER = 'rgb(217, 119, 6)';
       const acc99 = (state, at, extra) => Object.assign({ state, at, rows: 1, stages: { structure: 'pass', data: 'pass' }, prevResult: null }, extra || {});
-      /** fix43 M2（43Tb-L1）：本页作用域 token 清单不手写，从页面 CSSOM 解析——作用域选择器块（含 main.workbench-container 与 #modelDrawerOverlay 的那条规则）+ .catalog-rail 规则（--rail-*）+ #catalogRail 规则（--catalog-focus 局部覆盖）里声明的全部自定义属性 */
+      /** fix43 M2（43Tb-L1）：本页作用域 token 清单不手写，从页面 CSSOM 解析——作用域选择器块（含 main.workbench-container 与 #modelDrawerOverlay 的那条规则）+ .catalog-rail 规则（--rail-*）+ #catalogRail 规则（--catalog-focus 局部覆盖）+ 筛选带规则（#catalogFilterbar / .catalog-filterbar / .catalog-pill* / .catalog-filter-*，FB-a / FB-b）里声明的全部自定义属性（#250 R2a 左栏退役后后三处必须为空：筛选带不声明任何 --rail-* / 局部 --catalog-focus / 别的自定义属性，由下面的独立断言锁） */
       const PARSE99 = () => {
-        const names = (pick) => { const set = new Set(); for (const sh of Array.from(document.styleSheets)) { let rules; try { rules = sh.cssRules; } catch (e) { continue; } for (const r of Array.from(rules)) { if (r.selectorText !== undefined && r.style && pick(r.selectorText)) { for (let i = 0; i < r.style.length; i++) { if (r.style[i].startsWith('--')) set.add(r.style[i]); } } } } return Array.from(set).sort(); };
-        return { scope: names((s) => s.includes('main.workbench-container') && s.includes('#modelDrawerOverlay')), rail: names((s) => s === '.catalog-rail'), railId: names((s) => s === '#catalogRail') };
+        // FB-c 141-B3 M：递归扫描 @media / @supports / @layer（以及样式规则里的嵌套规则）的子规则，不再只看顶层；旧左栏选择器按「选择器列表成员」识别（逗号拆开后任一成员的任意位置出现 .catalog-rail / #catalogRail，且后面不是标识符字符；FB-c2 L3 由「以其开头」放宽为「任意位置」，与 bar 那项口径一致，后代选择器如 #modelListSection .catalog-rail 也认），不再要求整串相等
+        const members = (s) => s.split(',').map((x) => x.trim());
+        const names = (pick) => { const set = new Set(); const walk = (rules, owned) => { for (const r of Array.from(rules)) { const own = owned || (r.selectorText !== undefined && pick(r.selectorText)); if (own && r.style) { for (let i = 0; i < r.style.length; i++) { if (r.style[i].startsWith('--')) set.add(r.style[i]); } } if (r.cssRules && r.cssRules.length) walk(r.cssRules, own); } }; for (const sh of Array.from(document.styleSheets)) { let rules; try { rules = sh.cssRules; } catch (e) { continue; } walk(rules, false); } return Array.from(set).sort(); };   // FB-d 141-R-B M4：walk 带 owned——父规则的选择器命中归属（筛选带 / 旧左栏 / 作用域块）时，其嵌套子规则（只有相对选择器，如 & select、.x &，自己的选择器文本不含目标名）继承归属；@media 等分组规则本身不命中，所以不会把整段媒体规则都算进去
+        return { scope: names((s) => s.includes('main.workbench-container') && s.includes('#modelDrawerOverlay')), rail: names((s) => members(s).some((m) => /\.catalog-rail(?![\w-])/.test(m))), railId: names((s) => members(s).some((m) => /#catalogRail(?![\w-])/.test(m))), bar: names((s) => /#catalogFilterbar|\.catalog-filterbar|\.catalog-pill|\.catalog-filter-/.test(s)) };   // FB-a LOW 7 / FB-b L3：筛选带相关规则（#catalogFilterbar / .catalog-filterbar / .catalog-pill* / .catalog-filter-*）也纳入解析，且不得声明任何自定义属性（独立断言见下面的「筛选带规则不声明自定义属性」）
       };
       /** 读一组自定义属性在 html / body / nav.navbar / main.workbench-container 上的计算值（缺节点为 null） */
       const TOK99 = (names) => {
@@ -5656,7 +6040,7 @@ async function main(dbPath) {
       const MC_HI = '.nav-dropdown-menu a[href="/Model_Center.html"]', TP_HI = 'a.nav-item[href="/Statistics.html"]';
       const navMC = await stable99(page, MC_HI);
       const parsed99 = await page.evaluate(PARSE99);
-      const allTok99 = Array.from(new Set([].concat(parsed99.scope, parsed99.rail, parsed99.railId))).sort();
+      const allTok99 = Array.from(new Set([].concat(parsed99.scope, parsed99.rail, parsed99.railId, parsed99.bar))).sort();
       const sharedTok99 = allTok99.filter((n) => n.startsWith('--color-'));
       const onlyTok99 = allTok99.filter((n) => !n.startsWith('--color-'));
       const tokMC = await page.evaluate(TOK99, allTok99);
@@ -5677,71 +6061,100 @@ async function main(dbPath) {
         const g = (el, n) => getComputedStyle(el).getPropertyValue(n).trim();
         return { main: g(document.querySelector('main.workbench-container'), '--color-accent'), overlay: g(document.getElementById('modelDrawerOverlay'), '--color-accent'), drawer: g(document.getElementById('modelDetailDrawer'), '--color-accent') };
       });
-      // fix43 M2（43Tb-L1）：作用域不外溢改用「全量 token 清单」——清单从页面 CSS 解析（PARSE99：作用域块 + .catalog-rail + #catalogRail 三处声明的全部自定义属性），不手写
+      // fix43 M2（43Tb-L1）：作用域不外溢改用「全量 token 清单」——清单从页面 CSS 解析（PARSE99：作用域块 + .catalog-rail + #catalogRail + 筛选带规则（#catalogFilterbar / .catalog-filterbar / .catalog-pill* / .catalog-filter-*）四处声明的全部自定义属性，后三处 R2a 起必须为空），不手写
       const diffTok99 = sharedTok99.filter((n) => tokMC.main[n] !== tokTP.html[n]);   // E 值（main 上读到的）与平台基线（Statistics html）不同的共享 token
-      check('W99 ① 前提：作用域 token 清单从页面 CSS 解析到——作用域块 ≥ 20 个且含 --c-link / --row-hover / --row-sel / --drawer-head-bg / --catalog-focus / --color-accent；.catalog-rail 上 ≥ 12 个 --rail-* 且含 --rail-bg（#catalogRail 上的 --catalog-focus 局部覆盖归 W101 锁，本条不查）；nav.navbar 与 main 都存在；与平台基线不同的共享 --color-* 至少 5 个且含 --color-accent（否则下面两条是空断言）',
-        parsed99.scope.length >= 20 && ['--c-link', '--row-hover', '--row-sel', '--drawer-head-bg', '--catalog-focus', '--color-accent'].every((n) => parsed99.scope.includes(n)) && parsed99.rail.length >= 12 && parsed99.rail.every((n) => n.startsWith('--rail-')) && parsed99.rail.includes('--rail-bg') && tokMC.hasNav && tokTP.hasNav && tokMC.hasMain && diffTok99.length >= 5 && diffTok99.includes('--color-accent'),
+      check('W99 ① 前提：作用域 token 清单从页面 CSS 解析到——作用域块 ≥ 20 个且含 --c-link / --row-hover / --row-sel / --drawer-head-bg / --catalog-focus / --color-accent；.catalog-rail / #catalogRail 两处规则已随左栏退役、一个自定义属性都不再声明（--rail-* 与 #catalogRail 上的 --catalog-focus 局部覆盖都没有了；焦点色归 W101 锁）；nav.navbar 与 main 都存在；与平台基线不同的共享 --color-* 至少 5 个且含 --color-accent（否则下面两条是空断言）',
+        parsed99.scope.length >= 20 && ['--c-link', '--row-hover', '--row-sel', '--drawer-head-bg', '--catalog-focus', '--color-accent'].every((n) => parsed99.scope.includes(n)) && parsed99.rail.length === 0 && parsed99.railId.length === 0 && tokMC.hasNav && tokTP.hasNav && tokMC.hasMain && diffTok99.length >= 5 && diffTok99.includes('--color-accent'),
         { scope: parsed99.scope, rail: parsed99.rail, railId: parsed99.railId, hasNav: [tokMC.hasNav, tokTP.hasNav], hasMain: tokMC.hasMain, diffTok99 });
+      // FB-b L3：从上面的联合断言里拆出来，单独一条——筛选带相关规则（#catalogFilterbar / .catalog-filterbar / .catalog-pill* / .catalog-filter-*，选择器按文本命中）一个自定义属性都不声明（筛选带没有局部 token；焦点色继承页面 --catalog-focus，归 W101）
+      check('W99 ① 筛选带规则不声明自定义属性：PARSE99 按选择器文本（#catalogFilterbar / .catalog-filterbar / .catalog-pill* / .catalog-filter-*）收进来的规则里，声明的自定义属性清单为空', parsed99.bar.length === 0, { bar: parsed99.bar });
       const leakOnly99 = []; ['html', 'body', 'nav'].forEach((k) => onlyTok99.forEach((n) => { if (tokMC[k][n] !== '') leakOnly99.push(k + ' ' + n + '=' + tokMC[k][n]); }));
-      check('W99 ① 作用域不外溢（本页独有 token）：清单里全部 ' + onlyTok99.length + ' 个非 --color-* 的自定义属性（--c-link / --row-* / --drawer-head-* / --rail-* / --catalog-focus 等，全量，由页面 CSS 解析得到）在 html、body、nav.navbar 上都读不到（为空）', onlyTok99.length >= 20 && leakOnly99.length === 0, { n: onlyTok99.length, leak: leakOnly99 });
+      check('W99 ① 作用域不外溢（本页独有 token）：清单里全部 ' + onlyTok99.length + ' 个非 --color-* 的自定义属性（--c-link / --row-* / --drawer-head-* / --catalog-focus 等；--rail-* 随左栏退役，全量，由页面 CSS 解析得到，至少 8 个）在 html、body、nav.navbar 上都读不到（为空）', onlyTok99.length >= 8 && leakOnly99.length === 0, { n: onlyTok99.length, leak: leakOnly99 });
       const leakShared99 = []; ['html', 'body', 'nav'].forEach((k) => sharedTok99.forEach((n) => { if (tokMC[k][n] !== tokTP.html[n]) leakShared99.push(k + ' ' + n + '=' + tokMC[k][n] + '（基线 ' + tokTP.html[n] + '）'); else if (diffTok99.includes(n) && tokMC[k][n] === tokMC.main[n]) leakShared99.push(k + ' ' + n + ' = E 值 ' + tokMC.main[n]); }));
       check('W99 ① 作用域不外溢（共享 token）：清单里全部 ' + sharedTok99.length + ' 个共享 --color-* 在 html、body、nav.navbar 上的取值都 = 平台基线（Statistics.html 的 html 上的取值），且与 E 值不同的那些（' + diffTok99.length + ' 个）都不等于 E 值；--color-accent 仍是平台 #d97706', leakShared99.length === 0 && tokMC.html['--color-accent'] === '#d97706' && tokMC.body['--color-accent'] === '#d97706' && tokMC.nav['--color-accent'] === '#d97706', { leak: leakShared99, accentHtml: tokMC.html['--color-accent'], accentBody: tokMC.body['--color-accent'], accentNav: tokMC.nav['--color-accent'] });
-      check('W99 ① 作用域生效：main.workbench-container 上 --color-accent = #4f46e5、抽屉遮罩与抽屉根上同为 #4f46e5', leak.main === '#4f46e5' && leak.overlay === '#4f46e5' && leak.drawer === '#4f46e5', { main: leak.main, overlay: leak.overlay, drawer: leak.drawer });
+      check('W99 ① 作用域生效：main.workbench-container 上 --color-accent = #b45309、抽屉遮罩与抽屉根上同为 #b45309', leak.main === '#b45309' && leak.overlay === '#b45309' && leak.drawer === '#b45309', { main: leak.main, overlay: leak.overlay, drawer: leak.drawer });
 
       // ---------- ② E 取值：页面静态部分（第 1 页、无筛选）----------
       const body99 = await cs99(page, 'body', ['backgroundColor']);
       check('W99 ② body 底色（两侧留白）= rgb(241, 245, 249)（读 body 的 backgroundColor）', body99.backgroundColor === 'rgb(241, 245, 249)', body99);
-      const rail99 = await cs99(page, '#catalogRail', ['backgroundColor']);
-      check('W99 ② 左栏底色 = rgb(30, 41, 59)（读 #catalogRail 的 backgroundColor）', rail99.backgroundColor === SLATE, rail99);
-      const itemOff = await cs99(page, '#catalogRail [data-rail="layer:ODS"]', ['color', 'backgroundColor']);
-      const pillOff = await cs99(page, '#catalogRail [data-rail="layer:ODS"] .catalog-rail-n', ['backgroundColor', 'color']);
-      check('W99 ② 左栏未选中项（layer:ODS）字色 rgb(226, 232, 240)、底透明；其计数胶囊底 rgb(51, 65, 85) 字 rgb(203, 213, 225)', itemOff.color === 'rgb(226, 232, 240)' && itemOff.backgroundColor === 'rgba(0, 0, 0, 0)' && pillOff.backgroundColor === SLATE_ON && pillOff.color === 'rgb(203, 213, 225)', { itemOff, pillOff });
+      const rail99 = await cs99(page, '#catalogFilterbar', ['backgroundColor']);
+      check('W99 ② 筛选带底色 = rgb(255, 255, 255)（读 #catalogFilterbar 的 backgroundColor；左栏的深色 rgb(30, 41, 59) 随左栏退役）', rail99.backgroundColor === WHITE, rail99);
+      const itemOff = await cs99(page, '#catalogFilterbar [data-rail="layer:ODS"]', ['color', 'backgroundColor']);
+      const pillOff = await cs99(page, '#catalogFilterbar [data-rail="layer:ODS"] .catalog-pill-n', ['backgroundColor', 'color', 'fontSize']);
+      check('W99 ② 筛选带未选中胶囊（layer:ODS）字色 rgb(71, 85, 105)（#475569）、底白；其计数字色 rgb(71, 85, 105)、底透明、字号 ≥ 12px（方案 §4.4）', itemOff.color === 'rgb(71, 85, 105)' && itemOff.backgroundColor === WHITE && pillOff.color === 'rgb(71, 85, 105)' && pillOff.backgroundColor === 'rgba(0, 0, 0, 0)' && parseFloat(pillOff.fontSize) >= 12, { itemOff, pillOff });
       const nm = await cs99(page, '#modelListBody [data-id="60"] .model-open-btn', ['color']);
-      check('W99 ② 列表表名色 = rgb(55, 48, 163)（读 #60 的 .model-open-btn 的 color）', nm.color === LINK, nm);
+      check('W99 ② 列表表名色 = rgb(180, 83, 9)（读 #60 的 .model-open-btn 的 color）', nm.color === LINK, nm);
       const pgBtn99 = (t) => page.evaluate((txt) => { const b = Array.from(document.querySelectorAll('#paginationControls button')).find((x) => x.textContent.trim() === txt); if (!b) return { missing: txt }; const c = getComputedStyle(b); return { backgroundColor: c.backgroundColor, borderTopColor: c.borderTopColor }; }, t);
       const pg1 = await pgBtn99('1');
       const pg2 = await pgBtn99('2');
-      check('W99 ② 分页当前页（第 1 页的按钮「1」）底色与边框 = accent rgb(79, 70, 229)；非当前页「2」底白（读两个按钮的计算样式）', pg1.backgroundColor === ACC && pg1.borderTopColor === ACC && pg2.backgroundColor === WHITE, { pg1, pg2 });
+      check('W99 ② 分页当前页（第 1 页的按钮「1」）底色 = accent-soft、边框 = accent；非当前页「2」底白（读两个按钮的计算样式）', pg1.backgroundColor === ACC_SOFT && pg1.borderTopColor === ACC && pg2.backgroundColor === WHITE, { pg1, pg2 });
       const reg = await cs99(page, '#registerNewModelBtn', ['backgroundColor', 'color', 'borderTopColor']);
-      check('W99 ② 列表主按钮「＋ 注册新模型」（#registerNewModelBtn）底色 = accent rgb(79, 70, 229)、字白、边框 accent', reg.backgroundColor === ACC && reg.color === WHITE && reg.borderTopColor === ACC, reg);
+      check('W99 ② 列表主按钮「＋ 注册新模型」（#registerNewModelBtn）底色 = accent rgb(180, 83, 9)、字白、边框 accent', reg.backgroundColor === ACC && reg.color === WHITE && reg.borderTopColor === ACC, reg);
+      const primary99 = await page.evaluate(() => Array.from(document.querySelectorAll('main.workbench-container button')).filter(e => !e.disabled && e.getClientRects().length && (() => { const c = getComputedStyle(e).backgroundColor.match(/[\d.]+/g).map(Number); return c.length < 4 || c[3] > 0.5 ? c.slice(0, 3).some(n => n < 200) : false; })()).map(e => e.id || e.textContent.trim()));
+      check('W99 R3b 管理员首屏：实心操作按钮只有新建模型，含行内验收、分页与批量导入均为次操作', J(primary99) === J(['registerNewModelBtn']), primary99);
+      const layers99 = await page.evaluate(() => ['ods', 'dim', 'dwd'].map(layer => { const e = document.querySelector('.catalog-layer-' + layer), c = getComputedStyle(e); return { layer, width: c.borderTopWidth, radius: c.borderRadius, size: c.fontSize, weight: c.fontWeight }; }));
+      check('W99 R3b U05：ODS / DIM / DWD 标签无描边、12px / 600 / 4px 圆角', layers99.every(e => e.width === '0px' && e.size === '12px' && e.weight === '600' && e.radius === '4px'), layers99);
+      const sortSel99 = '.catalog-head button[data-sort-by="layer"]';
+      await page.hover(sortSel99);
+      const sortReady99 = await waitCs99(page, sortSel99, 'backgroundColor', 'rgb(241, 245, 249)');
+      const sortHover99 = await cs99(page, sortSel99, ['color', 'backgroundColor']);
+      check('W99 R3b 未排序列头真实悬停：文字 #475569 / 浅灰底 #f1f5f9，对比度 ≥ 4.5', sortReady99 && sortHover99.color === 'rgb(71, 85, 105)' && textContrast99(sortHover99.color, sortHover99.backgroundColor) >= 4.5, sortHover99);
       await page.hover('#registerNewModelBtn');
-      check('W99 ② 「＋ 注册新模型」悬停底色 = accent-hover rgb(67, 56, 202)（等计算样式到位，.btn-secondary 带 0.2s 过渡）', await waitCs99(page, '#registerNewModelBtn', 'backgroundColor', ACC_H), await cs99(page, '#registerNewModelBtn', ['backgroundColor']));
+      check('W99 ② 「＋ 注册新模型」悬停底色 = accent-hover rgb(146, 64, 14)（等计算样式到位，.btn-secondary 带 0.2s 过渡）', await waitCs99(page, '#registerNewModelBtn', 'backgroundColor', ACC_H), await cs99(page, '#registerNewModelBtn', ['backgroundColor']));
       await page.mouse.move(1, 1);
       const rowBase = await cs99(page, '#modelListBody [data-id="60"]', ['backgroundColor']);
-      await page.hover('#modelListBody [data-id="60"] .catalog-row2');
-      check('W99 ② 条目悬停底色 = --row-hover rgb(247, 248, 255)（前提：悬停前不是该色；读 #60 条目自身 backgroundColor，等 0.15s 过渡到位）', rowBase.backgroundColor !== 'rgb(247, 248, 255)' && (await waitCs99(page, '#modelListBody [data-id="60"]', 'backgroundColor', 'rgb(247, 248, 255)')), { rowBase, now: await cs99(page, '#modelListBody [data-id="60"]', ['backgroundColor']) });
+      await page.hover('#modelListBody [data-id="60"] .catalog-row1');
+      check('W99 ② 条目悬停底色 = --row-hover rgb(255, 251, 235)（前提：悬停前不是该色；读 #60 条目自身 backgroundColor，等 0.15s 过渡到位）', rowBase.backgroundColor !== 'rgb(255, 251, 235)' && (await waitCs99(page, '#modelListBody [data-id="60"]', 'backgroundColor', 'rgb(255, 251, 235)')), { rowBase, now: await cs99(page, '#modelListBody [data-id="60"]', ['backgroundColor']) });
       await page.mouse.move(1, 1);
 
-      // ---------- ② E 取值：左栏选中项（点 layer:DIM）----------
+      // ---------- ② E 取值：筛选带选中胶囊（点 layer:DIM；P3 B：#fffbeb 底、#92400e 字、#b45309 描边、600 字重）----------
       await railClick(page, 'layer:DIM');
-      const onSel = '#catalogRail [data-rail="layer:DIM"]';
-      const selOk = await page.waitForSelector(onSel + '.is-on:not(.is-def)', { timeout: WAIT }).then(() => true, () => false);
-      check('W99 ② 前提：点 layer:DIM 后该项带 is-on 且不是默认项', selOk);
-      check('W99 ② 左栏选中项底色 rgb(51, 65, 85)（等过渡到位；读该按钮自身 backgroundColor）', await waitCs99(page, onSel, 'backgroundColor', SLATE_ON), await cs99(page, onSel, ['backgroundColor']));
-      const sel99 = await cs99(page, onSel, ['color', 'fontWeight']);
-      const bar99 = await cs99(page, onSel, ['backgroundColor', 'width'], '::before');
-      const selPill = await cs99(page, onSel + ' .catalog-rail-n', ['backgroundColor', 'color']);
-      check('W99 ② 左栏选中项字 rgb(199, 210, 254)、色条（::before）底 rgb(129, 140, 248) 宽 3px、胶囊底 rgb(67, 56, 202) 字 rgb(199, 210, 254)', sel99.color === ACC_LINE && bar99.backgroundColor === 'rgb(129, 140, 248)' && bar99.width === '3px' && selPill.backgroundColor === ACC_H && selPill.color === ACC_LINE, { sel99, bar99, selPill });
-
-      // fix43 L2（43Tb-L2）：色条真的画出来——底色与宽度读对了不等于画得出来（content:none / display:none / 零高度时底色与 3px 宽度读数仍可能不变）
-      const barPaint = await cs99(page, onSel, ['content', 'display', 'visibility', 'opacity', 'height', 'position'], '::before');
-      check('W99 ② 左栏选中项色条（::before）真的画出来：content 不是 none / normal、display 不是 none、visibility = visible、opacity > 0、height > 0（读 layer:DIM 选中项 ::before 的计算样式）', !barPaint.missing && barPaint.content !== 'none' && barPaint.content !== 'normal' && barPaint.display !== 'none' && barPaint.visibility === 'visible' && Number(barPaint.opacity) > 0 && parseFloat(barPaint.height) > 0, barPaint);
+      const onSel = '#catalogFilterbar [data-rail="layer:DIM"]';
+      const selOk = await page.waitForSelector(onSel + '[aria-pressed="true"]', { timeout: WAIT }).then(() => true, () => false);
+      check('W99 ② 前提：点 layer:DIM 后该项 aria-pressed="true"', selOk);
+      check('W99 ② 筛选带选中胶囊底色 rgb(255, 251, 235)（#fffbeb；等过渡到位；读该按钮自身 backgroundColor）', await waitCs99(page, onSel, 'backgroundColor', 'rgb(255, 251, 235)'), await cs99(page, onSel, ['backgroundColor']));
+      // FB-c 141-B1 M2 / 141-B3 M：选中胶囊的 标签字色 / 字重 / 描边 / 计数色 各自单独一条 check（原先写在同一条里，只改其中一项也只红同一句，判别力没有单独证据）；计数色期望按方案纠正（见下）
+      // R2b 补强 4：字重除按钮自身外也读 .catalog-pill-lbl 子节点；描边四边（上 / 右 / 下 / 左）的颜色、样式、宽度逐边核，不只读上边
+      const sel99 = await cs99(page, onSel, ['color', 'fontWeight', 'borderTopColor', 'borderTopStyle', 'borderTopWidth', 'borderRightColor', 'borderRightStyle', 'borderRightWidth', 'borderBottomColor', 'borderBottomStyle', 'borderBottomWidth', 'borderLeftColor', 'borderLeftStyle', 'borderLeftWidth']);
+      const selLbl = await cs99(page, onSel + ' .catalog-pill-lbl', ['color', 'fontWeight']);
+      const selPill = await cs99(page, onSel + ' .catalog-pill-n', ['color', 'fontWeight']);
+      check('W99 ② 筛选带选中胶囊标签字色 rgb(146, 64, 14)（#92400e；按钮自身与 .catalog-pill-lbl 子节点都读）', sel99.color === 'rgb(146, 64, 14)' && selLbl.color === 'rgb(146, 64, 14)', { sel99, selLbl });
+      check('W99 ② 筛选带选中胶囊字重 600（按钮自身 fontWeight 与 .catalog-pill-lbl 子节点的 fontWeight 都读）', sel99.fontWeight === '600' && selLbl.fontWeight === '600', { sel99: sel99.fontWeight, selLbl });
+      check('W99 ② 筛选带选中胶囊描边（上 / 右 / 下 / 左四边各自核）：计算颜色 rgb(180, 83, 9)（#b45309）、border-style solid、宽度非 0（> 0px）', ['Top', 'Right', 'Bottom', 'Left'].every((s) => sel99['border' + s + 'Color'] === 'rgb(180, 83, 9)' && sel99['border' + s + 'Style'] === 'solid' && parseFloat(sel99['border' + s + 'Width']) > 0), sel99);
+      // FB-c 141-A L1 / 141-B3 M（第 4、20 项同一处）：选中胶囊的普通计数色 = #475569。原期望 rgb(146, 64, 14)（#92400e）与产品里的 `.catalog-pill[aria-pressed="true"] .catalog-pill-n { color: #92400e; }` 一起写错了；依据方案 §4.4「计数 ≥ 12px，需复验计数 #b93815，其余 #475569」与锚点 §9 #7（用户 12-05 21:39 追认）——这是按方案纠正期望，不是放宽
+      check('W99 ② 筛选带选中胶囊（layer:DIM）的普通计数字色 rgb(71, 85, 105)（#475569，方案 §4.4：除需复验计数外一律 #475569；标签色 #92400e 与计数色分开断言）、字重 500', selPill.color === 'rgb(71, 85, 105)' && selPill.fontWeight === '500', { selPill });
+      // 需复验胶囊的计数用赭橙字 #b93815、700 字重（方案 §4.4；未选中时是这个色，选中时也必须仍是这个色）
+      const warnN = await cs99(page, '#catalogFilterbar [data-rail="view:stale"] .catalog-pill-n', ['color', 'fontWeight']);
+      check('W99 ② 需复验胶囊（未选中）的计数字色 rgb(185, 56, 21)（#b93815）、字重 700', warnN.color === 'rgb(185, 56, 21)' && warnN.fontWeight === '700', warnN);
+      {
+        const staleSel = '#catalogFilterbar [data-rail="view:stale"]';
+        await railClick(page, 'view:stale');
+        const staleOn = await page.waitForSelector(staleSel + '[aria-pressed="true"]', { timeout: WAIT }).then(() => true, () => false);
+        check('W99 ② 前提：点 view:stale 后该项 aria-pressed="true"', staleOn);
+        const warnOn = await cs99(page, staleSel + ' .catalog-pill-n', ['color', 'fontWeight']);
+        check('W99 ② 需复验胶囊选中时的计数字色仍是 rgb(185, 56, 21)（#b93815）、字重 700（选中态不能把它改成别的色）', warnOn.color === 'rgb(185, 56, 21)' && warnOn.fontWeight === '700', warnOn);
+        await railClick(page, 'view:stale');   // 点已按下的视图胶囊 = 取消，回到「全部模型」；只剩 layer:DIM，后面的断言前提不变
+        check('W99 ② 前提：再点 view:stale 取消后「全部模型」重新按下', await page.waitForSelector('#catalogFilterbar [data-rail="view:"][aria-pressed="true"]', { timeout: WAIT }).then(() => true, () => false));
+      }
+      // 选中胶囊的底色与字色对比度 ≥ 4.5:1（P3 B 的前提；按 WCAG 相对亮度公式算）
+      const ratio99 = await page.evaluate((s) => { const e = document.querySelector(s); const c = getComputedStyle(e); const p = (x) => /(\d+),\s*(\d+),\s*(\d+)/.exec(x).slice(1, 4).map(Number); const L = (rgb) => { const f = rgb.map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }); return 0.2126 * f[0] + 0.7152 * f[1] + 0.0722 * f[2]; }; const a = L(p(c.color)); const b = L(p(c.backgroundColor)); return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05); }, onSel);
+      check('W99 ② 筛选带选中胶囊的字色与底色对比度 ≥ 4.5:1（WCAG 相对亮度公式）', ratio99 >= 4.5, { ratio: Number(ratio99.toFixed(2)) });
 
       // ---------- 语义色保持（DIM 徽章 / 自定义标签 / 验收有警告 / 需复验）----------
       const sem = await page.evaluate(() => {
         const g = (sel, props) => { const e = document.querySelector(sel); if (!e) return { missing: sel }; const c = getComputedStyle(e); return Object.fromEntries(props.map((p) => [p, c[p]])); };
         return {
-          dim: g('#modelListBody [data-id="60"] .catalog-layer-dim', ['backgroundColor', 'color', 'borderTopColor']),
+          dim: g('#modelListBody [data-id="60"] .catalog-layer-dim', ['backgroundColor', 'color', 'borderTopColor', 'borderTopWidth']),
           custom: g('#modelListBody [data-id="58"] .catalog-tag-custom', ['backgroundColor', 'color']),
           warn: g('#modelListBody [data-id="50"] .catalog-acc-warn', ['color']),
           recheck: g('#modelListBody [data-id="65"] .catalog-acc-recheck', ['backgroundColor', 'color']),
         };
       });
       const AMB_BG = 'rgb(254, 243, 199)', AMB_FG = 'rgb(180, 83, 9)', AMB_BD = 'rgb(252, 211, 77)';
-      check('W99 语义色保持：DIM 分层徽章（#60 的 .catalog-layer-dim）底 rgb(254, 243, 199) 字 rgb(180, 83, 9) 边 rgb(252, 211, 77) 仍是原琥珀值', sem.dim.backgroundColor === AMB_BG && sem.dim.color === AMB_FG && sem.dim.borderTopColor === AMB_BD, sem.dim);
+      check('W99 语义色保持：DIM 分层徽章（#60 的 .catalog-layer-dim）底 rgb(254, 243, 199) 字 rgb(180, 83, 9) 无描边（U05 A）', sem.dim.backgroundColor === AMB_BG && sem.dim.color === AMB_FG && sem.dim.borderTopWidth === '0px', sem.dim);
       check('W99 语义色保持：自定义标签（#58 的 .catalog-tag-custom）底 rgb(254, 243, 199) 字 rgb(180, 83, 9)', sem.custom.backgroundColor === AMB_BG && sem.custom.color === AMB_FG, sem.custom);
       check('W99 语义色保持：验收「有警告」（#50 的 .catalog-acc-warn）字 rgb(180, 83, 9)', sem.warn.color === AMB_FG, sem.warn);
-      check('W99 语义色保持：需复验胶囊（#65 的 .catalog-acc-recheck）底 rgb(254, 243, 199) 字 rgb(180, 83, 9)', sem.recheck.backgroundColor === AMB_BG && sem.recheck.color === AMB_FG, sem.recheck);
+      check('W99 U06：需复验标签（#65 的 .catalog-acc-recheck）底 rgb(253, 232, 225) 字 rgb(159, 42, 18)', sem.recheck.backgroundColor === 'rgb(253, 232, 225)' && sem.recheck.color === 'rgb(159, 42, 18)', sem.recheck);
 
       // ---------- ② E 取值：展开面板 ----------
       const REL99 = { upstream: [{ name: 'ods_w0001_df' }], downstream: [{ id: 55, table_name: 'dim_w0037', table_comment: '下游 55', layer: 'dim', status: 'ONLINE', config_mode: 'standard' }], objects: [], objectState: 'standard' };
@@ -5752,7 +6165,7 @@ async function main(dbPath) {
       const me = await cs99(page, paneSel + ' .catalog-flow-me', ['backgroundColor', 'borderTopColor']);
       const meT = await cs99(page, paneSel + ' .catalog-flow-metable', ['color']);
       const lk = await cs99(page, paneSel + ' .catalog-model-link', ['color']);
-      check('W99 ② 血缘本模型（.catalog-flow-me）底 rgb(238, 242, 255) 边 rgb(199, 210, 254)；本模型表名（.catalog-flow-metable）与关联模型链接（.catalog-model-link，前提：面板里有该链接）字 rgb(55, 48, 163)', me.backgroundColor === ACC_SOFT && me.borderTopColor === ACC_LINE && meT.color === LINK && lk.color === LINK, { me, meT, lk });
+      check('W99 ② 血缘本模型（.catalog-flow-me）底 rgb(255, 251, 235) 边 rgb(226, 232, 240)；本模型表名（.catalog-flow-metable）与关联模型链接（.catalog-model-link，前提：面板里有该链接）字 rgb(180, 83, 9)', me.backgroundColor === ACC_SOFT && me.borderTopColor === ACC_LINE && meT.color === LINK && lk.color === LINK, { me, meT, lk });
 
       // ---------- ② E 取值：⋯ 菜单项悬停 ----------
       if (await clickB(page, '#modelListBody [data-id="60"] [data-menu="more"]', 'W99 点 #60 的 ⋯ 菜单触发按钮')) {
@@ -5760,26 +6173,31 @@ async function main(dbPath) {
         const dis = await page.evaluate((s) => { const e = document.querySelector(s); return e ? e.disabled : null; }, itemSel);
         const menuBase = await cs99(page, itemSel, ['backgroundColor']);
         await page.hover(itemSel);
-        check('W99 ② ⋯ 菜单项悬停底色 = accent-soft rgb(238, 242, 255)（前提：菜单项存在且未禁用、悬停前底透明；读该菜单项自身 backgroundColor）', dis === false && menuBase.backgroundColor === 'rgba(0, 0, 0, 0)' && (await waitCs99(page, itemSel, 'backgroundColor', ACC_SOFT)), { dis, menuBase, now: await cs99(page, itemSel, ['backgroundColor']) });
+        check('W99 ② ⋯ 菜单项悬停底色 = accent-soft rgb(255, 251, 235)（前提：菜单项存在且未禁用、悬停前底透明；读该菜单项自身 backgroundColor）', dis === false && menuBase.backgroundColor === 'rgba(0, 0, 0, 0)' && (await waitCs99(page, itemSel, 'backgroundColor', ACC_SOFT)), { dis, menuBase, now: await cs99(page, itemSel, ['backgroundColor']) });
+        const del99 = await cs99(page, '#catalog-menu-more-60 [data-act="delete"]', ['color']);
+        check('W99 R3b 删除入口使用危险色 #dc2626', del99.color === 'rgb(220, 38, 38)', del99);
+        await page.hover('#catalog-menu-more-60 [data-act="delete"]');
+        const delHover99 = await cs99(page, '#catalog-menu-more-60 [data-act="delete"]', ['color', 'backgroundColor']);
+        check('W99 R3b 删除入口真实悬停：深红 #b91c1c / 浅红底 #fef2f2，对比度 ≥ 4.5', delHover99.color === 'rgb(185, 28, 28)' && delHover99.backgroundColor === 'rgb(254, 242, 242)' && textContrast99(delHover99.color, delHover99.backgroundColor) >= 4.5, delHover99);
         await page.mouse.move(1, 1);
         await page.keyboard.press('Escape');
       }
 
       // ---------- ② E 取值：列表选中条目（.selected-row；方案 §7.1 ②「选中行色条」，主会话裁定指列表选中条目，照 demo v0.4 :274 的 .item.sel）----------
-      if (await clickB(page, '#modelListBody [data-id="60"] .catalog-row2', 'W99 点 #60 的第二行（选中该条目；随后用真实鼠标悬停回它，验证选中底色压过条目悬停色）')) {
-        check('W99 ② 前提：点 #60 第二行后 #60 带 selected-row、全表只有它一个', await page.waitForSelector('#modelListBody [data-id="60"].selected-row', { timeout: WAIT }).then(() => true, () => false) && (await page.$$eval('#modelListBody .selected-row', (e) => e.length)) === 1);
+      if (await clickB(page, '#modelListBody [data-id="60"] .catalog-row1', 'W99 点 #60 的首行（R2b：第二行退役；选中该条目；随后用真实鼠标悬停回它，验证选中底色压过条目悬停色）')) {
+        check('W99 ② 前提：点 #60 首行后 #60 带 selected-row、全表只有它一个', await page.waitForSelector('#modelListBody [data-id="60"].selected-row', { timeout: WAIT }).then(() => true, () => false) && (await page.$$eval('#modelListBody .selected-row', (e) => e.length)) === 1);
         // fix43 M1（43Tb-M1）：点击可能打开详情抽屉 / 遮罩而夺走悬停——先收起（有界），移开鼠标，再用真实鼠标悬停回选中条目；等「selected-row 且 :hover 且底色 = --row-sel」同时成立，并把 :hover 写进断言
         await page.keyboard.press('Escape');
         await page.waitForFunction(() => !document.getElementById('modelDetailDrawer').classList.contains('open'), null, { timeout: WAIT }).catch(() => {});
         await page.mouse.move(1, 1);
-        await page.hover('#modelListBody [data-id="60"] .catalog-row2', { timeout: WAIT }).catch((e) => check('W99 悬停到 #60 的第二行：可悬停（悬停不了 = 判红）', false, String(e && e.message).split('\n')[0]));
-        const selBg = await page.waitForFunction(() => { const e = document.querySelector('#modelListBody [data-id="60"]'); return !!e && e.classList.contains('selected-row') && e.matches(':hover') && getComputedStyle(e).backgroundColor === 'rgb(238, 240, 255)'; }, null, { timeout: WAIT }).then(() => true, () => false);
+        await page.hover('#modelListBody [data-id="60"] .catalog-row1', { timeout: WAIT }).catch((e) => check('W99 悬停到 #60 的首行：可悬停（悬停不了 = 判红）', false, String(e && e.message).split('\n')[0]));
+        const selBg = await page.waitForFunction(() => { const e = document.querySelector('#modelListBody [data-id="60"]'); return !!e && e.classList.contains('selected-row') && e.matches(':hover') && getComputedStyle(e).backgroundColor === 'rgb(241, 245, 249)'; }, null, { timeout: WAIT }).then(() => true, () => false);
         const selState = await page.evaluate(() => { const e = document.querySelector('#modelListBody [data-id="60"]'); if (!e) return { missing: true }; const c = getComputedStyle(e); return { selected: e.classList.contains('selected-row'), hover: e.matches(':hover'), backgroundColor: c.backgroundColor, boxShadow: c.boxShadow }; });
         const selRow = selState;
         const othRow = await cs99(page, '#modelListBody [data-id="50"]', ['backgroundColor', 'boxShadow']);
         check('W99 ② 前提：读选中条目底色时 #60 同时是 selected-row 且 :hover（鼠标真悬停在它上；读 #60 条目自身 classList / matches(\':hover\')）', selState.selected === true && selState.hover === true, selState);
-        check('W99 ② 列表选中条目（#60 .selected-row，且 :hover）底色 = --row-sel rgb(238, 240, 255)（压过悬停色 rgb(247, 248, 255)）、box-shadow 是 inset 3px accent 色条（含 rgb(79, 70, 229) 与 inset，偏移 3px 0px 0px 0px）（读该条目 backgroundColor / boxShadow；有界等 0.15s 过渡到位）', selBg && selRow.hover === true && selRow.backgroundColor === 'rgb(238, 240, 255)' && /rgb\(79, 70, 229\) 3px 0px 0px 0px inset/.test(selRow.boxShadow), selRow);
-        check('W99 ② 另一个条目（#50 未选中）不带色条：box-shadow 不含 rgb(79, 70, 229)，底色不是 rgb(238, 240, 255)', othRow.boxShadow !== undefined && !String(othRow.boxShadow).includes('rgb(79, 70, 229)') && othRow.backgroundColor !== 'rgb(238, 240, 255)', othRow);
+        check('W99 ② 列表选中条目（#60 .selected-row，且 :hover）底色 = --row-sel rgb(241, 245, 249)（压过悬停色 rgb(255, 251, 235)）、box-shadow 是 inset 3px 品牌琥珀色条（含 rgb(217, 119, 6) 与 inset，偏移 3px 0px 0px 0px）（读该条目 backgroundColor / boxShadow；有界等 0.15s 过渡到位）', selBg && selRow.hover === true && selRow.backgroundColor === 'rgb(241, 245, 249)' && /rgb\(217, 119, 6\) 3px 0px 0px 0px inset/.test(selRow.boxShadow), selRow);
+        check('W99 ② 另一个条目（#50 未选中）不带色条：box-shadow 不含 rgb(217, 119, 6)，底色不是 rgb(241, 245, 249)', othRow.boxShadow !== undefined && !String(othRow.boxShadow).includes('rgb(217, 119, 6)') && othRow.backgroundColor !== 'rgb(241, 245, 249)', othRow);
         await page.mouse.move(1, 1);
         await page.keyboard.press('Escape');
         await page.waitForFunction(() => !document.getElementById('modelDetailDrawer').classList.contains('open'), null, { timeout: WAIT }).catch(() => {});
@@ -5792,7 +6210,7 @@ async function main(dbPath) {
       const dh = await cs99(page, '#modelDetailDrawer .u-drawer-header', ['backgroundColor', 'color']);
       const dt = await cs99(page, '#modelDrawerTitle', ['color']);
       const ds = await cs99(page, '#modelDrawerSub', ['color']);
-      check('W99 ② 抽屉头（.u-drawer-header）底 rgb(30, 41, 59) 字白；标题 h2 字白；副标题（.mdc-sub）字 rgb(199, 210, 254)', dh.backgroundColor === SLATE && dh.color === WHITE && dt.color === WHITE && ds.color === ACC_LINE, { dh, dt, ds });
+      check('W99 ② 抽屉头（.u-drawer-header）底 rgb(30, 41, 59) 字白；标题 h2 字白；副标题（.mdc-sub）字 rgb(226, 232, 240)', dh.backgroundColor === SLATE && dh.color === WHITE && dt.color === WHITE && ds.color === ACC_LINE, { dh, dt, ds });
       const dimB = await page.waitForSelector('#modelDrawerBody .b-layer-dim', { timeout: WAIT }).then(() => true, () => false);
       const dimC = dimB ? await cs99(page, '#modelDrawerBody .b-layer-dim', ['backgroundColor', 'color']) : { missing: '#modelDrawerBody .b-layer-dim' };
       check('W99 语义色保持：抽屉里 DIM 分层徽章（.b-layer-dim）底 rgb(254, 243, 199) 字 rgb(180, 83, 9)', dimB && dimC.backgroundColor === AMB_BG && dimC.color === AMB_FG, dimC);
@@ -5805,16 +6223,16 @@ async function main(dbPath) {
 
     // ===== W100 保留浮层的作用域与验收配色 =====
     // 它锁的是：(a) 每个根元素（抽屉 #modelDetailDrawer、#registerModal / #batchImportModal / #ddlModal / #validationModal、JS 注入的 #dimDdlPreviewModal / #dimEtlPreviewModal / #dwdDdlModal / #dwdEtlPreviewModal /
-    //   #modelDrawerTestModal / #iterationHistoryModal / #changeLogsModal / #scriptDiffModal / #designNotesPopover）打开后 getComputedStyle(根).getPropertyValue('--color-accent') = #4f46e5（作用域清单没漏根）；
-    //   (b) 有 E 主按钮的弹窗，主按钮计算背景 = rgb(79, 70, 229)（批量导入「选择文件」/ DDL 弹窗「复制」/ 验收「重新验收」（静态与 ODS·DIM 两处渲染）/ 自定义 DDL「保存编辑」/ 自定义 ETL「保存全部」/ DIM DDL「复制到剪贴板」/ DWD DDL「复制当前脚本」），
+    //   #modelDrawerTestModal / #iterationHistoryModal / #changeLogsModal / #scriptDiffModal / #designNotesPopover）打开后 getComputedStyle(根).getPropertyValue('--color-accent') = #b45309（作用域清单没漏根）；
+    //   (b) 有 E 主按钮的弹窗，主按钮计算背景 = rgb(180, 83, 9)（批量导入「选择文件」/ DDL 弹窗「复制」/ 验收「重新验收」（静态与 ODS·DIM 两处渲染）/ 自定义 DDL「保存编辑」/ 自定义 ETL「保存全部」/ DIM DDL「复制到剪贴板」/ DWD DDL「复制当前脚本」），
     //   复制同步脚本按钮的成功态 = accent-hover、恢复 = accent；(c) 有标题渐变的弹窗（自定义 DDL / DIM DDL / DWD DDL），标题背景计算值 = accent-soft→accent-line 渐变、不含任何琥珀 rgb，标题字 = --c-link，标题图标 stroke = accent；
     //   P-U2 其余 E 行（注册弹窗数据来源区块、批量导入第二步框与说明框、DDL 信息条与表名、验收标题 / 检查项容器 / 六种段标题、DIM DDL 信息条、DWD DDL 胶囊、迭代历史版本号、编辑态切换按钮只在编辑态变 accent、激活页签 accent、添加页签、改名输入框）；
     //   语义色保持：注册弹窗 DIM 架构决策区块 / 导入提示 / ODS 使用说明 / 自定义徽章与模式条 / 验收有警告 / 迭代历史「修复」/ 变更历史「修改」/ SQL 字符串高亮 #fbbf24 仍为原值。
-    //   不适用（原因）：#registerModal 的确认按钮 #confirmRegisterBtn 是灰 #6b7280（事实表无此行，不是琥珀），故 (b) 不适用；#modelDrawerTestModal / #iterationHistoryModal / #changeLogsModal / #scriptDiffModal / #designNotesPopover / #dwdEtlPreviewModal 没有 E 主按钮 / 标题渐变，只测 (a) 与各自的 E / 语义行。
+    //   R3b：编辑信息「保存修改」改为作用域主色。A1 同批核对三弹窗四个主按钮的启用 hover、验收恢复后 hover、语义全勾选与导入预览启用后 hover；相关真实禁用态不被悬停规则覆盖。
     // 保留的变异逐条登记在 CAT_MUTS 的 W100 段。
     if (want('W100')) console.log('W100 保留浮层的作用域与验收配色（计算样式）');
     if (want('W100')) await segGuard('W100', async () => {
-      const ACC = 'rgb(79, 70, 229)', ACC_SOFT = 'rgb(238, 242, 255)', ACC_LINE = 'rgb(199, 210, 254)', LINK = 'rgb(55, 48, 163)', SLATE = 'rgb(30, 41, 59)', WHITE = 'rgb(255, 255, 255)', GRAY = 'rgb(107, 114, 128)';
+      const ACC = 'rgb(180, 83, 9)', ACC_H = 'rgb(146, 64, 14)', ACC_SOFT = 'rgb(255, 251, 235)', ACC_LINE = 'rgb(226, 232, 240)', LINK = 'rgb(180, 83, 9)', SLATE = 'rgb(30, 41, 59)', WHITE = 'rgb(255, 255, 255)', GRAY = 'rgb(107, 114, 128)';
       const AMBERS = ['rgb(217, 119, 6)', 'rgb(180, 83, 9)', 'rgb(146, 64, 14)', 'rgb(245, 158, 11)', 'rgb(252, 211, 77)', 'rgb(253, 230, 138)', 'rgb(254, 243, 199)', 'rgb(255, 251, 235)', 'rgb(251, 191, 36)', 'rgb(120, 53, 15)'];
       const hasAmber = (s) => AMBERS.some((a) => String(s).includes(a));
       const J2 = (v) => JSON.stringify(v);
@@ -5828,7 +6246,7 @@ async function main(dbPath) {
       const waitShown = (rootSel, innerSel) => page.waitForFunction(([r, i]) => { const e = document.querySelector(r); if (!e) return false; const c = getComputedStyle(e); const b = e.getBoundingClientRect(); return c.display !== 'none' && c.visibility !== 'hidden' && b.width > 0 && b.height > 0 && (!i || !!e.querySelector(i)); }, [rootSel, innerSel || ''], { timeout: WAIT }).then(() => true, () => false);
       const waitFlex = (id) => page.waitForFunction((i) => { const e = document.getElementById(i); return !!e && getComputedStyle(e).display === 'flex'; }, id, { timeout: WAIT }).then(() => true, () => false);
       const waitCs = (sel, prop, want) => page.waitForFunction(([s, p, w]) => { const e = document.querySelector(s); return !!e && getComputedStyle(e)[p] === w; }, [sel, prop, want], { timeout: WAIT }).then(() => true, () => false);
-      const aCheck = async (zh, rootSel) => { const v = await accOf(rootSel); check('W100 ③(a) ' + zh + ' 根 ' + rootSel + ' 的 --color-accent = #4f46e5（读根元素 getComputedStyle 的自定义属性）', v === '#4f46e5', v); };
+      const aCheck = async (zh, rootSel) => { const v = await accOf(rootSel); check('W100 ③(a) ' + zh + ' 根 ' + rootSel + ' 的 --color-accent = #b45309（读根元素 getComputedStyle 的自定义属性）', v === '#b45309', v); };
       const sub = async (name, fn) => { try { await fn(); } catch (e) { check('W100 小节「' + name + '」跑完、没有未捕获异常（抛出 = 判红）', false, String((e && e.stack) || e).split('\n').slice(0, 3).join(' | ')); } };
       /** 一个标题条（渐变）的 (c) 读法：head = h3 的父元素 */
       /** fix43 M3（43Tc-M3）：标题图标的描边除父 svg 外还要读实际承担描边的子图形（path / line / rect / circle 等）——父 svg 已是 accent、某个 path 自己带 stroke="#d97706" 时，父元素读数仍对、图标实际仍是琥珀 */
@@ -5836,6 +6254,19 @@ async function main(dbPath) {
       const lumOf = (c) => { const f = (v) => { const x = v / 255; return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); }; return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]); };
       const ratio = (a, b) => { const l1 = lumOf(a), l2 = lumOf(b); return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05); };
       const btnBg = (sel) => cs(sel, ['backgroundColor']);
+      const hover100 = async (sel, label, expectedBg = ACC_H, disabled = false, opacity = '1') => {
+        const read = () => page.$eval(sel, e => { const c = getComputedStyle(e); return { bg: c.backgroundColor, disabled: e.disabled, opacity: c.opacity, hover: e.matches(':hover') }; });
+        await page.mouse.move(1, 1);
+        await page.waitForFunction(s => !document.querySelector(s).getAnimations().some(a => a.playState === 'running'), sel, { timeout: 1000 }).catch(() => {});
+        const before = await read();
+        await page.hover(sel);
+        const settled = await page.waitForFunction(([s, bg]) => getComputedStyle(document.querySelector(s)).backgroundColor === bg, [sel, expectedBg], { timeout: 1000 }).then(() => true, () => false);
+        const hovered = await read();
+        await page.mouse.move(1, 1);
+        const restored = await page.waitForFunction(([s, bg]) => getComputedStyle(document.querySelector(s)).backgroundColor === bg, [sel, before.bg], { timeout: 1000 }).then(() => true, () => false);
+        const after = await read();
+        check('W100 A1 ' + label + '：真实悬停背景符合规范，禁用/透明度不变，移开后恢复原常态', settled && restored && hovered.hover && !after.hover && hovered.bg === expectedBg && [before, hovered, after].every(r => r.disabled === disabled && r.opacity === opacity) && after.bg === before.bg, { before, hovered, after });
+      };
 
       // ---------- 详情抽屉 ----------
       await sub('详情抽屉', async () => {
@@ -5865,7 +6296,8 @@ async function main(dbPath) {
         const rg = await page.evaluate(() => { const sec = document.getElementById('regSourceSection'); const t = sec && sec.firstElementChild; const g = (e) => { if (!e) return null; const c = getComputedStyle(e); return { bg: c.backgroundColor, color: c.color }; }; return { shown: sec ? getComputedStyle(sec).display : null, sec: g(sec), title: g(t) }; });
         check('W100 C1d 编辑信息来源区隐藏；遗留DOM底色与标题色仍为原值', rg.shown === 'none' && !!rg.sec && rg.sec.bg === ACC_SOFT && !!rg.title && rg.title.color === LINK, rg);
         const cf = await btnBg('#confirmRegisterBtn');
-        check('W100 ③(b) 不适用核对：注册弹窗确认按钮 #confirmRegisterBtn 背景是灰 rgb(107, 114, 128)（不是琥珀也不是 accent，事实表无此行）', cf.backgroundColor === GRAY, cf);
+        check('W100 ③(b) 编辑信息主操作：保存修改按钮 #confirmRegisterBtn 背景为 accent', cf.backgroundColor === ACC, cf);
+        await hover100('#confirmRegisterBtn', '保存修改已启用');
         await page.evaluate(() => { document.getElementById('registerModal').style.display = 'none'; });
         // C1d：架构配置移出信息弹窗，检查遗留控件全部隐藏。
         await pageCallBounded(page, 'openEditModal(allModelsData.find((m) => m.id === 60))');
@@ -5889,9 +6321,18 @@ async function main(dbPath) {
           const tip = Array.from(m.querySelectorAll('p')).find((p) => p.textContent.includes('批量导入的模型状态'));
           return { h4: st(h4), box: st(box), btn: st(box && box.querySelector('button')), note: st(strong && strong.parentElement), tip: st(tip) };
         });
-        check('W100 ③(b) 批量导入「选择文件」按钮（第二步框里的 button）背景 = rgb(79, 70, 229)', !!bi.btn && bi.btn.bg === ACC, bi.btn);
-        check('W100 P-U2 批量导入第二步框：底 rgb(238, 242, 255)、边 rgb(199, 210, 254)、标题 rgb(55, 48, 163)；模板说明框底 rgb(238, 242, 255) 字 rgb(55, 48, 163)', !!bi.box && bi.box.bg === ACC_SOFT && bi.box.bd === ACC_LINE && !!bi.h4 && bi.h4.color === LINK && !!bi.note && bi.note.bg === ACC_SOFT && bi.note.color === LINK, bi);
+        check('W100 ③(b) 批量导入「选择文件」次按钮（第二步框里的 button）背景为白色', !!bi.btn && bi.btn.bg === WHITE, bi.btn);
+        check('W100 R3b 批量导入下载模板为次按钮、确认导入为主操作', (await btnBg('#batchImportModal button[onclick="downloadImportTemplate()"]')).backgroundColor === WHITE && (await btnBg('#confirmImportBtn')).backgroundColor === ACC);
+        check('W100 P-U2 批量导入第二步框：底 rgb(255, 251, 235)、边 rgb(226, 232, 240)、标题 rgb(180, 83, 9)；模板说明框底 rgb(255, 251, 235) 字 rgb(180, 83, 9)', !!bi.box && bi.box.bg === ACC_SOFT && bi.box.bd === ACC_LINE && !!bi.h4 && bi.h4.color === LINK && !!bi.note && bi.note.bg === ACC_SOFT && bi.note.color === LINK, bi);
         check('W100 语义色保持：导入提示段（「提示：批量导入的模型状态…」）字色 rgb(180, 83, 9) 仍是原值', !!bi.tip && bi.tip.color === 'rgb(180, 83, 9)', bi.tip);
+        await hover100('#confirmImportBtn', '导入尚无有效数据（禁用）', ACC, true, '0.5');
+        // 复用已解析数据的合法夹具与实际 showPreview 启用逻辑，只覆盖颜色状态，不直接改按钮的 disabled。
+        await page.evaluate(() => {
+          importData = [{ _rowNum: 2, _errors: [], table_name: 'ods_r3b_a1_hover_df', table_comment: '悬停验证夹具', layer: 'ODS', domain: 'dom_a', update_cycle: 'df', source_system: 'SYS_A', source_table: 'r3b_a1_hover', tech_owner: '管理员', status: 'CREATED' }];
+          showPreview();
+        });
+        check('W100 A1 导入启用前提：合法预览数据可见且有效数为1', await page.$eval('#previewTableBody', e => e.textContent.includes('ods_r3b_a1_hover_df')) && (await page.locator('#validCount').innerText()).includes('有效: 1'));
+        await hover100('#confirmImportBtn', '合法导入预览后确认导入已启用');
         await page.evaluate(() => { document.getElementById('batchImportModal').style.display = 'none'; });
       });
 
@@ -5899,26 +6340,40 @@ async function main(dbPath) {
       await sub('验收弹窗', async () => {
         const VAR = [['ODS', 6, 'ods_w0001_df', 'ONLINE', 'ODS', undefined, '验收检查项：'], ['DIM 语义', 50, 'dim_w0007_w0008', 'DEVELOPING', 'DIM', 'semantic', '语义审查内容：'], ['DIM 结构', 50, 'dim_w0007_w0008', 'DEVELOPING', 'DIM', 'structure', '结构验收检查项（10 项）：'], ['DIM 数据', 50, 'dim_w0007_w0008', 'DEVELOPING', 'DIM', 'data', '数据验收检查项（5 项）：'], ['DWD 结构', 52, 'dwd_w0001_w0060_df', 'ONLINE', 'DWD', 'structure', '结构验收检查项（7~8 项）：'], ['DWD 数据', 52, 'dwd_w0001_w0060_df', 'ONLINE', 'DWD', 'data', '数据验收检查项（6 项）：']];
         const stat = await cs('#validationTableName', ['color']);
-        check('W100 P-U2 验收弹窗静态标题里的表名占位（#validationTableName，弹窗未打开前读计算样式）字 rgb(55, 48, 163)', stat.color === LINK, stat);
+        check('W100 P-U2 验收弹窗静态标题里的表名占位（#validationTableName，弹窗未打开前读计算样式）字 rgb(180, 83, 9)', stat.color === LINK, stat);
         for (const [label, id, tn, st, layer, phase, title] of VAR) {
           await page.evaluate(([a, b, c, d, e]) => { openValidationModal(a, b, c, d, e); }, [id, tn, st, layer, phase]);
           check('W100 前提：验收弹窗（' + label + '）已显示（display:flex）', await waitFlex('validationModal'));
+          const start100 = await btnBg('#btnStartValidation'), icon100 = await cs('#validationStart > div > div:first-child > svg', ['stroke']);
+          check('W100 R3b 验收初始主操作与图示使用本页主色（' + label + '）', start100.backgroundColor === ACC && icon100.stroke === ACC, { start100, icon100 });
           const v = await page.evaluate(() => { const box = document.getElementById('validationChecklistBox'); const t = box.querySelector('div'); const bc = getComputedStyle(box); const ttl = document.querySelector('#validationModalTitle span'); return { text: t ? t.textContent.trim() : null, color: t ? getComputedStyle(t).color : null, boxBg: bc.backgroundColor, boxBd: bc.borderTopColor, nameColor: ttl ? getComputedStyle(ttl).color : null, name: ttl ? ttl.textContent : null }; });
-          check('W100 P-U2 验收弹窗（' + label + '）检查项容器底 rgb(238, 242, 255) 边 rgb(199, 210, 254)、段标题「' + title + '」字 rgb(55, 48, 163)、标题里的表名「' + tn + '」字 rgb(55, 48, 163)', v.text === title && v.color === LINK && v.boxBg === ACC_SOFT && v.boxBd === ACC_LINE && v.name === tn && v.nameColor === LINK, v);
+          check('W100 P-U2 验收弹窗（' + label + '）检查项容器底 rgb(255, 251, 235) 边 rgb(226, 232, 240)、段标题「' + title + '」字 rgb(180, 83, 9)、标题里的表名「' + tn + '」字 rgb(180, 83, 9)', v.text === title && v.color === LINK && v.boxBg === ACC_SOFT && v.boxBd === ACC_LINE && v.name === tn && v.nameColor === LINK, v);
           if (label === 'ODS') {
             await aCheck('验收弹窗', '#validationModal');
-            check('W100 ③(b) 验收弹窗静态「重新验收」按钮（#validationResultButtons 里 onclick=runValidation() 的那个）背景 = rgb(79, 70, 229)', (await btnBg('#validationResultButtons button[onclick="runValidation()"]')).backgroundColor === ACC);
+            await hover100('#btnStartValidation', '首次打开开始验收');
+            check('W100 ③(b) 验收弹窗静态「重新验收」按钮（#validationResultButtons 里 onclick=runValidation() 的那个）背景 = rgb(180, 83, 9)', (await btnBg('#validationResultButtons button[onclick="runValidation()"]')).backgroundColor === ACC);
             const dn = await pageCallBounded(page, 'runValidation()');
             const shown = await page.waitForFunction(() => getComputedStyle(document.getElementById('validationResult')).display !== 'none', null, { timeout: WAIT }).then(() => true, () => false);
             check('W100 前提：ODS 验收执行完成、结果区显示（路由替身返回 pass）', shown && dn !== '__timeout__' && dn !== '__threw__');
-            check('W100 ③(b) ODS 验收结果渲染后的「重新验收」按钮（renderValidationResult 重建的）背景 = rgb(79, 70, 229)', (await btnBg('#validationResultButtons button[onclick="runValidation()"]')).backgroundColor === ACC);
+            check('W100 ③(b) ODS 验收结果渲染后的「重新验收」按钮（renderValidationResult 重建的）背景 = rgb(180, 83, 9)', (await btnBg('#validationResultButtons button[onclick="runValidation()"]')).backgroundColor === ACC);
+            check('W100 R3b 验收结束后初始按钮恢复主色，运行时不退回绿色', (await btnBg('#btnStartValidation')).backgroundColor === ACC);
+            await page.evaluate(() => showValidationStart());
+            await hover100('#btnStartValidation', '验收结束返回初始区后开始验收');
+          }
+          if (label === 'DIM 语义') {
+            await page.evaluate(() => { renderDimSemanticReview({ semantic: { scd_type: 'SCD1', field_groups: { business_key: [{name:'id', type:'int', description:'业务键'}] } } }); });
+            check('W100 R3b 语义确认勾选前为禁用态', await page.$eval('#btnSemanticConfirm', e => e.disabled));
+            await hover100('#btnSemanticConfirm', '语义分组未勾选（禁用）', 'rgb(156, 163, 175)', true);
+            await page.locator('.semantic-check').check();
+            check('W100 R3b 语义确认勾选后主操作为本页主色', !(await page.$eval('#btnSemanticConfirm', e => e.disabled)) && (await btnBg('#btnSemanticConfirm')).backgroundColor === ACC);
+            await hover100('#btnSemanticConfirm', '语义分组全勾选后确认通过');
           }
           if (label === 'DIM 结构') {
             await page.route('**/api/models/50/validate', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: J2({ phase: 'structure', overall_result: 'fail', total_rows: 0, execution_time_ms: 3, structure: [{ id: 'S1', name: '桩', status: 'fail', detail: 'x' }], data: [] }) }));
             const dn = await pageCallBounded(page, 'runValidation()');
             const shown = await page.waitForFunction(() => getComputedStyle(document.getElementById('validationResult')).display !== 'none', null, { timeout: WAIT }).then(() => true, () => false);
             check('W100 前提：DIM 结构验收执行完成、结果区显示（路由替身返回 fail）', shown && dn !== '__timeout__' && dn !== '__threw__');
-            check('W100 ③(b) DIM 验收结果渲染后的「重新验收」按钮（renderDimValidationResult 重建的）背景 = rgb(79, 70, 229)', (await btnBg('#validationResultButtons button[onclick="runValidation()"]')).backgroundColor === ACC);
+            check('W100 ③(b) DIM 验收结果渲染后的「重新验收」按钮（renderDimValidationResult 重建的）背景 = rgb(180, 83, 9)', (await btnBg('#validationResultButtons button[onclick="runValidation()"]')).backgroundColor === ACC);
           }
         }
         await page.evaluate(() => { closeValidationModal(); });
@@ -5929,61 +6384,68 @@ async function main(dbPath) {
         if (await clickB(page, '#modelListBody [data-id="60"] [data-entry="design-notes"]', 'W100 点 #60 的设计说明 ⓘ')) {
           check('W100 前提：#designNotesPopover 已出现且根可见', await waitShown('#designNotesPopover'));
           await aCheck('设计说明气泡', '#designNotesPopover');
+          check('W100 R3b 设计说明气泡标题与入口均使用链接token', (await cs('#designNotesPopover > div:first-child', ['color'])).color === LINK && (await cs('#modelListBody [data-id="60"] [data-entry="design-notes"]', ['color'])).color === LINK);
           await page.evaluate(() => closeDesignNotesPopover());
         }
       });
       await page.close();
     });
 
-    // ===== W101 子批 C4e-b：左栏焦点框对比度（C4e-a 待裁 2；accent #4f46e5 对深色左栏 #1e293b 只有 2.33:1，左栏内改用 --rail-bar #818cf8 约 4.90:1）=====
-    // 它锁的是：键盘聚焦（先按一下 Shift 把输入方式切到键盘，再聚焦；前提断言 :focus-visible 成立）左栏里的一个筛选项（layer:ODS）与「未归属对象」入口，计算 outline-color = rgb(129, 140, 248)，
-    //   与左栏底色（读 #catalogRail 的 backgroundColor）的 WCAG 对比度（脚本里按相对亮度公式算）≥ 3:1；390 宽折叠态聚焦折叠按钮、展开后聚焦一个筛选项，同样 rgb(129, 140, 248) 且 ≥ 3:1；
-    //   列表区（表名按钮、分页按钮）与工具条搜索框聚焦仍是 accent rgb(79, 70, 229)（左栏覆盖不外溢）。焦点规则本身（C4d-b 的 var(--catalog-focus, #d97706) 那一条）不动。
-    // 页内变异（首红落在本段，共 5 个）：w100-rail-focus-var-missing / w100-focus-var-on-main / w100-rail-focus-wrong-color（定义见 CAT_MUTS 末尾）；fix43 新增 2 个：w100-focus-width-rail-0（左栏内 :focus-visible 的 outline-width 写成 0） / w100-focus-width-list-0（列表区 :focus-visible 的 outline-width 写成 0）
-    if (want('W101')) console.log('W101 C4e-b 左栏焦点框对比度（深色左栏内 outline = --rail-bar，列表区仍 accent）');
+    // ===== W101 #250 R3b：筛选带与列表焦点环统一为 #b45309（执行方案 §4.4 的终值）=====
+    // 它锁的是：键盘聚焦（先按一下 Shift 把输入方式切到键盘，再聚焦；前提断言 :focus-visible 成立）筛选带里的一个分层胶囊（layer:ODS）、「未归属对象」开关、状态下拉、（有筛选时的）「清除 N 项」，计算 outline-color = rgb(180, 83, 9)、
+    //   outline-width = 2px、outline-style solid，与筛选带底色（读 #catalogFilterbar 的 backgroundColor）的 WCAG 对比度（脚本里按相对亮度公式算）≥ 3:1；真实 Tab 键从页头「＋ 注册新模型」起走到的第一个筛选带元素同样；
+    //   390 宽没有折叠按钮，直接聚焦一个胶囊同样 rgb(180, 83, 9) 且 ≥ 3:1；列表区（表名按钮、分页按钮）与工具条搜索框聚焦仍是 accent rgb(180, 83, 9)。焦点规则本身（C4d-b 的 var(--catalog-focus, #d97706) 那一条）不动，只是选择器列表里 #catalogRail 换成 .catalog-filterbar。
+    // R2a 的临时靛蓝焦点色在本批退役；真实 Tab、2px 轮廓与实际浅底对比度的原断言继续保留。
+    // 页内变异（首红落在本段）：w101-bar-focus-override（筛选带内 :focus-visible 另给 outline-color #818cf8，脱离页面焦点色） / w101-bar-focus-width-0（筛选带内 :focus-visible 的 outline-width 写成 0） / w100-focus-width-list-0（列表区 :focus-visible 的 outline-width 写成 0；定义见 CAT_MUTS）
+    if (want('W101')) console.log('W101 C4e-b 筛选带焦点框（白底筛选带内 outline = 页面 accent，对比度 ≥ 3:1，列表区同为 accent）');
     if (want('W101')) await segGuard('W101', async () => {
-      const RAIL_BAR = 'rgb(129, 140, 248)', ACC = 'rgb(79, 70, 229)';
+      const ACC = 'rgb(180, 83, 9)';
       const rgbOf = (s) => { const m = /rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(String(s)); return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null; };
       const lumOf = (c) => { const f = (v) => { const x = v / 255; return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); }; return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]); };
       const ratio = (a, b) => { const l1 = lumOf(a), l2 = lumOf(b); const hi = Math.max(l1, l2), lo = Math.min(l1, l2); return (hi + 0.05) / (lo + 0.05); };
       const { page } = await open(adminN, 'W101', '');
       await page.setViewportSize({ width: 1440, height: 900 });
-      const readFocus = (expectSel) => page.evaluate((s) => { const a = document.activeElement; const e = document.querySelector(s); const c = a ? getComputedStyle(a) : null; const rail = document.getElementById('catalogRail'); return { same: !!e && a === e, fv: !!a && a.matches(':focus-visible'), oc: c && c.outlineColor, ow: c && c.outlineWidth, os: c && c.outlineStyle, railBg: getComputedStyle(rail).backgroundColor }; }, expectSel);
-      const focusKey = async (sel, label) => { await page.keyboard.press('Shift'); const ok = await focusB(page, sel, label); return ok ? readFocus(sel) : null; };
-      const railCheck = (label, f) => {
-        const ok = !!f && f.same && f.fv && f.os === 'solid' && f.oc === RAIL_BAR;
-        const r = f && rgbOf(f.oc) && rgbOf(f.railBg) ? ratio(rgbOf(f.oc), rgbOf(f.railBg)) : 0;
-        check('W101 ' + label + '：聚焦后计算 outline-color = rgb(129, 140, 248)（前提：焦点确实在该元素上且 :focus-visible 成立、outline-style solid）', ok, f);
-        check('W101 ' + label + '：焦点框色与左栏底色（读 #catalogRail 的 backgroundColor）的对比度 ≥ 3:1（WCAG 相对亮度公式）', r >= 3, { ratio: Number(r.toFixed(2)), f });
+      const readFocus = (expectSel) => page.evaluate((s) => { const a = document.activeElement; const e = document.querySelector(s); const c = a ? getComputedStyle(a) : null; const bar = document.getElementById('catalogFilterbar'); return { same: !!e && a === e, fv: !!a && a.matches(':focus-visible'), oc: c && c.outlineColor, ow: c && c.outlineWidth, os: c && c.outlineStyle, barBg: getComputedStyle(bar).backgroundColor }; }, expectSel);
+      const focusKey = async (sel, label) => {
+        await page.keyboard.press('Shift');
+        const ok = await focusB(page, sel, label);
+        // 页头共享次按钮有 transition:all 0.2s；等有限过渡结束再读，失败仍返回实际样式交给原断言判红。
+        if (ok) await page.waitForFunction(s => { const e = document.querySelector(s); return e && !e.getAnimations().some(a => a.playState === 'running'); }, sel, { timeout: 1000 }).catch(() => {});
+        return ok ? readFocus(sel) : null;
+      };
+      const barCheck = (label, f) => {
+        const ok = !!f && f.same && f.fv && f.os === 'solid' && f.oc === ACC;
+        const r = f && rgbOf(f.oc) && rgbOf(f.barBg) ? ratio(rgbOf(f.oc), rgbOf(f.barBg)) : 0;
+        check('W101 ' + label + '：聚焦后计算 outline-color = rgb(180, 83, 9)（前提：焦点确实在该元素上且 :focus-visible 成立、outline-style solid）', ok, f);
+        check('W101 ' + label + '：焦点框色与筛选带底色（读 #catalogFilterbar 的 backgroundColor）的对比度 ≥ 3:1（WCAG 相对亮度公式）', r >= 3, { ratio: Number(r.toFixed(2)), f });
         // fix43 M1（43Tc-M1）：颜色与对比度都对、宽度被写成 0 时界面上没有可见焦点框——焦点规则写死 2px，计算 outline-width 必须 = 2px
         check('W101 ' + label + '：聚焦后计算 outline-width = 2px（焦点规则 outline: 2px solid …；前提：焦点在该元素上）', !!f && f.same && f.ow === '2px', f);
       };
-      railCheck('左栏筛选项（layer:ODS）', await focusKey('#catalogRail [data-rail="layer:ODS"]', 'W101 聚焦左栏 layer:ODS'));
-      railCheck('左栏「未归属对象」入口', await focusKey('#catalogRailUnowned', 'W101 聚焦未归属入口'));
-      // 真实 Tab 键：从页头「＋ 注册新模型」起一路 Tab（上限 80 次，有界）走到左栏里的第一个元素，读它聚焦时的 outline-color
+      barCheck('筛选带分层胶囊（layer:ODS）', await focusKey('#catalogFilterbar [data-rail="layer:ODS"]', 'W101 聚焦筛选带 layer:ODS'));
+      barCheck('筛选带「未归属对象」开关', await focusKey('#catalogRailUnowned', 'W101 聚焦未归属开关'));
+      barCheck('筛选带状态下拉（select[data-rail-group="status"]）', await focusKey('#catalogFilterbar select[data-rail-group="status"]', 'W101 聚焦状态下拉'));
+      await page.evaluate(() => catalogRailPick('layer:ODS'));
+      barCheck('筛选带「清除 1 项」按钮', await focusKey('#catalogFilterbar [data-catalog-act="rail-clear"]', 'W101 聚焦「清除 1 项」'));
+      await page.evaluate(() => catalogRailClear());
+      // 真实 Tab 键：从页头「＋ 注册新模型」起一路 Tab（上限 80 次，有界）走到筛选带里的第一个元素，读它聚焦时的 outline-color
       await focusB(page, '#registerNewModelBtn', 'W101 聚焦页头「＋ 注册新模型」（Tab 起点）');
       let tabHit = null;
       for (let i = 0; i < 80 && !tabHit; i++) {
         await page.keyboard.press('Tab');
-        tabHit = await page.evaluate(() => { const a = document.activeElement; if (!a || !a.closest || !a.closest('#catalogRail')) return null; const c = getComputedStyle(a); return { tag: a.tagName + '[' + (a.getAttribute('data-rail') || a.id || a.className) + ']', fv: a.matches(':focus-visible'), oc: c.outlineColor, ow: c.outlineWidth, os: c.outlineStyle, railBg: getComputedStyle(document.getElementById('catalogRail')).backgroundColor }; });
+        tabHit = await page.evaluate(() => { const a = document.activeElement; if (!a || !a.closest || !a.closest('#catalogFilterbar')) return null; const c = getComputedStyle(a); return { tag: a.tagName + '[' + (a.getAttribute('data-rail') || a.id || a.className) + ']', fv: a.matches(':focus-visible'), oc: c.outlineColor, ow: c.outlineWidth, os: c.outlineStyle, barBg: getComputedStyle(document.getElementById('catalogFilterbar')).backgroundColor }; });
       }
-      check('W101 真实 Tab 键：从页头「＋ 注册新模型」起连续 Tab（上限 80 次）走到左栏里的第一个元素，:focus-visible 成立、计算 outline-color = rgb(129, 140, 248)、与左栏底色对比度 ≥ 3:1', !!tabHit && tabHit.fv && tabHit.os === 'solid' && tabHit.oc === RAIL_BAR && ratio(rgbOf(tabHit.oc), rgbOf(tabHit.railBg)) >= 3, tabHit);
-      check('W101 真实 Tab 键：走到的左栏第一个元素聚焦时计算 outline-width = 2px（fix43 M1）', !!tabHit && tabHit.fv && tabHit.ow === '2px', tabHit);
-      // 列表区仍是 accent
-      for (const [label, sel] of [['列表区表名按钮（#60 .model-open-btn）', '#modelListBody [data-id="60"] .model-open-btn'], ['分页区按钮（第 2 页）', '#paginationControls [data-w101="p2"]'], ['工具条搜索框（#searchKeyword）', '#searchKeyword']]) {
+      check('W101 真实 Tab 键：从页头「＋ 注册新模型」起连续 Tab（上限 80 次）走到筛选带里的第一个元素，:focus-visible 成立、计算 outline-color = rgb(180, 83, 9)、与筛选带底色对比度 ≥ 3:1', !!tabHit && tabHit.fv && tabHit.os === 'solid' && tabHit.oc === ACC && ratio(rgbOf(tabHit.oc), rgbOf(tabHit.barBg)) >= 3, tabHit);
+      check('W101 真实 Tab 键：走到的筛选带第一个元素聚焦时计算 outline-width = 2px（fix43 M1）', !!tabHit && tabHit.fv && tabHit.ow === '2px', tabHit);
+      // D3 页头现存入口、列表与筛选带搜索框均检查 2px 的终值焦点环。
+      for (const [label, sel] of [['页头批量导入', '.catalog-pageactions button[onclick="openBatchImportModal()"]'], ['页头新建模型', '#registerNewModelBtn'], ['列表区表名按钮（#60 .model-open-btn）', '#modelListBody [data-id="60"] .model-open-btn'], ['分页区按钮（第 2 页）', '#paginationControls [data-w101="p2"]'], ['筛选带搜索框（#searchKeyword）', '#searchKeyword']]) {
         if (sel.includes('data-w101')) await page.evaluate(() => { const b = Array.from(document.querySelectorAll('#paginationControls button')).find((x) => x.textContent.trim() === '2'); if (b) b.setAttribute('data-w101', 'p2'); });   // 测试自己打的标记（分页按钮没有稳定的 id）
         const f = await focusKey(sel, 'W101 聚焦' + label);
-        check('W101 ' + label + '：聚焦后 outline-color 仍是 accent rgb(79, 70, 229)（左栏覆盖不外溢；前提：焦点在该元素上且 :focus-visible 成立）', !!f && f.same && f.fv && f.os === 'solid' && f.oc === ACC, f);
+        check('W101 ' + label + '：聚焦后 outline-color 是 accent rgb(180, 83, 9)（与筛选带同色；前提：焦点在该元素上且 :focus-visible 成立）', !!f && f.same && f.fv && f.os === 'solid' && f.oc === ACC, f);
         check('W101 ' + label + '：聚焦后计算 outline-width = 2px（焦点规则写死 2px；fix43 M1）', !!f && f.same && f.ow === '2px', f);
       }
-      // 390 宽：折叠按钮与展开后的筛选项
+      // 390 宽：没有折叠按钮，直接聚焦一个胶囊
       await page.setViewportSize({ width: 390, height: 900 });
-      const tg = await focusKey('.catalog-rail-toggle', 'W101 聚焦折叠按钮');
-      railCheck('390 宽折叠按钮（.catalog-rail-toggle）', tg);
-      await page.evaluate(() => { catalogToggleRail(); });
-      const opened = await page.waitForFunction(() => document.querySelector('.catalog-rail-toggle').getAttribute('aria-expanded') === 'true', null, { timeout: WAIT }).then(() => true, () => false);
-      check('W101 前提：390 宽折叠按钮点开后 aria-expanded = true', opened);
-      railCheck('390 宽展开后的左栏筛选项（layer:ODS）', await focusKey('#catalogRail [data-rail="layer:ODS"]', 'W101 聚焦展开后的 layer:ODS'));
+      barCheck('390 宽筛选带分层胶囊（layer:ODS；没有折叠按钮）', await focusKey('#catalogFilterbar [data-rail="layer:ODS"]', 'W101 聚焦 390 宽 layer:ODS'));
       await page.close();
     });
 
@@ -6066,13 +6528,13 @@ async function main(dbPath) {
       const alertEl = body.querySelector('.mdc-alert');
       return { sub: (document.getElementById('modelDrawerSub') || {}).textContent, labels, acc, impl: prose('实现说明'), alert: alertEl ? { text: alertEl.textContent, cls: alertEl.className } : null, note: note ? note.textContent : null, imgs: body.querySelectorAll('img').length, scripts: body.querySelectorAll('script').length, bolds: body.querySelectorAll('b').length, open: document.getElementById('modelDetailDrawer').classList.contains('open'), bodyText: body.textContent };
     });
-    const C5_COLOR = { pass: 'rgb(21, 128, 61)', amber: 'rgb(180, 83, 9)', fail: 'rgb(185, 28, 28)', weak: 'rgb(148, 163, 184)', ink: 'rgb(17, 24, 39)', secondary: 'rgb(71, 85, 105)', neutralBg: 'rgb(241, 245, 249)', neutralBorder: 'rgb(226, 232, 240)' };   // 语义色（与列表同族）/ E 弱字 --color-text-muted / kv 正文色 / E --color-text-secondary（完整验收时间、「验收后」字）/ E --color-bg-elevated 与 --color-border（「验收后」底与边）
+    const C5_COLOR = { pass: 'rgb(21, 128, 61)', amber: 'rgb(180, 83, 9)', fail: 'rgb(185, 28, 28)', weak: 'rgb(100, 116, 139)', ink: 'rgb(17, 24, 39)', secondary: 'rgb(71, 85, 105)', neutralBg: 'rgb(248, 250, 252)', neutralBorder: 'rgb(226, 232, 240)' };   // 语义色（与列表同族）/ E 弱字 --color-text-muted / kv 正文色 / E --color-text-secondary（完整验收时间、「验收后」字）/ E --color-bg-elevated 与 --color-border（「验收后」底与边）
     const C5_STALE_REASON = '模型配置在最近一次验收之后已变更，请重新验收';
     const c5Acc = (state, at, extra) => Object.assign({ state, at, rows: null, stages: null, prevResult: null, reason: '' }, extra || {});
     /** 「最近验收」行逐项比对（want：text / cls / color / date / recheck（bool）/ reason）；a 缺失返回说明。codex 44Ta M1：状态文字、需复验徽标、reason 各自必须可见（计算样式 display / visibility 与非零尺寸，同一次快照读出）；期望无徽标时徽标节点必须不存在（不是「文字不等于需复验」） */
     const c5AccOk = (a, w) => !!a && a.visible && a.textVisible === true && a.text === w.text && (a.cls || '').split(' ').includes(w.cls) && a.color === w.color && a.date === w.date
       && (w.recheck ? (a.recheck === '需复验' && a.recheckVisible === true) : a.recheck === null) && a.reason === w.reason && (w.reason === null || a.reasonVisible === true)
-      && (!w.recheck || (a.recheckBg === 'rgb(254, 243, 199)' && a.recheckColor === C5_COLOR.amber)) && (w.date === null || (a.dateVisible && a.dateColor === C5_COLOR.secondary));
+      && (!w.recheck || (a.recheckBg === 'rgb(253, 232, 225)' && a.recheckColor === 'rgb(159, 42, 18)')) && (w.date === null || (a.dateVisible && a.dateColor === C5_COLOR.secondary));
 
     // ===== W102 真实服务端往返：库里写验收记录 / 配置版本 / 说明，打开抽屉，「最近验收」读后端 GET /api/models/:id 的 acceptance =====
     // 它锁的是：①抽屉的「最近验收」来自后端详情接口（不是列表数据：列表接口的 acceptance 没有 reason，所以 reason 行只有读详情才出得来），九个模型覆盖 pass / partial 缺数据 / partial 缺结构 / fail / warn / stale（上次 pass、上次 warn 各一）/ none（custom）/ companion；
@@ -6202,7 +6664,7 @@ async function main(dbPath) {
 
     // ===== W104 实现说明首句：换行、空占位、四个分支 =====
     // 它锁的是：抽屉的「实现说明」只显示首句（ModelCatalogCore.firstSentence：trim 之后在第一个「。」或「；」之前截断，不含句号；与列表行同一个切法），首句内部的换行原样保留（textContent 与 innerText 都 = 首句，计算样式 white-space = pre-wrap）；
-    //   空 / null / 纯空白 / 以分隔符开头（首句为空）显示弱字占位（（未填写实现说明），计算色 = E 弱字 rgb(148, 163, 184)，有值时是正文色 rgb(17, 24, 39)）；首句已 trim（前导空格、首尾换行都不显示）；
+    //   空 / null / 纯空白 / 以分隔符开头（首句为空）显示弱字占位（（未填写实现说明），计算色 = R3b 弱字 rgb(100, 116, 139)，有值时是正文色 rgb(17, 24, 39)）；首句已 trim（前导空格、首尾换行都不显示）；
     //   主模型（DIM #50）、登记实现（#58）、DWD（#52）、ODS（#6）都有这一行；伴生表（#53）实现说明为空 / 纯空白时不显示这一行，有值时显示首句。每条先断言抽屉属于目标模型与分支提示。
     //   C5d-1：设计说明行已随抽屉瘦身删除（原来的「设计说明」各分支组合随之删除；任何分支的正文里都不再有「设计说明」行）。
     // 页内变异（首红落在本段）：w104-empty-not-weak（空占位不是弱字色）/ w104-companion-never-notes（伴生表有实现说明也不显示）/ w104-full-text（显示全文而不是首句）
@@ -6241,7 +6703,7 @@ async function main(dbPath) {
         if (!(await c5Open(page, c.id, 'W104 ' + c.tag))) continue;
         const r = await c5Read(page);
         check(`W104 #${c.id} ${c.tag}：前提——抽屉属于 #${c.id}${c.layerNote ? '、分支提示含「' + c.layerNote + '」' : ''}、kv 末尾标签 = ${J(c.tail)}、没有「设计说明」行`, new RegExp('#' + c.id + '(?!\\d)').test(r.sub || '') && r.open && nodeOf(c, r) && J(r.labels.slice(-c.tail.length)) === J(c.tail) && !r.labels.slice(0, -c.tail.length).includes('最近验收') && !r.labels.includes('设计说明'), { sub: r.sub, labels: r.labels, note: r.note });
-        check(`W104 #${c.id} ${c.tag}：「实现说明」${c.impl === undefined ? '不显示' : c.impl === null ? '显示弱字占位（（未填写实现说明）、rgb(148, 163, 184)）' : '= ' + J(c.impl) + '（首句；textContent 与 innerText 都等于它；white-space: pre-wrap、正文色 rgb(17, 24, 39)）'}`,
+        check(`W104 #${c.id} ${c.tag}：「实现说明」${c.impl === undefined ? '不显示' : c.impl === null ? '显示弱字占位（（未填写实现说明）、rgb(100, 116, 139)）' : '= ' + J(c.impl) + '（首句；textContent 与 innerText 都等于它；white-space: pre-wrap、正文色 rgb(17, 24, 39)）'}`,
           proseOk(r.impl, c.impl, '（未填写实现说明）'), { impl: r.impl });
         await c5Close(page);
       }
@@ -8495,12 +8957,28 @@ async function main(dbPath) {
         await page.close();
       }
       {
-        const { page } = await open(adminN, 'W119-filtered', '?return=1&id=50&dev=1&validate=1&edit=1', { noRows: true, beforeGoto: seed(J(snapshot)) });
+        // FB-c：此页读的是共享测试库（整套运行时前面的段会往库里加行，域甲 / 已上线计数随运行范围变），所以期望计数不写死。
+        //   期望来自回包原始行、不经产品计数代码：在路由里截下列表 GET 的原始回包，按字段独立数出 status === 'ONLINE' 与 domain === 'dom_a' 的行数。
+        //   回包截取绑在被断言的那次请求上：此页自开页起到下面 W119 下拉断言之前，只有页面自己的首次载入请求（断言之后才由 loadModels() 再发一次）；caps 记每次截取，断言要求 caps 恰 1 次（多一次就说明被断言的页面不是只来自这一次回包，判红而不是取最后一次）
+        const raw119 = { on: -1, a: -1, caps: 0 };
+        const { page } = await open(adminN, 'W119-filtered', '?return=1&id=50&dev=1&validate=1&edit=1', { noRows: true, beforeGoto: async (pg) => {
+          await seed(J(snapshot))(pg);
+          await pg.route(isList, async (route) => { if (route.request().method() !== 'GET') return route.continue(); const resp = await route.fetch(); const rows = await resp.json(); if (Array.isArray(rows)) { raw119.caps++; raw119.on =rows.filter((r) => r.status === 'ONLINE').length; raw119.a = rows.filter((r) => r.domain === 'dom_a').length; } return route.fulfill({ response: resp, body: JSON.stringify(rows) }); });
+        } });
         const done = await consumed(page);
         const here = new URL(page.url()).pathname;
         const s = here === '/Model_Center.html' ? await ui(page) : { pathname: here };
         check('W119 恢复搜索、各组筛选与排序：目标 #6 不符合原筛选，保留条件并提示，其他动作参数不执行', done && s.query === 'dim_' && J(s.filters) === J(snapshot.filters) && s.sortBy === 'id' && s.sortDir === 'asc' && s.page === 1 && !s.drawer && !s.modals && s.search === '' && s.pathname === '/Model_Center.html' && s.toast.includes('该模型不在当前筛选结果中'), s);
         if (here === '/Model_Center.html') {
+          // #250 R2a：return=1 恢复的筛选要同时回显到控件上（方案 §4.2「return=1」条）：分层胶囊按下 layer:DIM、视图 view:（快照里的 view:'all' = 全部模型）、状态下拉 value = ONLINE、业务域下拉 value = dom_a；「清除 3 项」可见；未归属开关未按下
+          // FB-c 141-B3 M（W119）：两个下拉各断言「目标值恰好出现一次」且 selectedOptions[0] 的 value 与文案等于手写期望；清除按钮实际可见（有 boundingBox、非 hidden）并核文案。
+          //   期望按夹具实际写：此页（W119-filtered）读共享测试库，计数随整套 / 部分运行变（部分运行 域甲 3，整套运行 域甲 4），所以期望计数取自路由截下的原始回包里 status === 'ONLINE' / domain === 'dom_a' 的行数（独立于产品计数代码）；派单写的「0 计数项」与夹具不符（选中值在数据里存在，不会被补成 0 计数项），按夹具事实写并在报告里注明
+          const sel119 = await page.evaluate(() => ['status', 'domain'].map((k) => { const all = document.querySelectorAll('#catalogFilterbar select[data-rail-group="' + k + '"]'); const s = all[0]; const tgt = k === 'status' ? 'ONLINE' : 'dom_a'; return s ? { k, cnt: all.length, id: s.id, n: Array.from(s.options).filter((o) => o.value === tgt).length, selN: s.selectedOptions.length, v: s.selectedOptions[0] ? s.selectedOptions[0].value : null, t: s.selectedOptions[0] ? s.selectedOptions[0].textContent : null } : { k, missing: true }; }));
+          const clr119 = page.locator('#catalogFilterbar [data-catalog-act="rail-clear"]');
+          const clrInfo = { n: await clr119.count(), visible: await clr119.first().isVisible().catch(() => false), box: await clr119.first().boundingBox().catch(() => null), text: await clr119.first().textContent().catch(() => null) };
+          check('W119 return=1 恢复后下拉与清除按钮（手写）：状态组 select 恰 1 个且 id = catalogFilterStatus、业务域组恰 1 个且 id = catalogFilterDomain（FB-d 141-R-B M5，在该节点上读下面的选项）；状态下拉里 ONLINE 恰出现 1 次、当前选中项恰 1 个且 = ONLINE|已上线 (<回包里 ONLINE 行数>)；业务域下拉里 dom_a 恰 1 次、选中项 = dom_a|域甲 (<回包里 dom_a 行数>)；「清除 N 项」按钮恰 1 个、可见（有 boundingBox、非 hidden）、文案「清除 3 项」', raw119.caps === 1 && raw119.on > 0 && raw119.a > 0 && J(sel119) === J([{ k: 'status', cnt: 1, id: 'catalogFilterStatus', n: 1, selN: 1, v: 'ONLINE', t: '已上线 (' + raw119.on + ')' }, { k: 'domain', cnt: 1, id: 'catalogFilterDomain', n: 1, selN: 1, v: 'dom_a', t: '域甲 (' + raw119.a + ')' }]) && clrInfo.n === 1 && clrInfo.visible === true && !!clrInfo.box && clrInfo.box.width > 0 && clrInfo.box.height > 0 && clrInfo.text === '清除 3 项', { sel119, clrInfo, raw119 });
+          const echo = await page.evaluate(() => { const g = (k) => { const s = document.querySelector('#catalogFilterbar select[data-rail-group="' + k + '"]'); return s ? { v: s.value, shown: s.options[s.selectedIndex] ? s.options[s.selectedIndex].textContent : null } : null; }; const clr = document.querySelector('#catalogFilterbar [data-catalog-act="rail-clear"]'); return { pressed: Array.from(document.querySelectorAll('#catalogFilterbar button[data-rail][aria-pressed="true"]')).map((b) => b.getAttribute('data-rail')), status: g('status'), domain: g('domain'), clear: clr ? clr.textContent : null, un: document.getElementById('catalogRailUnowned').getAttribute('aria-pressed') }; });
+          check('W119 return=1 恢复后筛选带回显：按下的胶囊 = view: + layer:DIM；状态下拉 value = ONLINE（显示「已上线 (n)」）、业务域下拉 value = dom_a；「清除 3 项」可见；未归属开关未按下', J(echo.pressed) === J(['view:', 'layer:DIM']) && !!echo.status && echo.status.v === 'ONLINE' && /^已上线 \(\d+\)$/.test(echo.status.shown) && !!echo.domain && echo.domain.v === 'dom_a' && echo.clear === '清除 3 项' && echo.un === 'false', echo);
           await page.evaluate(() => { document.getElementById('searchKeyword').value = 'checked-once'; });
           const loaded = await page.evaluate(() => loadModels());
           check('W119 返回上下文消费一次，之后重载列表保留新输入', loaded === 'arrived' && (await ui(page)).query === 'checked-once', await ui(page));
@@ -8513,6 +8991,31 @@ async function main(dbPath) {
         const done = await consumed(page);
         const s = await ui(page);
         check('W119 恢复「未归属」模式时保留列表页码与排序，保持未归属面板可见', done && s.unowned && s.unownedVisible && s.page === 2 && s.sortBy === 'id' && s.sortDir === 'asc', s);
+        const ub119 = await unBtn(page);
+        check('W119 恢复「未归属」模式时筛选带的未归属开关回显为按下（aria-pressed="true"），四组筛选都在「全部」', !!ub119 && ub119.pressed === 'true' && J(await railPressed(page)) === J(D0), { ub119, pressed: await railPressed(page) });
+        await page.close();
+      }
+      {
+        // 当前取值在数据里已不存在（快照里的状态 / 业务域是库里没有的值）：下拉补回一项计数 0 的 option 并保持选中（catalogRailList），不被悄悄落回「全部」；「清除 2 项」可见，点它回到全部
+        const gone = { ...snapshot, query: '', filters: { status: 'GONE119', domain: 'dom_gone119' }, id: 113, page: 1, unowned: false };
+        const { page } = await open(adminN, 'W119-vanished', '?return=1', { noRows: true, beforeGoto: seed(J(gone)) });
+        const done = await consumed(page);
+        await page.waitForSelector('#modelListBody [data-id], .catalog-empty', { timeout: WAIT });
+        const ctl = await page.evaluate(() => { const g = (k) => { const s = document.querySelector('#catalogFilterbar select[data-rail-group="' + k + '"]'); return s ? { v: s.value, opts: Array.from(s.options).map((o) => o.value + '|' + o.textContent) } : null; }; const clr = document.querySelector('#catalogFilterbar [data-catalog-act="rail-clear"]'); return { status: g('status'), domain: g('domain'), clear: clr ? clr.textContent : null }; });
+        check('W119 快照里的取值在数据里已不存在：状态 / 业务域下拉各补回一项「<值> (0)」并保持选中（value = 快照值，不落回「全部」），「清除 2 项」可见', done && !!ctl.status && ctl.status.v === 'GONE119' && ctl.status.opts.includes('GONE119|GONE119 (0)') && !!ctl.domain && ctl.domain.v === 'dom_gone119' && ctl.domain.opts.some((o) => o.startsWith('dom_gone119|') && o.endsWith(' (0)')) && ctl.clear === '清除 2 项', ctl);
+        // FB-c2 141-B3 M（第 21 项，W119-vanished 补齐）：两个下拉里目标值各恰好 1 个 option、selectedOptions 恰 1 个且 value / 文案 = 手写期望；清除按钮用 locator 断言恰 1 个、可见、boundingBox 非空、文案「清除 2 项」。
+        //   手写文案来源：状态 GONE119 是未知状态，下拉文案 = 原值 + (0)，即「GONE119 (0)」；业务域 dom_gone119 不在 /api/domains 映射里，catalogDomainText（model-catalog.js:573–578）对未知代码原样返回代码，所以是「dom_gone119 (0)」（先跑一次核过实际值再写死）
+        const van = await page.evaluate(() => ['status', 'domain'].map((k) => { const all = document.querySelectorAll('#catalogFilterbar select[data-rail-group="' + k + '"]'); const s = all[0]; const tgt = k === 'status' ? 'GONE119' : 'dom_gone119'; return s ? { k, cnt: all.length, id: s.id, n: Array.from(s.options).filter((o) => o.value === tgt).length, selN: s.selectedOptions.length, v: s.selectedOptions[0] ? s.selectedOptions[0].value : null, t: s.selectedOptions[0] ? s.selectedOptions[0].textContent : null } : { k, missing: true }; }));
+        const clrV = page.locator('#catalogFilterbar [data-catalog-act="rail-clear"]');
+        const clrVInfo = { n: await clrV.count(), visible: await clrV.first().isVisible().catch(() => false), box: await clrV.first().boundingBox().catch(() => null), text: await clrV.first().textContent().catch(() => null) };
+        check('W119 快照里的取值不存在（手写）：状态组 select 恰 1 个且 id = catalogFilterStatus、业务域组恰 1 个且 id = catalogFilterDomain（FB-d 141-R-B M5）；状态下拉里 GONE119 恰 1 个 option、选中项恰 1 个且 = GONE119|GONE119 (0)；业务域下拉里 dom_gone119 恰 1 个、选中项恰 1 个且 = dom_gone119|dom_gone119 (0)（未知代码显示代码）；「清除 N 项」按钮恰 1 个、可见、有 boundingBox、文案「清除 2 项」', done && J(van) === J([{ k: 'status', cnt: 1, id: 'catalogFilterStatus', n: 1, selN: 1, v: 'GONE119', t: 'GONE119 (0)' }, { k: 'domain', cnt: 1, id: 'catalogFilterDomain', n: 1, selN: 1, v: 'dom_gone119', t: 'dom_gone119 (0)' }]) && clrVInfo.n === 1 && clrVInfo.visible === true && !!clrVInfo.box && clrVInfo.box.width > 0 && clrVInfo.box.height > 0 && clrVInfo.text === '清除 2 项', { van, clrVInfo });
+        // FB-a LOW 4：证明走的是「目标被筛掉」那条返回路径（与 W119-filtered 同一条提示）：目标 #113 不在筛选结果里 → 保留筛选、提示「该模型不在当前筛选结果中」、第 1 页、抽屉不开、列表里没有 #113 的定位高亮
+        const gs = await ui(page);
+        const hl = await page.evaluate(() => document.querySelectorAll('#modelListBody [data-focus-highlight]').length);
+        check('W119 快照里的取值不存在 → 目标 #113 被筛掉：保留这两条筛选、提示「该模型不在当前筛选结果中」、第 1 页、抽屉不开、没有定位高亮', done && J(gs.filters) === J({ status: 'GONE119', domain: 'dom_gone119' }) && gs.page === 1 && !gs.drawer && gs.toast.includes('该模型不在当前筛选结果中') && hl === 0, { gs, hl });
+        await page.locator('#catalogFilterbar [data-catalog-act="rail-clear"]').click({ timeout: WAIT });
+        const after = await page.evaluate(() => ({ status:document.querySelector('#catalogFilterbar select[data-rail-group="status"]').value, domain: document.querySelector('#catalogFilterbar select[data-rail-group="domain"]').value, opts: document.querySelectorAll('#catalogFilterbar select option[value="GONE119"], #catalogFilterbar select option[value="dom_gone119"]').length, clear: document.querySelectorAll('#catalogFilterbar [data-catalog-act="rail-clear"]').length }));
+        check('W119 点「清除 2 项」后两个下拉回到「全部」、补回的 0 计数 option 随之消失、清除按钮消失', after.status === '' && after.domain === '' && after.opts === 0 && after.clear === 0, after);
         await page.close();
       }
       {
@@ -8602,6 +9105,793 @@ async function main(dbPath) {
         check('W120 模型页同一记录的两端等于库内原值，且与目录页相同', model === 'event_at：' + expected && catalog === model.replace('：', ': '), { model, catalog });
       } finally {
         await ctx.close();
+      }
+    });
+
+    // ====================================================================================================================
+    // #250 R2a 新增：W121–W124（顶部融合筛选带的行为用例；方案 §4.1 / §4.2、§9 第 70 条；期望一律手写，不从被测代码取值）
+    //   W121 状态转换表逐行 + 接线对拍：同一固定夹具（RAIL35：35 组，id 降序第 1 页 = 325…306，第 2 页 = 305…301, 211, 210, 208, 207, 206, 209, 205, 204, 203, 202, 201），
+    //        每行动作各开一个新页面，分别用「新入口」（真实点击 / 选下拉）与「直接调用对应处理函数」操作，比较两项——处理函数收到的参数序列、之后的业务状态（四组筛选值 / 搜索词 / 排序键与方向 / 页码 / 未归属模式 / 展开状态 / 条目序列）；
+        //   同时核新入口那一边 = 手写预期，以及焦点落点（直接调用不产生焦点，焦点只在真实控件那一边断言）。基础态 B0 = 搜索「rail」+ 按「ID」排序（id 降序）+ 翻到第 2 页 + 展开 #305；有的行先加筛选再翻页（第 2 页 = 该筛选结果的第 21 组起）。
+    //   W122 未归属开关的五项实测（方案 §4.1「R2a 实测」）：开关双向切换；面板「返回」后焦点在开关；未归属模式下点筛选项（胶囊 / 下拉 / 清除）退出并按新筛选显示；进入后直接返回，页码 / 排序 / 搜索 / 展开原样恢复；未归属模式下工具区（搜索 / 搜索钮 / 三个排序键 / 全部收起）不可见、不可聚焦，筛选带仍可用。
+    //   W123 页头「其中 M 个需复验」三种情况：数据未到（不显示数字）/ M>0（可点的按钮）/ M=0（纯文字，不可点）；点按钮走 catalogRailPick('view:stale')。
+    //   W124 真实 Tab 路径：桌面 1440 与窄屏 390 换行各走一遍，从第一个胶囊逐键 Tab 到「全部收起」，记录每一步落点（手写序列），查视觉阅读顺序 = Tab 顺序、控件互不重叠、每个落点元素可点击（中心点命中它自己）；覆盖「清除 N 项」已出现、未归属模式下工具区隐藏（Tab 序列里没有工具区控件）。
+    // 页内变异（首红见 CAT_MUTS 同名条目的探针行与报告的变异表）：sw-pick-resets-query / sw-select-domain-as-status / sw-clear-focus-to-unowned（FB-a：原 sw-clear-no-focus-view 与既有 w86-clear-no-focus 改同一处，换成「清除后焦点落到未归属开关」；清除后不移焦点由 w86-clear-no-focus 判红，T6 焦点断言也会红） / sw-same-click-resets-page / sw-toggle-unowned-resets-page / sw-pick-no-exit-unowned / sw-leave-no-refocus-switch / sw-toolbar-visible-in-unowned /
+    //   hd-link-wrong-spec / hd-link-no-toggle / hd-m0-button / hd-pre-arrival-zero / rail-select-recreated / rail-option-key-random / tab-rows-swapped / tab-visual-order-mismatch / bar-pill-overlap / bar-select-no-pointer / bar-narrow
+    //   FB-a 新增：rail-view-all-not-pressed / rail-view-double-pressed（railPressed 助手不再替「视图组没按下 / 多按下」遮丑）/ hd-link-node-recreated（W123-b 页头链接换节点）/ bar-stray-input（W52 筛选带游离控件）/ bar-layout-beside / bar-position-sticky（W62 / W83 筛选带位置）/ w99-pill-border-color（W99 选中胶囊描边）/ w99-bar-declares-token（W99 ① 筛选带不声明自定义属性）；W121 T11 / T12 两行
+    //   FB-c 新增（codex 141 修复批；红集见 FB-c 报告）：rail-list-no-held-focus / rail-option-update-skipped / rail-focus-replaced-node（W76b / W76c / W76d）/ hd-no-refocus-on-zero / hd-zero-focusable（W123-c / W123-d）/ w99-pill-on-color-only / w99-pill-weight-400 / w99-pill-border-width-0 / w99-pill-n-on-amber / w99-pill-n-warn-on-slate / w99-bar-media-declares-token（W99）/
+    //   rail-select-index-unset（railPressed 下拉未选）/ bar-clear-duplicated（W57）/ bar-selects-in-row1 / bar-id-missing（W56 / W62）/ rail-select-rebuilt-on-zero（W78）/ bar-select-accname-by-label（W88）/ rail-option-dup-online（W119）/ sw-pick-same-before-exit / sw-domain-empty-dropped / sw-pick-extra-arg（W121 T13 / T14 / 实参个数）/ tab-unowned-row-reversed / tab-focus-dropped-to-body / bar-label-no-for（W124）/ bar-field-label-block（W83）/ bar-stray-rail-anchor（W52）；W121 T13 / T14 两行
+    // ====================================================================================================================
+    const swP1 = range(306, 325).reverse();
+    const SW_PAGE2_ALL = [305, 304, 303, 302, 301, 211, 210, 208, 207, 206, 209, 205, 204, 203, 202, 201];
+    const swCf = (pressed) => pressed.map((s) => { const v = s.slice(s.indexOf(':') + 1); return v === 'all' ? '' : v; });   // 手写的 pressed 清单 → 期望的 catalogFilters 四个取值（view / layer / status / domain）
+    const swVec = async (pg, withIds) => Object.assign({ pressed: await railPressed(pg), ids: withIds ? await domIds(pg) : null }, await pg.evaluate(() => ({ q: document.getElementById('searchKeyword').value, sort: currentSortBy + '/' + currentSortDir, page: currentPage, unowned: catalogUnownedMode, expanded: catalogEventState.expanded.map(String), cf: ['view', 'layer', 'status', 'domain'].map((k) => (catalogFilters[k] === 'all' || catalogFilters[k] == null ? '' : String(catalogFilters[k]))) })));
+    const swCanon = (v) => J({ pressed: v.pressed, q: v.q, sort: v.sort, page: v.page, unowned: v.unowned, expanded: v.expanded, ids: v.ids, cf: v.cf });   // 固定键序后再比（手写预期的键序与页内读出的不同）
+    const swFocus = (pg) => pg.evaluate(() => { const a = document.activeElement; if (!a || a === document.body) return 'body'; if (a.getAttribute('data-rail') !== null) return 'data-rail=' + a.getAttribute('data-rail'); if (a.tagName === 'SELECT') return 'select:' + a.getAttribute('data-rail-group'); return 'id=' + (a.id || a.className); });
+    const swSettle = (pg) => pageEvalBounded(pg, () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+    /** 页内给三个处理函数套一层记录（新入口的监听与直接调用都经全局名字调用它们，所以两边都记得到）；记 [函数, 实参] */
+    // FB-c 141-B3 建议（27）：记录原始实参数组（不经 String 转换），调用序列比较时连同实参个数一起比——['pick', 'layer:DIM'] 与 ['pick', 'layer:DIM', 额外实参] 不相等；非原始值（事件对象等，无法跨页内 / 外传递）记成 '<类型>' 占位，仍占一个位置
+    const swWrap = (pg) => pg.evaluate(() => { window.__sw = []; const rec = (name, args) => window.__sw.push([name].concat(Array.prototype.map.call(args, (a) => (a === null || a === undefined || ['string', 'number', 'boolean'].indexOf(typeof a) >= 0 ? a : '<' + typeof a + '>')))); const p = window.catalogRailPick; const c = window.catalogRailClear; const t = window.catalogToggleUnowned; const l = window.catalogLeaveUnowned; window.catalogRailPick = function (s) { rec('pick', arguments); return p.apply(this, arguments); }; window.catalogRailClear = function () { rec('clear', arguments); return c.apply(this, arguments); }; window.catalogToggleUnowned = function () { rec('toggle', arguments); return t.apply(this, arguments); }; window.catalogLeaveUnowned = function () { rec('leave', arguments); return l.apply(this, arguments); }; });
+    const swCalls = (pg) => pg.evaluate(() => window.__sw.slice());
+    /** 把页面带到基础态（准备动作：搜索 / 排序 / 加筛选 / 翻页 / 展开；加筛选用直接调用，不是被测入口） */
+    const swPrep = async (pg, row) => {
+      await routeRel(pg, async (id, n) => ({ json: tagRel(id, n) }));
+      await clickC(pg, 'button[data-sort-by="id"]');
+      await pg.fill('#searchKeyword', 'rail');
+      for (const s of row.pre) await pg.evaluate((x) => catalogRailPick(x), s);
+      if (row.page2) await clickC(pg, '#paginationControls button:text-is("2")');
+      await toggleOf(pg, row.expand);
+      return waitPane(pg, row.expand, 'loaded');
+    };
+    const SW_ROWS = [
+      { id: 'T1', label: '点未选中的分层胶囊 layer:DIM', pre: [], page2: true, expand: 305, direct: "catalogRailPick('layer:DIM')", ui: (pg) => clickC(pg, '#catalogFilterbar [data-rail="layer:DIM"]'),
+        exp: { pressed: ['view:', 'layer:DIM', 'status:', 'domain:'], q: 'rail', sort: 'id/desc', page: 1, unowned: false, expanded: [], ids: [205, 204] }, calls: [['pick', 'layer:DIM']], focus: 'data-rail=layer:DIM' },
+      { id: 'T2', label: '再点已选中的分层胶囊 layer:ODS（取消）', pre: ['layer:ODS'], page2: true, expand: 305, direct: "catalogRailPick('layer:ODS')", ui: (pg) => clickC(pg, '#catalogFilterbar [data-rail="layer:ODS"]'),
+        exp: { pressed: ['view:', 'layer:', 'status:', 'domain:'], q: 'rail', sort: 'id/desc', page: 1, unowned: false, expanded: [], ids: swP1 }, calls: [['pick', 'layer:ODS']], focus: 'data-rail=layer:ODS' },
+      { id: 'T3', label: '视图组本来就是全部时点「全部模型」（什么都不变）', pre: [], page2: true, expand: 305, direct: "catalogRailPick('view:')", ui: (pg) => clickC(pg, '#catalogFilterbar [data-rail="view:"]'),
+        exp: { pressed: ['view:', 'layer:', 'status:', 'domain:'], q: 'rail', sort: 'id/desc', page: 2, unowned: false, expanded: ['305'], ids: SW_PAGE2_ALL }, calls: [['pick', 'view:']], focus: 'data-rail=view:' },
+      { id: 'T4', label: '状态下拉选「开发中」', pre: [], page2: true, expand: 305, direct: "catalogRailPick('status:DEVELOPING')", ui: async (pg) => { const s = pg.locator('#catalogFilterbar select[data-rail-group="status"]'); await s.focus(); await s.selectOption('DEVELOPING', { timeout: WAIT }); },
+        exp: { pressed: ['view:', 'layer:', 'status:DEVELOPING', 'domain:'], q: 'rail', sort: 'id/desc', page: 1, unowned: false, expanded: [], ids: [208, 203] }, calls: [['pick', 'status:DEVELOPING']], focus: 'select:status' },
+      { id: 'T4b', label: '业务域下拉选「dom_zzz」', pre: [], page2: true, expand: 305, direct: "catalogRailPick('domain:dom_zzz')", ui: async (pg) => { const s = pg.locator('#catalogFilterbar select[data-rail-group="domain"]'); await s.focus(); await s.selectOption('dom_zzz', { timeout: WAIT }); },
+        exp: { pressed: ['view:', 'layer:', 'status:', 'domain:dom_zzz'], q: 'rail', sort: 'id/desc', page: 1, unowned: false, expanded: [], ids: [205] }, calls: [['pick', 'domain:dom_zzz']], focus: 'select:domain' },
+      { id: 'T5', label: '状态下拉选回「全部」（已选已上线、在第 2 页）', pre: ['status:ONLINE'], page2: true, expand: 305, direct: "catalogRailPick('status:')", ui: async (pg) => { const s = pg.locator('#catalogFilterbar select[data-rail-group="status"]'); await s.focus(); await s.selectOption('', { timeout: WAIT }); },
+        exp: { pressed: ['view:', 'layer:', 'status:', 'domain:'], q: 'rail', sort: 'id/desc', page: 1, unowned: false, expanded: [], ids: swP1 }, calls: [['pick', 'status:']], focus: 'select:status' },
+      { id: 'T6', label: '点「清除 2 项」（已选 ODS + 已上线、在第 2 页）', pre: ['layer:ODS', 'status:ONLINE'], page2: true, expand: 305, direct: 'catalogRailClear()', ui: (pg) => clickC(pg, '#catalogFilterbar [data-catalog-act="rail-clear"]'),
+        exp: { pressed: ['view:', 'layer:', 'status:', 'domain:'], q: 'rail', sort: 'id/desc', page: 1, unowned: false, expanded: [], ids: swP1 }, calls: [['clear']], focus: 'data-rail=view:' },
+      { id: 'T7', label: '点页头「3 个需复验」（视图组当前不是需复验）', pre: [], page2: true, expand: 305, direct: "catalogRailPick('view:stale')", ui: (pg) => clickC(pg, '#catalogRecheckLink'),
+        exp: { pressed: ['view:stale', 'layer:', 'status:', 'domain:'], q: 'rail', sort: 'id/desc', page: 1, unowned: false, expanded: [], ids: [207, 205, 203] }, calls: [['pick', 'view:stale']], focus: 'id=catalogRecheckLink' },
+      { id: 'T8', label: '点页头「3 个需复验」（视图组当前已是需复验：回到全部）', pre: ['view:stale'], page2: false, expand: 207, direct: "catalogRailPick('view:stale')", ui: (pg) => clickC(pg, '#catalogRecheckLink'),
+        exp: { pressed: ['view:', 'layer:', 'status:', 'domain:'], q: 'rail', sort: 'id/desc', page: 1, unowned: false, expanded: [], ids: swP1 }, calls: [['pick', 'view:stale']], focus: 'id=catalogRecheckLink' },
+      { id: 'T9', label: '点「未归属运维对象」开关（进入）', pre: [], page2: true, expand: 305, direct: 'catalogToggleUnowned()', ui: (pg) => clickC(pg, '#catalogRailUnowned'), noIds: true,
+        exp: { pressed: ['view:', 'layer:', 'status:', 'domain:'], q: 'rail', sort: 'id/desc', page: 2, unowned: true, expanded: ['305'], ids: null }, calls: [['toggle']], focus: 'id=catalogRailUnowned' },
+      { id: 'T10', label: '连点两次「未归属运维对象」开关（进入再退出）', pre: [], page2: true, expand: 305, direct: 'catalogToggleUnowned(); catalogToggleUnowned()', ui: async (pg) => { await clickC(pg, '#catalogRailUnowned'); await pg.waitForSelector('#catalogUnownedPanel:not([hidden])', { timeout: WAIT }); await clickC(pg, '#catalogRailUnowned'); },
+        exp: { pressed: ['view:', 'layer:', 'status:', 'domain:'], q: 'rail', sort: 'id/desc', page: 2, unowned: false, expanded: ['305'], ids: SW_PAGE2_ALL }, calls: [['toggle'], ['toggle']], focus: 'id=catalogRailUnowned' },
+      // FB-a LOW 8：补两行——点未选中的「视图」胶囊（RAIL35 的自定义脚本 = #204 / #205 / #207，id 降序 207, 205, 204）；未归属模式下点页头「3 个需复验」（应先退出模式，再把视图切到需复验：207, 205, 203）
+      { id: 'T11', label: '点未选中的视图胶囊「自定义脚本」', pre: [], page2: true, expand: 305, direct: "catalogRailPick('view:custom')", ui: (pg) => clickC(pg, '#catalogFilterbar [data-rail="view:custom"]'),
+        exp: { pressed: ['view:custom', 'layer:', 'status:', 'domain:'], q: 'rail', sort: 'id/desc', page: 1, unowned: false, expanded: [], ids: [207, 205, 204] }, calls: [['pick', 'view:custom']], focus: 'data-rail=view:custom' },
+      { id: 'T12', label: '未归属模式下点页头「3 个需复验」（先退出模式再切到需复验）', pre: [], page2: true, expand: 305, direct: "catalogToggleUnowned(); catalogRailPick('view:stale')", ui: async (pg) => { await clickC(pg, '#catalogRailUnowned'); await pg.waitForSelector('#catalogUnownedPanel:not([hidden])', { timeout: WAIT }); await clickC(pg, '#catalogRecheckLink'); },
+        exp: { pressed: ['view:stale', 'layer:', 'status:', 'domain:'], q: 'rail', sort: 'id/desc', page: 1, unowned: false, expanded: [], ids: [207, 205, 203] }, calls: [['toggle'], ['pick', 'view:stale']], focus: 'id=catalogRecheckLink' },
+      // FB-c 141-B3 M（W121）：补两行。T13：未归属模式下点已选中的「全部模型」（视图组已是全部）→ 退出模式，页码与展开状态保留（方案 §4.2「点『全部模型』胶囊（视图组已是全部时）……页码不变、退出」）；T14：业务域下拉先选某值（准备动作，不计调用）、再选回「全部」→ 记录恰一次 pick('domain:')，其他组不动，页码复位为 1
+      { id: 'T13', label: '未归属模式下点已选中的「全部模型」（先退出模式，页码 / 展开保留）', pre: [], page2: true, expand: 305, direct: "catalogToggleUnowned(); catalogRailPick('view:')", ui: async (pg) => { await clickC(pg, '#catalogRailUnowned'); await pg.waitForSelector('#catalogUnownedPanel:not([hidden])', { timeout: WAIT }); await clickC(pg, '#catalogFilterbar [data-rail="view:"]'); },
+        exp: { pressed: ['view:', 'layer:', 'status:', 'domain:'], q: 'rail', sort: 'id/desc', page: 2, unowned: false, expanded: ['305'], ids: SW_PAGE2_ALL }, calls: [['toggle'], ['pick', 'view:']], focus: 'data-rail=view:' },
+      { id: 'T14', label: '业务域下拉选回「全部」（已选域甲 + 分层 ODS、在第 2 页；分层 ODS 须原样保留）', pre: ['domain:dom_a', 'layer:ODS'], page2: true, expand: 305, direct: "catalogRailPick('domain:')", ui: async (pg) => { const s = pg.locator('#catalogFilterbar select[data-rail-group="domain"]'); await s.focus(); await s.selectOption('', { timeout: WAIT }); },
+        exp: { pressed: ['view:', 'layer:ODS', 'status:', 'domain:'], q: 'rail', sort: 'id/desc', page: 1, unowned: false, expanded: [], ids: swP1 }, calls: [['pick', 'domain:']], focus: 'select:domain' },
+      // FB-d 141-R-B M6（T14 起始态加非默认的分层筛选）：起始 = 域甲 + 分层 ODS，夹具里同时满足的组 = #201、#202（ODS，域甲）+ #301–#325 共 27 组，按 id 降序第 1 页 325…306（20 组）、第 2 页 305…301、202、201（7 组，所以能点到第 2 页、#305 在第 2 页）；选回业务域「全部」后分层 ODS 仍生效（pressed 里 layer:ODS 按下、catalogFilters.layer = ODS），页码回 1、展开清空，条目 = ODS 组 id 降序前 20 个 = #325…#306（手写；这一页与未筛选的第 1 页相同，区分「分层仍在」靠 pressed / catalogFilters，不靠 id）
+    ];
+    if (want('W121')) console.log('W121 筛选带状态转换表逐行与接线对拍');
+    if (want('W121')) await segGuard('W121', async () => {
+      for (const row of SW_ROWS) {
+        const res = {};
+        for (const mode of ['ui', 'direct']) {
+          const un = { n: 0 };
+          const { page } = await open(adminN, 'W121-' + row.id + '-' + mode, '', { beforeGoto: both(rewriteList(RAIL35), unRoute(un, async () => ({ json: [] }))) });
+          const ready = await swPrep(page, row);
+          if (!ready) check('W121 ' + row.id + ' ' + mode + ' 前置：基础态就绪（展开 #' + row.expand + ' 面板 loaded）', false);
+          await swWrap(page);
+          if (mode === 'ui') await row.ui(page); else await page.evaluate((src) => (0, eval)(src), row.direct);
+          await swSettle(page);
+          res[mode] = { vec: await swVec(page, !row.noIds), calls: await swCalls(page), focus: await swFocus(page) };
+          await page.close();
+        }
+        const exp = Object.assign({}, row.exp, { cf: swCf(row.exp.pressed) });
+        check('W121 ' + row.id + ' ' + row.label + '：新入口操作后的业务状态 = 手写预期（四组筛选值（控件回显 + catalogFilters）/ 搜索词 / 排序键与方向 / 页码 / 未归属模式 / 展开状态 / 条目序列）', swCanon(res.ui.vec) === swCanon(exp), { got: res.ui.vec, exp });
+        check('W121 ' + row.id + ' ' + row.label + '：新入口调用的处理函数与实参 = 手写预期 ' + J(row.calls), J(res.ui.calls) === J(row.calls), res.ui.calls);
+        check('W121 ' + row.id + ' ' + row.label + '：接线对拍——新入口收到的处理函数调用序列与之后的业务状态，与直接调用对应函数完全相同', J(res.ui.calls) === J(res.direct.calls) && J(res.ui.vec) === J(res.direct.vec), { ui: res.ui, direct: res.direct });
+        check('W121 ' + row.id + ' ' + row.label + '：焦点落点 = ' + row.focus + '（只在真实控件一侧断言；直接调用不产生焦点）', res.ui.focus === row.focus, res.ui.focus);
+      }
+      // R2b 补强 6：T14 选回业务域「全部」后第 1 页（#325…#306）与未筛选的第 1 页相同，分不出分层 ODS 是否真的还在起作用（pressed / catalogFilters 只是回显）。
+      //   这里再走一遍 T14，再翻到第 2 页读条目序列：夹具里 ODS 共 28 组（#201 #202 #203 和 #301–#325），id 降序第 2 页 = 手写 [305, 304, 303, 302, 301, 203, 202, 201]；分层没生效时第 2 页是未筛选的 SW_PAGE2_ALL（16 个）
+      {
+        const t14 = SW_ROWS.find((r) => r.id === 'T14');
+        const { page } = await open(adminN, 'W121-T14-p2', '', { beforeGoto: both(rewriteList(RAIL35), unRoute({ n: 0 }, async () => ({ json: [] }))) });
+        const ready14 = await swPrep(page, t14);
+        if (!ready14) check('W121 T14 第 2 页读数 前置：基础态就绪', false);
+        await swWrap(page);
+        await t14.ui(page);
+        await swSettle(page);
+        const cf14 = await page.evaluate(() => ({ layer: catalogFilters.layer, domain: catalogFilters.domain }));
+        await page.evaluate(() => goToPage(2));
+        await swSettle(page);
+        const ids14 = await domIds(page);
+        check('W121 T14 选回业务域「全部」后翻到第 2 页：分层 ODS 仍在起作用——条目序列 = 手写 [305, 304, 303, 302, 301, 203, 202, 201]（ODS 共 28 组、第 2 页 8 组；没生效时会是未筛选的第 2 页 16 个）', J(cf14) === J({ layer: 'ODS', domain: '' }) && J(ids14) === J([305, 304, 303, 302, 301, 203, 202, 201]), { cf14, ids14 });
+        await page.close();
+      }
+    });
+
+    if (want('W122')) console.log('W122 未归属开关的五项实测');
+    if (want('W122')) await segGuard('W122', async () => {
+      const probe = (pg) => pg.evaluate(() => { const vis = (e) => !!e && getComputedStyle(e).display !== 'none' && e.getClientRects().length > 0; const u = document.getElementById('catalogRailUnowned'); const panel = document.getElementById('catalogUnownedPanel'); return { pressed: u.getAttribute('aria-pressed'), panel: !panel.hidden && vis(panel), list: vis(document.getElementById('modelListBody')), toolbar: vis(document.getElementById('searchKeyword')) && vis(document.querySelector('#catalogFilterRow2 > [data-catalog-act="collapse-all"]')), bar: vis(document.getElementById('catalogFilterbar')) }; });
+      const { page } = await open(adminN, 'W122a', '', { beforeGoto: both(rewriteList(RAIL11), unRoute({ n: 0 }, async () => ({ json: [] }))) });
+      const s0 = await probe(page);
+      check('W122-1 开关双向切换（初始）：未按下、面板隐藏、列表、搜索框与「全部收起」可见', s0.pressed === 'false' && !s0.panel && s0.list && s0.toolbar && s0.bar, s0);
+      await clickC(page, '#catalogRailUnowned');
+      await page.waitForSelector('#catalogUnownedPanel:not([hidden])', { timeout: WAIT });
+      const s1 = await probe(page);
+      check('W122-1 开关双向切换（进入）：aria-pressed="true"、未归属面板可见、列表、搜索框与「全部收起」隐藏、筛选带仍可见', s1.pressed === 'true' && s1.panel && !s1.list && !s1.toolbar && s1.bar, s1);
+      await clickC(page, '#catalogRailUnowned');
+      await page.waitForSelector('#catalogUnownedPanel[hidden]', { state: 'attached', timeout: WAIT });
+      const s2 = await probe(page);
+      check('W122-1 开关双向切换（再点退出）：回到未按下、面板隐藏、列表、搜索框与「全部收起」可见', s2.pressed === 'false' && !s2.panel && s2.list && s2.toolbar && s2.bar, s2);
+      // 2 面板「返回」后焦点在开关上
+      await clickC(page, '#catalogRailUnowned');
+      await page.waitForSelector('#catalogUnownedPanel:not([hidden])', { timeout: WAIT });
+      await clickC(page, '#catalogUnownedPanel [data-catalog-act="unowned-back"]');
+      const f2 = await swFocus(page);
+      const s3 = await probe(page);
+      check('W122-2 面板「返回模型列表」后：已退出未归属模式（开关未按下、列表可见），焦点在开关 #catalogRailUnowned 上（不是 body）', f2 === 'id=catalogRailUnowned' && s3.pressed === 'false' && s3.list, { f2, s3 });
+      // 3 未归属模式下点筛选项：胶囊 / 下拉 / 清除都退出并按新筛选显示（RAIL11 默认序，手写：DIM = [204, 205]、开发中 = [203, 208]）
+      await clickC(page, '#catalogRailUnowned');
+      await page.waitForSelector('#catalogUnownedPanel:not([hidden])', { timeout: WAIT });
+      await clickC(page, '#catalogFilterbar [data-rail="layer:DIM"]');
+      const a3 = await probe(page);
+      check('W122-3 未归属模式下点分层胶囊 DIM：退出模式（开关未按下、面板隐藏）、列表按新筛选显示 [204, 205]、DIM 胶囊按下', a3.pressed === 'false' && !a3.panel && a3.list && J(await domIds(page)) === J([204, 205]) && J(await railPressed(page)) === J(['view:', 'layer:DIM', 'status:', 'domain:']), { a3, ids: await domIds(page) });
+      await clickC(page, '#catalogRailUnowned');
+      await page.waitForSelector('#catalogUnownedPanel:not([hidden])', { timeout: WAIT });
+      await page.locator('#catalogFilterbar select[data-rail-group="status"]').selectOption('DEVELOPING', { timeout: WAIT });
+      const b3 = await probe(page);
+      check('W122-3 未归属模式下状态下拉选「开发中」：退出模式、列表 = DIM ∧ 开发中 = []（#203 / #208 不是 DIM；手写）、状态下拉 = DEVELOPING', b3.pressed === 'false' && !b3.panel && b3.list && J(await domIds(page)) === J([]) && J(await railPressed(page)) === J(['view:', 'layer:DIM', 'status:DEVELOPING', 'domain:']), { b3, ids: await domIds(page) });
+      await clickC(page, '#catalogRailUnowned');
+      await page.waitForSelector('#catalogUnownedPanel:not([hidden])', { timeout: WAIT });
+      await clickC(page, '#catalogFilterbar [data-catalog-act="rail-clear"]');
+      const c3 = await probe(page);
+      check('W122-3 未归属模式下点「清除 2 项」：退出模式、两组筛选清掉、列表回到全部 11 行（RAIL_IDS）、四组「全部」按下', c3.pressed === 'false' && !c3.panel && c3.list && J(await domIds(page)) === J(RAIL_IDS) && J(await railPressed(page)) === J(D0), { c3, ids: await domIds(page) });
+      // 5 未归属模式下工具区不可操作：搜索框 / 全部收起（R2c：在筛选带第二行）都不可见、不可聚焦；列头排序键与列表同隐藏；筛选带仍可操作
+      await clickC(page, '#catalogRailUnowned');
+      await page.waitForSelector('#catalogUnownedPanel:not([hidden])', { timeout: WAIT });
+      const tool = await page.evaluate(() => { const sels = ['#searchKeyword', '#catalogFilterRow2 > [data-catalog-act="collapse-all"]', '.catalog-head [data-sort-by="id"]', '.catalog-head [data-sort-by="layer"]']; return sels.map((s) => { const e = document.querySelector(s); if (!e) return s + '：不存在'; const shown = e.getClientRects().length > 0; e.focus(); const focused = document.activeElement === e; return shown || focused ? s + '：可见=' + shown + ' 可聚焦=' + focused : ''; }).filter(Boolean); });
+      check('W122-5 未归属模式下工具区不可操作：搜索框 / 全部收起 / 列头排序键（id、layer）都没有盒子、focus() 也聚焦不上（清单为空 = 全部不可见且不可聚焦）', tool.length === 0, tool);
+      const barOk = await page.evaluate(() => { const b = document.querySelector('#catalogFilterbar [data-rail="layer:ODS"]'); b.focus(); return { shown: b.getClientRects().length > 0, focused: document.activeElement === b }; });
+      check('W122-5 同一状态下筛选带仍可操作：分层胶囊 ODS 可见、可聚焦', barOk.shown && barOk.focused, barOk);
+      await page.close();
+      // 4 进入后直接返回，状态原样恢复（RAIL35：搜索 rail、id 降序、第 2 页、展开 #305；比较整个状态向量含条目序列）
+      const { page: p4 } = await open(adminN, 'W122b', '', { beforeGoto: both(rewriteList(RAIL35), unRoute({ n: 0 }, async () => ({ json: [] }))) });
+      await swPrep(p4, { pre: [], page2: true, expand: 305 });
+      const v0 = await swVec(p4, true);
+      check('W122-4 前置：基础态 = 搜索 rail / id 降序 / 第 2 页 / 展开 #305 / 条目 = 第 2 页（手写）', J(v0.pressed) === J(['view:', 'layer:', 'status:', 'domain:']) && v0.q === 'rail' && v0.sort === 'id/desc' && v0.page === 2 && !v0.unowned && J(v0.expanded) === J(['305']) && J(v0.ids) === J(SW_PAGE2_ALL), v0);
+      await clickC(p4, '#catalogRailUnowned');
+      await p4.waitForSelector('#catalogUnownedPanel:not([hidden])', { timeout: WAIT });
+      await clickC(p4, '#catalogUnownedPanel [data-catalog-act="unowned-back"]');
+      const v1 = await swVec(p4, true);
+      check('W122-4 进入未归属模式后立即点「返回模型列表」：四组筛选值 / 搜索词 / 排序 / 页码 / 展开状态 / 条目序列与进入前完全相同（第 2 页、展开 #305 仍在）', J(v1) === J(v0), { v0, v1 });
+      check('W122-4 返回后 #305 的展开面板还在（面板 loaded，不是重新加载出来的空白）', await waitPane(p4, 305, 'loaded'));
+      await p4.close();
+    });
+
+    if (want('W123')) console.log('W123 页头「其中 M 个需复验」三种情况');
+    if (want('W123')) await segGuard('W123', async () => {
+      const hd = (pg) => pg.evaluate(() => { const box = document.getElementById('catalogRecheckInfo'); const link = document.getElementById('catalogRecheckLink'); const txt = document.getElementById('catalogRecheckText'); return { text: box ? box.textContent : null, link: link ? { text: link.textContent, tag: link.tagName, type: link.getAttribute('type') } : null, plain: txt ? txt.tagName + ':' + txt.textContent : null, kids: box ? box.children.length : -1, digits: /\d/.test(box ? box.textContent : '') }; });
+      // a 数据未到：扣住列表请求
+      const g = gate(); let hit = 0;
+      const { page } = await open(adminN, 'W123a', '', { noRows: true, noIdle: true, beforeGoto: async (pg) => { await pg.route(isList, async (route) => { if (route.request().method() !== 'GET') return route.continue(); hit++; await g.p; const resp = await route.fetch(); const rows = await resp.json(); return route.fulfill({ response: resp, body: JSON.stringify(RAIL11(rows)) }); }); } });
+      check('W123 前置：首次列表请求已到达路由（被扣住）', await untilTrue(() => hit >= 1));
+      const h0 = await hd(page);
+      check('W123-a 数据未到：页头没有「其中 M 个需复验」（容器为空、没有任何数字、没有链接、没有「0 个需复验」）', h0.text === '' && h0.kids === 0 && !h0.digits && h0.link === null && h0.plain === null, h0);
+      g.release();
+      await page.waitForSelector('#modelListBody [data-id]', { timeout: WAIT });
+      const h1 = await hd(page);
+      check('W123-b M>0（RAIL11 的需复验 = 203 / 205 / 207，共 3 个）：页头是「，其中 」+ 可点的按钮「3 个需复验」（button[type=button]）', h1.text === '，其中 3 个需复验' && !!h1.link && h1.link.text === '3 个需复验' && h1.link.tag === 'BUTTON' && h1.link.type === 'button' && h1.plain === null, h1);
+      // FB-a LOW 5：焦点在页头链接上 → 重载数据（M 不变，仍是 3）→ 仍是同一个节点、焦点还在（页头重画不换节点）
+      await page.locator('#catalogRecheckLink').focus({ timeout: WAIT });
+      await page.evaluate(() => { window.__hdLink = document.getElementById('catalogRecheckLink'); });
+      const hdRl = await loadBounded(page);
+      const hdKeep = await page.evaluate(() => ({ same: document.getElementById('catalogRecheckLink') === window.__hdLink, focused: document.activeElement === window.__hdLink, text: document.getElementById('catalogRecheckInfo').textContent }));
+      check("W123-b 页头链接有焦点时重载数据（M 不变）：loadModels 返回 'arrived'，仍是同一个链接节点、焦点还在、文案仍是「，其中 3 个需复验」", hdRl === 'arrived' && hdKeep.same && hdKeep.focused && hdKeep.text === '，其中 3 个需复验', { hdRl, hdKeep });
+      await clickC(page, '#catalogRecheckLink');
+      check('W123-b 点按钮 → 视图组变为「需复验」，列表 = [203, 205, 207]（RAIL11 默认序，手写）', J(await railPressed(page)) === J(['view:stale', 'layer:', 'status:', 'domain:']) && J(await domIds(page)) === J([203, 205, 207]), { pressed: await railPressed(page), ids: await domIds(page) });
+      await page.close();
+      // c M=0：去掉三个需复验的模型后，页头是纯文字「0 个需复验」，不是按钮
+      const { page: p2 } = await open(adminN, 'W123c', '', { beforeGoto: rewriteList((rows) => RAIL11(rows).filter((r) => ![203, 205, 207].includes(r.id))) });
+      const h2 = await hd(p2);
+      check('W123-c M=0：页头是「，其中 」+ 纯文字「0 个需复验」（span，不是按钮、没有按钮节点）', h2.text === '，其中 0 个需复验' && h2.link === null && h2.plain === 'SPAN:0 个需复验', h2);
+      // FB-c 141-B3 M：零计数文字不可交互——没有角色 / tabindex 属性、tabIndex < 0、不在页面的可 Tab 控件集合里、focus() 聚焦不上；点击它：筛选状态不变（四组仍「全部」、列表仍 11 行）、没有调用 catalogRailPick
+      await swWrap(p2);
+      const zero = await p2.evaluate(() => { const e = document.getElementById('catalogRecheckText'); const tabbable = Array.from(document.querySelectorAll('a[href], button, input, select, textarea, [tabindex]')).filter((x) => x.tabIndex >= 0); e.focus(); return { role: e.getAttribute('role'), tabAttr: e.getAttribute('tabindex'), tabIndex: e.tabIndex, inTabbable: tabbable.indexOf(e) >= 0, focusedIt: document.activeElement === e, tag: e.tagName }; });
+      await p2.click('#catalogRecheckText', { timeout: WAIT });
+      await swSettle(p2);
+      const zeroAfter = { calls: await swCalls(p2), pressed: await railPressed(p2), ids: await domIds(p2).then((a) => a.length) };
+      check('W123-c 零计数文字（0 个需复验）不可交互：span、没有 role / tabindex 属性、tabIndex < 0、不在可 Tab 控件集合里、focus() 聚焦不上；点击后没有调用 catalogRailPick（调用记录为空）、四组筛选仍「全部」、列表仍是 8 行（RAIL11 去掉 3 个需复验）', zero.tag === 'SPAN' && zero.role === null && zero.tabAttr === null && zero.tabIndex < 0 && zero.inTabbable === false && zero.focusedIt === false && J(zeroAfter.calls) === J([]) && J(zeroAfter.pressed) === J(D0) && zeroAfter.ids === 8, { zero, zeroAfter });
+      await p2.close();
+      // FB-c 141-A M2（页头链接持焦点而 M 变 0）：焦点在页头「3 个需复验」按钮上，重载数据使需复验数为 0 → 按钮换成纯文字，焦点不丢——落到筛选带的「需复验」胶囊（view:stale）
+      {
+        let dropStale = false;
+        const { page: p3 } = await open(adminN, 'W123d', '', { beforeGoto: rewriteList((rows) => (dropStale ? RAIL11(rows).filter((r) => ![203, 205, 207].includes(r.id)) : RAIL11(rows))) });
+        const d0 = await hd(p3);
+        await p3.locator('#catalogRecheckLink').focus({ timeout: WAIT });
+        dropStale = true;
+        const dRl = await loadBounded(p3);
+        const d1 = await hd(p3);
+        const dFocus = await p3.evaluate(() => ({ rail: (document.activeElement && document.activeElement.getAttribute('data-rail')) || null, body: document.activeElement === document.body }));
+        check("W123-d 页头链接有焦点时重载数据使 M 变 0：loadModels 返回 'arrived'；页头变成纯文字「，其中 0 个需复验」（SPAN，没有按钮）；焦点落到筛选带的 [data-rail=\"view:stale\"] 胶囊（不是 body）", d0.link !== null && dRl === 'arrived' && d1.text === '，其中 0 个需复验' && d1.link === null && d1.plain === 'SPAN:0 个需复验' && dFocus.rail === 'view:stale' && dFocus.body === false, { d0, dRl, d1, dFocus });
+        await p3.close();
+      }
+    });
+
+    // 真实 Tab 路径（逐键、逐步记录落点；视觉阅读顺序 = Tab 顺序；不重叠；可点击）
+    const swTabDesc = (a) => { if (a.getAttribute('data-rail') !== null) return 'pill:' + a.getAttribute('data-rail'); if (a.tagName === 'SELECT') return 'select:' + a.getAttribute('data-rail-group'); if (a.id === 'catalogRailUnowned') return 'unowned'; if (a.getAttribute('data-catalog-act') === 'rail-clear') return 'clear'; if (a.id === 'searchKeyword') return 'search'; if (a.getAttribute('data-sort-by')) return 'sort:' + a.getAttribute('data-sort-by'); if (a.getAttribute('data-catalog-act') === 'collapse-all') return 'collapse-all'; if (a.getAttribute('data-catalog-act') === 'unowned-back') return 'unowned-back'; if (a.getAttribute('data-catalog-act') === 'refresh-unowned') return 'unowned-refresh'; return a.tagName + '.' + String(a.className).split(' ')[0]; };
+    const SW_TAB_BAR = ['pill:view:', 'pill:view:stale', 'pill:view:pending', 'pill:view:custom', 'pill:layer:ODS', 'pill:layer:DIM', 'pill:layer:DWD', 'pill:layer:DWS', 'pill:layer:ADS', 'unowned', 'select:status', 'select:domain'];
+    const SW_TAB_TOOL = ['search', 'collapse-all'];   // R2c：工具条已删，搜索框与「全部收起」在筛选带第二行（Tab 序在状态 / 业务域下拉与「清除 N 项」之后），排序键全在列头、不在这条走查范围
+    if (want('W124')) console.log('W124 真实 Tab 路径（桌面与窄屏换行）');
+    if (want('W124')) await segGuard('W124', async () => {
+      const landing = (pg) => pg.evaluate((src) => {
+        const descFn = (0, eval)('(' + src + ')');
+        const a = document.activeElement; if (!a || a === document.body) return { body: true, d: '<body 无焦点落点>' };   // FB-c 141-B3 L：焦点落到 body 时给显式落点名称（序列里不再出现 undefined），缺矩形的步骤由 analyze 记失败
+        a.scrollIntoView({ block: 'center', inline: 'nearest' });
+        const r = a.getBoundingClientRect(); const cx = r.left + r.width / 2; const cy = r.top + r.height / 2; const top = document.elementFromPoint(cx, cy);
+        return { d: descFn(a), left: Math.round(r.left * 10) / 10, top: Math.round((r.top + window.scrollY) * 10) / 10, w: Math.round(r.width * 10) / 10, h: Math.round(r.height * 10) / 10, doc: { l: r.left + window.scrollX, t: r.top + window.scrollY, r: r.right + window.scrollX, b: r.bottom + window.scrollY }, hit: !!top && (top === a || a.contains(top)) };
+      }, swTabDesc.toString());
+      const walkTab = async (pg, count) => {
+        await pg.evaluate(() => { document.querySelector('#catalogFilterbar [data-rail="view:"]').focus(); });
+        const out = [];
+        for (let i = 0; i < count; i++) { if (i > 0) await pg.keyboard.press('Tab'); out.push(await landing(pg)); }
+        return out;
+      };
+      const analyze = (steps) => {
+        const seq = steps.map((s) => s.d);
+        const norect = steps.map((s, i) => (s.body ? '第 ' + (i + 1) + ' 步：' + s.d : null)).filter(Boolean);   // 缺矩形的步骤记失败；下面的顺序 / 重叠 / 可点只对有矩形的步骤计算
+        const rs = steps.filter((s) => !s.body);
+        const order = []; for (let i = 1; i < rs.length; i++) { const p = rs[i - 1]; const c = rs[i]; const nextRow = c.top > p.top + 10; const sameRow = Math.abs(c.top - p.top) <= 10 && c.left > p.left; if (!(nextRow || sameRow)) order.push(p.d + ' → ' + c.d + '（' + p.left + ',' + p.top + ' → ' + c.left + ',' + c.top + '）'); }
+        const overlap = []; for (let i = 0; i < rs.length; i++) for (let j = i + 1; j < rs.length; j++) { const a = rs[i].doc; const b = rs[j].doc; if (Math.min(a.r, b.r) - Math.max(a.l, b.l) > 0.5 && Math.min(a.b, b.b) - Math.max(a.t, b.t) > 0.5) overlap.push(rs[i].d + ' × ' + rs[j].d); }
+        const unclick = norect.concat(rs.filter((s) => !(s.w > 0 && s.h > 0) || !s.hit).map((s) => s.d + (s.hit ? ' 零尺寸' : ' 中心点被别的元素盖住')));
+        return { seq, order, overlap, unclick, norect };
+      };
+      for (const w of [1440, 390]) {
+        // 1 默认：没有「清除 N 项」，从第一个胶囊走到「全部收起」
+        const { page } = await open(adminN, 'W124-' + w, '', { beforeGoto: both(rewriteList(RAIL11), unRoute({ n: 0 }, async () => ({ json: [] })), async (pg) => { await pg.setViewportSize({ width: w, height: 900 }); }) });
+        await page.keyboard.press('Shift');
+        const expA = SW_TAB_BAR.concat(SW_TAB_TOOL);
+        const stepsA = await walkTab(page, expA.length);
+        const A = analyze(stepsA);
+        check(`W124 ${w} 默认态：逐键 Tab 的落点序列 = 手写序列（4 视图胶囊 → 5 分层胶囊 → 未归属开关 → 状态下拉 → 业务域下拉 → 搜索框 → 全部收起，共 ${expA.length} 步）`, J(A.seq) === J(expA), A.seq);
+        check(`W124 ${w} 默认态：视觉阅读顺序 = Tab 顺序（相邻两步：下一步在更靠下的行，或同一行里更靠右）`, A.order.length === 0, A.order);
+        check(`W124 ${w} 默认态：全部落点控件互不重叠，且宽高 > 0、中心点命中控件自己（可点击）；没有焦点落到 body 的缺矩形步骤`, A.overlap.length === 0 && A.unclick.length === 0 && A.norect.length === 0, { overlap: A.overlap, unclick: A.unclick, norect: A.norect });
+        // FB-c 141-A L2：点可见标签「状态」「业务域」→ 焦点落到对应下拉（原生 <label for>）
+        for (const [lid, sid, nm] of [['catalogFilterStatusLbl', 'catalogFilterStatus', '状态'], ['catalogFilterDomainLbl', 'catalogFilterDomain', '业务域']]) {
+          await page.evaluate(() => { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); });
+          await clickC(page, '#' + lid);
+          check(`W124 ${w} 点标签「${nm}」：焦点落到对应下拉 #${sid}（label for）`, await page.evaluate((s) => document.activeElement === document.getElementById(s), sid), await swFocus(page));
+        }
+        // 2 有筛选：「清除 N 项」出现在业务域下拉之后、搜索框之前
+        await page.evaluate(() => catalogRailPick('layer:ODS'));
+        await swSettle(page);
+        const expB = SW_TAB_BAR.concat(['clear'], SW_TAB_TOOL);
+        const stepsB = await walkTab(page, expB.length);
+        const B = analyze(stepsB);
+        check(`W124 ${w} 有筛选（清除 1 项出现）：落点序列 = 手写序列（同上，在业务域下拉与搜索框之间多一步「清除 1 项」，共 ${expB.length} 步）`, J(B.seq) === J(expB), B.seq);
+        check(`W124 ${w} 有筛选：视觉阅读顺序 = Tab 顺序；全部落点控件互不重叠、宽高 > 0、中心点命中自己`, B.order.length === 0 && B.overlap.length === 0 && B.unclick.length === 0, { order: B.order, overlap: B.overlap, unclick: B.unclick });
+        await page.evaluate(() => catalogRailClear());
+        // 3 未归属模式：搜索框与全部收起随列表隐藏，Tab 序列在两个下拉之后进入面板，走不到它们
+        await clickC(page, '#catalogRailUnowned');
+        await page.waitForSelector('#catalogUnownedPanel:not([hidden])', { timeout: WAIT });
+        const expC = SW_TAB_BAR.concat(['unowned-refresh', 'unowned-back']);
+        const stepsC = await walkTab(page, expC.length);
+        const C = analyze(stepsC);
+        check(`W124 ${w} 未归属模式：落点序列 = 手写序列（筛选带 12 个控件之后是面板的「刷新」「返回模型列表」（DOM 序：刷新在前），搜索框与「全部收起」这 2 个控件（未归属模式下隐藏）一个都不在序列里）`, J(C.seq) === J(expC) && C.seq.every((d) => !SW_TAB_TOOL.includes(d)), C.seq);
+        check(`W124 ${w} 未归属模式：筛选带落点互不重叠、宽高 > 0、中心点命中自己；没有焦点落到 body 的缺矩形步骤`, C.overlap.length === 0 && C.unclick.length === 0 && C.norect.length === 0, { overlap: C.overlap, unclick: C.unclick, norect: C.norect });
+        // FB-c 141-B3 M：未归属模式下（工具区隐藏、面板出现）视觉阅读顺序 = Tab 顺序——C.order 早已算出，此前没有断言
+        check(`W124 ${w} 未归属模式：视觉阅读顺序 = Tab 顺序（筛选带 12 个控件 + 面板两个按钮，相邻两步：下一步在更靠下的行，或同一行里更靠右）`, C.order.length === 0, C.order);
+        await page.close();
+      }
+    });
+
+    // ===== W125 #250 R2b：断点 767 / 768 / 1199 / 1200 的排序键（方案 §4.3「R2b 断点用例」）=====
+    // 它锁的是：每个断点宽度下 ①DOM 里恰 6 个 button[data-sort-by]（R2c：updated_at / domain 退出界面），键各一次（手写集合）；②可操作键集合（≥768 为 6 个；<768 为 5 个，缺 tech_owner：它所在的「负责人 · 最后更新」列随列隐藏）；
+    //   ③初始：条目顺序 = 夹具输入序、没有任何元素带 aria-sort；④每个可操作键从默认态连点三次（降序 → 升序 → 清除），每一击后 aria-sort 恰在这个键上且值正确、条目顺序 = 手写序列；第三击回到默认序、无 aria-sort。
+    // 夹具：路由替身把列表换成 4 个主模型（301–304，输入序 303, 301, 304, 302），6 个键的取值各不相同，6 个升序排列互不相同、也都不等于输入序及其倒序，所以任何两键接错线、升降序颠倒、第三击没清除都分得出；
+    //   期望序列一律手写（降序、升序各写一份，不用升序倒序生成），不读被测代码的任何常量。
+    // 页内变异（首红落在本段）：（w125-bp-owner-hidden-1199 / w125-bp-layer-hidden-1199 / w125-dom-key-duplicated 已退役，见 CAT_MUTS 退役块）w125-bp-owner-visible-767（<768 不再隐藏负责人列头：可操作键集合多 tech_owner）
+    //   w125-sort-btn-pointer-none-767（<768 排序键 pointer-events:none：点不到）
+    //   #250 R2b 收口批 FB-e 新增：w125-sort-label-clip（排序键标题与箭头改回同在按钮的裁剪区里：长标题挤掉排序后的箭头） / w125-owner-key-in-acc-cell（tech_owner 排序键挪进「最近验收」列头格） / w125-media-int-1199（断点媒体条件改回整数 max-width: 1199px）
+    //   R3a 新增：w125-sort-icon-visibility-hidden（排序箭头 visibility:hidden，保留盒子与不透明度；≥768 的箭头断言判计算 visibility）
+    const SORT6_125 = ['acceptance_at', 'id', 'layer', 'status', 'table_name', 'tech_owner'];   // R2c：updated_at / domain 不再有界面入口
+    if (want('W125')) console.log('W125 R2b 断点 767 / 768 / 1199 / 1200：6 个 DOM 键、可操作键集合、每键三击');
+    if (want('W125')) await segGuard('W125', async () => {
+      const acc125 = (at) => ({ state: 'pass', at: at, rows: 1, stages: { structure: 'pass', data: 'pass' }, prevResult: null });
+      const V125 = {
+        301: { layer: 'dim', table_name: 'tbl_c', status: 'CREATED', acceptance: acc125('2026-03-04 09:00:00'), tech_owner: 'owner_b', updated_at: '2026-03-03 09:00:00', domain: 'dom_d' },
+        302: { layer: 'dwd', table_name: 'tbl_a', status: 'OFFLINE', acceptance: acc125('2026-03-03 09:00:00'), tech_owner: 'owner_a', updated_at: '2026-03-04 09:00:00', domain: 'dom_b' },
+        303: { layer: 'ods', table_name: 'tbl_b', status: 'ONLINE', acceptance: acc125('2026-03-01 09:00:00'), tech_owner: 'owner_d', updated_at: '2026-03-02 09:00:00', domain: 'dom_a' },
+        304: { layer: 'ads', table_name: 'tbl_d', status: 'DEVELOPING', acceptance: acc125('2026-03-02 09:00:00'), tech_owner: 'owner_c', updated_at: '2026-03-01 09:00:00', domain: 'dom_c' },
+      };
+      const IN125 = [303, 301, 304, 302];
+      const mk125 = (rows) => { const base = rows.find((r) => !r.companion_of); return IN125.map((id) => Object.assign({}, base, V125[id], { id: id, companion_of: null })); };
+      // 手写期望：键 → { 首击降序, 二击升序 }
+      const EXP125 = {
+        id: { desc: [304, 303, 302, 301], asc: [301, 302, 303, 304] },
+        layer: { desc: [303, 302, 301, 304], asc: [304, 301, 302, 303] },
+        table_name: { desc: [304, 301, 303, 302], asc: [302, 303, 301, 304] },
+        status: { desc: [302, 303, 304, 301], asc: [301, 304, 303, 302] },
+        acceptance_at: { desc: [301, 302, 304, 303], asc: [303, 304, 302, 301] },
+        tech_owner: { desc: [303, 304, 301, 302], asc: [302, 301, 304, 303] },
+      };
+      const { page } = await open(adminN, 'W125', '', { beforeGoto: rewriteList(mk125) });
+      const ariaNow = () => page.evaluate(() => Array.from(document.querySelectorAll('[aria-sort]')).map((e) => (e.getAttribute('data-sort-by') || e.tagName) + '=' + e.getAttribute('aria-sort')));
+      check('W125 前提：夹具到达，列表恰为 4 个主模型、顺序 = 输入序 303, 301, 304, 302', J(await domIds(page)) === J(IN125), await domIds(page));
+      // FB-e A-L1：两档断点的媒体条件写成 min-width 起点的补集（not all and (min-width: 1200px) / (min-width: 768px)），与相邻档严格互补：读样式表 CSSOM，恰有这两条（都以 min-width 起点为准、不含 max-width），
+      //   没有整数 max-width 写法（max-width: 1199px / 767px 在 1199.5 / 767.5 这类分数视口落在两档之间的空隙里，两条规则都不命中；Playwright 视口只能设整数，行为上测不到，所以读规则本身）
+      const mq125 = await page.evaluate(() => { const out = []; for (const s of document.styleSheets) { let rules; try { rules = s.cssRules; } catch (e) { continue; } for (const r of rules) { if (r.media && r.media.length && r.cssText.indexOf('.catalog-') >= 0) { const t = r.conditionText || r.media.mediaText; if (/(min|max)-width:\s*(1199|1200|767|768)(\.\d+)?px/.test(t)) out.push(t); } } } return out; });   // 只看里面写了 .catalog- 选择器的 @media（共享样式表里别的组件的 max-width 断点不归这条管）
+      check('W125 断点媒体条件：样式表里含 .catalog- 选择器、且宽度条件与 767 / 768 / 1199 / 1200 相关的 @media 恰两条，且恰为 min-width 1200 / 768 的补集（not all and (min-width: …)）——没有 max-width 整数写法', J(mq125.slice().sort()) === J(['not all and (min-width: 1200px)', 'not all and (min-width: 768px)']), mq125);
+      for (const w of [767, 768, 1199, 1200]) {
+        await page.setViewportSize({ width: w, height: 900 });
+        await pageEvalBounded(page, () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+        // FB-e B2-L1：tech_owner 排序键归属「负责人 · 最后更新」列头——它是列头格 .catalog-head > .catalog-col-owner 的后代、该格里就是这一个排序键；列头格随断点隐藏（767 隐藏、768 / 1199 / 1200 可见），键的可见性随它走
+        const own125 = await page.evaluate(() => { const b = document.querySelector('button[data-sort-by="tech_owner"]'); const cell = b ? b.closest('.catalog-head > .catalog-col-owner') : null; const r = (e) => { if (!e) return false; const cs = getComputedStyle(e); const q = e.getBoundingClientRect(); return cs.display !== 'none' && cs.visibility === 'visible' && q.width > 0 && q.height > 0; }; return { has: !!b, inCell: !!cell, cellKeys: cell ? Array.from(cell.querySelectorAll('[data-sort-by]')).map((x) => x.getAttribute('data-sort-by')) : null, cellVis: r(cell), btnVis: r(b) }; });
+        check(`W125 ${w}：tech_owner 排序键在「负责人 · 最后更新」列头格（.catalog-head > .catalog-col-owner）里、该格里只有这一个键；列头格与键 ${w >= 768 ? '可见' : '都不可见（<768 隐藏）'}`, own125.has && own125.inCell && J(own125.cellKeys) === J(['tech_owner']) && own125.cellVis === (w >= 768) && own125.btnVis === (w >= 768), own125);
+        const info = await page.evaluate(() => {
+          const all = Array.from(document.querySelectorAll('[data-sort-by]'));
+          return {
+            iw: window.innerWidth,
+            keys: all.map((e) => e.getAttribute('data-sort-by')).sort(),
+            nonBtn: all.filter((e) => e.tagName !== 'BUTTON').length,
+            op: all.filter((b) => b.tagName === 'BUTTON' && !b.disabled && b.getClientRects().length > 0 && getComputedStyle(b).visibility !== 'hidden').map((b) => b.getAttribute('data-sort-by')).sort(),
+          };
+        });
+        check(`W125 ${w}：DOM 里恰 6 个 data-sort-by，键各一次（手写集合：acceptance_at / id / layer / status / table_name / tech_owner），都是 button`, info.iw === w && J(info.keys) === J(SORT6_125) && info.nonBtn === 0, info);
+        const expOp = w >= 768 ? SORT6_125 : SORT6_125.filter((k) => k !== 'tech_owner');
+        check(`W125 ${w}：可操作（可见、未禁用）的排序键集合 = ${w >= 768 ? '全部 6 个' : '5 个（缺 tech_owner：负责人 · 最后更新列在 <768 隐藏）'}`, J(info.op) === J(expOp), { op: info.op, expOp });
+        check(`W125 ${w}：初始——条目顺序 = 夹具输入序 303, 301, 304, 302，没有任何元素带 aria-sort`, J(await domIds(page)) === J(IN125) && (await ariaNow()).length === 0, { ids: await domIds(page), aria: await ariaNow() });
+        for (const key of info.op) {
+          if (!EXP125[key]) continue;
+          const sel = `button[data-sort-by="${key}"]`;
+          if (!(await clickB(page, sel, `W125 ${w} ${key} 首击`))) continue;
+          let ids = await domIds(page); let ar = await ariaNow();
+          check(`W125 ${w} ${key} 首击：aria-sort 恰在这个键上且为 descending，条目顺序 = 手写降序 ${J(EXP125[key].desc)}`, J(ar) === J([key + '=descending']) && J(ids) === J(EXP125[key].desc), { ar, ids });
+          // FB-e A-M1：排序后的箭头（降序「↓」、升序「↑」）必须落在按钮的可见区域内——箭头矩形在按钮矩形里、也在每一层带裁剪（overflow 非 visible）的祖先矩形里，不透明度 1；
+          //   原先标题与箭头同在按钮的裁剪区里，768 档模型列 96px 放不下「模型（表名 / 中文名）」时，排序后箭头被切掉看不见
+          const icon125 = async (arrow) => { await page.waitForFunction((k) => { const ic = document.querySelector('button[data-sort-by="' + k + '"] .sort-icon'); return !!ic && getComputedStyle(ic).opacity === '1'; }, key, { timeout: 2000 }).catch(() => {}); return page.evaluate(([k, a]) => { const b = document.querySelector('button[data-sort-by="' + k + '"]'); const ic = b && b.querySelector('.sort-icon'); if (!ic) return { missing: true }; const r = ic.getBoundingClientRect(); const br = b.getBoundingClientRect(); let ok = r.width > 0 && r.height > 0 && r.left >= br.left - 0.5 && r.right <= br.right + 0.5 && r.top >= br.top - 0.5 && r.bottom <= br.bottom + 0.5; for (let p = ic.parentElement; p && p !== document.documentElement; p = p.parentElement) { const cs = getComputedStyle(p); if (cs.overflowX !== 'visible' || cs.overflowY !== 'visible') { const pr = p.getBoundingClientRect(); if (r.left < pr.left - 0.5 || r.right > pr.right + 0.5 || r.top < pr.top - 0.5 || r.bottom > pr.bottom + 0.5) ok = false; } } return { ok, text: ic.textContent, want: a, opacity: getComputedStyle(ic).opacity, visibility: getComputedStyle(ic).visibility, icon: [Math.round(r.left), Math.round(r.right)], btn: [Math.round(br.left), Math.round(br.right)] }; }, [key, arrow]); };
+          let ic = await icon125('↓');
+          // R3a 142-R-L1：箭头的计算 visibility 也要是 visible（visibility:hidden 保留盒子与不透明度，只看矩形 / opacity 会漏）；只在 ≥768 判（<768 不新增可见性断言）
+          check(`W125 ${w} ${key} 首击：降序箭头「↓」在按钮可见区域内（箭头矩形不越出按钮与带裁剪的祖先，不透明度 1${w >= 768 ? '，计算 visibility 为 visible' : ''}）`, !ic.missing && ic.ok === true && ic.text === '↓' && ic.opacity === '1' && (w < 768 || ic.visibility === 'visible'), ic);
+          if (!(await clickB(page, sel, `W125 ${w} ${key} 二击`))) continue;
+          ids = await domIds(page); ar = await ariaNow();
+          check(`W125 ${w} ${key} 二击：aria-sort 恰在这个键上且为 ascending，条目顺序 = 手写升序 ${J(EXP125[key].asc)}`, J(ar) === J([key + '=ascending']) && J(ids) === J(EXP125[key].asc), { ar, ids });
+          ic = await icon125('↑');
+          check(`W125 ${w} ${key} 二击：升序箭头「↑」在按钮可见区域内（同上）`, !ic.missing && ic.ok === true && ic.text === '↑' && ic.opacity === '1' && (w < 768 || ic.visibility === 'visible'), ic);
+          if (!(await clickB(page, sel, `W125 ${w} ${key} 三击`))) continue;
+          ids = await domIds(page); ar = await ariaNow();
+          check(`W125 ${w} ${key} 三击：清除排序——没有任何元素带 aria-sort，条目顺序回到输入序 ${J(IN125)}`, ar.length === 0 && J(ids) === J(IN125), { ar, ids });
+        }
+      }
+      await page.close();
+    });
+
+    // ===== W126 #250 R2b：列与格（方案 §4.3「R2b 列与格」）=====
+    // 它锁的是：①列头与条目各列左边界对齐（≤1px）：宽度 1440 / 1200 / 1199 / 768 下主模型 #50 #52 的每个可见列；伴生 #53 先比 业务域 起的右侧各列（第 1 批原判据）、再比全部可见列（第 2 批起缩进在模型格内部，各列都对齐）；第 3 批加：伴生缩进分档（#53 模型格左内边距 > #52 的）、伴生竖线（模型格 ::before）只在首行内且 pointer-events:none；
+    //   ②数字列（上游 / 下游；R2c 起没有对象列）：列头与格的 text-align 为 right、文字右沿贴格右沿（≤1px）、格用 tabular-nums；③空值：关系未取到（rel = null，#53）两格都显示「—」，有值的 #50 = 2 / 3，#52 = 12 / 1；
+//   ④「负责人 · 最后更新」同格上下：负责人在上、最后更新在下，左边界相同、都在 .catalog-ownerbox 内，列头文字以「负责人 · 最后更新」开头；
+    //   ⑤分档：≥1200 十一列全可见（R2c：新增「编号」列，删实现说明与对象两列）；768–1199 隐藏 上游 / 下游（列头与条目都隐藏）；<768 再隐藏 业务域 与 负责人 · 最后更新；宽度 1440 / 1200 / 1199 / 768 / 767 / 390；
+    //   ⑥390：整页无横向滚动，且 #50 的表名入口 / 行菜单 ⋯ / 「验收」入口中心点命中自己（可达）。
+    // 页内变异（首红落在本段）：w126-head-pad-16（列头横向内边距 12 → 16：列头与条目左边界错开 4px） / w126-rel-left-aligned（数字列改左对齐） / w126-rel-null-zero（rel = null 显示 0 而不是「—」）
+    //   w126-owner-inline（负责人格改横排） / w126-bp-767-keeps-domain（<768 业务域列头不隐藏） / w126-open-btn-pointer-none-767（<768 表名入口 pointer-events:none）
+    //   第 2 / 3 批：w126-comp-entry-pad-1199（≤1199 伴生缩进改回整行 padding） / w126-bar-on-entry（竖线改回挂整个条目） / w126-bar-no-pointer-none（竖线去 pointer-events:none） / w126-pad-1199-zero（≤1199 伴生缩进 0） / w126-pad-390-zero（<768 伴生缩进 0）；中文名 title 变异 w98-comment-no-title 在 W98
+    //   #250 R2b 收口批 FB-e 新增：w126-bar-main-static（模型格失去定位上下文：竖线 absolute 不再相对模型格） / w126-bar-opacity-0（竖线不透明度 0） / w126-bar-bottom-neg（竖线 bottom:-40px 下伸出模型格）
+    //   R3a FB-f 新增：w126-bar-margin-shift（竖线伪元素 margin-left:-24px：计算出的 left 不含 margin，推算坐标仍落在内边距里，实际绘制位置左移出模型格；只有「伪元素自身四边外边距为 0」前提能判红；该几何前提全宽都判，不按 ≥768 门控——主会话裁定）
+    //   R3a 新增：w126-bar-bg-transparent（竖线背景透明：其余几何、定位、不透明度都满足，只有「背景色 alpha > 0」前提能判红）
+    const COLS126 = [
+      ['expand', '.catalog-col-expand', '.catalog-expand-btn'], ['id', '.catalog-col-id', '.catalog-id'], ['layer', '.catalog-col-layer', '.catalog-layer'], ['model', '.catalog-col-model', '.catalog-main'],
+      ['domain', '.catalog-col-domain', '.catalog-domain'],
+      ['up', '.catalog-col-up', '.catalog-rel-up'], ['down', '.catalog-col-down', '.catalog-rel-down'], ['status', '.catalog-col-status', '.catalog-status'],
+      ['acc', '.catalog-col-acc', '.catalog-acc'], ['owner', '.catalog-col-owner', '.catalog-ownerbox'], ['op', '.catalog-col-op', '.model-row-actions'],
+    ];
+    if (want('W126')) console.log('W126 R2b 列与格（对齐 / 数字列 / 空值 / 负责人格 / 分档隐藏 / 390 可达）');
+    if (want('W126')) await segGuard('W126', async () => {
+      const patches = { 50: { rel: { obj: 1, up: 2, down: 3 } }, 52: { rel: { obj: 0, up: 12, down: 1 } }, 53: { rel: null } };
+      const { page } = await open(adminN, 'W126', '', { beforeGoto: rewriteList(patchRows(patches)) });
+      await page.setViewportSize({ width: 1440, height: 900 });
+      check('W126 前提：业务域映射已到达（#52 显示「域甲」）', await waitDomain(page, 52, '域甲'));
+      const settle126 = () => pageEvalBounded(page, () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+      const geo126 = () => page.evaluate((cols) => {
+        // FB-e B2-M4：「可见」与「几何读数」分开——可见 = 计算样式 display 不是 none、visibility 是 visible 且盒子宽高为正（三态：missing 缺节点 / hidden 存在但不可见 / visible）；left 是矩形左沿读数，节点存在就读（不再把「有没有盒子」当成可见的唯一依据，visibility:hidden 的节点有盒子但看不见）
+        const state = (e) => { if (!e) return 'missing'; const cs = getComputedStyle(e); const r = e.getBoundingClientRect(); return cs.display !== 'none' && cs.visibility === 'visible' && r.width > 0 && (r.height > 0 || (e.children.length === 0 && e.textContent.trim() === '')) && e.getClientRects().length > 0 ? 'visible' : 'hidden'; };   // 展开列头是个没有内容的空格（高度 0），只要求它有宽度
+        const vis = (e) => state(e) === 'visible';
+        const lf = (e) => (e && e.getClientRects().length > 0 ? Math.round(e.getBoundingClientRect().left * 10) / 10 : null);
+        const head = document.querySelector('.catalog-head');
+        const out = { iw: window.innerWidth, head: {}, entries: {} };
+        cols.forEach((c) => { const h = head.querySelector(c[1]); out.head[c[0]] = { vis: vis(h), state: state(h), left: lf(h) }; });
+        ['50', '52', '53'].forEach((id) => {
+          const en = document.querySelector('#modelListBody [data-id="' + id + '"]'); const o = {};
+          cols.forEach((c) => { const x = en && en.querySelector('.catalog-row1 > ' + c[2]); o[c[0]] = { vis: vis(x), state: state(x), left: lf(x) }; });
+          out.entries[id] = o;
+        });
+        return out;
+      }, COLS126);
+      const ALL11 = COLS126.map((c) => c[0]);
+      const T9 = ['expand', 'id', 'layer', 'model', 'domain', 'status', 'acc', 'owner', 'op'];
+      const T7 = ['expand', 'id', 'layer', 'model', 'status', 'acc', 'op'];
+      const visList = (m) => ALL11.filter((k) => m[k] && m[k].vis);
+      const TIERS = [[1440, ALL11, '十一列全部'], [1200, ALL11, '十一列全部'], [1199, T9, '九列（隐藏 上游 / 下游）'], [768, T9, '九列（隐藏 上游 / 下游）'], [767, T7, '七列（再隐藏 业务域 / 负责人 · 最后更新）'], [390, T7, '七列（再隐藏 业务域 / 负责人 · 最后更新）']];
+      for (const t of TIERS) {
+        await page.setViewportSize({ width: t[0], height: 900 }); await settle126();
+        const g = await geo126();
+        const e50 = g.entries['50'];
+        check(`W126 ${t[0]}：分档——列头与条目 #50 的可见列（计算样式：display ≠ none、visibility = visible、宽高为正）都是${t[2]}；其余列是 hidden 态而不是 missing（节点都在，只是不可见）`, g.iw === t[0] && J(visList(g.head)) === J(t[1]) && J(visList(e50)) === J(t[1]) && ALL11.every((k) => g.head[k].state !== 'missing' && e50[k].state !== 'missing') && ALL11.filter((k) => !t[1].includes(k)).every((k) => g.head[k].state === 'hidden' && e50[k].state === 'hidden'), { head: ALL11.map((k) => k + ':' + g.head[k].state), row: ALL11.map((k) => k + ':' + e50[k].state) });
+        if (t[0] >= 768) {
+          const diff = (id, from) => ALL11.slice(from).filter((k) => t[1].includes(k)).map((k) => [k, g.head[k].left, g.entries[id][k].left]).filter((x) => x[1] === null || x[2] === null || Math.abs(x[1] - x[2]) > 1);
+          const fromDomain = ALL11.indexOf('domain');
+          check(`W126 ${t[0]}：列头与条目左边界对齐（≤1px）——#50 #52 的全部可见列；伴生 #53 先比 业务域 起的右侧各列（第 1 批的原判据，保留；缩进改到模型格内部之后，下一条再比 #53 的全部可见列）`, diff('50', 0).length === 0 && diff('52', 0).length === 0 && diff('53', fromDomain).length === 0, { d50: diff('50', 0), d52: diff('52', 0), d53: diff('53', fromDomain) });
+          // R2b 第 2 批：伴生缩进改在模型格内部之后，伴生 #53 的每一个可见列（含展开 / 分层 / 模型三列）也与列头对齐——整行缩进会把右侧各列顶偏（768 档实测偏 8–16px），这一条把它钉住
+          check(`W126 ${t[0]}：伴生 #53 的全部可见列（含展开 / 分层 / 模型）也与列头左边界对齐（≤1px）——缩进在模型格内部，不推动任何一列`, diff('53', 0).length === 0, { d53: diff('53', 0) });
+        }
+        if ([1440, 1199, 768, 390].includes(t[0])) {
+          // R2b 第 3 批：①伴生缩进分档——#53 的模型格 padding-left 大于 #52 的（1440 / 1199 / 768 / 390 各一条，分别锁 20 / 16 / 16 / 12 三处规则）
+          const pads = await page.evaluate(() => { const p = (id) => { const m = document.querySelector('#modelListBody [data-id="' + id + '"] .catalog-row1 > .catalog-main'); return m ? parseFloat(getComputedStyle(m).paddingLeft) : null; }; return { p52: p('52'), p53: p('53') }; });
+          check(`W126 ${t[0]}：伴生缩进——#53 的 .catalog-main 左内边距（${pads.p53}）大于 #52 的（${pads.p52}）`, pads.p52 !== null && pads.p53 !== null && pads.p53 > pads.p52, pads);
+          // ②竖线（挂在伴生行模型格的 ::before 上）：横向落在模型格左内边距里（不压到表名文字）、纵向不超出首行；pointer-events 计算值为 none；展开 #53 后再核一次（竖线底边 ≤ 首行底边，面板在首行下面）
+          const barRead = () => page.evaluate(() => {
+            const en = document.querySelector('#modelListBody [data-id="53"]'); const main = en && en.querySelector('.catalog-row1 > .catalog-main'); const row1 = en && en.querySelector('.catalog-row1');
+            if (!main || !row1) return { missing: true };
+            const cs = getComputedStyle(main, '::before'); const mr = main.getBoundingClientRect(); const rr = row1.getBoundingClientRect(); const mcs = getComputedStyle(main);
+            const pl = parseFloat(mcs.paddingLeft);
+            // R3a 142-R-M3 / 预筛复看 LOW-1：绝对定位的包含块是模型格的内边距盒（padding box，从内边框边缘起算）——坐标 = 外矩形 + 左 / 上边框宽（clientLeft / clientTop）+ left / top，不再假设边框为 0
+            const left = mr.left + main.clientLeft + parseFloat(cs.left); const top = mr.top + main.clientTop + parseFloat(cs.top); const w = parseFloat(cs.width); const h = parseFloat(cs.height);
+            // 前提读数（R3a FB-f MED-1 改对象）：竖线伪元素 ::before 自身四边外边距为 0——绝对定位元素实际画在「包含块 + left + margin-left」处，而计算出的 left 不含 margin，伪元素自身有 margin 推算坐标就失准；
+            //   模型格自己的外边距已体现在它的外矩形里，不影响推算，所以不再读模型格的 margin（原第 3 批读的是模型格，已删）；
+            //   竖线 transform / translate / rotate / scale 都为 none 或空（否则推算坐标不等于实际绘制位置）；背景色 alpha > 0（背景透明 = 竖线没画出来；不锁定具体配色）。几何前提全宽（含 <768）都判，不按 ≥768 门控（主会话已裁定）
+            const mgn = [cs.marginTop, cs.marginRight, cs.marginBottom, cs.marginLeft];
+            const bgm = /^rgba?\(([^)]*)\)$/.exec(cs.backgroundColor.trim()); const bgp = bgm ? bgm[1].split(',').map((s) => parseFloat(s)) : null;
+            const bgA = bgp ? (bgp.length >= 4 ? bgp[3] : 1) : 0;
+            const pane = en.querySelector('.pane'); const pr = pane ? pane.getBoundingClientRect() : null;
+            const r1 = (x) => Math.round(x * 10) / 10;
+            // FB-e LOW-1：竖线与首行里其他可见格（展开 / 分层 / 状态 / 最近验收 / 操作…，不含模型格自己）的矩形是否相交
+            const barR = { l: left, t: top, r: left + w, b: top + h };
+            const hits = Array.from(row1.children).filter((c) => c !== main && c.getClientRects().length > 0).filter((c) => { const q = c.getBoundingClientRect(); return q.width > 0 && q.height > 0 && barR.l < q.right && barR.r > q.left && barR.t < q.bottom && barR.b > q.top; }).map((c) => (typeof c.className === 'string' ? c.className.split(' ')[0] : c.tagName));
+            return { content: cs.content, pe: cs.pointerEvents, pos: cs.position, mpos: mcs.position, mgn, tf: cs.transform, tr: cs.translate, ro: cs.rotate, sc: cs.scale, bg: cs.backgroundColor, bgA, bw: [main.clientLeft, main.clientTop], op: parseFloat(cs.opacity), vis: cs.visibility, disp: cs.display, bar: { l: r1(left), t: r1(top), r: r1(left + w), b: r1(top + h) }, main: { l: r1(mr.left), pl, r: r1(mr.right), t: r1(mr.top), b: r1(mr.bottom) }, row1: { t: r1(rr.top), b: r1(rr.bottom) }, hits, pane: pr ? { t: r1(pr.top) } : null };
+          });
+          // FB-e B2-M3：推算坐标之前先核「竖线真的画得出来」——模型格计算 position 不是 static（伪元素的 absolute 才相对它定位）、伪元素 content 不是 none、不透明度 > 0、visibility 为 visible、display 不是 none、宽高为正；
+          //   FB-e LOW-1：纵向界改用模型格矩形（不再用首行矩形：首行在 <768 换行后比模型格高，竖线伸到模型格下面也过得去）；竖线矩形与首行里其他可见格的矩形不相交（<768 换行排布时，伸出模型格的竖线会压到下一行的状态 / 验收 / 操作格）
+          const geoOk = (b, w) => !b.missing && b.mgn.every((x) => x === '0px') && b.tf === 'none' && (b.tr === 'none' || b.tr === '') && (b.ro === 'none' || b.ro === '') && (b.sc === 'none' || b.sc === '') && (w < 768 || b.bgA > 0) && b.mpos !== 'static' && b.content !== 'none' && b.pos === 'absolute' && b.op > 0 && b.vis === 'visible' && b.disp !== 'none' && b.bar.l >= b.main.l + b.bw[0] - 0.5 && b.bar.r <= b.main.l + b.bw[0] + b.main.pl + 0.5 && b.bar.r - b.bar.l >= 1.5 && b.bar.t >= b.main.t - 0.5 && b.bar.b <= b.main.b + 0.5 && b.bar.b - b.bar.t >= 8 && b.hits.length === 0;
+          const b0 = await barRead();
+          check(`W126 ${t[0]}：伴生 #53 的竖线（模型格 ::before）画得出来（模型格 position 非 static、content 非 none、不透明度 > 0、visibility visible、display 非 none）、横向落在模型格左内边距里（不压表名）、纵向不超出模型格（高 ≥ 8px、宽 ≥ 1.5px）、不与首行其他可见格的矩形相交；R3a 142-R-M3 / FB-f：前提——竖线伪元素自身四边外边距为 0、transform / translate / rotate / scale 为 none、${t[0] >= 768 ? '竖线背景色 alpha > 0（不锁定具体配色）、' : ''}坐标按模型格内边框边缘（clientLeft / clientTop）推算，横向界从内边框起算`, geoOk(b0, t[0]), b0);
+          check(`W126 ${t[0]}：伴生 #53 竖线的 pointer-events 计算值为 none（点到竖线 = 点到条目本身，不会被它截走）`, !b0.missing && b0.pe === 'none', b0);
+          await page.click('#modelListBody [data-id="53"] [data-expand-toggle]'); await settle126();
+          const b1 = await barRead();
+          check(`W126 ${t[0]}：展开 #53 后竖线仍只在模型格内（竖线底边 ≤ 模型格底边 + 0.5，也就不会超出首行），面板在首行下面（面板顶 ≥ 首行底）`, geoOk(b1, t[0]) && b1.bar.b <= b1.row1.b + 0.5 && b1.pane !== null && b1.pane.t >= b1.row1.b - 0.5, b1);
+          await page.click('#modelListBody [data-id="53"] [data-expand-toggle]');
+          // 收起后等展开按钮的 0.15s 旋转过渡走完（计算 transform 回到 none），否则下一档读到的展开按钮左沿还带着旋转中的外接矩形
+          check(`W126 ${t[0]}：收起 #53 后展开按钮回到 aria-expanded=false 且旋转过渡结束（后续档位的列对齐读数不受影响）`, await page.waitForFunction(() => { const b = document.querySelector('#modelListBody [data-id="53"] [data-expand-toggle]'); return !!b && b.getAttribute('aria-expanded') === 'false' && getComputedStyle(b).transform === 'none'; }, null, { timeout: WAIT }).then(() => true, () => false));
+          await settle126();
+        }
+      }
+      await page.setViewportSize({ width: 1440, height: 900 }); await settle126();
+      const num = await page.evaluate(() => {
+        const info = (c) => { const cs = getComputedStyle(c); const rg = document.createRange(); rg.selectNodeContents(c); const tr = rg.getBoundingClientRect(); const cr = c.getBoundingClientRect(); return { text: c.textContent, ta: cs.textAlign, tab: cs.fontVariantNumeric, gap: Math.round((cr.right - tr.right) * 10) / 10 }; };
+        const out = { head: ['up', 'down'].map((k) => info(document.querySelector('.catalog-head .catalog-col-' + k))), rows: {} };
+        ['50', '52', '53'].forEach((id) => { const en = document.querySelector('#modelListBody [data-id="' + id + '"]'); out.rows[id] = ['up', 'down'].map((k) => info(en.querySelector('.catalog-rel-' + k))); });
+        return out;
+      });
+      const rightOk = (x) => x.ta === 'right' && x.gap <= 1 && x.gap >= -1;
+      check('W126 1440 数字列右对齐：列头「上游 / 下游」与 #50 #52 #53 的六个数字格 text-align = right、文字右沿贴格右沿（≤1px）；数字格 font-variant-numeric 含 tabular-nums', num.head.every(rightOk) && ['50', '52', '53'].every((id) => num.rows[id].every((x) => rightOk(x) && /tabular-nums/.test(x.tab))), num);
+      check('W126 1440 空值与取值（R2c：列表行只剩上游 / 下游两格）：#53（rel = null）两格都显示「—」；#50 = 2 / 3；#52 = 12 / 1', J(num.rows['53'].map((x) => x.text)) === J(['—', '—']) && J(num.rows['50'].map((x) => x.text)) === J(['2', '3']) && J(num.rows['52'].map((x) => x.text)) === J(['12', '1']), num.rows);
+      const own = await page.evaluate(() => {
+        const en = document.querySelector('#modelListBody [data-id="50"]'); const b = en.querySelector('.catalog-ownerbox');
+        const o = b.querySelector('.catalog-owner'); const u = b.querySelector('.catalog-updated');
+        const br = b.getBoundingClientRect(); const orr = o.getBoundingClientRect(); const ur = u.getBoundingClientRect();
+        const h = document.querySelector('.catalog-head .catalog-col-owner');
+        return { kids: Array.from(b.children).map((c) => (c.className.split(' ').filter((x) => /^catalog-(owner|updated)$/.test(x))[0] || c.className)), ownerText: o.textContent, updText: u.textContent, stack: orr.bottom <= ur.top + 1, leftSame: Math.abs(orr.left - ur.left) <= 1, inBox: orr.top >= br.top - 1 && ur.bottom <= br.bottom + 1 && orr.left >= br.left - 1 && ur.right <= br.right + 1, headText: h.textContent.replace(/\s+/g, ' ').trim() };
+      });
+      check('W126 1440「负责人 · 最后更新」同格上下：#50 的 .catalog-ownerbox 里依次是负责人（测试负责人）与最后更新（非空、与负责人不同），负责人在上、最后更新在下，左边界相同、都在格内；列头文字以「负责人 · 最后更新」开头', J(own.kids) === J(['catalog-owner', 'catalog-updated']) && own.ownerText === '测试负责人' && own.updText.trim() !== '' && own.updText !== own.ownerText && own.stack && own.leftSame && own.inBox && own.headText.indexOf('负责人 · 最后更新') === 0, own);
+      await page.setViewportSize({ width: 390, height: 900 }); await settle126();
+      const reach = await page.evaluate(() => {
+        const en = document.querySelector('#modelListBody [data-id="50"]'); const out = { docSW: document.documentElement.scrollWidth, docCW: document.documentElement.clientWidth, hits: {} };
+        [['表名入口', '.model-open-btn'], ['行菜单 ⋯', '[data-menu="more"]'], ['验收入口', '.model-row-actions > [data-act="validate"], [data-menu="validate"]']].forEach((p) => {
+          const b = en.querySelector(p[1]); if (!b) { out.hits[p[0]] = 'missing'; return; }
+          b.scrollIntoView({ block: 'center', inline: 'nearest' });
+          const r = b.getBoundingClientRect(); const x = r.left + r.width / 2; const y = r.top + r.height / 2;
+          const hit = document.elementFromPoint(x, y);
+          out.hits[p[0]] = (x >= 0 && x <= window.innerWidth && !!hit && (hit === b || b.contains(hit))) ? 'ok' : 'miss:' + (hit ? hit.tagName + '.' + String(hit.className).split(' ')[0] : 'null') + '@' + Math.round(x) + ',' + Math.round(y);
+        });
+        return out;
+      });
+      check('W126 390：整页无横向滚动（documentElement.scrollWidth ≤ clientWidth），#50 的表名入口 / 行菜单 ⋯ / 「验收」入口中心点命中自己（可达）', reach.docSW <= reach.docCW && Object.keys(reach.hits).every((k) => reach.hits[k] === 'ok'), reach);
+      await page.close();
+    });
+
+    // ====================================================================================================================
+    // #250 R4（2026-12-08）：W127 起。骨架与空态、减弱动效、空值「—」、键盘路径。约定同 W36 起：期望值全部手写，等待绑在被断言对象上且有界；
+    //   只给新行为配变异（降档口径，用户 12-07）：旧断言只做必要适配。新增 PC 可见性断言只在 ≥768 宽判。
+    //   页内变异（首红见各段注释）：r4-skel-no-hide / r4-empty-one-text / r4-empty-lib-no-clear / r4-empty-clear-noop / r4-reduce-no-media / r4-owner-hyphen / r4-owner-blank-truthy / r4-notes-kbd-ignored / r4-modal-ring-off。
+    // ====================================================================================================================
+    // ===== W127 骨架行（#121 第 66、71 条；V0 冻结记录 :209）=====
+    // 它锁的是：①首次列表请求在途时 #catalogListSkeleton 在 #modelListBody 之外（同级兄弟）、可见（1440 宽有尺寸）、aria-hidden、恰 8 条灰条、里面没有 [data-id] / role=listitem；#modelListBody 没有 data-catalog-state；
+    //   读屏「列表加载中」节点（#catalogListLoading，role=status）在 aria-hidden 子树之外、不在列表里；②数据到达后骨架与读屏节点 display:none，首屏条目计数里没有骨架；之后再刷新（loadModels，请求在途时）骨架不再出现；③首次列表 500：骨架隐藏，「列表加载失败」+「重试」可见。
+    //   页内变异（首红在 ② / ③，① 仍绿）：r4-skel-no-hide（删掉「data-catalog-state 一出现就隐藏」那条 CSS）。
+    if (want('W127')) console.log('W127 R4 骨架行');
+    if (want('W127')) await segGuard('W127', async () => {
+      const gH = gate(); const gR = gate(); let nH = 0;
+      const { page } = await open(adminN, 'W127', '', { noRows: true, noIdle: true, beforeGoto: async (pg) => { await pg.setViewportSize({ width: 1440, height: 900 }); await pg.route(isList, async (route) => { if (route.request().method() !== 'GET') return route.continue(); nH++; if (nH === 1) await gH.p; else if (nH === 2) await gR.p; return route.continue(); }); } });
+      check('W127 前置：首次列表请求已到达路由（被扣住）', await untilTrue(() => nH >= 1));
+      const sk = () => page.evaluate(() => {
+        const s = document.getElementById('catalogListSkeleton'); const list = document.getElementById('modelListBody'); const ld = document.getElementById('catalogListLoading');
+        const vis = (e) => { if (!e) return false; const cs = getComputedStyle(e); const r = e.getBoundingClientRect(); return cs.display !== 'none' && cs.visibility === 'visible' && r.width > 0 && r.height > 0; };
+        return {
+          has: !!s, vis: vis(s), disp: s ? getComputedStyle(s).display : null, rows: s ? s.children.length : -1, rowsVis: s ? Array.from(s.children).every(vis) : false, ariaHidden: s ? s.getAttribute('aria-hidden') : null,
+          inList: !!s && list.contains(s), sibling: !!s && s.parentElement === list.parentElement, dataIds: s ? s.querySelectorAll('[data-id]').length : -1, items: s ? s.querySelectorAll('[role="listitem"]').length + (s.getAttribute('role') === 'listitem' ? 1 : 0) : -1,
+          state: list.getAttribute('data-catalog-state'), listKids: list.children.length, entries: document.querySelectorAll('#modelListBody [data-id]').length, allDataIds: document.querySelectorAll('main.workbench-container [data-id]').length,   // 只数页面主体里的（导航栏的 admin 待办 /admin/todos 异步渲染也带 data-id，会和这里竞速）
+          ld: ld ? { text: ld.textContent, role: ld.getAttribute('role'), disp: getComputedStyle(ld).display, inAriaHidden: !!ld.closest('[aria-hidden="true"]'), inList: list.contains(ld) } : null,
+        };
+      });
+      const a = await sk();
+      check('W127 ① 数据到达前：骨架在 #modelListBody 之外（同级兄弟）、1440 宽可见（有尺寸、display 非 none、visibility visible）、aria-hidden="true"、恰 8 条灰条且每条可见；骨架里没有 [data-id] / role=listitem，全页没有任何 [data-id]；#modelListBody 没有 data-catalog-state 且没有子元素', a.has && a.vis && a.disp !== 'none' && a.sibling && !a.inList && a.ariaHidden === 'true' && a.rows === 8 && a.rowsVis && a.dataIds === 0 && a.items === 0 && a.entries === 0 && a.state === null && a.listKids === 0, a);
+      check('W127 ① 数据到达前：读屏文字「列表加载中」（#catalogListLoading，role=status）存在、可被读到（display 非 none）、不在 aria-hidden 子树里、不在 #modelListBody 里', !!a.ld && a.ld.text === '列表加载中' && a.ld.role === 'status' && a.ld.disp !== 'none' && a.ld.inAriaHidden === false && a.ld.inList === false, a.ld);
+      gH.release();
+      const readyOk = await page.waitForSelector('#modelListBody[data-catalog-state="ready"]', { state: 'attached', timeout: WAIT }).then(() => true, () => false);
+      const b = await sk();
+      check('W127 ② 数据到达后：data-catalog-state=ready；骨架 display:none（不可见）、读屏「列表加载中」节点 display:none；首屏条目计数 = 第 1 页 21 行（手写 PAGE1_21 的个数），骨架里仍没有 [data-id]，main.workbench-container 内列表之外的 [data-id]（页头等原有的；不数导航栏异步渲染的 admin 待办）个数与数据到达前相同', readyOk && b.state === 'ready' && b.disp === 'none' && b.vis === false && !!b.ld && b.ld.disp === 'none' && b.entries === PAGE1_21.length && b.dataIds === 0 && (b.allDataIds - b.entries) === a.allDataIds, { a: a.allDataIds, b });
+      await page.evaluate(() => { window.__r4p = loadModels(); });
+      check('W127 ② 前置：刷新请求（第 2 次列表请求）已到达路由（被扣住）', await untilTrue(() => nH >= 2));
+      const c = await sk();
+      check('W127 ② 刷新在途时骨架不再出现：骨架与读屏节点仍 display:none，data-catalog-state 仍是 ready，条目仍在（旧数据不清）', c.disp === 'none' && c.vis === false && !!c.ld && c.ld.disp === 'none' && c.state === 'ready' && c.entries === PAGE1_21.length, c);
+      gR.release();
+      const rr = await pageAwait(page, '__r4p');
+      const d = await sk();
+      check("W127 ② 刷新完成（loadModels 返回 'arrived'）后骨架仍不可见、条目仍是 21 行", rr === 'arrived' && d.disp === 'none' && d.vis === false && d.entries === PAGE1_21.length, { rr, d });
+      await page.close();
+      // ③ 首次列表请求 500：骨架隐藏，沿用「列表加载失败」+「重试」
+      expectErr('W127e', U_LIST);
+      const { page: pe } = await open(adminN, 'W127e', '', { noRows: true, beforeGoto: both(async (pg) => { await pg.setViewportSize({ width: 1440, height: 900 }); }, failListRoute) });
+      const errOk = await pe.waitForSelector('#modelListBody[data-catalog-state="error"]', { state: 'attached', timeout: WAIT }).then(() => true, () => false);
+      const e2 =await pe.evaluate(() => { const s = document.getElementById('catalogListSkeleton'); const ld = document.getElementById('catalogListLoading'); const n = document.getElementById('catalogListNotice'); const rb = n ? n.querySelector('button') : null; const vis = (e) => { if (!e) return false; const cs = getComputedStyle(e); const r = e.getBoundingClientRect(); return cs.display !== 'none' && cs.visibility === 'visible' && r.width > 0 && r.height > 0; }; return { skDisp: s ? getComputedStyle(s).display : null, ldDisp: ld ? getComputedStyle(ld).display : null, noticeVis: vis(n), noticeText: n ? n.textContent : null, retryVis: vis(rb), retryText: rb ? rb.textContent : null, state: document.getElementById('modelListBody').getAttribute('data-catalog-state'), entries: document.querySelectorAll('#modelListBody [data-id]').length }; });
+      check('W127 ③ 首次列表请求 500：data-catalog-state=error；骨架与读屏节点 display:none；「列表加载失败」提示可见、「重试」按钮可见；没有条目', errOk && e2.state === 'error' && e2.skDisp === 'none' && e2.ldDisp === 'none' && e2.noticeVis === true && e2.noticeText === MSG_FIRST + '重试' && e2.retryVis === true && e2.retryText === '重试' && e2.entries === 0, e2);
+      await pe.close();
+    });
+
+    // ===== W128 空态三分 + 空结果区「清除筛选」（方案 §4.2「空结果区『清除筛选』」行与「空结果区按钮的显示条件」三条）=====
+    // 它锁的是：N3 ①库里 0 个模型 →「暂无模型」且没有按钮；②四组任一不是「全部」且无命中（夹具 RAIL11：自定义脚本 ∩ ODS，手写：自定义脚本是 #204 #205 #207，都不是 ODS）→「没有符合筛选的模型」+ 恰 1 个「清除筛选」按钮；
+    //   ③四组都是「全部」、只有搜索词无命中 →「没有符合搜索的模型」且没有按钮；三种都：#modelListBody 唯一子元素是 div.catalog-empty[role=listitem]。
+    //   N4 有筛选 + 有搜索词 + 非默认排序时点按钮（鼠标 / 键盘 Tab 到按钮 + Enter 各一页）：四组回到「全部」、搜索词不变、排序不变、页码 1、焦点落到 [data-rail="view:"]；键盘路径上按钮聚焦时焦点环 outline ≥ 2px。
+    //   N3 ④（FB-h，146-A A1）：库里没有模型但仍有筛选——先返回夹具行、选视图「需复验」，再让列表接口返回 [] 并成功刷新一次 → 文字「暂无模型清除筛选」、恰 1 个「清除筛选」按钮；点按钮后四组回到「全部」，空态变为「暂无模型」且没有按钮。
+    //   页内变异：r4-empty-one-text（判据只看 totalModels：三种都显示「暂无模型」→ N3 ② 判红）/ r4-empty-lib-no-clear（库里没有模型时不看筛选 → 只红 N3 ④）/ r4-empty-clear-noop（按钮点击不调 catalogRailClear → N4 判红）。
+    if (want('W128')) console.log('W128 R4 空态三分与「清除筛选」');
+    if (want('W128')) await segGuard('W128', async () => {
+      const emptyRead = (pg) => pg.evaluate(() => { const l = document.getElementById('modelListBody'); const k = Array.from(l.children); const e = k[0]; return { n: k.length, ok: !!e && e.tagName === 'DIV' && e.classList.contains('catalog-empty') && e.getAttribute('role') === 'listitem', text: e ? e.textContent : null, btns: e ? Array.from(e.querySelectorAll('button')).map((x) => x.textContent + '|' + x.getAttribute('data-catalog-act') + '|' + x.getAttribute('type')) : null, rows: l.querySelectorAll('[data-id]').length, state: l.getAttribute('data-catalog-state') }; });
+      const un0 = () => unRoute({ n: 0 }, async () => ({ json: [] }));
+      { // ① 库里没有模型
+        const { page } = await open(adminN, 'W128a', '', { noRows: true, beforeGoto: rewriteList(() => []) });
+        await page.waitForSelector('#modelListBody[data-catalog-state="ready"]', { state: 'attached', timeout: WAIT }).catch(() => {});
+        const e = await emptyRead(page);
+        check('W128 N3 ① 库里没有模型：#modelListBody 唯一子元素是 div.catalog-empty[role=listitem]，文案「暂无模型」，没有按钮，没有条目', e.state === 'ready' && e.n === 1 && e.ok && e.text === '暂无模型' && J(e.btns) === J([]) && e.rows === 0, e);
+        await page.close();
+      }
+      { // ② 有筛选、无命中；③ 只搜索、无命中
+        const { page } = await open(adminN, 'W128b', '', { beforeGoto: both(rewriteList(RAIL11), un0()) });
+        await railClick(page, 'view:custom'); await railClick(page, 'layer:ODS');
+        const e = await emptyRead(page);
+        check('W128 N3 ② 有筛选无命中（视图「自定义脚本」∩ 分层 ODS，夹具里自定义脚本是 #204 #205 #207，没有 ODS）：唯一子元素是 div.catalog-empty[role=listitem]，文案「没有符合筛选的模型」，恰 1 个 button[type=button][data-catalog-act=empty-clear]「清除筛选」，没有条目', e.n === 1 && e.ok && e.text === '没有符合筛选的模型清除筛选' && J(e.btns) === J(['清除筛选|empty-clear|button']) && e.rows === 0, e);
+        await page.close();
+        const { page: p3 } = await open(adminN, 'W128c', '', { beforeGoto: both(rewriteList(RAIL11), un0()) });
+        await p3.fill('#searchKeyword', 'zzz_no_such_model_xyz');
+        const e3 = await emptyRead(p3);
+        check('W128 N3 ③ 只有搜索词无命中（四组都是「全部」）：唯一子元素是 div.catalog-empty[role=listitem]，文案「没有符合搜索的模型」，没有按钮，没有条目', J(await railPressed(p3)) === J(D0) && e3.n === 1 && e3.ok && e3.text === '没有符合搜索的模型' && J(e3.btns) === J([]) && e3.rows === 0, e3);
+        await p3.close();
+      }
+      { // ④ 库里没有模型但仍有筛选（146-A A1）：先返回夹具行，选「需复验」，再让列表接口返回 [] 并成功刷新一次
+        let libEmpty = false;
+        const { page } = await open(adminN, 'W128d', '', { beforeGoto: both(rewriteList((rows) => (libEmpty ? [] : RAIL11(rows))), un0()) });
+        await railClick(page, 'view:stale');
+        const pre = await page.evaluate(() => document.querySelectorAll('#modelListBody [data-id]').length);
+        libEmpty = true;
+        await page.evaluate(() => { window.__r4lib = loadModels(); });
+        const rr = await pageAwait(page, '__r4lib');
+        const e = await emptyRead(page);
+        const pressed = await railPressed(page);
+        check('W128 N3 ④ 前提：先返回夹具行 → 选视图「需复验」后列表有条目（手写：RAIL11 里需复验是 #203 #205 #207，共 3 条）；列表接口改返回 [] 后一次成功刷新 loadModels 返回 \'arrived\'，视图仍是「需复验」', pre === 3 && rr === 'arrived' && pressed[0] === 'view:stale', { pre, rr, pressed });
+        check('W128 N3 ④ 库里没有模型但有筛选：唯一子元素是 div.catalog-empty[role=listitem]，文字「暂无模型清除筛选」，恰 1 个 button[type=button][data-catalog-act=empty-clear]「清除筛选」，没有条目', e.n === 1 && e.ok && e.text === '暂无模型清除筛选' && J(e.btns) === J(['清除筛选|empty-clear|button']) && e.rows === 0, e);
+        if ((await page.locator('#modelListBody [data-catalog-act="empty-clear"]').count()) > 0) await page.locator('#modelListBody [data-catalog-act="empty-clear"]').click();   // 没有按钮时不点（不让上一条的红灯变成整段超时抛异常）；下一条会因为四组没回到「全部」而红
+        const e2 = await emptyRead(page);
+        check('W128 N3 ④ 点「清除筛选」后四组回到「全部」，空态变为「暂无模型」且没有按钮，没有条目', J(await railPressed(page)) === J(D0) && e2.n === 1 && e2.ok && e2.text === '暂无模型' && J(e2.btns) === J([]) && e2.rows === 0, e2);
+        await page.close();
+      }
+      // N4：有筛选 + 有搜索词 + 非默认排序（#id 首击 = desc）时点「清除筛选」。RAIL35：35 组 2 页；搜索词 rail_ 命中全部 35 组（表名都是 rail_<id>）
+      for (const how of ['mouse', 'keyboard']) {
+        const { page } = await open(adminN, 'W128-' + how, '', { beforeGoto: both(rewriteList(RAIL35), un0()) });
+        await page.locator('button[data-sort-by="id"]').click();
+        await page.fill('#searchKeyword', 'rail_');
+        await page.evaluate(() => goToPage(2));
+        await railClick(page, 'view:custom'); await railClick(page, 'layer:ODS');
+        const pre = await emptyRead(page);
+        check(`W128 N4 ${how} 前提：有筛选（自定义脚本 ∩ ODS）+ 搜索词 rail_ + 排序 id desc → 空结果区带「清除筛选」按钮（搜索词与筛选都有时按「有筛选」那一行处理）`, pre.n === 1 && pre.ok && pre.text === '没有符合筛选的模型清除筛选' && J(pre.btns) === J(['清除筛选|empty-clear|button']), pre);
+        let ring = null;
+        if (how === 'mouse') { await page.locator('#modelListBody [data-catalog-act="empty-clear"]').click(); }
+        else {
+          await page.locator('.catalog-head button[data-sort-by="tech_owner"]').focus();
+          await page.keyboard.press('Tab');
+          ring = await page.evaluate(() => { const e = document.activeElement; if (!e) return null; const cs = getComputedStyle(e); return { act: e.getAttribute('data-catalog-act'), inEmpty: !!e.closest('.catalog-empty'), os: cs.outlineStyle, ow: parseFloat(cs.outlineWidth), oc: cs.outlineColor }; });
+          check('W128 N4 keyboard：从最后一个列头排序键（负责人 · 最后更新）按 1 次 Tab，焦点落到空结果区的「清除筛选」按钮，焦点环可见（outline-style 非 none、宽 ≥ 2px、颜色不透明度 > 0）', !!ring && ring.act === 'empty-clear' && ring.inEmpty === true && ring.os !== 'none' && ring.ow >= 2 && alphaOf(ring.oc) > 0, ring);
+          await page.keyboard.press('Enter');
+        }
+        const post = await page.evaluate(() => ({ q: document.getElementById('searchKeyword').value, by: currentSortBy, dir: currentSortDir, pg: currentPage, focusRail: document.activeElement ? document.activeElement.getAttribute('data-rail') : null, rows: document.querySelectorAll('#modelListBody [data-id]').length, empties: document.querySelectorAll('#modelListBody .catalog-empty').length }));
+        check(`W128 N4 ${how}：点「清除筛选」后四组回到「全部」、搜索词仍是 rail_、排序仍是 id desc、页码 1、焦点落到筛选带的 [data-rail="view:"]、列表恢复条目（不再是空态）`, J(await railPressed(page)) === J(D0) && post.q === 'rail_' && post.by === 'id' && post.dir === 'desc' && post.pg === 1 && post.focusRail === 'view:' && post.rows > 0 && post.empties === 0, post);
+        await page.close();
+      }
+    });
+
+    // ===== W129 减弱动效 + 空值「—」 =====
+    // 它锁的是：N5 prefers-reduced-motion: reduce 下本页的过渡与动画归零——页内 5 处 transition（列头排序键 / 排序箭头 / 条目 / 展开按钮 / 定位高亮 [data-focus-highlight]）、三个弹窗根与其 .modal-content 的 animation（style.css 的 fadeIn / slideUp）、抽屉的 right 过渡（components.css）；
+    //   对照：同一页面在 no-preference 下这些都是非 0（条目 / 排序键过渡、弹窗 fadeIn / slideUp、抽屉 0.3s），所以断言不是「本来就是 0」。
+    //   N5 FB-g（修复批）：减弱态下 JS 平滑滚动（goToPage / highlightModel 的 scrollIntoView，model-catalog.js 的 catalogScrollBehavior()）传入 behavior 'auto'，未减弱对照为 'smooth'；共享 toast（app.js 行内 animation）在减弱态 animation-name 为 none，对照为 toastSlideIn。
+    //   N6 目录页空值显示「—」（U+2014，不是「-」）：无负责人行的负责人格；updated_at 为 null / 空串行的更新时间格；有值的行不受影响（对照）。FB-h（146-A A2）补：负责人纯空白（半角 / 全角空格）也显示「—」且没有 title；两侧带空白但有内容（' 张三 '）仍原值显示、title 原值。
+    //   页内变异：r4-reduce-no-media（把 @media (prefers-reduced-motion: reduce) 换成永不命中的条件 → N5 减弱态判红，含 toast 那条）/ r4-owner-hyphen（负责人空值改回「-」→ N6 负责人判红）/ r4-owner-blank-truthy（ownerHas 改回真值判断 → 只红 N6 纯空白那条）/ r4-scroll-always-smooth（助手恒返回 smooth → 只红 N5 FB-g 的 behavior 断言）。
+    if (want('W129')) console.log('W129 R4 减弱动效与空值「—」');
+    if (want('W129')) await segGuard('W129', async () => {
+      const { page } = await open(adminN, 'W129a', '');
+      await page.setViewportSize({ width: 1440, height: 900 });
+      const readMotion = () => page.evaluate(() => {
+        const first = document.querySelector('#modelListBody .catalog-entry'); first.setAttribute('data-focus-highlight', '');
+        const td = (sel) => { const e = document.querySelector(sel); return e ? getComputedStyle(e).transitionDuration : null; };
+        const an = (sel) => { const e = document.querySelector(sel); if (!e) return null; const cs = getComputedStyle(e); return cs.animationName + '|' + cs.animationDuration; };
+        const out = {
+          sortBtn: td('.catalog-head .catalog-sort-btn'), sortIcon: td('.catalog-head .catalog-sort-btn .sort-icon'), entry: td('#modelListBody .catalog-entry'), expandBtn: td('#modelListBody .catalog-expand-btn'), highlight: td('#modelListBody [data-focus-highlight]'),
+          regModal: an('#registerModal'), regContent: an('#registerModal .modal-content'), batchModal: an('#batchImportModal'), batchContent: an('#batchImportModal .modal-content'), valModal: an('#validationModal'), valContent: an('#validationModal .modal-content'), drawer: td('#modelDetailDrawer'),
+        };
+        first.removeAttribute('data-focus-highlight');
+        return out;
+      });
+      const zeroT = (s) => typeof s === 'string' && s.split(',').every((x) => parseFloat(x) === 0);
+      const zeroA = (s) => typeof s === 'string' && (s.split('|')[0] === 'none' || s.split('|')[1].split(',').every((x) => parseFloat(x) === 0));
+      const nonZeroT = (s) => typeof s === 'string' && s.split(',').some((x) => parseFloat(x) > 0);
+      const nonZeroA = (s) => typeof s === 'string' && s.split('|')[0] !== 'none' && s.split('|')[1].split(',').some((x) => parseFloat(x) > 0);
+      await page.emulateMedia({ reducedMotion: 'no-preference' });
+      const norm = await readMotion();
+      check('W129 N5 对照（no-preference）：列头排序键 / 排序箭头 / 条目 / 展开按钮 / 定位高亮的 transition-duration 都非 0；三个弹窗根与 .modal-content 的 animation 有名且时长非 0；抽屉 transition-duration 非 0', nonZeroT(norm.sortBtn) && nonZeroT(norm.sortIcon) && nonZeroT(norm.entry) && nonZeroT(norm.expandBtn) && nonZeroT(norm.highlight) && [norm.regModal, norm.regContent, norm.batchModal, norm.batchContent, norm.valModal, norm.valContent].every(nonZeroA) && nonZeroT(norm.drawer), norm);
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      const red = await readMotion();
+      check('W129 N5 减弱（prefers-reduced-motion: reduce）：列头排序键 / 排序箭头 / 条目 / 展开按钮 / 定位高亮的 transition-duration 全为 0s；三个弹窗根与 .modal-content 的 animation-name 为 none（或时长 0s）；抽屉 transition-duration 为 0s', zeroT(red.sortBtn) && zeroT(red.sortIcon) && zeroT(red.entry) && zeroT(red.expandBtn) && zeroT(red.highlight) && [red.regModal, red.regContent, red.batchModal, red.batchContent, red.valModal, red.valContent].every(zeroA) && zeroT(red.drawer), red);
+      await page.emulateMedia({ reducedMotion: 'no-preference' });
+      const back = await readMotion();
+      check('W129 N5 切回 no-preference 后动效恢复（条目 / 弹窗 / 抽屉再次非 0）：减弱规则只在减弱态生效，不改正常动效', nonZeroT(back.entry) && nonZeroA(back.regModal) && nonZeroT(back.drawer), back);
+      // FB-g：JS 平滑滚动与 toast 滑动也要跟着减弱。给 Element.prototype.scrollIntoView 打记录桩（记参数后调原函数），goToPage(2) 与 highlightModel(50) 各触发一次（后者在 setTimeout 里，等到记录满 2 条为止，有界）
+      await page.evaluate(() => { window.__sib = []; const o = Element.prototype.scrollIntoView; Element.prototype.scrollIntoView = function (a) { window.__sib.push(a && a.behavior); return o.apply(this, arguments); }; });
+      const sibRun = async (mode, pg) => {
+        await page.emulateMedia({ reducedMotion: mode });
+        await page.evaluate((p) => { window.__sib = []; goToPage(p); highlightModel(50); }, pg);
+        const got = await page.waitForFunction(() => window.__sib.length >= 2, null, { timeout: 5000 }).then(() => true, () => false);
+        return { got, seq: await page.evaluate(() => window.__sib.slice()) };
+      };
+      const sibRed = await sibRun('reduce', 2);
+      check('W129 N5 FB-g 减弱态：goToPage(2) 与 highlightModel(50) 调 scrollIntoView 传入的 behavior 依次为 auto、auto（不做平滑滚动动画）', sibRed.got && J(sibRed.seq) === J(['auto', 'auto']), sibRed);
+      const sibNorm = await sibRun('no-preference', 1);
+      check('W129 N5 FB-g 对照（no-preference）：同样两次调用传入的 behavior 依次为 smooth、smooth（不减弱时行为不变；断言不是「本来就是 auto」）', sibNorm.got && J(sibNorm.seq) === J(['smooth', 'smooth']), sibNorm);
+      const toastAn = async (mode) => {
+        await page.emulateMedia({ reducedMotion: mode });
+        await page.evaluate(() => { document.querySelectorAll('#toast-container > div').forEach((e) => e.remove()); showToast('R4 减弱动效探针', 'info', 60000); });
+        return page.evaluate(() => { const t = document.querySelector('#toast-container > div'); if (!t) return null; const cs = getComputedStyle(t); return cs.animationName + '|' + cs.animationDuration; });
+      };
+      const toastNorm = await toastAn('no-preference'); const toastRed = await toastAn('reduce');
+      check('W129 N5 FB-g toast：减弱态下 #toast-container 里的 toast 计算 animation-name 为 none（对照：未减弱为 toastSlideIn、时长 0.3s）', toastNorm === 'toastSlideIn|0.3s' && !!toastRed && toastRed.split('|')[0] === 'none', { toastNorm, toastRed });
+      await page.evaluate(() => { document.querySelectorAll('#toast-container > div').forEach((e) => e.remove()); });
+      await page.close();
+      // N6：空值「—」
+      const { page: p6 } = await open(adminN, 'W129b', '', { beforeGoto: rewriteList(patchRows({ 50: { tech_owner: null, updated_at: null }, 55: { updated_at: '' }, 58: { tech_owner: '' }, 62: { tech_owner: '   ' }, 65: { tech_owner: '　' }, 59: { tech_owner: ' 张三 ' } })) });
+      const cell = (id) => p6.evaluate((i) => { const e = document.querySelector('#modelListBody [data-id="' + i + '"]'); const o = e.querySelector('.catalog-owner'); const u = e.querySelector('.catalog-updated'); return { owner: o ? o.textContent : null, ownerTitle: o ? o.getAttribute('title') : null, updated: u ? u.textContent : null }; }, id);
+      const c50 = await cell(50); const c55 = await cell(55); const c58 = await cell(58); const c60 = await cell(60);
+      check('W129 N6 无负责人（#50 tech_owner 为 null、#58 为空串）：负责人格 =「—」（U+2014）、不加 title', c50.owner === '—' && c50.ownerTitle === null && c58.owner === '—' && c58.ownerTitle === null, { c50, c58 });
+      check('W129 N6 更新时间为空（#50 updated_at 为 null、#55 为空串）：更新时间格 =「—」；有值的 #60 对照：更新时间格非空且不是「—」、负责人是真实姓名（夹具里是「管理员」）；#55 有负责人，只更新时间为空', c50.updated === '—' && c55.updated === '—' && c55.owner === '管理员' && typeof c60.updated === 'string' && c60.updated.trim() !== '' && c60.updated !== '—' && c60.owner === '管理员', { c50, c55, c60 });
+      // 146-A A2：纯空白负责人也算空。#62 半角空格、#65 全角空格（U+3000）→「—」且没有 title；对照 #59 ' 张三 '（两侧有空白但有内容）→ 正文与 title 都是原值（不 trim 显示）、不是「—」
+      const c62 = await cell(62); const c65 = await cell(65); const c59 = await cell(59);
+      check('W129 N6 纯空白负责人（#62 为 3 个半角空格、#65 为 1 个全角空格 U+3000）：负责人格 =「—」、没有 title', c62.owner === '—' && c62.ownerTitle === null && c65.owner === '—' && c65.ownerTitle === null, { c62, c65 });
+      check('W129 N6 对照（#59 tech_owner 为 \' 张三 \'）：负责人格正文与 title 都是原值 \' 张三 \'（不 trim 显示）、不是「—」', c59.owner === ' 张三 ' && c59.ownerTitle === ' 张三 ', c59);
+      await p6.close();
+    });
+
+    // ===== W130 键盘路径：三个弹窗的 Tab 路径（方案 §9 第 65 条判据）+ 设计说明入口键盘激活 =====
+    // 它锁的是：N8 #registerModal / #batchImportModal / #validationModal 各从真实入口用键盘打开（批量导入：从文档开头 Tab 到页头「批量导入」按 Enter；编辑信息：Tab 到 #202 行「⋯」按 Enter、↓ 到「编辑信息」按 Enter；
+    //   验收弹窗：Tab 到 #204 行「验收 ▾」按 Enter、↓ 到「结构验收」按 Enter；编辑信息用 #202 行；列表整份钉成 RAIL11（+ #202 一条设计说明），不读库里的真实行）。弹窗打开时不转移焦点、也不隔离背景（本批不改），所以打开后继续按 Tab 要先经过一长段背景控件才进入弹窗：
+    //   前几次落点手写期望（保留「先经过背景控件」这段），第 K 次落点才在弹窗内（K 是按当前 DOM 与夹具实测后写死的常量，来源见各常量注释），前 K-1 次都在弹窗外；第 K 次落点的焦点环统一（用户 12-08 裁定）：outline-style solid、宽 ≥ 2px、颜色 = 弹窗根 --catalog-focus 的计算值、对背景对比度 ≥ 3:1（不接受浏览器默认的 auto，也不接受只有 box-shadow）。
+    //   固定次数循环，不写「一直按 Tab 直到进入弹窗」。
+    //   N9 Tab 到「设计说明」入口（#202 行的 ⓘ，从同一行表名按钮按 1 次 Tab），按 Enter / Space → #designNotesPopover 打开。
+    //   页内变异：r4-notes-kbd-ignored（键盘触发的 click（detail 为 0）不处理 → N9 的 Enter / Space 判红，N8 与 N9 的「Tab 到入口」仍绿）/ r4-modal-ring-off（删掉三个弹窗的统一焦点环规则 → N8 三条第 K 次落点的「焦点环统一」判红）。
+    if (want('W130')) console.log('W130 R4 键盘路径：弹窗 Tab 路径与设计说明入口');
+    if (want('W130')) await segGuard('W130', async () => {
+      const startDoc = (pg) => pg.evaluate(() => { window.scrollTo(0, 0); window.getSelection().removeAllRanges(); const s = document.createElement('span'); s.tabIndex = -1; document.body.prepend(s); s.focus(); s.remove(); });
+      const landing = (pg, modalSel) => pg.evaluate(([ms, descSrc]) => {
+        const descFn = (0, eval)('(' + descSrc + ')');
+        const e = document.activeElement; if (!e || e === document.body) return { body: true, d: '<body>', inModal: false };
+        const cs = getComputedStyle(e); const m = document.querySelector(ms); const rowEl = e.closest('[data-id]');
+        const shadow = cs.boxShadow === 'none' ? 0 : (cs.boxShadow.match(/\d+(\.\d+)?px/g) || []).map(parseFloat).reduce((a, b) => Math.max(a, b), 0);
+        // 焦点环颜色基准：弹窗根上 --catalog-focus 的计算值（经临时节点转成 rgb）；焦点环外侧的背景 = 控件父级往上第一个不透明背景；对比度按 WCAG 相对亮度
+        const toRgb = (c) => { const t = document.createElement('span'); t.style.color = c; document.body.appendChild(t); const v = getComputedStyle(t).color; t.remove(); return v; };
+        const parse = (c) => { const x = (c.match(/[\d.]+/g) || []).map(Number); return { r: x[0], g: x[1], b: x[2], a: x.length > 3 ? x[3] : 1 }; };
+        const lum = (c) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }; return 0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b); };
+        let bgEl = e.parentElement; let bg = null; while (bgEl) { const b = parse(getComputedStyle(bgEl).backgroundColor); if (b.a > 0) { bg = b; break; } bgEl = bgEl.parentElement; }
+        const fo = parse(cs.outlineColor); const l1 = lum(fo), l2 = bg ? lum(bg) : null;
+        const focusVar = m ? toRgb(getComputedStyle(m).getPropertyValue('--catalog-focus').trim()) : null;
+        return { d: descFn(e) + (e.id ? '#' + e.id : '') + (rowEl ? '@' + rowEl.getAttribute('data-id') : ''), inModal: !!m && m.contains(e), os: cs.outlineStyle, ow: parseFloat(cs.outlineWidth), oc: cs.outlineColor, bs: cs.boxShadow, spread: shadow, focusVar, bg: bg ? 'rgb(' + bg.r + ', ' + bg.g + ', ' + bg.b + ')' : null, contrast: l2 === null ? null : Math.round(((Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05)) * 100) / 100, text: (e.textContent || e.value || '').trim().slice(0, 12) };
+      }, [modalSel, swTabDesc.toString()]);
+      // R4 用户 12-08 裁定（三个弹窗统一焦点环）：outline-style 必须是 solid（不接受浏览器默认的 auto，也不接受只有 box-shadow）、宽 ≥ 2px、颜色 = 弹窗根上 --catalog-focus 的计算值，且对焦点环外侧背景对比度 ≥ 3:1
+      const ringOk = (l) => l.os === 'solid' && l.ow >= 2 && !!l.focusVar && l.oc === l.focusVar && l.contrast !== null && l.contrast >= 3;
+      // 固定次数 Tab：返回每一步的落点（只在需要时取详细读数：前 FIRST 步、第 K-1 与 K 步；其余步只取是否在弹窗内）
+      const tabK = async (pg, modalSel, k) => {
+        const steps = [];
+        for (let i = 1; i <= k; i++) { await pg.keyboard.press('Tab'); steps.push(await landing(pg, modalSel)); }
+        return steps;
+      };
+      // 列表整份钉死（RAIL11 + #202 补一条设计说明）：Tab 次数与落点取决于页面上有哪些行与徽标，全量套件里前面的段会改库，不能读库里的真实行
+      const mkPage = async (label) => { const { page } = await open(adminN, label, '', { beforeGoto: both(rewriteList((rows) => patchRows({ 202: { design_notes: '键盘激活用设计说明' } })(RAIL11(rows))), unRoute({ n: 0 }, async () => ({ json: [] })), async (pg) => { await pg.setViewportSize({ width: 1440, height: 900 }); }) }); return page; };
+      const press = async (pg, key) => { await pg.keyboard.press(key); };
+      // 三个入口的描述：to = 打开前需要的 Tab 次数与期望落点；after = 打开后手写的前几次落点；K = 进入弹窗所需的 Tab 次数
+      const PLANS = {
+        // T0 / menuDowns / K / afterFirst 全部是对当前 DOM 与 RAIL / 默认夹具实测后写死的常量（2026-12-08 探测，列表钉成 RAIL11 11 行 + #202 一条设计说明：批量导入按钮是文档第 10 个可聚焦控件（前面有「3 个需复验」链接）；2026-12-11 #205 在导航栏加了「故障记录」链接，批量导入按钮顺延为第 11 个，T0 由 10 改 11，K 不受影响（该链接在按钮之前）；#202 行从表名按钮 3 次 Tab 到「⋯」（设计说明 → 验收 → ⋯）；#204 行 1 次 Tab 到「验收 ▾」）
+        batch: { modal: '#batchImportModal', label: '批量导入', T0: 11, K: 63, firstCtl: 'BUTTON.btn-secondary', afterFirst: ['BUTTON.btn-secondary#registerNewModelBtn', 'pill:view:', 'pill:view:stale', 'pill:view:pending', 'pill:view:custom', 'pill:layer:ODS'] },
+        edit: { modal: '#registerModal', label: '编辑信息', rowId: 202, kind: 'more', T0: 3, menuDowns: 3, item: 'edit-info', K: 33, firstCtl: 'INPUT.#regComment', afterFirst: ['BUTTON.catalog-expand-btn@203', 'BUTTON.model-open-btn@203', 'BUTTON.catalog-act-btn@203', 'BUTTON.catalog-menu-trigger@203', 'BUTTON.catalog-expand-btn@204', 'BUTTON.model-open-btn@204'] },
+        validate: { modal: '#validationModal', label: '验收（结构验收）', rowId: 204, kind: 'validate', T0: 1, menuDowns: 1, item: 'validate-structure', K: 26, firstCtl: 'BUTTON.', afterFirst: ['BUTTON.catalog-menu-trigger@204', 'BUTTON.catalog-expand-btn@205', 'BUTTON.model-open-btn@205', 'BUTTON.catalog-menu-trigger@205', 'BUTTON.catalog-menu-trigger@205', 'BUTTON.catalog-expand-btn@206'] },
+      };
+      for (const key of ['batch', 'edit', 'validate']) {
+        const plan = PLANS[key];
+        const page = await mkPage('W130-' + key);
+        const vis = () => page.evaluate((ms) => { const m = document.querySelector(ms); return !!m && getComputedStyle(m).display !== 'none' && m.getBoundingClientRect().width > 0; }, plan.modal);
+        let entryLanding;
+        if (key === 'batch') {
+          await startDoc(page);
+          if (plan.T0 === null) {   // 【探测】记录前 14 次 Tab 的落点
+            const seq = []; for (let i = 0; i < 14; i++) { await press(page, 'Tab'); const l = await landing(page, plan.modal); seq.push(l.d + '|' + l.text); }
+            check('W130 N8 批量导入【探测 T0】', false, seq); await page.close(); continue;
+          }
+          for (let i = 0; i < plan.T0; i++) await press(page, 'Tab');
+          entryLanding = await landing(page, plan.modal);
+          check('W130 N8 批量导入：从文档开头按 ' + plan.T0 + ' 次 Tab 到页头「批量导入」按钮', entryLanding.d === 'BUTTON.btn-secondary' && entryLanding.text === '批量导入', entryLanding);
+          await press(page, 'Enter');
+        } else {
+          const rowId = plan.rowId; const kind = plan.kind;
+          await page.locator('#modelListBody [data-id="' + rowId + '"] .model-open-btn').focus();
+          let l = null;
+          // 从表名按钮到菜单触发按钮的 Tab 次数（行内顺序：展开 → 表名 →（设计说明 ⓘ）→ 验收 → ⋯）：plan.T0 次
+          for (let i = 0; i < plan.T0; i++) await press(page, 'Tab');
+          entryLanding = await landing(page, plan.modal);
+          const trigOk = await page.evaluate(([id, kd]) => document.activeElement === document.querySelector('#modelListBody [data-id="' + id + '"] [data-menu="' + kd + '"]'), [rowId, kind]);
+          check('W130 N8 ' + plan.label + '：从 #' + rowId + ' 行表名按钮按 ' + plan.T0 + ' 次 Tab 到「' + (key === 'edit' ? '⋯' : '验收 ▾') + '」触发按钮', trigOk, entryLanding);
+          await press(page, 'Enter');
+          const ad = [];
+          for (let i = 0; i < plan.menuDowns; i++) { await press(page, 'ArrowDown'); }
+          const itemAct = await page.evaluate(() => (document.activeElement && document.activeElement.getAttribute('data-act')) || null);
+          check('W130 N8 ' + plan.label + '：菜单按 ' + plan.menuDowns + ' 次 ↓ 后焦点在「' + plan.item + '」项', itemAct === plan.item, itemAct);
+          await press(page, 'Enter');
+        }
+        const opened = await page.waitForFunction((ms) => { const m = document.querySelector(ms); return !!m && getComputedStyle(m).display !== 'none'; }, plan.modal, { timeout: WAIT }).then(() => true, () => false);
+        check('W130 N8 ' + plan.label + '：键盘 Enter 后弹窗 ' + plan.modal + ' 打开（可见）', opened && (await vis()), null);
+        const steps = await tabK(page, plan.modal, plan.K === null ? 200 : plan.K);
+        if (plan.K === null) {
+          const firstIn = steps.findIndex((s) => s.inModal) + 1;
+          check('W130 N8 ' + plan.label + '【探测】', false, { firstIn, head: steps.slice(0, 6).map((s) => s.d), tail: steps.slice(Math.max(0, firstIn - 2), firstIn + 1).map((s) => s.d + '|' + s.os + '|' + s.ow + '|' + s.bs), n: steps.length });
+        } else {
+          check('W130 N8 ' + plan.label + '：打开后前 ' + plan.afterFirst.length + ' 次 Tab 的落点 = 手写序列（仍在背景控件上，弹窗没有接管焦点）', J(steps.slice(0, plan.afterFirst.length).map((s) => s.d)) === J(plan.afterFirst), steps.slice(0, plan.afterFirst.length).map((s) => s.d));
+          check('W130 N8 ' + plan.label + '：前 ' + (plan.K - 1) + ' 次 Tab 的落点都在弹窗外（先经过背景控件），第 ' + plan.K + ' 次落点才在弹窗内', steps.slice(0, plan.K - 1).every((s) => !s.inModal && !s.body) && steps[plan.K - 1].inModal === true, { inModalAt: steps.map((s, i) => (s.inModal ? i + 1 : null)).filter(Boolean).slice(0, 3), kth: steps[plan.K - 1].d });
+          let kth = steps[plan.K - 1];   // 焦点环是带过渡的（box-shadow 0.2s），Tab 后立刻读会读到过渡起点：有界轮询最多 1.5 秒取稳定值
+          for (let i = 0; i < 15 && !ringOk(kth); i++) { await page.waitForTimeout(100); kth = await landing(page, plan.modal); }
+          await page.waitForTimeout(400); kth = await landing(page, plan.modal);   // 过渡走完后再取一次终值（证据里记的是终值）
+          check('W130 N8 ' + plan.label + '：第 ' + plan.K + ' 次落点（弹窗内第一个可聚焦控件，' + plan.firstCtl + '）焦点环统一（用户 12-08 裁定）：outline-style solid、宽 ≥ 2px、颜色 = 弹窗根 --catalog-focus 的计算值、对背景对比度 ≥ 3:1', kth.d === plan.firstCtl && ringOk(kth), kth);
+        }
+        await page.close();
+      }
+      // N9：设计说明入口键盘激活（#58 有设计说明，夹具里用路由补了一条；行内顺序：展开 → 表名 →（中文名、标签不可聚焦）→ ⓘ → 验收 → ⋯）
+      for (const [label, key] of [['Enter', 'Enter'], ['Space', 'Space']]) {
+        const page = await mkPage('W130-n9-' + label);
+        await page.locator('#modelListBody [data-id="202"] .model-open-btn').focus();
+        await page.keyboard.press('Tab');
+        const at = await page.evaluate(() => { const e = document.activeElement; return { entry: e ? e.getAttribute('data-entry') : null, row: e && e.closest('[data-id]') ? e.closest('[data-id]').getAttribute('data-id') : null, aria: e ? e.getAttribute('aria-label') : null, ringW: e ? parseFloat(getComputedStyle(e).outlineWidth) : 0 }; });
+        check('W130 N9 ' + label + '：从 #202 行表名按钮按 1 次 Tab，焦点落到「查看设计说明」入口（button[data-entry=design-notes]，焦点环 ≥ 2px）', at.entry === 'design-notes' && at.row === '202' && at.aria === '查看设计说明' && at.ringW >= 2, at);
+        await page.keyboard.press(key === 'Space' ? 'Space' : 'Enter');
+        const pop = await page.waitForSelector('#designNotesPopover', { timeout: 3000 }).then(() => true, () => false) ? await page.evaluate(() => { const p = document.getElementById('designNotesPopover'); return { text: p.textContent, vis: p.getBoundingClientRect().width > 0 }; }) : null;
+        check('W130 N9 ' + label + '：按 ' + key + ' 后 #designNotesPopover 打开，内容含「键盘激活用设计说明」', !!pop && pop.vis === true && pop.text.includes('键盘激活用设计说明'), pop);
+        await page.close();
       }
     });
 

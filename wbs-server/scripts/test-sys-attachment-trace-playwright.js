@@ -83,13 +83,10 @@ async function signAs(userId) {
     return testEnv.signToken(userId);
 }
 function jsonHeaders(tok) { return { 'Content-Type': 'application/json', Authorization: `Bearer ${tok}` }; }
-// L2：端点子串 + 预期状态码组合匹配（不再单靠 URL 子串），避免同端点真出 500 时被一并吞掉——
-// F3 用 dev 角色访问 intake-liaisons 命中的是良性 403，白名单只应覆盖那一种状态码。
-const KNOWN_BENIGN_CONSOLE_ERRORS = [
-    { urlSubstr: '/api/sys-issues/intake-liaisons', statusSubstr: '403' },
-];
+// #249：原「dev 访问 intake-liaisons 的良性 403」白名单已撤——Sys_Iteration 初始化只在 isAdmin() 时预取该端点，
+// dev 角色零请求、console 里没有这条 403，全部 console error 计入。
 function unexpectedConsoleErrors(page) {
-    return (page._consoleErrors || []).filter((m) => !KNOWN_BENIGN_CONSOLE_ERRORS.some((e) => m.includes(e.urlSubstr) && m.includes(e.statusSubstr)));
+    return (page._consoleErrors || []);
 }
 function futureEstStr(days) {
     const d = new Date(Date.now() + (days || 30) * 86400000);
@@ -675,7 +672,7 @@ async function main() {
                 must(await loc.isVisible() === true, `[F1] 取消勾选后 ${name} 行应恢复可见`);
             }
 
-            must(unexpectedConsoleErrors(page).length === 0, `[F1] 页面全程 console error（扣除已知噪声）应为 0 条，实得=${JSON.stringify(page._consoleErrors)}`);
+            must(unexpectedConsoleErrors(page).length === 0, `[F1] 页面全程 console error 应为 0 条，实得=${JSON.stringify(page._consoleErrors)}`);
             await page.close();
             })();
             try { await currentInFlight; } finally { currentInFlight = null; }

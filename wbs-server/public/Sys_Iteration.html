@@ -1707,9 +1707,11 @@
         siInitUPaste();   // S3：注册本页贴图目标区（不依赖 meta/list，越早注册越好——文档级监听已在 u-paste.js 加载时自动挂好）
         await siLoadMeta();
         await siLoadUsers();
-        // 建单优化批 C2 前端：静默尝试（非 admin 会 403，符合预期，不提示）——为详情页「对接人」姓名解析预热缓存；
+        // 建单优化批 C2 前端：为详情页「对接人」姓名解析预热缓存。接口是 admin 专用（服务端 requireAdmin），
+        //   #249：只在当前角色为 admin 时发请求，非 admin 零请求（不再靠 403 兜底）；
+        //   角色在会话期间变过的预期行为见方案 v1.0 第 6 节（升权仍 403 静默、降权按当前角色跳过）。
         //   建单弹窗自己另有一次带提示的刷新拉取（siOpenCreate 内，见该函数），不依赖这次是否成功。
-        await siLoadIntakeLiaisons();
+        if (isAdmin()) await siLoadIntakeLiaisons();
         siRenderHeadActions();   // 尾部已自带 siAttachExportButton()（预筛 C6c L-2），导出按钮监听随之接好
         siInitExport();   // S6：日期筛选胶囊接线 + 导出 kit 版本校验（一次性，与按钮监听拆分见该函数定义处注释）
         siBuildFilters();

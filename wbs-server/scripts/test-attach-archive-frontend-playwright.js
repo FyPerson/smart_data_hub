@@ -105,12 +105,13 @@ async function loginPage(browser, token) {
 async function toastText(page) {
     return (await page.locator('#toast-container').textContent().catch(() => '')).trim();
 }
-// 既有惯例（同 test-sys-bug-hold-frontend-playwright.js consoleErrorsExcludingKnown）：直插夹具跳过了完整
-// 建单流程（估时/OA号/受理等），页面加载时一些非本次测试目标的辅助数据请求（如提交弹窗联动的完成超期
-// 原因区块探测）可能命中权限或数据缺失的 403/404，这些是「探针夹具不完整」导致的已知噪音，非附件压缩包
-// 改动引入的回归——按既有套件手法只过滤 403/404 资源加载失败，不放行其它任何 console error。
+// 直插夹具跳过了完整建单流程（估时/OA号/受理等），页面加载时一些非本次测试目标的辅助数据请求可能命中
+// 数据缺失的 400/404，这是「探针夹具不完整」导致的已知噪音，非附件压缩包改动引入的回归——只过滤 400/404
+// 资源加载失败，不放行其它任何 console error。
+// #249 之后 403 不再豁免：非 admin 的系统迭代页不再请求 admin-only 的 /sys-issues/intake-liaisons，
+// 403 出现即判红。（提交弹窗里的「完成超期原因」区块是纯前端渲染，不发请求，不是 403/404 的来源。）
 function consoleErrorsExcludingResourceErrors(page) {
-    return (page._consoleErrors || []).filter(e => !/Failed to load resource.*40[034]/.test(e));
+    return (page._consoleErrors || []).filter(e => !/Failed to load resource.*40[04]/.test(e));
 }
 // 落盘构造指定大小的文件（内容全 0x41，MIME 不重要——三页校验均只看扩展名）。
 // ⚠️ playwright setInputFiles 的 {name,mimeType,buffer} 内存传参上限 50MB（>50MB 抛异常），

@@ -83,24 +83,9 @@ async function signAs(userId) {
 
 let pass = 0, fail = 0;
 function must(cond, msg) { if (cond) { console.log('  ✅ ' + msg); pass++; } else { console.log('  ❌ ' + msg); fail++; } return cond; }
-// 实测核实（debug 支线 + git stash 对照确认，见交付说明）：page 对非 admin/非受理人角色打开详情页时，会
-// 无条件请求 GET /api/sys-issues/intake-liaisons（受理人下拉候选查询），该端点仅 admin/受理人可读，非此
-// 两类角色恒 403——**改动前就存在**的既有行为（stash 掉本次 S4 全部改动后复现同一 403，与 hold/resume
-// 无关，非本方案引入），越权修它是任务书明确禁止的"改无关生产代码"。故豁免只在断言层做，且做得精确：
-// 只豁免"实际观测到的、且全部确认来自 intake-liaisons 的 403"所对应的那几条通用 console 文案，条数封顶
-// 等于观测到的已知 403 响应数——任何一个非 intake-liaisons 的 403、或超出该配额的错误，一律不豁免、如实
-// 报告（不是无差别吞掉所有"Failed to load resource...403"文案，避免掩盖本方案自己引入的真实回归）。
-function consoleErrorsExcludingKnown(page) {
-    const errs = page._consoleErrors || [];
-    const forbidden = page._403Urls || [];
-    const allKnown = forbidden.length > 0 && forbidden.every(u => u.includes('/intake-liaisons'));
-    if (!allKnown) return errs;
-    let budget = forbidden.length;
-    return errs.filter(e => {
-        if (budget > 0 && /Failed to load resource.*403/.test(e)) { budget--; return false; }
-        return true;
-    });
-}
+// #249：原「非 admin 打开页面时 intake-liaisons 必得 403」的配额豁免（consoleErrorsExcludingKnown）已撤——
+// Sys_Iteration 初始化只在 isAdmin() 时预取该 admin-only 端点，非 admin 零请求、console 里没有这条 403；
+// 各断言点直接取 page._consoleErrors 全量，不再有任何 403 文案豁免（含原 _403Urls 响应记录，一并删除）。
 async function shotOnFail(page, cond, name, msg) {
     if (!must(cond, msg)) {
         const p = path.join(SCREENSHOT_DIR, `bughold-fail-${name}.png`);
@@ -114,15 +99,12 @@ async function shotOnFail(page, cond, name, msg) {
 async function loginPage(browser, token) {
     const page = await browser.newPage();
     const consoleErrors = [];
-    const forbiddenUrls = [];
     page.on('console', m => { if (m.type() === 'error') consoleErrors.push(m.text()); });
     page.on('pageerror', e => consoleErrors.push('pageerror: ' + e.message));
-    page.on('response', r => { if (r.status() === 403) forbiddenUrls.push(r.url()); });
     page.on('dialog', d => d.accept());
     await page.goto(`${BASE_URL}/login.html`);
     await page.evaluate((t) => { localStorage.setItem('token', t); }, token);
     page._consoleErrors = consoleErrors;
-    page._403Urls = forbiddenUrls;
     return page;
 }
 
@@ -205,7 +187,7 @@ async function main() {
             const r5 = await page.evaluate(() => siIsDevAction('estimate', 'bug'));
             await shotOnFail(page, r5 === true, 't1-estimate-still-dev-action', `其余动作（estimate）两流同源不受影响（实得=${r5}）`);
 
-            await shotOnFail(page, page._consoleErrors.filter(e => !e.includes('[siIsDevAction]')).length === 0, 't1-no-unexpected-console-error', `T1 除本测试主动触发的 siIsDevAction 断言外无其他 console error（实得：${JSON.stringify(consoleErrorsExcludingKnown(page))}）`);
+            await shotOnFail(page, page._consoleErrors.filter(e => !e.includes('[siIsDevAction]')).length === 0, 't1-no-unexpected-console-error', `T1 除本测试主动触发的 siIsDevAction 断言外无其他 console error（实得：${JSON.stringify(page._consoleErrors)}）`);
             await page.close();
         }
 
@@ -264,7 +246,7 @@ async function main() {
             await shotOnFail(page, t3.length > 0, 't2-feature-dev-admin-actions-rendered', `feature/开发中：admin 视角操作区确实渲染出按钮（前置断言，实得按钮文案：${JSON.stringify(t3)}）`);
             const v3 = t3.some(t => t.includes('暂缓'));
             await shotOnFail(page, v3, 't2-feature-dev-admin-sees-hold', `feature/开发中：admin 可见「暂缓」按钮（变更流 hold 仍纯 admin，实得=${v3}）`);
-            await shotOnFail(page, consoleErrorsExcludingKnown(page).length === 0, 't2-admin-console-clean', `T2 admin 视角全程无 console error（实得：${JSON.stringify(consoleErrorsExcludingKnown(page))}）`);
+            await shotOnFail(page, page._consoleErrors.length === 0, 't2-admin-console-clean', `T2 admin 视角全程无 console error（实得：${JSON.stringify(page._consoleErrors)}）`);
             await page.close();
         }
         {
@@ -277,7 +259,7 @@ async function main() {
             await shotOnFail(page, t2.length > 0, 't2-bug-verify-rosterdev-actions-rendered', `bug/待验证：在册开发视角操作区确实渲染出按钮（前置断言，实得按钮文案：${JSON.stringify(t2)}）`);
             const v2 = t2.some(t => t.includes('暂缓'));
             await shotOnFail(page, !v2, 't2-bug-verify-rosterdev-no-hold', `bug/待验证：在册开发**不**可见「暂缓」按钮（state-gating，实得=${v2}）`);
-            await shotOnFail(page, consoleErrorsExcludingKnown(page).length === 0, 't2-rosterdev-console-clean', `T2 在册开发视角全程无 console error（实得：${JSON.stringify(consoleErrorsExcludingKnown(page))}）`);
+            await shotOnFail(page, page._consoleErrors.length === 0, 't2-rosterdev-console-clean', `T2 在册开发视角全程无 console error（实得：${JSON.stringify(page._consoleErrors)}）`);
             await page.close();
         }
         {
@@ -286,7 +268,7 @@ async function main() {
             await shotOnFail(page, t1.length > 0, 't2-bug-processing-nonroster-actions-rendered', `bug/处理中：受理人视角操作区确实渲染出按钮（前置断言，实得按钮文案：${JSON.stringify(t1)}）`);
             const v1 = t1.some(t => t.includes('暂缓'));
             await shotOnFail(page, !v1, 't2-bug-processing-nonroster-no-hold', `bug/处理中：受理人（可查看详情但非本单在册、非 admin）**不**可见「暂缓」按钮（实得=${v1}）`);
-            await shotOnFail(page, consoleErrorsExcludingKnown(page).length === 0, 't2-nonroster-console-clean', `T2 非在册（受理人）视角全程无 console error（实得：${JSON.stringify(consoleErrorsExcludingKnown(page))}）`);
+            await shotOnFail(page, page._consoleErrors.length === 0, 't2-nonroster-console-clean', `T2 非在册（受理人）视角全程无 console error（实得：${JSON.stringify(page._consoleErrors)}）`);
             await page.close();
         }
         {
@@ -295,7 +277,7 @@ async function main() {
             await shotOnFail(page, t1.length > 0, 't2-feature-dev-assignee-actions-rendered', `feature/开发中：本单在册开发视角操作区确实渲染出按钮（前置断言，实得按钮文案：${JSON.stringify(t1)}）`);
             const v1 = t1.some(t => t.includes('暂缓'));
             await shotOnFail(page, !v1, 't2-feature-dev-assignee-no-hold', `feature/开发中：本单在册开发（非 admin）**不**可见「暂缓」按钮（变更流 hold 无 roster 例外，与 bug 侧刻意不同，实得=${v1}）`);
-            await shotOnFail(page, consoleErrorsExcludingKnown(page).length === 0, 't2-variantdev-console-clean', `T2 变更流开发视角全程无 console error（实得：${JSON.stringify(consoleErrorsExcludingKnown(page))}）`);
+            await shotOnFail(page, page._consoleErrors.length === 0, 't2-variantdev-console-clean', `T2 变更流开发视角全程无 console error（实得：${JSON.stringify(page._consoleErrors)}）`);
             await page.close();
         }
 
@@ -318,7 +300,7 @@ async function main() {
             await shotOnFail(page, t1.length > 0, 't2b-excused-actions-rendered', `已 excuse 成员视角操作区确实渲染出按钮（前置断言，实得按钮文案：${JSON.stringify(t1)}）`);
             const v1 = t1.some(t => t.includes('暂缓'));
             await shotOnFail(page, !v1, 't2b-excused-no-hold', `已 excuse 的成员（dev_status='excused'，removed_at 仍 NULL）**不**可见「暂缓」按钮（M-1 回归钉，实得=${v1}）`);
-            await shotOnFail(page, consoleErrorsExcludingKnown(page).length === 0, 't2b-excused-console-clean', `T2b 已 excuse 成员视角全程无 console error（实得：${JSON.stringify(consoleErrorsExcludingKnown(page))}）`);
+            await shotOnFail(page, page._consoleErrors.length === 0, 't2b-excused-console-clean', `T2b 已 excuse 成员视角全程无 console error（实得：${JSON.stringify(page._consoleErrors)}）`);
             await page.close();
         }
         {
@@ -335,7 +317,7 @@ async function main() {
             const t1 = await page.locator('#siDActions button').allTextContents();
             const v1 = t1.some(t => t.includes('暂缓'));
             await shotOnFail(page, !v1, 't2b-removed-no-hold', `已移除的历史成员（removed_at 非空）**不**可见「暂缓」按钮（M-1 回归钉，实得=${v1}，按钮数组=${JSON.stringify(t1)}）`);
-            await shotOnFail(page, consoleErrorsExcludingKnown(page).length === 0, 't2b-removed-console-clean', `T2b 已移除历史成员视角全程无 console error（实得：${JSON.stringify(consoleErrorsExcludingKnown(page))}）`);
+            await shotOnFail(page, page._consoleErrors.length === 0, 't2b-removed-console-clean', `T2b 已移除历史成员视角全程无 console error（实得：${JSON.stringify(page._consoleErrors)}）`);
             await page.close();
         }
         {
@@ -346,7 +328,7 @@ async function main() {
             await shotOnFail(page, t1.length > 0, 't2b-active-actions-rendered', `活跃在册成员（对照组）视角操作区确实渲染出按钮（前置断言，实得按钮文案：${JSON.stringify(t1)}）`);
             const v1 = t1.some(t => t.includes('暂缓'));
             await shotOnFail(page, v1, 't2b-active-still-sees-hold', `同单活跃在册成员（对照组，示例用户A）仍可见「暂缓」按钮（证明本回归钉是精确排除非整单坏权限，实得=${v1}）`);
-            await shotOnFail(page, consoleErrorsExcludingKnown(page).length === 0, 't2b-active-console-clean', `T2b 对照组视角全程无 console error（实得：${JSON.stringify(consoleErrorsExcludingKnown(page))}）`);
+            await shotOnFail(page, page._consoleErrors.length === 0, 't2b-active-console-clean', `T2b 对照组视角全程无 console error（实得：${JSON.stringify(page._consoleErrors)}）`);
             await page.close();
         }
 
@@ -440,7 +422,7 @@ async function main() {
             const badgeText3 = await badgeRow3.textContent();
             await shotOnFail(page, /已暂缓\s*0\s*天/.test(badgeText3), 't3-badge-recount-on-rehold', `第二轮暂缓后角标重新计数为「已暂缓 0 天」（非沿用/累加第一轮，实得摘要含："${badgeText3.replace(/\s+/g, ' ').slice(0, 120)}"）`);
 
-            await shotOnFail(page, consoleErrorsExcludingKnown(page).length === 0, 't3-console-clean', `T3 全程无 console error（实得：${JSON.stringify(consoleErrorsExcludingKnown(page))}）`);
+            await shotOnFail(page, page._consoleErrors.length === 0, 't3-console-clean', `T3 全程无 console error（实得：${JSON.stringify(page._consoleErrors)}）`);
             await page.close();
         }
 
@@ -480,7 +462,7 @@ async function main() {
             const afterResume = await issueRow(featureCycle);
             await shotOnFail(page, afterResume.status === '开发中', 't4-resume-status', `变更流恢复后 DB status 回到开发中（实得=${afterResume.status}）`);
 
-            await shotOnFail(page, consoleErrorsExcludingKnown(page).length === 0, 't4-console-clean', `T4 全程无 console error（实得：${JSON.stringify(consoleErrorsExcludingKnown(page))}）`);
+            await shotOnFail(page, page._consoleErrors.length === 0, 't4-console-clean', `T4 全程无 console error（实得：${JSON.stringify(page._consoleErrors)}）`);
             await page.close();
         }
 
@@ -528,7 +510,7 @@ async function main() {
             const badgeTextVoid = await badgeRowVoid.textContent();
             await shotOnFail(page, !/已暂缓\s*\d+\s*天/.test(badgeTextVoid), 't5-badge-gone-after-void', `作废后列表行**不**显示「已暂缓 N 天」角标（实得摘要："${badgeTextVoid.replace(/\s+/g, ' ').slice(0, 120)}"）`);
 
-            await shotOnFail(page, consoleErrorsExcludingKnown(page).length === 0, 't5-console-clean', `T5 全程无 console error（实得：${JSON.stringify(consoleErrorsExcludingKnown(page))}）`);
+            await shotOnFail(page, page._consoleErrors.length === 0, 't5-console-clean', `T5 全程无 console error（实得：${JSON.stringify(page._consoleErrors)}）`);
             await page.close();
         }
 

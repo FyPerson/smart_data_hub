@@ -182,30 +182,41 @@ async function seedLiaisonTestIssueWithSubmitEvent(title, devUserId, devUserName
     browser = await chromium.launch({ headless: true });
 
     // ⚠️ 每个身份用独立 browser context 登录（admin/dev/liaison 三种权限各开一个），console-error 与
-    // 403 豁免的记账**按 context 独立**（不像 test-sys-effort-days-playwright.js 那样单 context 用一份
-    // 全程共享的 statusesByUrl——那个范式假设"全程只有一个身份"；本文件跨三个身份，admin 对
-    // intake-liaisons 的合法 200 与 dev/liaison 的预期 403 若共用同一份 Map，会互相污染"该 URL 是否
-    // 全部 403"的判定）。attachTracking(pg) 返回该 context 专属的检查函数，调用方在每个 context 收尾时
-    // 立即校验，不拖到脚本最后合并判断。
-    const SI_EXPECTED_403_PATH = '/api/sys-issues/intake-liaisons';
+    // intake-liaisons 请求的记账**按 context 独立**（本文件跨三个身份，admin 的合法 200 与 dev/liaison 的
+    // 零请求若共用同一份记录会互相污染）。attachTracking(pg) 返回该 context 专属的检查函数，调用方在每个
+    // context 收尾时立即校验，不拖到脚本最后合并判断。
+    // [#249] GET /sys-issues/intake-liaisons 是 admin-only 端点。页面初始化原先无条件预取它，dev/liaison 必得 403，
+    //   本文件曾对这条 403 做路径精确豁免；#249 起页面只在 isAdmin() 时预取：admin 仍发出且 200，dev/liaison 零请求、
+    //   console 里也没有这条 403，豁免整段撤掉。attachTracking 在导航前（调用方 newPage 后立即调用）注册请求监听。
+    const SI_LIAISON_PATH = '/api/sys-issues/intake-liaisons';
     function attachTracking(pg) {
+      // FB-1（codex 140-A）：intake-liaisons / 列表请求的记账项 = { req（Request 对象）, url, seq }，响应 / 失败按 Request 对象逐条关联，
+      //   不再按 URL 归组；seq 是本 context 页内的单调序号（本页所有 GET 请求共用一个计数器，每个 GET 都占号，只比相对顺序），用来断言 admin 的预取先于首个列表请求。
+      // statusesByUrl 只剩一个消费方：statusesOf(url)（LT-T10 对单个 liaison-test-pass URL 的次数核验，codex 542·M3 既有用途，与 #249 断言无关）。
       const statusesByUrl = new Map();
+      const respByReq = new Map();     // Request -> status
+      const failedByReq = new Map();   // Request -> errorText
+      let reqSeq = 0;
       const consoleErrorsRaw = [];
-      pg.on('response', r => { const u = r.url(); if (!statusesByUrl.has(u)) statusesByUrl.set(u, []); statusesByUrl.get(u).push(r.status()); });
+      const liaisonReqs = [];   // GET + 路径恰为 intake-liaisons 的请求
+      const listReqs = [];      // GET /api/sys-issues 列表请求：证明初始化越过了预取点，零请求不是页面没跑起来
+      pg.on('request', req => {
+        let p = null;
+        try { p = new URL(req.url()).pathname; } catch (_) { return; }
+        if (req.method() !== 'GET') return;
+        const item = { req, url: req.url(), seq: ++reqSeq };
+        if (p === SI_LIAISON_PATH) liaisonReqs.push(item);
+        if (p === '/api/sys-issues') listReqs.push(item);
+      });
+      pg.on('response', r => {
+        respByReq.set(r.request(), r.status());
+        const u = r.url(); if (!statusesByUrl.has(u)) statusesByUrl.set(u, []); statusesByUrl.get(u).push(r.status());
+      });
+      pg.on('requestfailed', req => { failedByReq.set(req, (req.failure() || {}).errorText || 'failed'); });
       pg.on('console', m => { if (m.type() !== 'error') return; const loc = (typeof m.location === 'function') ? m.location() : null; consoleErrorsRaw.push({ text: m.text(), url: loc && loc.url }); });
       pg.on('pageerror', e => consoleErrorsRaw.push({ text: 'pageerror: ' + e.message, url: null }));
       pg.on('dialog', d => d.accept());
-      function isExpected403Url(url) {
-        if (!url) return false;
-        let pathname;
-        try { pathname = new URL(url).pathname; } catch (e) { return false; }
-        return pathname === SI_EXPECTED_403_PATH;
-      }
-      function urlAllResponsesAre403(url) {
-        const statuses = statusesByUrl.get(url) || [];
-        return statuses.length > 0 && statuses.every(s => s === 403);
-      }
-      // label：仅用于断言文案区分身份；allow403：该身份是否预期会撞 intake-liaisons 的 403（admin 不会，dev/liaison 会）。
+      // label：仅用于断言文案区分身份；expectLiaisonFetch：该身份是否预期发出 intake-liaisons 预取（admin=true 且全部响应 200；dev/liaison=false 且零请求）。
       // extraIgnoreSpec：[codex 542·M3] { text, maxCount }——旧写法按文本子串豁免整段追踪期内**任意
       //   次数**的匹配项，会连带盖住"别的端点也撞了 409"这种真实异常（浏览器"Failed to load
       //   resource...409"这条 console 提示本身不含 URL，无法按端点精确区分）。改为**次数上限豁免**：
@@ -213,24 +224,27 @@ async function seedLiaisonTestIssueWithSubmitEvent(title, devUserId, devUserName
       //   报错——既不放宽为"允许任意 409"，也不要求逐条按 URL 精确匹配（该文本本身做不到）。调用方
       //   须自行用 page.on('response') 独立核实"这一次 409 确实来自预期的那个端点、且恰好 1 次"
       //   （见 LT-T10 内 acceptStatusesT10/acceptReqCountT10 的独立核验），本函数只管 console 噪音过滤。
-      function assertNoUnexpectedConsoleErrors(label, allow403, extraIgnoreSpec) {
-        if (allow403) {
-          // [codex 276 号审 L-1] some→every：statusesByUrl 按**完整 URL**（含查询串）分组，isExpected403Url
-          //   只判 pathname——若该 pathname 曾以多个不同查询串出现（多条不同的完整 URL key），some() 只要
-          //   其中一条全 403 就判"前提自洽"，会放过**另一条**掺了非 403 状态码的 URL（真实异常被漏判）。
-          //   改 every()：命中该 pathname 的**每一条**完整 URL 都必须自身全 403，逐一断言，不留漏网之鱼。
-          const expectedUrlsSeen = [...statusesByUrl.keys()].filter(isExpected403Url);
-          const expected403Occurred = expectedUrlsSeen.length === 0 || expectedUrlsSeen.every(urlAllResponsesAre403);
-          must(expected403Occurred, `[LT-T7 前置·${label}] intake-liaisons 豁免前提自洽（未出现或全部匹配 URL 逐一均为403），实得=${JSON.stringify(expectedUrlsSeen.map(u => ({ url: u, statuses: statusesByUrl.get(u), allAre403: urlAllResponsesAre403(u) })))}`);
+      function assertNoUnexpectedConsoleErrors(label, expectLiaisonFetch, extraIgnoreSpec) {
+        if (expectLiaisonFetch) {
+          // admin：预取仍发出，且每一条 intake-liaisons 请求都有自己的响应、状态 200（按 Request 对象逐条关联，同 URL 的第二次请求不被第一次掩盖）。
+          const outcomeText = (i) => respByReq.has(i.req) ? `状态${respByReq.get(i.req)}` : failedByReq.has(i.req) ? `请求失败(${failedByReq.get(i.req)})` : '未响应';
+          must(liaisonReqs.length >= 1 && liaisonReqs.every(i => respByReq.get(i.req) === 200),
+            `[LT-T7 前置·${label}] 仍发出 GET intake-liaisons 预取，且每条请求各有自己的响应、全部 200，实得=${JSON.stringify(liaisonReqs.map(i => ({ url: i.url, seq: i.seq, outcome: outcomeText(i) })))}`);
+          // F2：预取发生在初始化阶段——首个 intake-liaisons 请求序号 < 首个列表请求序号。
+          must(liaisonReqs.length >= 1 && listReqs.length >= 1 && liaisonReqs[0].seq < listReqs[0].seq,
+            `[LT-T7 前置·${label}] 预取发生在初始化阶段：首个 intake-liaisons 请求序号 < 首个列表请求序号，实得 预取序号=${liaisonReqs.length ? liaisonReqs[0].seq : '无'}，列表请求序号=${listReqs.length ? listReqs[0].seq : '无'}`);
+        } else {
+          // 非 admin：零 GET intake-liaisons 请求，且页面初始化已发出列表请求（越过了预取点）。
+          must(listReqs.length >= 1 && liaisonReqs.length === 0,
+            `[LT-T7 前置·${label}] 非 admin 零 GET intake-liaisons 请求，且页面初始化已发出列表请求，实得 列表请求=${listReqs.length}，intake-liaisons 请求=${liaisonReqs.length}`);
         }
-        const consoleErrorsAfter403 = consoleErrorsRaw
-          .filter(e => !(allow403 && isExpected403Url(e.url) && urlAllResponsesAre403(e.url)))
-          .map(e => e.text);
-        let consoleErrors = consoleErrorsAfter403;
+        // 无任何路径豁免：全部 console error 计入（extraIgnoreSpec 的次数上限豁免与此无关，保持原样）。
+        const consoleErrorsAll = consoleErrorsRaw.map(e => e.text);
+        let consoleErrors = consoleErrorsAll;
         if (extraIgnoreSpec && extraIgnoreSpec.text) {
           let remaining = extraIgnoreSpec.maxCount || 0;
           consoleErrors = [];
-          for (const t of consoleErrorsAfter403) {
+          for (const t of consoleErrorsAll) {
             if (remaining > 0 && t.includes(extraIgnoreSpec.text)) { remaining--; continue; }
             consoleErrors.push(t);
           }
@@ -283,7 +297,7 @@ async function seedLiaisonTestIssueWithSubmitEvent(title, devUserId, devUserName
       return row ? row.textContent : null;
     });
     must(!!notifyRowText && notifyRowText.includes('示例对接人'), `[LT-T2] 通知区出现「对接测试 示例对接人」行，实得="${notifyRowText}"`);
-    trackAdmin.assertNoUnexpectedConsoleErrors('admin', false);   // admin 对 intake-liaisons 是 200，不豁免，须严格零 error
+    trackAdmin.assertNoUnexpectedConsoleErrors('admin', true);   // admin 仍发出 intake-liaisons 预取且 200，须严格零 error
     await ctx.close();
 
     // ── [LT-T3] 开发视角：看到「发送通知」按钮；不看到 pass/return 两按钮 ──────
@@ -433,7 +447,7 @@ async function seedLiaisonTestIssueWithSubmitEvent(title, devUserId, devUserName
     //   属**断言该改**。仍断言"行内有 dry-run 标记"这一原意，只把期望串换成统一后的那一个。
     must(!!d2.rowText && d2.rowText.includes('（演练·未真实发送）'), `[LT-D2] ⭐ N1+R8 采纳：dry-run 已发送记录（message_key=dryrun-前缀）行内出现「（演练·未真实发送）」标记（J20 后缀统一），实得="${d2.rowText}"`);
 
-    trackDev.assertNoUnexpectedConsoleErrors('dev', true);   // dev 打开建单弹窗缓存会背景触发 intake-liaisons 403（既有噪音，非本次改动引入）
+    trackDev.assertNoUnexpectedConsoleErrors('dev', false);   // #249：dev 不再预取 intake-liaisons，零请求，须严格零 error
     await ctxDev.close();
 
     // ── [LT-T4] 对接人视角（示例对接人·非在册·非admin，用 idA）：看到 pass/return 两按钮；不看到发送通知按钮 ──
@@ -644,7 +658,7 @@ async function seedLiaisonTestIssueWithSubmitEvent(title, devUserId, devUserName
     //   code=DELIVERY_CHANGED 且该路径恰响应 1 次）——豁免其网络层 console error 时改按**次数上限 1**
     //   过滤，不再是"这段文本永远不算错"：若追踪期内还有第二条同文本 console error（无论来自哪个
     //   端点），会因超出上限而正常报错，不再被这条豁免连带盖住。
-    trackLiaison.assertNoUnexpectedConsoleErrors('liaison', true, { text: 'Failed to load resource: the server responded with a status of 409', maxCount: 1 });   // 示例对接人非 admin，同样会背景触发 intake-liaisons 403
+    trackLiaison.assertNoUnexpectedConsoleErrors('liaison', false, { text: 'Failed to load resource: the server responded with a status of 409', maxCount: 1 });   // #249：示例对接人非 admin，同样零请求（仅保留 409 次数上限豁免）
     await ctxLiaison.close();
 
   } catch (e) {

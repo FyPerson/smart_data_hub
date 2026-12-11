@@ -72,15 +72,10 @@ async function signAs(userId) {
     return testEnv.signToken(userId);   // [#106 S4d-3] 实例密钥签（读实例库 users 行）；不再自读 .env / 业务库
 }
 function jsonHeaders(tok) { return { 'Content-Type': 'application/json', Authorization: `Bearer ${tok}` }; }
-// [LOW-10] 实测发现：Sys_Iteration.html 详情页无条件拉取 admin-only 的
-// GET /api/sys-issues/intake-liaisons（见该文件 :1734 一带，C2 建单优化批遗留——非本文件所属分支
-// S1-S3 引入，本文件文件围栏不含该 HTML，不在本次改动范围内修），devTok（普通开发者）打开详情页
-// 必现一条 403 console error，与本文件测的逐人完成事件功能无关，是页面既有噪声非新回归。用窄白名单
-// 排除这一条已知噪声，其余任何 console error 仍会被下方断言判红——不是放弃断言，是不让已知噪声
-// 掩盖真实新增的错误。
-const KNOWN_BENIGN_CONSOLE_ERROR_SUBSTRINGS = ['/api/sys-issues/intake-liaisons'];
+// [LOW-10 → #249] 原「devTok 打开页面必现一条 intake-liaisons 403」的窄白名单已撤——Sys_Iteration 初始化只在
+// isAdmin() 时预取该 admin-only 端点，dev 零请求、console 里没有这条 403，全部 console error 计入。
 function unexpectedConsoleErrors(page) {
-    return (page._consoleErrors || []).filter((m) => !KNOWN_BENIGN_CONSOLE_ERROR_SUBSTRINGS.some((s) => m.includes(s)));
+    return (page._consoleErrors || []);
 }
 function futureEstStr(days) {
     const d = new Date(Date.now() + (days || 30) * 86400000);
@@ -280,7 +275,7 @@ async function main() {
             }
             // [LOW-10] console error 全程应恒 0——本文件不故意触发任何 4xx/前端异常，若真出现说明页面渲染
             // 本身出了非预期的错（含 D3 勾选过滤器这一交互动作），值得直接判红而非静默收集不看。
-            must(unexpectedConsoleErrors(page).length === 0, `[D3] 页面全程 console error（扣除已知噪声）应为 0 条，实得全集=${JSON.stringify(page._consoleErrors)}`);
+            must(unexpectedConsoleErrors(page).length === 0, `[D3] 页面全程 console error 应为 0 条，实得全集=${JSON.stringify(page._consoleErrors)}`);
             await page.close();
         }
 
@@ -316,7 +311,7 @@ async function main() {
             const laterNonPerDev = items.slice(perDevIdx + 1).some((x) => !x.evtCls.includes('si-tl-teal'));
             must(laterNonPerDev, `[B5] 逐人完成行之后应存在至少一条非逐人完成行（整单流转行，两者并存不去重），实得 ${JSON.stringify(items.slice(perDevIdx + 1))}`);
             // [LOW-10] 同 D3——全程 console error 恒 0。
-            must(unexpectedConsoleErrors(page).length === 0, `[B5] 页面全程 console error（扣除已知噪声）应为 0 条，实得全集=${JSON.stringify(page._consoleErrors)}`);
+            must(unexpectedConsoleErrors(page).length === 0, `[B5] 页面全程 console error 应为 0 条，实得全集=${JSON.stringify(page._consoleErrors)}`);
             await page.close();
         }
 

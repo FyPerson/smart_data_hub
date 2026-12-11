@@ -107,15 +107,17 @@ let BASE = null;   // [#106 S4d-1] ready() 之后赋值：fx.BASE
 
         // ===== D2 描述列按钮 =====
         // C4c-2：旧「描述列按钮」（第 4 列 td 里的第二个 .model-open-btn）已并入表名按钮；意图不变（点非表名处同样打开抽屉）→
-        //   点同一条目第二行（.catalog-row2：#id / 实现说明首句 / 业务域 / 更新时间 / 关系计数）的非交互区，经 C7 整条目点击打开
-        console.log('D2. 条目第二行非交互区');
-        const row2 = page.locator('#modelListBody [data-id] .catalog-row2').first();
-        expect(await row2.count() === 1, '第一个条目有第二行 .catalog-row2');
-        expect(await row2.locator('button, a, input, select, textarea, label').count() === 0, '第二行内没有交互元素（点它只能走整条目委托）');
+        //   点同一条目首行里的非交互格（#250 R2b：第二行退役，#id / 业务域 / 更新时间 / 关系计数都在首行的格子里；R2c 起 #id 是独立的「编号」格 .catalog-row1 > .catalog-id），经 C7 整条目点击打开
+        console.log('D2. 条目首行非交互格（#id）');
+        // FB-e A-L4：先定位第一个条目，再在它自己的模型格（.catalog-row1 > .catalog-main）里数 .catalog-id——恰 1 个才往下走（原先对全表取 .first()，条目数 / 位置变了会悄悄换对象）
+        const firstEntry = page.locator('#modelListBody [data-id]').first();
+        const row2 = firstEntry.locator('.catalog-row1 > .catalog-id');
+        expect(await firstEntry.count() === 1 && await row2.count() === 1 && await firstEntry.locator('.catalog-main .catalog-id').count() === 0, '第一个条目首行恰有 1 个「编号」格 .catalog-id（#250 R2c：从模型格移出成独立格，模型格里不再有）');
+        expect(await row2.locator('button, a, input, select, textarea, label').count() === 0 && await row2.evaluate((el) => !el.closest('button,a,input,select,textarea,label')), '#id 格内没有交互元素、自己也不在任何交互元素里面（R2b 第 3 批：只查后代恒真——#id 是模型格里的 span，它的后代必然为空；要查祖先链，点它才只能走整条目委托）');
         await row2.click();
         await page.waitForSelector('#modelDetailDrawer.open');
         await page.waitForFunction(() => document.querySelector('#modelDrawerBody .kv') !== null);
-        expect(true, '第二行非交互区点击打开抽屉');
+        expect(true, '首行 #id 非交互格点击打开抽屉');
         await page.keyboard.press('Escape');
         await page.waitForFunction(() => !document.getElementById('modelDetailDrawer').classList.contains('open'));
 

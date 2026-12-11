@@ -64,7 +64,7 @@
  *   9. 菜单关闭契约（notes 12①）：点 ⋯ 切换本菜单，同时关闭其他已打开的菜单。点可用项：调用处理函数并关闭菜单（焦点不强制移动）。点置灰项：不调用，菜单保持打开。点菜单和触发按钮以外的任何地方：关闭。按 Esc：关闭，焦点回到触发按钮；此时在 capture 阶段 `stopPropagation`，抽屉的 Esc 不会同时触发。任何一次 `renderModelsPage` 都关闭全部菜单。触发按钮的 `aria-expanded` 始终和菜单可见性一致。
  *   10. 可见性（notes 12②）：菜单「打开」的判据是菜单及其祖先都没有 `hidden`、计算样式 `display ≠ none`、`visibility = visible`、`pointer-events ≠ none`、`aria-hidden ≠ "true"`。菜单项除此之外还要有尺寸，并且 `elementFromPoint(项中心)` 落在该项自身或其后代上（防止被卡片 `overflow` 裁掉或被遮挡）。
  *   11. 初始化信号（notes 12③）：首次成功渲染后设 `#modelListBody[data-catalog-state="ready"]`；列表请求失败时设 `"error"`（C4c-3）。读法先查静态节点（容器、`#searchKeyword`、`[data-sort-by]`、全局函数），马上查；再等 ready（超时报「初始化超时」）；然后查条目结构（缺了报「结构缺失」）。两种失败文本不同。
- *   12. 排序控件：`button[data-sort-by]` 恰为 8 个键：`layer, table_name, status, acceptance_at, tech_owner, updated_at, domain, id`。激活态带 `aria-sort`（C4d 断言）。
+ *   12. 排序控件：`button[data-sort-by]` 恰为 6 个键（R2c 用户 12-07 在场裁定删了 updated_at / domain 两个工具条排序键）：`layer, table_name, status, acceptance_at, tech_owner, id`。激活态带 `aria-sort`（C4d 断言）。
  *   13. 全局名保留：`allModelsData`（全量）、`currentPage`（组页）、`pageSize`、`currentSortBy` / `currentSortDir`、`getSortedModels`、`renderModelsPage()`（不带参数也能用：驱动会直接写 `currentPage = p; renderModelsPage()`）、`goToPage`、`highlightModel`、`loadModels`、`getCatalogView`、`openModelDrawer`。
  *   14. 同步（预筛 M5，主会话裁定新增；codex 37 H3 补充）：菜单开关、委托分发、renderModelsPage 均须同步完成（不得经 requestAnimationFrame / setTimeout / await / microtask 延迟）；Esc 关闭菜单与焦点回到触发按钮都须同步完成；读法在点击后立即读状态（不把读法改成异步等待）。读法在点击后菜单未打开 / 未关闭 / 焦点未回收时，报错文本带「契约 14：须同步」。
  *   6a. 置灰原因的可见文字（codex 37 M4 / 37T M4，主会话裁定新增）：置灰菜单项内的原因文字放在 `.model-menu-reason` 元素里，文本与该项 `title` 逐字相同（读法对每个置灰菜单项比较二者；title 为空的置灰项不要求该元素）。
@@ -86,7 +86,7 @@
  *   [读法段 R]（紧接 readSort 之后，MODAL_PROBE_FN 之前）：R.1 DATAACT_SORT_KEYS / PROBE_NAMES_DATAACT / assertCatalogStructure（static / ready）；
  *     R.2 DESCRIBE_AND_CLICK_FN（页内同步点击读法：菜外按钮 / 菜单项 / 空白处 / Esc / 相邻菜单 / 渲染后关闭 / data-entry）；
  *     R.3 buildRowMatrixFromDataAct / buildRowExtrasFromDataEntry（复用 cellFromProbe 与 actOfCall，比较口径不变）；
- *     R.4 readRowsFromDataAct（翻页、条目序列 = getCatalogView().pageGroups 展平、跨页不重复）；R.5 readSortDataAct（8 键 + 6 个基线键三态 + 程序方式同页证明）。
+ *     R.4 readRowsFromDataAct（翻页、条目序列 = getCatalogView().pageGroups 展平、跨页不重复）；R.5 readSortDataAct（6 键 + 5 个基线键三态 + 程序方式同页证明）。
  *   [自证段 S]（紧接 selfTestMapping 之后，「主流程」之前）：--self-test-dataact 的合成页面（S.1 手写行数据与期望 / S.2 已删（原 HEAD 形态）/ S.3 data-act 形态 / S.4 页面脚本与变异开关 / S.5 用例）。
  *   旧读法（readRowsFromHandlers / readSort / assertLegacyStructure / readMatrixFromDataAct 声明读法）原样保留，不删。
  *   node scripts/test-model-catalog-baseline-playwright.js --reading=dataact      新读法（对 C4c-2 之前的页面必然以「目录页结构或全局已改」失败：fail-closed；C4c-2 起它是默认读法；不能与 --record 同用）
@@ -97,7 +97,7 @@
  *
  * 跑法（均在 wbs-server 目录下；不需要先启动任何服务——自己起隔离实例（默认 3377，可 --port=<n>），不碰 3000）：
  *   node scripts/test-model-catalog-baseline-playwright.js                    比较模式（默认，C4c-2 起默认读法 = dataact）：重放 → 与 baseline.json 比较（不加 --allow-changes 时登记的差异也判红）
- *   node scripts/test-model-catalog-baseline-playwright.js --allow-changes    登记键允许与基线不同但必须满足期望新值；每条登记规则必须至少命中一次（C5b-1 起 7 族共 1785 条（R1：原 1781，C5B-DEEPLINK 4→6、C3G-DEEPLINK 4→3 得 1782；R2：C5B-DEEPLINK 6→8 得 1784，新增软删除 #66 与不存在 id 的 validate / dev 深链；R3：C5B-DEEPLINK 8→9 得 1785，新增 ?id=6&edit=1 处理完清参数）：C4B-SORT 34 / C4C-PU1 42 / C5B-MENU 1665 / C4C-ITER 24 / C4C-SORT-RM 8 / C5B-DEEPLINK 9 / C3G-DEEPLINK 3；C4C-D18 与 C4C-DEAD 两族在 C5b-1 删除）
+ *   node scripts/test-model-catalog-baseline-playwright.js --allow-changes    登记键允许与基线不同但必须满足期望新值；每条登记规则必须至少命中一次（现共 7 族 1780 条：C4B-SORT 28 / C4C-PU1 42 / C5B-MENU 1666 / C4C-ITER 24 / C4C-SORT-RM 8 / R2C-SORT-RM 2 / C7-DEEPLINK 10；沿革：C5b-1 起 1781，R1 得 1782，R2 得 1784，R3 得 1785（C5B-DEEPLINK 8→9，新增 ?id=6&edit=1 处理完清参数），之后深链两族并为 C7-DEEPLINK，R2c（用户 12-07 在场裁定删 updated_at 排序键）C4B-SORT 34→28、新增 R2C-SORT-RM 2 条，得 1780；C4C-D18 与 C4C-DEAD 两族在 C5b-1 删除）
  *   node scripts/test-model-catalog-baseline-playwright.js --record --reading=view|legacy   录制（只在 HEAD 上用；C4c-2 起必须显式写旧读法，默认的 dataact 读法不能录制）；录制守卫见 checkRecordGuard
  *   node scripts/test-model-catalog-baseline-playwright.js --record --reading=view|legacy --out-dir=<dir>   录到临时目录（确定性校验用，守卫照常）
  *   [#106 S4b2] 隔离实例由 scripts/lib/test-env.js 的 ready() 提供（本检出库快照 + 隔离模式 server.js，端口随机，数据根在系统临时目录，teardown 时整体删除）；
@@ -120,7 +120,7 @@
  * ===== C4b 追加（2026-10-07）=====
  *   读法（view）：readRowsFromHandlers / readRenderedOrder 的总页数取 getCatalogView().totalPages（按组算），readSort / readRenderedOrder 的全集取 getCatalogView().orderedIds；
  *   逐页仍用 currentPage = p; renderModelsPage()。比较口径（sort / sortRendered 数组、矩阵 call / inert / dead）一概不改。
- *   ALLOWED_CHANGES C4B-SORT：伴生紧跟主模型、排序作用于主模型 ⇒ sort / sortRendered 序列变化（C4b 当时 58 条；C4c-2 起只保留仍有排序按钮的 6 个键，现为 34 条），由 buildAllowedChanges 按规则从 baseline.json 推出（不取自运行结果）；
+ *   ALLOWED_CHANGES C4B-SORT：伴生紧跟主模型、排序作用于主模型 ⇒ sort / sortRendered 序列变化（C4b 当时 58 条；C4c-2 起只保留仍有排序按钮的 6 个键，R2c 起再去掉 updated_at 为 5 个键，现为 28 条），由 buildAllowedChanges 按规则从 baseline.json 推出（不取自运行结果）；
  *   运行时（view）硬断言页面里「伴生 → 主」映射 = COMPANION_OF。另有「前端搜索读法」（不进基线，只硬断言与打印）与「组页边界自检」。
  *
  * 不进 FAMILY：与 C3a-0 一致（Playwright 驱动需要浏览器与长耗时）。
@@ -962,9 +962,9 @@ function buildAllowedChanges() {
     add(sec + '.default', base[sec].default);
     for (const k of DATAACT_BASELINE_SORT_KEYS) for (const d of ['desc', 'asc', 'cleared']) add(sec + '.' + k + '.' + d, base[sec][k][d]);   // C4c-2：只保留仍有排序按钮的 6 个键，其余 4 个键整段下线（C4C-SORT-RM）
   }
-  if (rules.length !== 34) throw new Error('C4B-SORT（收窄后）应推出 34 条登记，实得 ' + rules.length);
+  if (rules.length !== 28) throw new Error('C4B-SORT（收窄后，R2c 起再去掉 updated_at）应推出 28 条登记，实得 ' + rules.length);
   if (JSON.stringify(unchanged.slice().sort()) !== JSON.stringify(C4B_SORT_UNCHANGED.slice().sort())) throw new Error('C4B-SORT 不变的序列应恰为 ' + C4B_SORT_UNCHANGED.join('、') + '，实得 ' + unchanged.join('、'));
-  const fams = [{ id: 'C4B-SORT', source: 'C4b：伴生紧跟主模型、排序作用于主模型（方案 §3.4；按规则由 baseline.json 推出，COMPANION_OF 手写）；C4c-2 收窄到仍有排序按钮的 6 个键', title: 'sort / sortRendered 序列按组展开', rules }];
+  const fams = [{ id: 'C4B-SORT', source: 'C4b：伴生紧跟主模型、排序作用于主模型（方案 §3.4；按规则由 baseline.json 推出，COMPANION_OF 手写）；C4c-2 收窄到仍有排序按钮的 6 个键；R2c 用户 12-07 在场裁定删 updated_at 排序键后为 5 个键（updated_at 另见 R2C-SORT-RM）', title: 'sort / sortRendered 序列按组展开', rules }];
 
   // ---- C4c-2 登记（Q5 / A.4）：每族由规则从 baseline.json 推出，条数硬断言；不取运行结果 ----
   const pre = (p) => '^' + p.split('.').join('\\.') + '$';
@@ -1026,11 +1026,15 @@ function buildAllowedChanges() {
   for (const role of ROLES) for (const id of MODEL_IDS) if (cellAt('rowExtras', role, id, 'iteration-badge').present) iter.push({ pathRe: pre('rowExtras.' + role + '.' + id + '.iteration-badge'), expect: { eq: { present: false, handler: '', enabled: false } } });
   if (iter.length !== 24) throw new Error('C4C-ITER 应推出 24 条登记，实得 ' + iter.length);
   // C4C-SORT-RM（方案 §3.4 可排序清单）：四个键不再提供排序入口，sort.<k> / sortRendered.<k> 整段下线
-  const removedKeys = SORT_KEYS.filter(k => !DATAACT_SORT_KEYS.includes(k));
+  const removedKeys = SORT_KEYS.filter(k => !DATAACT_SORT_KEYS.includes(k) && k !== 'updated_at');   // updated_at 由 R2C-SORT-RM 另登（R2c 用户 12-07 在场裁定删工具条排序键），不混进 C4c-2 的四个键
   if (JSON.stringify(removedKeys) !== JSON.stringify(['table_comment', 'biz_owner', 'update_cycle', 'archived_task_count'])) throw new Error('下线的排序键应恰为 table_comment / biz_owner / update_cycle / archived_task_count，实得 ' + removedKeys.join(','));
   const sortRm = [];
   for (const sec of ['sort', 'sortRendered']) for (const k of removedKeys) { if (!base[sec][k]) throw new Error('基线缺 ' + sec + '.' + k); sortRm.push({ pathRe: pre(sec + '.' + k), expect: { absent: true } }); }
   if (sortRm.length !== 8) throw new Error('C4C-SORT-RM 应推出 8 条登记，实得 ' + sortRm.length);
+  // R2C-SORT-RM（R2c，用户 12-07 在场裁定：删工具条排序键 updated_at / domain）：基线里有 updated_at 的整段排序序列，页面不再提供入口；domain 基线里本来没有，不登记
+  const r2cSortRm = [];
+  for (const sec of ['sort', 'sortRendered']) { if (!base[sec].updated_at) throw new Error('基线缺 ' + sec + '.updated_at'); r2cSortRm.push({ pathRe: pre(sec + '.updated_at'), expect: { absent: true } }); }
+  if (r2cSortRm.length !== 2) throw new Error('R2C-SORT-RM 应推出 2 条登记，实得 ' + r2cSortRm.length);
   // C7 P1：旧任务动作降为普通目录定位，保留原始查询串。编辑深链仍开编辑弹窗并清地址。
   const directoryDeepLink = (search, modal = null, target = null) => ({
     finalPath: 'Model_Center.html', finalSearch: search, urlSearchEmpty: search === '', modal, targetModelId: target, noticeShown: false,
@@ -1054,12 +1058,13 @@ function buildAllowedChanges() {
     { id: 'C5B-MENU', source: 'C5b-1：行菜单词表改版（冻结做法 F1 / F2；期望由 expectedCells 手写、能力取自旧基线、种类取自夹具）', title: '新词表动作格 + 旧词整段下线', rules: menuRules },
     { id: 'C4C-ITER', source: 'C4c-2：方案 §3.1 / 前提更正②（行内迭代入口删除，挪进抽屉足迹区）', title: '行内迭代徽章消失', rules: iter },
     { id: 'C4C-SORT-RM', source: 'C4c-2：方案 §3.4 可排序清单（table_comment / biz_owner / update_cycle / archived_task_count 不再提供排序入口）', title: '四个排序键整段下线', rules: sortRm },
+    { id: 'R2C-SORT-RM', source: 'R2c 用户 12-07 在场裁定：删工具条排序键 updated_at（页面不再有 button[data-sort-by="updated_at"]，基线里 sort.updated_at / sortRendered.updated_at 整段下线）', title: 'updated_at 排序键整段下线', rules: r2cSortRm },
     { id: 'C7-DEEPLINK', source: 'C7-P1', title: '旧任务动作不执行，编辑深链仍打开并清参数', rules: deeplinks },
   );
-  const FAMILY_COUNTS = { 'C4B-SORT': 34, 'C4C-PU1': 42, 'C5B-MENU': 1666, 'C4C-ITER': 24, 'C4C-SORT-RM': 8, 'C7-DEEPLINK': 10 };
+  const FAMILY_COUNTS = { 'C4B-SORT': 28, 'C4C-PU1': 42, 'C5B-MENU': 1666, 'C4C-ITER': 24, 'C4C-SORT-RM': 8, 'R2C-SORT-RM': 2, 'C7-DEEPLINK': 10 };
   for (const f of fams) if (f.rules.length !== FAMILY_COUNTS[f.id]) throw new Error('登记族 ' + f.id + ' 条数应为 ' + FAMILY_COUNTS[f.id] + '，实得 ' + f.rules.length);
   const total = fams.reduce((n, f) => n + f.rules.length, 0);
-  if (total !== 1784) throw new Error('登记总数应为 1784（34 + 42 + 1666 + 24 + 8 + 10），实得 ' + total);
+  if (total !== 1780) throw new Error('登记总数应为 1780（28 + 42 + 1666 + 24 + 8 + 2 + 10），实得 ' + total);
   // 全部规则路径互不重复（原只在 --self-test-compare 里断言；R1 挪进这里，重复就抛错，每次构造登记都核）
   { const seenPaths = new Set(); for (const f of fams) for (const r of f.rules) { const key = String(r.pathRe && r.pathRe.source !== undefined ? r.pathRe.source : r.pathRe); if (seenPaths.has(key)) throw new Error('登记规则路径重复：' + key + '（族 ' + f.id + '）'); seenPaths.add(key); } }
   return fams;
@@ -1200,9 +1205,9 @@ async function readSort(page, tr) {
 // [C4c-1 读法段 R] data-act 新读法（--reading=dataact）。契约见头部「C4c DOM 契约」；合成页面与变异在文件后部「[C4c-1 自证段 S]」。
 //   R.1 常量与结构检查  R.2 页内点击读法 DESCRIBE_AND_CLICK_FN  R.3 node 侧建格  R.4 分页读取  R.5 排序读法
 // =============================================================================================
-/** 契约 12：排序按钮的 8 个键（与顺序无关）。基线只有其中 6 个（其余 4 个基线键下线、domain / acceptance_at 基线里没有，由 C4c-2 登记） */
-const DATAACT_SORT_KEYS = ['layer', 'table_name', 'status', 'acceptance_at', 'tech_owner', 'updated_at', 'domain', 'id'];
-let DATAACT_BASELINE_SORT_KEYS = [];   // [#106 S4b2] 值 SORT_KEYS.filter(k => DATAACT_SORT_KEYS.includes(k)) 在 initDerived() 里赋；= id / layer / table_name / tech_owner / status / updated_at（6 个，自证里硬断言）
+/** 契约 12（R2c 后）：排序按钮的 6 个键（与顺序无关）。基线只有其中 5 个（acceptance_at 基线里没有，由 C4c-2 登记；其余基线键下线）。R2c（用户 12-07 在场裁定）删了工具条排序键 updated_at / domain，不再在此列 */
+const DATAACT_SORT_KEYS = ['layer', 'table_name', 'status', 'acceptance_at', 'tech_owner', 'id'];
+let DATAACT_BASELINE_SORT_KEYS = [];   // [#106 S4b2] 值 SORT_KEYS.filter(k => DATAACT_SORT_KEYS.includes(k)) 在 initDerived() 里赋；= id / layer / table_name / tech_owner / status（5 个，自证里硬断言；R2c 起不含 updated_at）
 /** 点击读法要换成记录型替身的全局函数：对应表全部键 + 行内入口函数 + 抽屉（不含旧触发函数 toggleDim*）。页面缺任何一个 → 抛错 */
 /**
  * 新词表的 10 个动作调用的全局函数（C5b-1）：openWorkbench（open / dev / 标准模型的 validate / offline / online）、openValidationModal（登记实现的验收与标准 DIM 的语义确认）、openEditModal、deleteModel。
@@ -1229,7 +1234,7 @@ async function assertCatalogStructure(page, opts = {}) {
       const sortKeys = () => Array.from(document.querySelectorAll('button[data-sort-by]')).map(b => b.dataset.sortBy);
       g('#modelListBody', () => document.getElementById('modelListBody'));
       g('#searchKeyword', () => document.getElementById('searchKeyword'));
-      g('button[data-sort-by] 恰为 8 个键（页面 ' + JSON.stringify(sortKeys()) + '）', () => { const ks = sortKeys(); return ks.length === keys.length && keys.every(k => ks.filter(x => x === k).length === 1); });
+      g('button[data-sort-by] 恰为 6 个键（页面 ' + JSON.stringify(sortKeys()) + '）', () => { const ks = sortKeys(); return ks.length === keys.length && keys.every(k => ks.filter(x => x === k).length === 1); });
       g('函数 renderModelsPage', () => typeof renderModelsPage === 'function');
       g('函数 getCatalogView', () => typeof getCatalogView === 'function');
       g('全局数组 allModelsData', () => Array.isArray(allModelsData));
@@ -1679,7 +1684,7 @@ async function readRowsFromDataAct(page, tr, ids = MODEL_IDS, opts = {}) {
   return { matrix, extras, extra };
 }
 /**
- * 排序读法（dataact）：键集 = 契约 12 的 8 个键；只对基线仍保留的 6 个键各点三次，写进 sort / sortRendered（口径不变）。
+ * 排序读法（dataact）：键集 = 契约 12 的 6 个键（R2c 后）；只对基线仍保留的 5 个键各点三次，写进 sort / sortRendered（口径不变）。
  * 同页证明：每个键每个方向再用程序方式读一次（写 currentSortBy / currentSortDir 全局后 renderModelsPage()，经 getCatalogView().orderedIds 与渲染序），
  *   与点击读到的序列逐项相等；另断言渲染序 = orderedIds（无搜索时每页 pageGroups 展平的拼接就是全集）。
  */
@@ -1687,7 +1692,7 @@ async function readSortDataAct(page, tr, opts = {}) {
   const doSettle = opts.settleFn || settle;
   const keys = await page.evaluate(() => Array.from(document.querySelectorAll('button[data-sort-by]')).map(b => b.dataset.sortBy));
   if (JSON.stringify(keys.slice().sort()) !== JSON.stringify(DATAACT_SORT_KEYS.slice().sort())) throw new Error('排序控件键集不符：页面 ' + JSON.stringify(keys) + '，契约 12 要求恰为 ' + JSON.stringify(DATAACT_SORT_KEYS));
-  if (DATAACT_BASELINE_SORT_KEYS.length !== 6) throw new Error('基线保留的排序键应为 6 个，实得 ' + DATAACT_BASELINE_SORT_KEYS.join(','));
+  if (DATAACT_BASELINE_SORT_KEYS.length !== 5) throw new Error('基线保留的排序键应为 5 个，实得 ' + DATAACT_BASELINE_SORT_KEYS.join(','));
   const ids = () => page.evaluate(() => getCatalogView().orderedIds);
   const rendered = (what) => readRenderedOrder(page, tr, what, doSettle);
   const out = {}, rend = {};
@@ -1826,10 +1831,10 @@ async function readNav(ctx) {
 /**
  * 已登记的允许差异。结构照 C3a-0：{ id, source, title, rules:[{ pathRe, expect }] }。
  * 本基线只放行两种期望：{ eq: <精确新值> } 与 { absent: true }（M3：其余类型 notIncludes / sameAsCurrent 等弱期望一律在建规则时抛错）。
- * pathRe 一律按整串匹配（比较时包成 ^(?:…)$）。C4a–C4e 只在这里追加登记（精确值），不重录 baseline.json。当前共 1785 条（R3 起，C5B-DEEPLINK 8→9；R2 起 1784，R1 起 1782，C5b-1 首版 1781），见 buildAllowedChanges（各族条数在 FAMILY_COUNTS 硬断言；C4B-SORT 34 条由基线推出，C5B-MENU 1665 条由基线 + 夹具 + expectedCells 推出）。
+ * pathRe 一律按整串匹配（比较时包成 ^(?:…)$）。C4a–C4e 只在这里追加登记（精确值），不重录 baseline.json。当前共 1780 条（R2c 起：C4B-SORT 34→28、新增 R2C-SORT-RM 2 条；此前 R3 起 1785，R2 起 1784，R1 起 1782，C5b-1 首版 1781），见 buildAllowedChanges（各族条数在 FAMILY_COUNTS 硬断言；C4B-SORT 28 条由基线推出，C5B-MENU 1666 条由基线 + 夹具 + expectedCells 推出）。
  * --self-test-compare 会对每条登记规则做逐条自证（节点在基线里存在 / 期望新值放行 / 第三个值判红）。
  */
-let ALLOWED_CHANGES = null;   // C4b：C4B-SORT（当时 58 条，现 34 条，由基线按规则推出）；[#106 S4b2] 值 buildAllowedChanges() 在 initDerived() 里赋（它读 baseline.json，路径在 ready 之后才有）
+let ALLOWED_CHANGES = null;   // C4b：C4B-SORT（当时 58 条，现 28 条，由基线按规则推出）；[#106 S4b2] 值 buildAllowedChanges() 在 initDerived() 里赋（它读 baseline.json，路径在 ready 之后才有）
 
 const escRe = (s) => s.replace(/[.+?^${}()|[\]\\]/g, (c) => '\\' + c);
 const exactRe = (p) => '^' + escRe(p) + '$';
@@ -1870,7 +1875,7 @@ const COMPILED_RULES = new WeakMap();
 const nodeCandidates = (d) => { const c = [d]; for (let i = 0; i < d.length; i++) if (d[i] === '.') c.push(d.slice(0, i)); return c; };
 function compareBaselines(base, cur, allowChanges = ALLOW_CHANGES, allowed0 = ALLOWED_CHANGES) {
   const diffs = deepDiff(cur, base).filter(d => !d.startsWith('meta.') && !d.startsWith('allowedChanges'));
-  // M3：整串匹配。编译结果按规则表对象缓存（C5b-1：规则 1785 条，自证里每条规则要比较多次，逐次重编译太慢）；规则表在自证里不会被原地改动
+  // M3：整串匹配。编译结果按规则表对象缓存（C5b-1 起规则上千条，现 1780 条，自证里每条规则要比较多次，逐次重编译太慢）；规则表在自证里不会被原地改动
   let rules = COMPILED_RULES.get(allowed0);
   if (!rules) { rules = allowed0.flatMap(a => a.rules.map(r => { assertExpectAllowed(a.id, r.expect); return { id: a.id, re: new RegExp('^(?:' + r.pathRe + ')$'), expect: r.expect }; })); COMPILED_RULES.set(allowed0, rules); }
   const real = [], allowed = [], cache = new Map(), hitKeys = new Set();
@@ -1968,7 +1973,7 @@ function selfTestCompare() {
   const literalOf = (re) => { const m = /^\^((?:[^\\.*+?()[\]{}|^$]|\\\.)*)\$$/.exec(re); return m ? m[1].replace(/\\\./g, '.') : null; };
   const proveRules = (list, tag, chk = check) => {
     const allRules = list.flatMap(a => a.rules.map(r => ({ id: a.id, pathRe: r.pathRe, re: new RegExp('^(?:' + r.pathRe + ')$'), expect: r.expect })));
-    // C5b-1：规则多到 1785 条，逐条扫全部叶子太慢——pathRe 是「整串字面路径」（只含转义的点）时直接还原路径；带捕获组的合成规则仍走叶子扫描。
+    // C5b-1 起：规则多到 1780 条（现值），逐条扫全部叶子太慢——pathRe 是「整串字面路径」（只含转义的点）时直接还原路径；带捕获组的合成规则仍走叶子扫描。
     //   新键规则（旧基线里没有这个键，例如新词表的 open / dev / offline / online 格）：路径在基线里找不到，但父节点存在 → 在副本的父节点上加入这个键来证明（放行 / 默认模式判红 / 第三个值判红）。
     for (const r of allRules) {
       let P = null, m = null, isNew = false;
@@ -1992,9 +1997,9 @@ function selfTestCompare() {
     return allRules.length;
   };
   const provedReal = proveRules(ALLOWED_CHANGES, 'ALLOWED_CHANGES');   // C4b 起 C4B-SORT，C5b-1 起共 6 族（C7），每条被逐条自证（节点存在 / 期望新值放行 / 第三个值判红）
-  check('登记共 1784 条（34 + 42 + 1666 + 24 + 8 + 10）', provedReal === 1784);
-  { const want = { 'C4B-SORT': 34, 'C4C-PU1': 42, 'C5B-MENU': 1666, 'C4C-ITER': 24, 'C4C-SORT-RM': 8, 'C7-DEEPLINK': 10 };
-    check('登记族恰为 6 个且各族条数 = 34 / 42 / 1666 / 24 / 8 / 10', JSON.stringify(ALLOWED_CHANGES.map(a => a.id + ':' + a.rules.length)) === JSON.stringify(Object.keys(want).map(k => k + ':' + want[k]))); }
+  check('登记共 1780 条（28 + 42 + 1666 + 24 + 8 + 2 + 10）', provedReal === 1780);
+  { const want = { 'C4B-SORT': 28, 'C4C-PU1': 42, 'C5B-MENU': 1666, 'C4C-ITER': 24, 'C4C-SORT-RM': 8, 'R2C-SORT-RM': 2, 'C7-DEEPLINK': 10 };
+    check('登记族恰为 7 个且各族条数 = 28 / 42 / 1666 / 24 / 8 / 2 / 10', JSON.stringify(ALLOWED_CHANGES.map(a => a.id + ':' + a.rules.length)) === JSON.stringify(Object.keys(want).map(k => k + ':' + want[k]))); }
   { // C5B-MENU 的条数手算核对（不经推导路径）：旧词 5 个 × 8 角色 × 20 模型 = 800 条 absent；新词 open / dev / offline / online 4 个 × 8 角色 × 20 模型 = 640 条 eq；
     //   其余 226 条是新旧都有的词里格不同的。C7 #60 的语义确认由可点变置灰，新增一项。
     const rs = ALLOWED_CHANGES.find(a => a.id === 'C5B-MENU').rules;
@@ -2007,7 +2012,8 @@ function selfTestCompare() {
     check('C5B-MENU：保留词登记数与手算表一致，实得 ' + JSON.stringify(observed), deepEqual(observed, per) && Object.values(per).reduce((x, y) => x + y, 0) === 226);
   }
   { const cs = ALLOWED_CHANGES.find(a => a.id === 'C4B-SORT'); const regPaths = cs.rules.map(r => r.pathRe.replace(/^\^|\$$/g, '').replace(/\\(.)/g, '$1')); check('C4B-SORT 登记的路径恰为 sort / sortRendered 段，不含不变的 4 条', regPaths.every(p => /^(sort|sortRendered)\./.test(p)) && C4B_SORT_UNCHANGED.every(p => !regPaths.includes(p)));
-    check('C4B-SORT 只登记仍有排序按钮的 6 个键（不含四个下线键）', regPaths.every(p => !/\.(table_comment|biz_owner|update_cycle|archived_task_count)\./.test(p)) && regPaths.some(p => /\.updated_at\./.test(p)) && regPaths.some(p => /\.status\./.test(p))); }
+    check('C4B-SORT 只登记仍有排序按钮的 5 个键（不含四个下线键，R2c 起也不含 updated_at）', regPaths.every(p => !/\.(table_comment|biz_owner|update_cycle|archived_task_count|updated_at)\./.test(p)) && regPaths.some(p => /\.status\./.test(p)));
+    check('R2C-SORT-RM 恰登记 sort.updated_at 与 sortRendered.updated_at 两条 absent（R2c 用户 12-07 在场裁定删工具条排序键）', JSON.stringify(ALLOWED_CHANGES.find(a => a.id === 'R2C-SORT-RM').rules.map(r => r.pathRe + '|' + JSON.stringify(r.expect))) === JSON.stringify(['^sort\\.updated_at$|{"absent":true}', '^sortRendered\\.updated_at$|{"absent":true}'])); }
   { // 手写抽查（不经 buildAllowedChanges 的推导路径）：PU1 / D18 / DEAD / ITER / SORT-RM 的取值
     const find = (fam, p) => { const a = ALLOWED_CHANGES.find(x => x.id === fam); const r = a && a.rules.find(x => x.pathRe === '^' + p.split('.').join('\\.') + '$'); return r ? r.expect : null; };
     check('PU1：admin 伴生 #53 的 delete → 置灰「伴生表随主表管理」（2026-11-29 C5b-1 由「伴生表随主模型的变更追踪开关增删」改）', deepEqual(find('C4C-PU1', 'matrix.admin.53.delete'), { eq: { present: true, enabled: false, reason: '伴生表随主表管理', inert: true } }));
@@ -2643,7 +2649,7 @@ async function selfTestDataAct() {
       check('入口：open-drawer 的 data-model-id 与所在行不符抛错', /data-model-id/.test(throws(() => buildRowExtrasFromDataEntry([{ entry: 'open-drawer', modelId: '8', calls: okCall('openModelDrawer', [8, '$element']) }], 7)) || ''));
       check('入口：入口调用了别的函数抛错（design-notes 实际调抽屉）', /应调用 showDesignNotesPopover/.test(throws(() => buildRowExtrasFromDataEntry([{ entry: 'design-notes', calls: okCall('openModelDrawer', [7, '$element']) }], 7)) || ''));
       check('PROBE_NAMES_DATAACT 覆盖实际使用的行内动作和入口，排除已删除的迭代历史与旧处理函数', deepEqual(PROBE_NAMES_DATAACT, [...DATAACT_ACTION_FUNCS, 'showDesignNotesPopover', 'openModelDrawer']) && ![...TRIGGER_CALLS, 'openDimETLModal', 'openDDLModal', 'viewModelChangeLogs', 'openDimConfigViewModal', 'viewIterationHistory'].some(f => PROBE_NAMES_DATAACT.includes(f)));
-      check('基线保留的排序键恰为 6 个：id / layer / table_name / tech_owner / status / updated_at', JSON.stringify(DATAACT_BASELINE_SORT_KEYS) === '["id","layer","table_name","tech_owner","status","updated_at"]' && DATAACT_SORT_KEYS.length === 8, JSON.stringify(DATAACT_BASELINE_SORT_KEYS));
+      check('基线保留的排序键恰为 5 个：id / layer / table_name / tech_owner / status（R2c 起不含 updated_at），页面键集 6 个', JSON.stringify(DATAACT_BASELINE_SORT_KEYS) === '["id","layer","table_name","tech_owner","status"]' && DATAACT_SORT_KEYS.length === 6, JSON.stringify(DATAACT_BASELINE_SORT_KEYS));
       check('ACTS 恰为 10 个动作词（open / dev / validate / validate-structure / validate-data / validate-semantic / edit-info / offline / online / delete），与旧词表 LEGACY_ACTS 的交集恰为 6 个（旧词 11 = 保留 6 + 删除 5；新词 10 = 保留 6 + 新增 4）', JSON.stringify(ACTS) === '["open","dev","validate","validate-structure","validate-data","validate-semantic","edit-info","offline","online","delete"]' && ACTS.filter(a => LEGACY_ACTS.includes(a)).length === 6 && NEW_WORDS.every(a => ACTS.includes(a) && !LEGACY_ACTS.includes(a)) && REMOVED_WORDS.every(a => LEGACY_ACTS.includes(a) && !ACTS.includes(a)));
       // 预筛 H2：原始参数类别
       const rawCall = (raw, args) => ({ fn: 'openDDLModal', args, raw });
@@ -2883,7 +2889,7 @@ async function selfTestDataAct() {
       const honest = await sortRun({});
       const idDesc = [101, 26, 25, 24, 23, 22, 21, 20, 18, 19, 17, 16, 14, 15, 13, 12, 11], idAsc = [11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 101];   // C5b-1：合成页多了 #25 / #26 两个主模型，共 17 个条目（15 个旧的 + 2 个）
       check('排序读法（诚实页面）：default / id.desc / id.asc / id.cleared 等于手写序列（伴生紧跟主模型）', deepEqual(honest.sort.default, idAsc) && deepEqual(honest.sort.id.desc, idDesc) && deepEqual(honest.sort.id.asc, idAsc) && deepEqual(honest.sort.id.cleared, idAsc), JSON.stringify(honest.sort.id.desc));
-      check('排序读法：键集 = 6 个基线保留键 + default；渲染序列 = orderedIds；每个键三态都读到', Object.keys(honest.sort).join() === ['default', ...DATAACT_BASELINE_SORT_KEYS].join() && deepEqual(honest.sort, honest.sortRendered) && DATAACT_BASELINE_SORT_KEYS.every(k => ['desc', 'asc', 'cleared'].every(d => honest.sort[k][d].length === 17)));
+      check('排序读法：键集 = 5 个基线保留键 + default；渲染序列 = orderedIds；每个键三态都读到', Object.keys(honest.sort).join() === ['default', ...DATAACT_BASELINE_SORT_KEYS].join() && deepEqual(honest.sort, honest.sortRendered) && DATAACT_BASELINE_SORT_KEYS.every(k => ['desc', 'asc', 'cleared'].every(d => honest.sort[k][d].length === 17)));
       check('排序读法：tech_owner.desc 手写序列（甲 > 乙 > 丙 > 丁 按码点降序，同值保持原序，伴生紧跟）', deepEqual(honest.sort.tech_owner.desc, [12, 16, 21, 101, 14, 15, 20, 24, 13, 17, 22, 11, 18, 19, 23, 25, 26]), JSON.stringify(honest.sort.tech_owner.desc));
       for (const [code, label, cfg, re] of [['sortSplit', '点击不写 currentSortBy / currentSortDir（渲染用私有状态）', { mut: 'sortSplit' }, /渲染序列 ≠ orderedIds|点击读到/], ['sortKeys', '排序按钮只有 7 个键', { mut: 'sortKeys' }, /目录页结构或全局已改.*button\[data-sort-by\]/], ['sortKeyMap', 'M3：点 layer 键实际按 status 排（全局同步写错）', { mut: 'sortKeyMap' }, /点击读到的 orderedIds ≠ 程序方式/], ['sortDirFlip', 'M3：第一次点得 asc（方向反了）', { mut: 'sortDirFlip' }, /点击读到的 orderedIds ≠ 程序方式/], ['noSortGlobal', 'M3：页面没有 currentSortBy 全局', { mut: 'noSortGlobal' }, /目录页结构或全局已改.*currentSortBy/], ['stickySort', '37-R M2：currentSortBy 写入有效但无法恢复成原值', { mut: 'stickySort' }, /currentSortBy 恢复后回读不等/], ['readonlySort', '37 H2：currentSortBy 是只读 getter（页面用私有状态排序）', { mut: 'readonlySort' }, /目录页结构或全局已改.*currentSortBy（须可写/]]) {
         let err = null; try { await sortRun(cfg); } catch (e) { err = e; }
@@ -3220,7 +3226,7 @@ async function mainSelfTestProbe(dbPath) {
     await runStruct('H1 对照（不注入）', null, null);
     await runStruct('H1 getSortedModels 赋成 undefined', () => { window.getSortedModels = undefined; }, /目录页结构或全局已改，按 C4c DOM 契约（驱动头部）核对页面后再比较：缺 函数 getSortedModels/);
     await runStruct('H1 getCatalogView 赋成 undefined', () => { window.getCatalogView = undefined; }, /目录页结构或全局已改，按 C4c DOM 契约（驱动头部）核对页面后再比较：缺 函数 getCatalogView/);
-    await runStruct('H1 删掉全部 button[data-sort-by]', () => { document.querySelectorAll('button[data-sort-by]').forEach(e => e.remove()); }, /目录页结构或全局已改，按 C4c DOM 契约（驱动头部）核对页面后再比较：缺 button\[data-sort-by\] 恰为 8 个键/);
+    await runStruct('H1 删掉全部 button[data-sort-by]', () => { document.querySelectorAll('button[data-sort-by]').forEach(e => e.remove()); }, /目录页结构或全局已改，按 C4c DOM 契约（驱动头部）核对页面后再比较：缺 button\[data-sort-by\] 恰为 6 个键/);
     await run('对照（不注入）', null, null);
     await run('catalogToggleMenu 换成空函数（⋯ / 验收菜单打不开）', () => { window.catalogToggleMenu = function () {}; }, /菜单没打开/);
     await run('行 #50 的 ⋯ 触发按钮删掉', () => { const o = window.renderModelsPage; window.renderModelsPage = function () { o.apply(this, arguments); const b = document.querySelector('#modelListBody [data-id="50"] [data-menu="more"]'); if (b) b.remove(); }; }, /结构缺失/);

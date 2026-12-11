@@ -145,7 +145,7 @@ async function loginPage(browser, token) {
     const consoleErrors = [];
     // "Failed to load resource" 这类浏览器原生控制台报错，URL 不在 m.text() 里（Chrome 只给固定文案
     // "Failed to load resource: the server responded with a status of 403 (Forbidden)"），要靠
-    // m.location().url 才能定位到底是哪个请求——同时记两者，供调用方按 URL 精确过滤已知噪音。
+    // m.location().url 才能定位到底是哪个请求——同时记两者，失败时据此定位（#249 起不再有按 URL 过滤的已知噪音）。
     page.on('console', m => { if (m.type() === 'error') { const loc = (m.location && m.location()) || {}; consoleErrors.push(m.text() + (loc.url ? ` @ ${loc.url}` : '')); } });
     page.on('pageerror', e => consoleErrors.push('pageerror: ' + e.message));
     await page.goto(`${BASE_URL}/login.html`);
@@ -390,8 +390,7 @@ async function main() {
                 must(capsProbePending.myRowDevStatus === 'pending', `T1-pending 前置：本人在册且 dev_status 精确为 pending（隔离"自己未交付"这一条件），实得=${capsProbePending.myRowDevStatus}`);
                 must(capsProbePending.statusAllowed === true, `T1-pending 前置：主状态应在允许族 SI_AMEND_STATUSES 内（证明按钮隐藏不是因为"主状态不允许"），实得 statusAllowed=${capsProbePending.statusAllowed}（issueStatus=${capsProbePending.issueStatus}）`);
                 must(capsProbePending.drawerTitleText.length > 0, 'T1-pending 前置：详情标题已渲染（详情页真实加载完成，非空白页）');
-                const unexpectedErrorsPending = page._consoleErrors.filter(e => !e.includes('intake-liaisons'));
-                must(unexpectedErrorsPending.length === 0, `T1-pending 前置：控制台无（本用例相关的）报错，已过滤已知无关噪音 intake-liaisons 403，实得=${JSON.stringify(unexpectedErrorsPending)}`);
+                must(page._consoleErrors.length === 0, `T1-pending 前置：控制台无报错（#249 起非 admin 不再请求 intake-liaisons，无需过滤任何噪音），实得=${JSON.stringify(page._consoleErrors)}`);
                 const visiblePending = await page.locator('#siDActions button:has-text("撤回提交")').count();
                 must(visiblePending === 0, 'T1 本人 pending（未提交，主状态已在允许族内）「撤回提交」按钮不可见');
                 await page.close();
@@ -414,13 +413,9 @@ async function main() {
                 must(capsProbe.hasSiCaps === true, 'T1【判别力】详情加载成功——siCaps 已是对象（页面未炸，非静默失败）');
                 must(capsProbe.myRowIsNull === true && capsProbe.isRosterMember === false, `T1【判别力】siCaps.myRow 精确为 null 且 isRosterMember=false（登录人确未进花名册），实得=${JSON.stringify(capsProbe)}`);
                 must(capsProbe.drawerTitleText.length > 0, 'T1【判别力】详情标题已渲染（详情页真实加载完成，非空白页）');
-                // [实测发现·与本次改动无关的既有行为] 页面无条件请求 GET /api/sys-issues/intake-liaisons
-                // （供受理人下拉选项用，与撤回功能无关），该端点对非 admin/协调人角色恒 403——每个普通
-                // 开发账号访问任意详情页都会打这一条，与本用例是否在册无关。过滤掉这条已知噪音，其余
-                // 任何报错仍应为零（真正区分"页面渲染是否正常"与"这条已知的、页面自身早已优雅处理的
-                // 403"）。
-                const unexpectedErrors = page._consoleErrors.filter(e => !e.includes('intake-liaisons'));
-                must(unexpectedErrors.length === 0, `T1【判别力】详情加载期间控制台无（本用例相关的）报错，已过滤已知无关噪音 intake-liaisons 403，实得=${JSON.stringify(unexpectedErrors)}（原始=${JSON.stringify(page._consoleErrors)}）`);
+                // #249：原「页面无条件请求 intake-liaisons、非 admin 恒 403」的过滤已撤——Sys_Iteration 初始化只在
+                // isAdmin() 时预取该端点，非 admin 零请求，console 里没有这条 403，全部报错计入。
+                must(page._consoleErrors.length === 0, `T1【判别力】详情加载期间控制台无报错（#249 起非 admin 不再请求 intake-liaisons，无需过滤任何噪音），实得=${JSON.stringify(page._consoleErrors)}`);
                 const visible = await page.locator('#siDActions button:has-text("撤回提交")').count();
                 must(visible === 0, 'T1【判别力】主状态允许（待验证）但登录人未进花名册——「撤回提交」按钮不可见（隔离"未在册"这一条件，非"主状态不允许"）');
                 await page.close();

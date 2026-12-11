@@ -172,15 +172,9 @@ function futureEstStr() {
     const p = (n) => String(n).padStart(2, '0');
     return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
-// [补丁 AD·AD4] 403 放行理由：Sys_Iteration.html:1005 明文登记的既有平台行为——页面初始化无条件调用
-// GET /sys-issues/intake-liaisons（admin-only），非 admin 账号（本文件 T5/T10 用开发/受理人账号打开
-// 详情页）必 403，siLoadIntakeLiaisons 对此静默容错（不清空/不报错，功能不受影响）。诊断脚本
-// E:/tmp/lt0907-s1c-diag-403.js 已实测复现，与 config 改动无关（该行为在改动前已存在），故本文件
-// 统一放行，不是本批新增噪音。**只放行这一个端点的 403**——按 URL 片段 + 状态码双重精确匹配，不再
-// 用裸状态码正则模糊吞掉被测端点自身的 400/403/404/409（那些正是"前端不会发错"的证据信号）。
-function filterExpectedConsoleErrors(errors) {
-    return (errors || []).filter(e => !(/403/.test(e.text) && /\/sys-issues\/intake-liaisons(?:$|[?#])/.test(e.url)));
-}
+// #249：原 [补丁 AD·AD4] 的 intake-liaisons 403 放行（filterExpectedConsoleErrors）已撤——Sys_Iteration 初始化
+// 只在 isAdmin() 时预取该 admin-only 端点，非 admin 账号（本文件 T5/T10 用开发/受理人账号打开详情页）零请求，
+// console 里没有这条 403；各断言点直接取 page._consoleErrors 全量，不再有任何 403 放行。
 
 // [S1d·513 附带建议·AF7-c 加固] 判断 JSON.parse 结果是否为可安全参与 `in` 运算的非数组对象——
 // 512 批的"ParseOk"判据只要求 `!== null`，若 postData 恰好是合法 JSON 原始值（数字/字符串/布尔），
@@ -830,7 +824,7 @@ async function main() {
         } else {
             must(false, '[AF1 硬门] 所有权核验未通过——不登记（不删除任何行，即便留下测试脏数据）；需人工核实 T1 建单流程是否有回归');
         }
-        const t1Errors = filterExpectedConsoleErrors(page1._consoleErrors);
+        const t1Errors = page1._consoleErrors;
         await shotOnFail(page1, t1Errors.length === 0, 't1-console-clean', `T1 全程无非预期 console error（实得 ${t1Errors.length} 个）${t1Errors.length ? '：' + JSON.stringify(t1Errors) : ''}`);
         await page1.close();
 
@@ -865,7 +859,7 @@ async function main() {
         await shotOnFail(page2, modalClosedT2 === 0, 't2-modal-closed', '选定风险等级后受理提交成功，弹窗关闭');
         const row2 = await dbGet('SELECT status, risk_level FROM sys_issues WHERE id=?', [id2]);
         await shotOnFail(page2, !!row2 && row2.status === '待处理' && row2.risk_level === '一级', 't2-db-accepted', `库内 status=待处理 ∧ risk_level=一级（实得=${JSON.stringify(row2)}）`);
-        const t2Errors = filterExpectedConsoleErrors(page2._consoleErrors);
+        const t2Errors = page2._consoleErrors;
         await shotOnFail(page2, t2Errors.length === 0, 't2-console-clean', `T2 全程无非预期 console error（实得 ${t2Errors.length} 个）${t2Errors.length ? '：' + JSON.stringify(t2Errors) : ''}`);
         await page2.close();
 
@@ -894,7 +888,7 @@ async function main() {
         // 这两条会从 pass 变 fail。
         await shotOnFail(page4, !/执行方式/.test(kvText4), 't4-kv-no-exec-mode', '详情 kv 不再显示「执行方式」行（#56 契约已下线）');
         await shotOnFail(page4, !/乙方名称/.test(kvText4), 't4-kv-no-vendor-name', '详情 kv 不再显示「乙方名称」行（#56 契约已下线）');
-        const t4Errors = filterExpectedConsoleErrors(page4._consoleErrors);
+        const t4Errors = page4._consoleErrors;
         await shotOnFail(page4, t4Errors.length === 0, 't4-console-clean', `T4 全程无非预期 console error（实得 ${t4Errors.length} 个）`);
         await page4.close();
 
@@ -945,7 +939,7 @@ async function main() {
         await shotOnFail(page5, !!devAssigneeRow && devAssigneeRow.dev_status === 'no_code' && devAssigneeRow.no_code_reason === validReason, 't5-db-no-code', `库内 dev_status=no_code ∧ no_code_reason 逐字匹配（实得=${JSON.stringify(devAssigneeRow)}）`);
         const row5 = await dbGet('SELECT status FROM sys_issues WHERE id=?', [id5]);
         await shotOnFail(page5, !!row5 && row5.status === '待验证', 't5-db-status-verify', `库内主状态 status=待验证（唯一开发成员已完成，实得=${row5 && row5.status}）`);
-        const t5Errors = filterExpectedConsoleErrors(page5._consoleErrors);
+        const t5Errors = page5._consoleErrors;
         await shotOnFail(page5, t5Errors.length === 0, 't5-console-clean', `T5 全程无非预期 console error（实得 ${t5Errors.length} 个）${t5Errors.length ? '：' + JSON.stringify(t5Errors) : ''}`);
         await page5.close();
 
@@ -988,7 +982,7 @@ async function main() {
         await shotOnFail(page5b, modalClosed10 === 0, 't5b-10-emoji-accepted', '10 个补充平面字符（码点=10）应被接受，弹窗关闭');
         const devRow5b = await dbGet(`SELECT dev_status, no_code_reason FROM sys_issue_dev_assignees WHERE issue_id=? AND user_id=?`, [id5b, DEV_ID]);
         await shotOnFail(page5b, !!devRow5b && devRow5b.dev_status === 'no_code' && devRow5b.no_code_reason === tenEmoji, 't5b-10-emoji-db', `10 个 emoji 提交成功落库 no_code_reason 逐字匹配（实得=${JSON.stringify(devRow5b)}）`);
-        const t5bErrors = filterExpectedConsoleErrors(page5b._consoleErrors);
+        const t5bErrors = page5b._consoleErrors;
         await shotOnFail(page5b, t5bErrors.length === 0, 't5b-console-clean', `T5b 全程无非预期 console error（实得 ${t5bErrors.length} 个）`);
         await page5b.close();
 
@@ -1075,7 +1069,7 @@ async function main() {
         }
         await shotOnFail(page5c, toastAppeared2 && (toastCk2 || '').includes('已确认生产操作范围'), 't5c-checkbox2-missing-toast', `漏勾"已确认生产操作范围"应提示对应文案（toast 已出现=${toastAppeared2}，实得="${toastCk2}"）`);
         await shotOnFail(page5c, submitReqCount2 === 0, 't5c-checkbox2-missing-zero-requests', `漏勾第二个确认框时未发出 submit 请求（实得请求数=${submitReqCount2}）`);
-        const t5cErrors = filterExpectedConsoleErrors(page5c._consoleErrors);
+        const t5cErrors = page5c._consoleErrors;
         await shotOnFail(page5c, t5cErrors.length === 0, 't5c-console-clean', `T5c 全程无非预期 console error（实得 ${t5cErrors.length} 个）`);
         await page5c.close();
 
@@ -1125,7 +1119,7 @@ async function main() {
         let tlPayload6r = null;
         try { tlPayload6r = tlRow6r && JSON.parse(tlRow6r.payload_json); } catch (_) { /* 解析失败留 null，下方按 !! 判红 */ }
         await shotOnFail(page6, !!tlPayload6r && tlPayload6r.online_mode === 'release', 't6r-timeline-payload-online-mode', `release 分支本次验收事件 payload_json.online_mode='release'（实得=${JSON.stringify(tlPayload6r)}）`);
-        const t6rErrors = filterExpectedConsoleErrors(page6._consoleErrors);
+        const t6rErrors = page6._consoleErrors;
         await shotOnFail(page6, t6rErrors.length === 0, 't6r-console-clean', `T6r 全程无非预期 console error（实得 ${t6rErrors.length} 个）`);
         await page6.close();
 
@@ -1168,7 +1162,7 @@ async function main() {
         let tlPayload6d = null;
         try { tlPayload6d = tlRow6d && JSON.parse(tlRow6d.payload_json); } catch (_) { /* 解析失败留 null */ }
         await shotOnFail(page6b, !!tlPayload6d && tlPayload6d.online_mode === 'direct', 't6d-timeline-payload-online-mode', `direct 分支本次验收事件 payload_json.online_mode='direct'（实得=${JSON.stringify(tlPayload6d)}）`);
-        const t6dErrors = filterExpectedConsoleErrors(page6b._consoleErrors);
+        const t6dErrors = page6b._consoleErrors;
         await shotOnFail(page6b, t6dErrors.length === 0, 't6d-console-clean', `T6d 全程无非预期 console error（实得 ${t6dErrors.length} 个）`);
         await page6b.close();
 
@@ -1223,7 +1217,7 @@ async function main() {
         const impOnlineModeCount = await page7.locator('input[name="si-accept-online-mode"]').count();
         await shotOnFail(page7, impOnlineModeCount === 0, 't7-improvement-no-online-mode', `improvement 验收弹层不出现 online_mode 单选（实得 ${impOnlineModeCount} 个）`);
         // 不点确定/不提交——本组只测弹层字段存在性，直接关页即可，不需要真正走完 accept 流程。
-        const t7Errors = filterExpectedConsoleErrors(page7._consoleErrors);
+        const t7Errors = page7._consoleErrors;
         await shotOnFail(page7, t7Errors.length === 0, 't7-console-clean', `T7 全程无非预期 console error（实得 ${t7Errors.length} 个）`);
         await page7.close();
 
@@ -1241,7 +1235,7 @@ async function main() {
         await shotOnFail(page8, /配置变更/.test(typeCardText), 't8-type-card-config-label', `类型卡文案含「配置变更」（实得片段="${typeCardText.slice(0, 200)}"）`);
         const filterOptTexts = await page8.locator('#siFType option').allTextContents();
         await shotOnFail(page8, filterOptTexts.some(t => t.includes('配置变更')), 't8-filter-dropdown-config', `类型筛选下拉含「配置变更」（实得选项=${JSON.stringify(filterOptTexts)}）`);
-        const t8Errors = filterExpectedConsoleErrors(page8._consoleErrors);
+        const t8Errors = page8._consoleErrors;
         await shotOnFail(page8, t8Errors.length === 0, 't8-console-clean', `T8 全程无非预期 console error（实得 ${t8Errors.length} 个）`);
         await page8.close();
 
@@ -1255,7 +1249,7 @@ async function main() {
         await page9.waitForTimeout(700);
         const bodyText9 = await page9.locator('body').innerText().catch(() => '');
         await shotOnFail(page9, !bodyText9.includes('已生效'), 't9-dom-no-effected', '已上线 config 单详情页整页文本不含"已生效"');
-        const t9Errors = filterExpectedConsoleErrors(page9._consoleErrors);
+        const t9Errors = page9._consoleErrors;
         await shotOnFail(page9, t9Errors.length === 0, 't9-console-clean', `T9 全程无非预期 console error（实得 ${t9Errors.length} 个）`);
         await page9.close();
 
@@ -1281,7 +1275,7 @@ async function main() {
         }, idProcessingDev);
         await shotOnFail(pageDev, devPendingCheck.found && devPendingCheck.isMyPending, 't10-dev-my-pending', `开发账号：config「处理中」态单命中 siIsMyPending（实得=${JSON.stringify(devPendingCheck)}）`);
         // [补丁 AE·AE11·511-B] 此前只查过 admin 页的 console error，开发/受理人页的错误被丢弃——分别关闭前逐一检查。
-        const t10DevErrors = filterExpectedConsoleErrors(pageDev._consoleErrors);
+        const t10DevErrors = pageDev._consoleErrors;
         await shotOnFail(pageDev, t10DevErrors.length === 0, 't10-dev-console-clean', `T10 开发账号页全程无非预期 console error（实得 ${t10DevErrors.length} 个）${t10DevErrors.length ? '：' + JSON.stringify(t10DevErrors) : ''}`);
         await pageDev.close();
 
@@ -1295,7 +1289,7 @@ async function main() {
             return { found: true, isMyPending: !!siIsMyPending(item), status: item.status, is_my_intake_liaison: item.is_my_intake_liaison };
         }, idPendingLiaison);
         await shotOnFail(pageLiaison, liaisonPendingCheck.found && liaisonPendingCheck.isMyPending, 't10-liaison-my-pending', `受理人账号：config「待受理」态单命中 siIsMyPending（实得=${JSON.stringify(liaisonPendingCheck)}）`);
-        const t10LiaisonErrors = filterExpectedConsoleErrors(pageLiaison._consoleErrors);
+        const t10LiaisonErrors = pageLiaison._consoleErrors;
         await shotOnFail(pageLiaison, t10LiaisonErrors.length === 0, 't10-liaison-console-clean', `T10 受理人页全程无非预期 console error（实得 ${t10LiaisonErrors.length} 个）${t10LiaisonErrors.length ? '：' + JSON.stringify(t10LiaisonErrors) : ''}`);
         await pageLiaison.close();
 
@@ -1309,7 +1303,7 @@ async function main() {
             return { found: true, isMyPending: !!siIsMyPending(item), status: item.status };
         }, idVerifyAdmin);
         await shotOnFail(pageAdmin, adminPendingCheck.found && adminPendingCheck.isMyPending, 't10-admin-my-pending', `admin 账号：config「待验证」态单命中 siIsMyPending（实得=${JSON.stringify(adminPendingCheck)}）`);
-        const t10Errors = filterExpectedConsoleErrors(pageAdmin._consoleErrors);
+        const t10Errors = pageAdmin._consoleErrors;
         await shotOnFail(pageAdmin, t10Errors.length === 0, 't10-admin-console-clean', `T10 admin 页全程无非预期 console error（实得 ${t10Errors.length} 个）`);
         await pageAdmin.close();
 
@@ -1332,7 +1326,7 @@ async function main() {
         await page11.waitForTimeout(700);
         const hotfixBtnCountProc = await page11.locator('#siDActions button:has-text("应急上线")').count();
         await shotOnFail(page11, hotfixBtnCountProc === 0, 't11-config-processing-hidden', `config「处理中」态不应出现「应急上线」按钮（实得按钮数=${hotfixBtnCountProc}）`);
-        const t11Errors = filterExpectedConsoleErrors(page11._consoleErrors);
+        const t11Errors = page11._consoleErrors;
         await shotOnFail(page11, t11Errors.length === 0, 't11-console-clean', `T11 全程无非预期 console error（实得 ${t11Errors.length} 个）`);
         await page11.close();
 
@@ -1348,7 +1342,7 @@ async function main() {
         await page11b.waitForTimeout(700);
         const hotfixBtnCountImp = await page11b.locator('#siDActions button:has-text("应急上线")').count();
         await shotOnFail(page11b, hotfixBtnCountImp === 1, 't11-improvement-control-visible', `对照组：improvement「待上线」态 admin 仍可见「应急上线」按钮（本批未改动其行为，实得按钮数=${hotfixBtnCountImp}）`);
-        const t11bErrors = filterExpectedConsoleErrors(page11b._consoleErrors);
+        const t11bErrors = page11b._consoleErrors;
         await shotOnFail(page11b, t11bErrors.length === 0, 't11b-console-clean', `T11 improvement 对照组全程无非预期 console error（实得 ${t11bErrors.length} 个）`);
         await page11b.close();
 
@@ -1376,7 +1370,7 @@ async function main() {
         await shotOnFail(page12, !/对接人\s/.test(notifySectionConfig), 't12-config-no-relay-row', 'config 单通知区不出现「对接人 X」（relay 专属）行');
         await shotOnFail(page12, !/对接测试\s/.test(notifySectionConfig), 't12-config-no-liaison-test-row', 'config 单通知区不出现「对接测试」行');
         await shotOnFail(page12, !/上线开发\s/.test(notifySectionConfig), 't12-config-no-release-executor-row', 'config 单通知区不出现「上线开发」（上线执行专属）行');
-        const t12Errors = filterExpectedConsoleErrors(page12._consoleErrors);
+        const t12Errors = page12._consoleErrors;
         await shotOnFail(page12, t12Errors.length === 0, 't12-console-clean', `T12 全程无非预期 console error（实得 ${t12Errors.length} 个）`);
         await page12.close();
 
@@ -1411,7 +1405,7 @@ async function main() {
         must(devRowLiaisonViewCount === 1, `[T12b] 受理人视角：开发通知行本身存在（实得 ${devRowLiaisonViewCount} 行）`);
         const devBtnCountLiaisonView = devRowLiaisonViewCount === 1 ? await devRowLiaisonView.locator('button').count() : -1;
         await shotOnFail(page12Liaison, devRowLiaisonViewCount === 1 && devBtnCountLiaisonView >= 1, 't12-liaison-dev-btn-visible', `绑定受理人在「待验证」态可见开发通知操作按钮（受理人非该开发本人，行存在=${devRowLiaisonViewCount === 1}，实得按钮数=${devBtnCountLiaisonView}）`);
-        const t12LiaisonErrors = filterExpectedConsoleErrors(page12Liaison._consoleErrors);
+        const t12LiaisonErrors = page12Liaison._consoleErrors;
         await shotOnFail(page12Liaison, t12LiaisonErrors.length === 0, 't12-liaison-console-clean', `T12b 受理人视角全程无非预期 console error（实得 ${t12LiaisonErrors.length} 个）`);
         await page12Liaison.close();
 
@@ -1436,7 +1430,7 @@ async function main() {
         must(requesterRowDevCount === 1, `[T12b] 开发视角：业务方通知行本身存在（实得 ${requesterRowDevCount} 行）`);
         const requesterBtnCountDev = requesterRowDevCount === 1 ? await requesterRowDev.locator('button').count() : -1;
         await shotOnFail(page12Dev, requesterRowDevCount === 1 && requesterBtnCountDev === 0, 't12-dev-requester-btn-hidden', `在册开发看不到业务方通道操作按钮（行存在=${requesterRowDevCount === 1}，实得按钮数=${requesterBtnCountDev}）`);
-        const t12DevErrors = filterExpectedConsoleErrors(page12Dev._consoleErrors);
+        const t12DevErrors = page12Dev._consoleErrors;
         await shotOnFail(page12Dev, t12DevErrors.length === 0, 't12-dev-console-clean', `T12b 开发视角全程无非预期 console error（实得 ${t12DevErrors.length} 个）`);
         await page12Dev.close();
 
@@ -1450,7 +1444,7 @@ async function main() {
         const devRowProc = page12Proc.locator('.u-notify-row', { hasText: '开发 ' });
         const devBtnCountProc = await devRowProc.locator('button').count();
         await shotOnFail(page12Proc, devBtnCountProc >= 1, 't12-liaison-dev-btn-visible-processing', `绑定受理人在「处理中」态可见开发通知操作按钮（实得按钮数=${devBtnCountProc}）`);
-        const t12ProcErrors = filterExpectedConsoleErrors(page12Proc._consoleErrors);
+        const t12ProcErrors = page12Proc._consoleErrors;
         await shotOnFail(page12Proc, t12ProcErrors.length === 0, 't12-liaison-processing-console-clean', `T12b 处理中态受理人视角全程无非预期 console error（实得 ${t12ProcErrors.length} 个）`);
         await page12Proc.close();
 
@@ -1463,7 +1457,7 @@ async function main() {
         await page12b.waitForTimeout(700);
         const notifyHeaderBug = await page12b.locator('.u-detail-section h3:has-text("钉钉通知")').first().innerText().catch(() => '');
         await shotOnFail(page12b, notifyHeaderBug === '钉钉通知（独立·手动触发）', 't12-bug-control-layout-header', `对照组：bug 单通知面板标题仍为「钉钉通知（独立·手动触发）」（实得="${notifyHeaderBug}"）`);
-        const t12bErrors = filterExpectedConsoleErrors(page12b._consoleErrors);
+        const t12bErrors = page12b._consoleErrors;
         await shotOnFail(page12b, t12bErrors.length === 0, 't12b-console-clean', `T12 bug 对照组全程无非预期 console error（实得 ${t12bErrors.length} 个）`);
         await page12b.close();
 
@@ -1829,7 +1823,7 @@ async function main() {
         await page14kv.waitForTimeout(700);
         const kvOaText14 = await page14kv.locator('.u-kv-item:has(label:has-text("OA 流程号")) .v').innerText().catch(() => '');
         await shotOnFail(page14kv, /尚未补填 OA 号，指派开发前必填/.test(kvOaText14), 't14-kv-warning', `config 待处理态 kv「OA 流程号」显示琥珀必填告警（实得="${kvOaText14}"）`);
-        const t14kvErrors = filterExpectedConsoleErrors(page14kv._consoleErrors);
+        const t14kvErrors = page14kv._consoleErrors;
         await shotOnFail(page14kv, t14kvErrors.length === 0, 't14-kv-console-clean', `T14 kv 检查全程无非预期 console error（实得 ${t14kvErrors.length} 个）`);
         await page14kv.close();
 
@@ -1883,7 +1877,7 @@ async function main() {
         await shotOnFail(page14assign, modalStillOpenAssign14 === 1, 't14-assign-modal-still-open', '指派 409 后弹窗仍打开（未误判成功关闭）');
         // 排除本单 assign 409 的浏览器内建网络日志（判红证据本身，非页面渲染损坏；此范式原与已随
         // #56·2026-09-10 删除的 MUT5②④/MUT6 共用，删除后本处独立沿用，不再有同款可引用）。
-        const t14AssignErrors = filterExpectedConsoleErrors(page14assign._consoleErrors)
+        const t14AssignErrors = page14assign._consoleErrors
             .filter(e => !(/409/.test(e.text) && new RegExp(`/api/sys-issues/${id14}/assign`).test(e.url)));
         await shotOnFail(page14assign, t14AssignErrors.length === 0, 't14-assign-console-clean', `T14 指派 409 检查全程无非预期 console error（实得 ${t14AssignErrors.length} 个，已排除本单 assign 409 网络日志）${t14AssignErrors.length ? '：' + JSON.stringify(t14AssignErrors) : ''}`);
         await page14assign.close();
@@ -1907,7 +1901,7 @@ async function main() {
         await page14ok.waitForTimeout(600);
         const row14ok = await dbGet('SELECT status, oa_number FROM sys_issues WHERE id=?', [id14]);
         await shotOnFail(page14ok, !!row14ok && row14ok.status === '处理中' && row14ok.oa_number === '20260909401', 't14-assign-after-oa-db', `补号后指派：库内 status=处理中 ∧ oa_number 已落库（实得=${JSON.stringify(row14ok)}）`);
-        const t14OkErrors = filterExpectedConsoleErrors(page14ok._consoleErrors);
+        const t14OkErrors = page14ok._consoleErrors;
         await shotOnFail(page14ok, t14OkErrors.length === 0, 't14-ok-console-clean', `T14 补号后指派检查全程无非预期 console error（实得 ${t14OkErrors.length} 个）`);
         await page14ok.close();
 
@@ -1933,7 +1927,7 @@ async function main() {
         await page14b.waitForTimeout(200);
         const oaModalText14b = await page14b.locator('#siMBody').innerText().catch(() => '');
         await shotOnFail(page14b, /必填/.test(oaModalText14b), 't14-improvement-required-wording', `对照组：improvement OA 弹层文案仍含"必填"（实得片段="${oaModalText14b.slice(0, 120)}"）`);
-        const t14bErrors = filterExpectedConsoleErrors(page14b._consoleErrors);
+        const t14bErrors = page14b._consoleErrors;
         await shotOnFail(page14b, t14bErrors.length === 0, 't14b-console-clean', `T14 improvement 对照组全程无非预期 console error（实得 ${t14bErrors.length} 个）`);
         await page14b.close();
 
@@ -1960,7 +1954,7 @@ async function main() {
         await shotOnFail(page14c, /可选/.test(oaModalText14c) && !/必填/.test(oaModalText14c), 't14-bug-optional-wording', `对照组：bug OA 弹层文案仍为"可选"、不含"必填"（实得片段="${oaModalText14c.slice(0, 120)}"）`);
         const oaRequiredMark14c = await page14c.locator('#siMBody label:has-text("OA 流程号") .u-req').count();
         await shotOnFail(page14c, oaRequiredMark14c === 0, 't14-bug-no-required-asterisk', '对照组：bug OA 号输入框不应带必填星号（结构性豁免不变，D2）');
-        const t14cErrors = filterExpectedConsoleErrors(page14c._consoleErrors);
+        const t14cErrors = page14c._consoleErrors;
         await shotOnFail(page14c, t14cErrors.length === 0, 't14c-console-clean', `T14 bug 对照组全程无非预期 console error（实得 ${t14cErrors.length} 个）`);
         await page14c.close();
 
@@ -2053,7 +2047,7 @@ async function main() {
                 await shotOnFail(page15, memberRowVisible15, 't15-member-row-visible',
                     `⭐ 批次详情成员区出现 **#${id15} 自己那一行**且可见（按详情链接 siOpenDrawer(${id15}) 精确定位；实得可见=${memberRowVisible15}，行文本="${memberRowText15.slice(0, 80)}"）——只断「上线单成员」标题会被空成员区/未刷新面板蒙混`);
             }
-            const t15Errors = filterExpectedConsoleErrors(page15._consoleErrors);
+            const t15Errors = page15._consoleErrors;
             await shotOnFail(page15, t15Errors.length === 0, 't15-console-clean', `T15 全程无非预期 console error（实得 ${t15Errors.length} 个）`);
         } finally {
             // [补丁 AQ·codex 524 问项3] 页面单独 finally 关闭——异常时不再挂到浏览器整体退出
@@ -2119,7 +2113,7 @@ async function main() {
             const mut1NoteCount = await pageMut1.locator('#f_note').count();
             const mut1Healthy = mut1ModalOpen === 1 && mut1DirectOptCount === 1 && mut1NoteCount === 1;
             must(mut1Healthy, `[MUT1 健康检查] 变异后弹层仍正常打开∧direct 选项∧说明输入框均存在（实得 modalOpen=${mut1ModalOpen}/directCount=${mut1DirectOptCount}/noteCount=${mut1NoteCount}）`);
-            const mut1PageErrors = filterExpectedConsoleErrors(pageMut1._consoleErrors);
+            const mut1PageErrors = pageMut1._consoleErrors;
             must(mut1PageErrors.length === 0, `[MUT1 健康检查] 变异后无非预期 console error（实得 ${mut1PageErrors.length} 个）`);
         }
         await pageMut1.close();
@@ -2163,7 +2157,7 @@ async function main() {
             // siRenderActions 遍历 flows 逐动作调用都会打一条，是本变异的**预期、无害的副作用**，不是
             // 页面渲染损坏的证据，故从健康检查里精确排除这一条已知信号（[补丁 AF·AF4 ⑦] 按完整消息
             // 前缀 + 本单 type=config 上下文收窄，不会像原正则那样吞掉其他非法类型的日志）。
-            const mut2PageErrors = filterExpectedConsoleErrors(pageMut2._consoleErrors)
+            const mut2PageErrors = pageMut2._consoleErrors
                 .filter(e => !/^\[siIsDevAction\] type 缺失或非法：\s*config\s+action=/.test(e.text));
             must(mut2PageErrors.length === 0, `[MUT2 健康检查] 变异后无非预期 console error（实得 ${mut2PageErrors.length} 个，已排除本变异自身触发的 config 专属 [siIsDevAction] 防御性日志）${mut2PageErrors.length ? '：' + JSON.stringify(mut2PageErrors) : ''}`);
         }
@@ -2192,7 +2186,7 @@ async function main() {
             // [补丁 AF·AF4·512-M2 ②] 断目标：详情确实加载了目标单据（id/status/type），不是泛泛的容器存在。
             const mut3DetailInfo = await pageMut3.evaluate(() => (siDetail && siDetail.issue) ? { id: siDetail.issue.id, status: siDetail.issue.status, type: siDetail.issue.type } : null);
             must(!!mut3DetailInfo && Number(mut3DetailInfo.id) === id11PreRelease && mut3DetailInfo.status === '待上线' && mut3DetailInfo.type === 'config', `[MUT3 健康检查] 详情确实加载了目标单据（预期 id=${id11PreRelease}∧status=待上线∧type=config，实得=${JSON.stringify(mut3DetailInfo)}）`);
-            const mut3PageErrors = filterExpectedConsoleErrors(pageMut3._consoleErrors);
+            const mut3PageErrors = pageMut3._consoleErrors;
             must(mut3PageErrors.length === 0, `[MUT3 健康检查] 变异后无非预期 console error（实得 ${mut3PageErrors.length} 个）`);
         }
         await pageMut3.close();
@@ -2239,7 +2233,7 @@ async function main() {
             if (mut4JudgedRed) { pass++; } else { fail++; failDetails.push('[MUT4] 变异后未观察到判红——需人工核实'); }
             const mut4DetailInfo = await pageMut4.evaluate(() => (siDetail && siDetail.issue) ? { id: siDetail.issue.id, status: siDetail.issue.status, type: siDetail.issue.type } : null);
             must(!!mut4DetailInfo && Number(mut4DetailInfo.id) === id14 && mut4DetailInfo.type === 'config', `[MUT4 健康检查] 详情确实加载了目标单据（预期 id=${id14}∧type=config，实得=${JSON.stringify(mut4DetailInfo)}）`);
-            const mut4PageErrors = filterExpectedConsoleErrors(pageMut4._consoleErrors);
+            const mut4PageErrors = pageMut4._consoleErrors;
             must(mut4PageErrors.length === 0, `[MUT4 健康检查] 变异后无非预期 console error（实得 ${mut4PageErrors.length} 个）`);
         }
         await pageMut4.close();
@@ -2285,7 +2279,7 @@ async function main() {
             // 不是因为详情压根加载错了单据/状态，而是变异真正命中了 siNotifyStatusesFor 的目标分支。
             const mut7DetailInfo = await pageMut7.evaluate(() => (siDetail && siDetail.issue) ? { id: siDetail.issue.id, status: siDetail.issue.status, type: siDetail.issue.type } : null);
             must(!!mut7DetailInfo && Number(mut7DetailInfo.id) === id12ConfigProcessing && mut7DetailInfo.status === '处理中' && mut7DetailInfo.type === 'config', `[MUT7 健康检查] 详情确实加载了目标单据（预期 id=${id12ConfigProcessing}∧status=处理中∧type=config，实得=${JSON.stringify(mut7DetailInfo)}）`);
-            const mut7PageErrors = filterExpectedConsoleErrors(pageMut7._consoleErrors);
+            const mut7PageErrors = pageMut7._consoleErrors;
             must(mut7PageErrors.length === 0, `[MUT7 健康检查] 变异后无非预期 console error（实得 ${mut7PageErrors.length} 个）`);
         }
         await pageMut7.close();
@@ -2326,7 +2320,7 @@ async function main() {
             const timelineMut8 = await pageMut8.locator('.si-timeline').innerText().catch(() => '');
             const mut8TimelineNonEmpty = timelineMut8.trim().length > 0 && !/暂无演进记录/.test(timelineMut8);
             must(mut8TimelineNonEmpty, '[MUT8 健康检查] 时间线容器仍正常渲染出内容（非空白/非"暂无演进记录"）');
-            const mut8PageErrors = filterExpectedConsoleErrors(pageMut8._consoleErrors);
+            const mut8PageErrors = pageMut8._consoleErrors;
             must(mut8PageErrors.length === 0, `[MUT8 健康检查] 变异后无非预期 console error（实得 ${mut8PageErrors.length} 个）`);
         }
         await pageMut8.close();

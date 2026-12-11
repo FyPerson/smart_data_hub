@@ -150,7 +150,7 @@ async function loginPage(browser, token) {
     const consoleErrors = [];
     // m.location().url 对 "Failed to load resource" 这类网络层 console error 会携带失败请求的真实
     // URL（已用独立探针脚本对本项目实际接口验证过，见 test-quick-log-playwright.js 同款处理注释），
-    // 拼进文本末尾（` @url`）供下方 unexpectedConsoleErrors() 精确识别噪音。
+    // 拼进文本末尾（` @url`），失败时据此定位是哪个请求。
     page.on('console', m => { if (m.type() === 'error') consoleErrors.push(m.text() + (m.location() && m.location().url ? ' @' + m.location().url : '')); });
     page.on('pageerror', e => consoleErrors.push('pageerror: ' + e.message));
     page.on('dialog', d => d.accept());
@@ -159,11 +159,10 @@ async function loginPage(browser, token) {
     page._consoleErrors = consoleErrors;
     return page;
 }
-// 与本次「⚙️ 管理」下拉改造无关的既有噪音（详见 test-sys-release-panel-c2b2-playwright.js 同名函数
-// 注释）：Sys_Iteration.html 对任意登录用户无条件调用 siLoadIntakeLiaisons()，非 admin 必 403。
-// 本文件 T5 用非 admin token 打开该页做"0 console error"断言，按精确签名过滤，其余报错仍计入失败。
+// #249：原「非 admin 必得 intake-liaisons 403」的精确签名过滤已撤——Sys_Iteration 初始化只在 isAdmin() 时预取
+// 该 admin-only 端点，本文件 T5 的非 admin token 零请求、console 里没有这条 403，全部报错计入失败。
 function unexpectedConsoleErrors(errs) {
-    return (errs || []).filter(e => !(/\/api\/sys-issues\/intake-liaisons/.test(e) && (/403/.test(e) || /Failed to load resource/i.test(e))));
+    return (errs || []);
 }
 
 async function main() {
@@ -389,7 +388,7 @@ async function main() {
             await shotOnFail(page, (await page.locator('#siDutyRosterBody button:has-text("批量设置")').count()) === 0, 't5-no-batch-form', '非对接人视角不出现「批量设置」写表单按钮');
             await shotOnFail(page, (await page.locator('#siDutyRosterBody th:has-text("操作")').count()) === 0, 't5-no-action-column', '非对接人视角表格不出现「操作」列（无移除按钮）');
 
-            { const errs = unexpectedConsoleErrors(page._consoleErrors); await shotOnFail(page, errs.length === 0, 't5-console-clean', `页面全程无意外 JS 报错（已豁免既有 intake-liaisons 噪音，实得=${errs.length}${errs.length ? ': ' + errs.slice(0, 2).join(' | ') : ''}）`); }
+            { const errs = unexpectedConsoleErrors(page._consoleErrors); await shotOnFail(page, errs.length === 0, 't5-console-clean', `页面全程无意外 JS 报错（实得=${errs.length}${errs.length ? ': ' + errs.slice(0, 2).join(' | ') : ''}）`); }
             await page.close();
         }
     } finally {

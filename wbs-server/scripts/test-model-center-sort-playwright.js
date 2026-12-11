@@ -20,9 +20,9 @@
  * C4b 改写（目录列表按「组」分页、前端搜索）：
  *   - 排序断言作用于「主模型序列」：伴生表（allModelsData 里 companion_of 指向列表内主模型的行）紧跟其主模型，不按自己的字段值散落；
  *     主模型不在列表里的落单伴生当主模型。因此「按行单调」改为「主模型序列单调 + 每个伴生紧跟其主模型」。
- *   - 搜索「dwd」改为输入即过滤（不再要求回车 / 重载）：①每个可见组至少有一个成员按本用例自己手写的字段谓词命中 ②所有表名含 dwd 的行都可见 ③主模型按 updated_at 降序仍保持；
+ *   - 搜索「dwd」改为输入即过滤（不再要求回车 / 重载）：①每个可见组至少有一个成员按本用例自己手写的字段谓词命中 ②所有表名含 dwd 的行都可见 ③主模型按 id 降序仍保持（#250 R2c：最后更新排序入口删除，改用编号）；
  *     保留一次回车，证明它不发请求。
- * C4c-2 改写（目录列表由 tr 表格改为双行卡片）：条目 = #modelListBody 里的 [data-id]（组包装只带 data-group）；排序控件 = button[data-sort-by]（列头条 5 个 + 排序条 3 个，本用例用其中 table_name / status / updated_at / tech_owner）；
+ * C4c-2 改写（目录列表由 tr 表格改为双行卡片）：条目 = #modelListBody 里的 [data-id]（组包装只带 data-group）；排序控件 = button[data-sort-by]（#250 R2c 起全在列头共 6 个，本用例用其中 table_name / status / id / tech_owner）；
  *   激活态仍是该按钮的 .active 类与 .sort-icon 文本（⇅ / ↓ / ↑）；组语义断言（主模型序列单调 + 伴生紧跟主模型）不动。
  * ⚠️ 只读点击，不产生任何写操作（不点击注册/编辑/删除/ETL/DDL/验收等按钮）。
  */
@@ -263,17 +263,18 @@ const GROUP_ROWS_FN = (override) => {
         await page.click('button[data-sort-by="status"]');
         await page.click('button[data-sort-by="status"]');
 
-        console.log('\n6. 点击「最后更新」表头（date 类型），验证日期列排序...');
-        await page.click('button[data-sort-by="updated_at"]');
+        console.log('\n6. 点击「编号」表头（number 类型），验证编号列排序...');
+        // #250 R2c（用户 12-07）：最后更新不再有排序入口，第 6–7 步改用列头「编号」（id，number 类型）
+        const isDescNum = (a) => a.every((v, i) => i === 0 || Number(a[i - 1]) >= Number(v));
+        await page.click('button[data-sort-by="id"]');
         await page.waitForTimeout(200);
         const gUpdated = await groupRows();
-        needTwo('「最后更新」排序后', gUpdated);
-        const rawUpdatedDesc = gUpdated.primaries.map((id) => modelMap[String(id)].updated_at);
-        expect(isMonotonicDate(rawUpdatedDesc, -1), '「最后更新」列第1次点击后主模型序列按日期降序排列（date 类型分派生效）');
-        await adjacent('「最后更新」排序后每个伴生紧跟其主模型', gUpdated);
+        needTwo('「编号」排序后', gUpdated);
+        expect(isDescNum(gUpdated.primaries), '「编号」列第1次点击后主模型序列按编号降序排列（number 类型分派生效）');
+        await adjacent('「编号」排序后每个伴生紧跟其主模型', gUpdated);
 
         // ============================================================
-        // 步骤 7：与搜索筛选叠加 —— 保持当前排序（updated_at desc）下搜索
+        // 步骤 7：与搜索筛选叠加 —— 保持当前排序（id desc）下搜索
         // ============================================================
         console.log('\n7. 输入搜索关键字「dwd」（输入即过滤，不发请求），验证排序与筛选叠加...');
         const reqsBeforeSearch = apiModelsRequests;
@@ -311,22 +312,20 @@ const GROUP_ROWS_FN = (override) => {
         });
         expect(checkGroups.groups > 0 && checkGroups.groupsOk, '①每个可见组（读 DOM 行分组）至少有一个成员按手写字段谓词命中「dwd」（筛选生效）');
         expect(checkGroups.missing.length === 0, '②所有表名含「dwd」的行都可见（不漏）' + (checkGroups.missing.length ? '：缺 ' + checkGroups.missing.join(',') : ''));
-        const filteredUpdatedRaw = gFiltered.primaries.map((id) => modelMap[String(id)].updated_at);
-        expect(isMonotonicDate(filteredUpdatedRaw, -1), '③筛选后主模型仍保持「最后更新」降序（排序未被搜索重置，叠加生效）');
+        expect(isDescNum(gFiltered.primaries), '③筛选后主模型仍保持「编号」降序（排序未被搜索重置，叠加生效）');
         await adjacent('筛选后每个伴生仍紧跟其主模型', gFiltered);
         await page.press('#searchKeyword', 'Enter');   // 回车不再必需（输入即过滤），保留一次证明它不发请求
         await page.waitForTimeout(400);
         expect(apiModelsRequests === reqsBeforeSearch, '输入即过滤 + 回车：期间不发 GET /api/models 请求（实际 +' + (apiModelsRequests - reqsBeforeSearch) + '）');
         await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'model-center-sort-05-filter-plus-sort.png') });
 
-        // 7b（C6a）：关键词「dim_」命中多个主模型（测试库副本上是 4 个 DIM、无伴生），排序仍是步骤 6 的 updated_at 降序——重做 ③，判据不再对单元素序列恒真
+        // 7b（C6a）：关键词「dim_」命中多个主模型（测试库副本上是 4 个 DIM、无伴生），排序仍是步骤 6 的 id 降序——重做 ③，判据不再对单元素序列恒真
         await page.fill('#searchKeyword', 'dim_');
         await page.waitForTimeout(400);
         const gDim = await groupRows();
         needTwo('搜索「dim_」后', gDim);
         expect(gDim.ids.length > 0 && gDim.ids.length < originalIdOrder.length, '7b 搜索「dim_」后列表确实被筛小（实际 ' + gDim.ids.length + ' 行，初始第 1 页 ' + originalIdOrder.length + ' 行）');
-        const dimUpdatedRaw = gDim.primaries.map((id) => modelMap[String(id)].updated_at);
-        expect(isMonotonicDate(dimUpdatedRaw, -1), '③b 搜索「dim_」后主模型仍保持「最后更新」降序（排序未被搜索重置；命中 ≥2 个主模型，判据不是单元素恒真）');
+        expect(isDescNum(gDim.primaries), '③b 搜索「dim_」后主模型仍保持「编号」降序（排序未被搜索重置；命中 ≥2 个主模型，判据不是单元素恒真）');
 
         // 清空搜索，恢复全量，避免影响后续步骤
         await page.fill('#searchKeyword', '');
@@ -355,8 +354,8 @@ const GROUP_ROWS_FN = (override) => {
         // 清排序，回到原始态收尾
         await page.click('button[data-sort-by="tech_owner"]'); // asc
         await page.click('button[data-sort-by="tech_owner"]'); // reset
-        await page.click('button[data-sort-by="updated_at"]'); // updated_at 由 desc -> asc
-        await page.click('button[data-sort-by="updated_at"]'); // -> reset
+        await page.click('button[data-sort-by="id"]'); // id 由 desc -> asc
+        await page.click('button[data-sort-by="id"]'); // -> reset
 
         // ============================================================
         // 收尾：console error 断言

@@ -70,11 +70,8 @@ async function gotoAs(browser, token) {
   page.on('console', m => {
     if (m.type() !== 'error') return;
     if (/Failed to load resource: the server responded with a status of 50[0-9]/.test(m.text())) return;
-    // 预存量豁免（与本次 S4 GIT/SVN 对调无关）：/sys-issues/intake-liaisons 是「建单优化批 C2」加的
-    // admin-only 端点，DOMContentLoaded 无条件预热拉取（Sys_Iteration.html 注释原话「非 admin 会 403，
-    // 符合预期，不提示」）——该功能晚于本脚本（2026-07-19），本文件用 DEV_A（非 admin）登录，必然触发
-    // 一次网络层 403 日志。只豁免这一个具体 URL，不放宽成"忽略所有 403"，避免掩盖真实回归。
-    if (m.location() && m.location().url === `${BASE}/api/sys-issues/intake-liaisons`) return;
+    // #249：原 intake-liaisons 403 豁免已撤——Sys_Iteration 初始化只在 isAdmin() 时预取该 admin-only 端点，
+    // 本文件用 DEV_A（非 admin）登录，不再发出该请求，console 里没有这条 403；除 50x 噪音外其余 error 全数计入。
     errs.push(m.text());
   });
   page.on('pageerror', e => errs.push('pageerror: ' + e.message));

@@ -50,8 +50,8 @@ const PREFIX = '[QLPWTEST]';
 
 const ADMIN_ID = 1;
 const NONADMIN_ID = 3;   // demo_user_a，role=user（S1 verify 同款非 admin fixture）
-// 非 admin 落地 Sys_Iteration 后必得 403 的 admin-only 预取端点（T9 精确豁免用）
-const NA_EXPECTED_403_PATH = '/api/sys-issues/intake-liaisons';
+// admin-only 的对接人候选端点：#249 起非 admin 落地 Sys_Iteration 不再请求它（T9 断言按方法 + 路径计数为 0）
+const NA_LIAISON_PATH = '/api/sys-issues/intake-liaisons';
 
 // [#106 S4d-4] 打开实例库：只读写已存在的实例库（OPEN_READWRITE，不带 OPEN_CREATE，路径不存在就报错而不是悄悄建空库），带打开回调转 Promise。
 //   与 _test-fixture.js 的 openInstanceDb 同源，S4c 提交后可改用夹具导出
@@ -242,9 +242,17 @@ async function main() {
         const naPage = await loginPage(browser, nonAdminTok);
         const naRequests = [];
         naPage.on('request', req => naRequests.push(req.url()));
-        // 2026-12-04 落点改为 Sys_Iteration：该页初始化必请求 admin-only 的 intake-liaisons，非 admin 得 403（T9 按路径精确豁免，见该处）
-        const naLiaisonStatuses = [];
-        naPage.on('response', r => { if (new URL(r.url()).pathname === NA_EXPECTED_403_PATH) naLiaisonStatuses.push(r.status()); });
+        // 2026-12-04 落点改为 Sys_Iteration；#249 起该页初始化只在 admin 时预取 intake-liaisons，非 admin 零请求（T9 按方法 + 路径计数，见该处）。
+        //   导航前注册：窗口 = 本页从导航到 T9 前的全程（含 networkidle + 固定等待）。
+        const naLiaisonReqs = [];      // GET + 路径恰为 intake-liaisons 的请求
+        const naListReqs = [];         // GET /api/sys-issues 列表请求：证明落地页初始化已越过预取点，零请求不是「页面没跑起来」的假绿
+        naPage.on('request', req => {
+            let p = null;
+            try { p = new URL(req.url()).pathname; } catch (_) { return; }
+            if (req.method() !== 'GET') return;
+            if (p === NA_LIAISON_PATH) naLiaisonReqs.push(req.url());
+            if (p === '/api/sys-issues') naListReqs.push(req.url());
+        });
         await naPage.goto(`${BASE_URL}/Quick_Log.html`);
         await naPage.waitForLoadState('networkidle');
         await naPage.waitForTimeout(500);
@@ -507,17 +515,12 @@ async function main() {
         //   该页 app.js 全局初始化与跳转竞争产生的 authFetch TypeError 才可豁免；守卫未生效/未跳转的
         //   场景下同款报错照常计入失败，防豁免规则吞掉「守卫坏了但报错形状相同」的真实回归。
         const naLandedOnIteration = new URL(naPage.url()).pathname === '/Sys_Iteration.html';
-        // 落地页 Sys_Iteration 初始化时无条件预取 admin-only 的 intake-liaisons（Sys_Iteration.html siLoadIntakeLiaisons），
-        //   非 admin 必得 403，Chromium 记一条「Failed to load resource … 403」。豁免条件全部成立才放行：已落到系统迭代、
-        //   console 条目 url 的路径恰为该端点、该端点收到的全部响应都是 403；并断言这条 403 确实出现过（端点鉴权放宽时提醒豁免过期）。
-        const naLiaisonAll403 = naLiaisonStatuses.length > 0 && naLiaisonStatuses.every(s => s === 403);
-        const naExpected403 = naPage._consoleErrors.filter(e => {
-            if (!naLandedOnIteration || !naLiaisonAll403 || !/status of 403/.test(e.text)) return false;
-            try { return new URL(e.url).pathname === NA_EXPECTED_403_PATH; } catch (_) { return false; }
-        });
-        await shotOnFail(naPage, naLandedOnIteration && naLiaisonAll403 && naExpected403.length >= 1, 't9-na-liaison-403-seen',
-            `T9 前置：非 admin 落地系统迭代后 intake-liaisons 预取确为 403 且被记录（落地=${naLandedOnIteration}，响应=${JSON.stringify(naLiaisonStatuses)}，console 条目=${naExpected403.length}）`);
-        const naAllowlistedErrors = naPage._consoleErrors.filter(e => naExpected403.includes(e) || (
+        // #249：落地页 Sys_Iteration 初始化只在 isAdmin() 时预取 admin-only 的 intake-liaisons，非 admin 零请求，
+        //   console 里也就没有这条 403，不再需要任何豁免。前置断言（取代原「403 确实出现」）：已落到系统迭代、
+        //   列表请求已发出（初始化越过了预取点）、GET intake-liaisons 请求数 = 0。
+        await shotOnFail(naPage, naLandedOnIteration && naListReqs.length >= 1 && naLiaisonReqs.length === 0, 't9-na-liaison-zero-request',
+            `T9 前置：非 admin 落地系统迭代后零 GET intake-liaisons 请求（落地=${naLandedOnIteration}，列表请求=${naListReqs.length}，intake-liaisons 请求=${naLiaisonReqs.length}）`);
+        const naAllowlistedErrors = naPage._consoleErrors.filter(e => (
             naLandedOnIteration &&
             /at authFetch \(.*\/assets\/js\/app\.js/.test(e.text) && /TypeError: Failed to fetch/.test(e.text)));
         const naUnexpectedErrors = naPage._consoleErrors.filter(e => !naAllowlistedErrors.includes(e));

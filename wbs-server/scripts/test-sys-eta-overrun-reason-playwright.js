@@ -292,11 +292,11 @@ async function main() {
         await shotOnFail(page, (await page.locator('#si-eta-overrun-reason-readonly').count()) === 0,
           't5c-readonly-block-gone', '修复 b：改回容差内提交成功后，详情页只读理由块应消失');
 
-        // 403 噪音说明：本脚本以非 admin 的在册开发（DEV_ID=8）身份打开整页，页面初始化会连带请求若干
-        //   admin-only 端点（如 /sys-issues/intake-liaisons，requireAdmin）——同 test-sys-intake-liaison-
-        //   playwright.js T6/A3 对 403 噪音的既有豁免范式，属浏览器原生网络日志，非 JS 层未捕获异常。
-        const unexpectedErrors = page._consoleErrors.filter(e => !/Failed to load resource.*40[0349]/.test(e));
-        await shotOnFail(page, unexpectedErrors.length === 0, 't-console-clean', `全程无非预期 JS 报错（已知 400/403/409 网络日志噪音已豁免，实得 ${unexpectedErrors.length} 个 / 原始 ${page._consoleErrors.length} 个）${unexpectedErrors.length ? '：' + JSON.stringify(unexpectedErrors) : ''}`);
+        // 网络日志噪音说明：本脚本以非 admin 的在册开发（DEV_ID=8）身份打开整页。#249 之后非 admin 页不再请求
+        //   admin-only 的 /sys-issues/intake-liaisons，403 不再豁免（出现即判红）；这里只保留 400/404/409
+        //   三类业务拒绝/缺失的浏览器原生网络日志豁免，非 JS 层未捕获异常。
+        const unexpectedErrors = page._consoleErrors.filter(e => !/Failed to load resource.*40[049]/.test(e));
+        await shotOnFail(page, unexpectedErrors.length === 0, 't-console-clean', `全程无非预期 JS 报错（已知 400/404/409 网络日志噪音已豁免，403 不豁免，实得 ${unexpectedErrors.length} 个 / 原始 ${page._consoleErrors.length} 个）${unexpectedErrors.length ? '：' + JSON.stringify(unexpectedErrors) : ''}`);
         await page.close();
 
         // ═══════════════════════════════════════════════════════════════
@@ -380,7 +380,8 @@ async function main() {
         await shotOnFail(pageT6, (await pageT6.locator(rowSelT6).count()) === 1, 't6-list-row-intact', 'T6③：列表页该行正常渲染（未因恶意输入崩溃）');
         await shotOnFail(pageT6, (await pageT6.locator(`${rowSelT6} img`).count()) === 0, 't6-list-row-no-img', 'T6③：列表该行无异常注入的 <img> 元素');
 
-        const t6UnexpectedErrors = pageT6._consoleErrors.filter(e => !/Failed to load resource.*40[0349]/.test(e));
+        // 同上：pageT6 也是非 admin 开发身份，#249 后 403 不再豁免。
+        const t6UnexpectedErrors = pageT6._consoleErrors.filter(e => !/Failed to load resource.*40[049]/.test(e));
         await shotOnFail(pageT6, t6UnexpectedErrors.length === 0, 't6-console-clean', `T6：全程无非预期 JS 报错（实得 ${t6UnexpectedErrors.length} 个 / 原始 ${pageT6._consoleErrors.length} 个）${t6UnexpectedErrors.length ? '：' + JSON.stringify(t6UnexpectedErrors) : ''}`);
         await pageT6.close();
 

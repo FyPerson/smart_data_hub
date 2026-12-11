@@ -6,10 +6,10 @@
  *   依赖：隔离实例是本检出本地库的快照，/api/models 至少要有 2 行（路由改写给 rows[0] / rows[1] 注入前提数据；首跑核对）。
  *   [#106 S4d-1] 退出码：0 = 全部断言通过；1 = 有断言失败或脚本异常；2 = 配置错误（未知的 C7_MUT，或变异锚点不是恰好 1 次，与原版一致，可与「断言判红」的 1 区分）。
  *   未知的 C7_MUT 在 ready 之后 throw 带 c7Config 标记的错误，入口 .catch 里 teardown 之后以 2 退出；变异锚点不是恰好 1 次时计失败 + 置 c7ConfigError + 中止该次请求，成功路径收尾 fx.finish(2)。
- * 新结构（C4c-2）：条目 = #modelListBody [data-id]（首行 .catalog-row1 / 第二行 .catalog-row2）；操作区 .model-row-actions（验收 + ⋯，菜单是条目内的 [role=menu]）；
+ * 新结构（C4c-2）：条目 = #modelListBody [data-id]（首行 .catalog-row1；#250 R2b 起没有第二行 .catalog-row2，原第二行字段都在首行格子里）；操作区 .model-row-actions（验收 + ⋯，菜单是条目内的 [role=menu]）；
  *   点击委托：MC 的 C7 委托（initModelDrawer）+ CAT 的列表委托（catalogBindList，data-act / data-entry 分发）。
  * 覆盖：
- *   R1  点条目首行 / 第二行的非交互区 → 打开抽屉且 id 对应该条目
+ *   R1  点条目首行的非交互区（R2b 起没有第二行） → 打开抽屉且 id 对应该条目
  *   R2  点 ⋯ 触发按钮、菜单项、验收（直接按钮 / 阶段菜单 + 菜单项）、设计说明按钮、分页按钮 → **不**开抽屉（抽屉 open 类 + openModelDrawer 调用次数 0）
  *   R2b 点 .model-row-actions 的空隙 / 内边距 → 不开抽屉
  *   R3  设计说明气泡：点 ⓘ → 不开抽屉，气泡出现
@@ -30,6 +30,7 @@
  *   no-container-exclude（排除选择器同时去掉 [role="menu"], [role="menuitem"] 与 .model-row-actions）→ R2b（点操作区空白 / gap）与 R8（点菜单上沿）都判红。
  *   （单独去掉 [role="menu"], [role="menuitem"] 是等价变异：菜单渲染在 .model-row-actions 里面，仍被后者排除，所以不单列。）
  *   no-select-guard（C7 委托去掉「有选区不打开」守卫）→ R6（拖选后抽屉被打开）判红；
+ *   no-hover-bg（FB-e A-L3：删掉 .catalog-entry:hover 的底色规则）→ R10 悬停底色断言判红；
  *   wrong-id（C7 委托打开 id+1）→ R1 判红；wrong-id-btn（表名按钮路径打开 id+1）→ R4 判红（2e：R1 / R4 先 resetCounters 并断言 openModelDrawer 调用序列全等于 [该条目 id]，再等抽屉副标题匹配 #<id>）。
  *   —— 39 B1-1 新增 6 个（拦截 assets/js/model-catalog.js 做锚点替换，锚点同样必须恰好出现 1 次；原改的是 catalogDispatchAct 里三个菜单项的分发，R1 起分发改成动作表 catalogActPlan，锚点与探针同步改到动作表上，变异意图不变；页内探针确认生效）：
  *   dispatch-direct-fn（直接验收按钮改调 openEditModal）/ dispatch-direct-layer（直接验收按钮第 4 参数 'ODS' 改 'DWD'）→ R2 验收直接按钮判红；
@@ -68,6 +69,8 @@ const C7_MUTS = {
     'no-select-guard': [["if (sel && !sel.isCollapsed && sel.toString().trim()) { return; }", '']],
     'wrong-id': [["openModelDrawer(id, tr.querySelector('.model-open-btn') || null);", "openModelDrawer(id + 1, tr.querySelector('.model-open-btn') || null);"]],
     'wrong-id-btn': [['if (Number.isInteger(id) && id > 0) { openModelDrawer(id, btn); }', 'if (Number.isInteger(id) && id > 0) { openModelDrawer(id + 1, btn); }']],
+    // FB-e A-L3：删掉条目悬停底色规则 → R10 悬停底色断言判红
+    'no-hover-bg': [['.catalog-entry:hover { background: var(--row-hover); }', '.catalog-entry:hover { /* no-hover-bg */ }']],
 };
 // 39 B1-1：改 model-catalog.js 的分发（data-act → 处理函数）；probe = 页面装载后在 catalogDispatchAct 源码里必须为真的片段
 // #121 C5b-1：分发随行菜单改版重写，锚点同步改写——「验收」直接按钮标准模型走 openWorkbench(id, 'dev', 'accept')（dispatch-direct-fn / dispatch-direct-nostep），登记实现的 ODS 走 openValidationModal 四参数（dispatch-direct-layer / dispatch-direct-arg2）；
@@ -187,9 +190,9 @@ const HANDLERS = ['openWorkbench', 'openEditModal', 'deleteModel', 'openValidati
             console.log('  [C7_MUT] 页内 ' + (C7_CAT_MUTS[C7_MUT].fn || 'catalogDispatchAct') + ' 含变异片段=' + liveCat);
             if (!liveCat) throw new Error('C7 变异 ' + C7_MUT + ' 没有在页内生效（探针不成立）');
         } else if (C7_MUT) {   // 变异生效探针：页内 C7 委托的源码里排除选择器确实被改
-            const live = await page.evaluate(() => { const src = initModelDrawer.toString(); return { actions: src.includes('.pane, .model-row-actions'), menu: src.includes('[role="menu"], [role="menuitem"]'), offRow: src.includes('openModelDrawer(id + 1, tr.querySelector'), offBtn: src.includes('openModelDrawer(id + 1, btn)'), selGuard: src.includes('sel.isCollapsed'), paneEx: src.includes('.pane, '), menuThenActions: src.includes('[role="menuitem"], .model-row-actions') }; });
+            const live = await page.evaluate(() => { const src = initModelDrawer.toString(); return { actions: src.includes('.pane, .model-row-actions'), menu: src.includes('[role="menu"], [role="menuitem"]'), offRow: src.includes('openModelDrawer(id + 1, tr.querySelector'), offBtn: src.includes('openModelDrawer(id + 1, btn)'), selGuard: src.includes('sel.isCollapsed'), paneEx: src.includes('.pane, '), menuThenActions: src.includes('[role="menuitem"], .model-row-actions'), hoverBgGone: !Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes('.catalog-entry:hover { background: var(--row-hover); }')) && Array.from(document.querySelectorAll('style')).some((e) => e.textContent.includes('.catalog-entry:hover { /* no-hover-bg */ }')) }; });
             console.log('  [C7_MUT] 页内 initModelDrawer 仍含 .model-row-actions 排除=' + live.actions + '，仍含菜单排除=' + live.menu + '，整条目路径 id+1=' + live.offRow + '，表名按钮路径 id+1=' + live.offBtn);
-            const want = C7_MUT === 'no-actions-exclude' ? !live.actions : C7_MUT === 'no-container-exclude' ? (!live.actions && !live.menu) : C7_MUT === 'wrong-id' ? (live.offRow && !live.offBtn) : C7_MUT === 'no-select-guard' ? !live.selGuard : C7_MUT === 'no-pane-exclude' ? (!live.paneEx && live.menuThenActions) : (live.offBtn && !live.offRow);
+            const want = C7_MUT === 'no-actions-exclude' ? !live.actions : C7_MUT === 'no-container-exclude' ? (!live.actions && !live.menu) : C7_MUT === 'wrong-id' ? (live.offRow && !live.offBtn) : C7_MUT === 'no-select-guard' ? !live.selGuard : C7_MUT === 'no-hover-bg' ? live.hoverBgGone :C7_MUT === 'no-pane-exclude' ? (!live.paneEx && live.menuThenActions) : (live.offBtn && !live.offRow);
             if (!want) throw new Error('C7 变异 ' + C7_MUT + ' 没有在页内生效（探针不成立）');
         }
         // 打桩：openModelDrawer 计数（调用原函数）；四个保留的处理函数 + viewIterationHistory 只记录
@@ -226,8 +229,8 @@ const HANDLERS = ['openWorkbench', 'openEditModal', 'deleteModel', 'openValidati
         expect(!!inj[1] && inj[1].n === 0, `前提：第二个条目（#${pick.second}）就是归档任务数 0 的那一行`, inj[1]);
 
         // ===== R1 点非交互区打开 =====
-        console.log('R1. 点条目首行 / 第二行的非交互区打开抽屉');
-        for (const [label, sel] of [['首行：分层徽章（span）', '.catalog-row1 .catalog-layer'], ['首行：负责人格', '.catalog-row1 .catalog-owner'], ['第二行：#id', '.catalog-row2 .catalog-id'], ['第二行：关系计数', '.catalog-row2 .catalog-rel']]) {
+        console.log('R1. 点条目首行的非交互格打开抽屉（#250 R2b：第二行退役）');
+        for (const [label, sel] of [['首行：分层徽章（span）', '.catalog-row1 .catalog-layer'], ['首行：负责人格', '.catalog-row1 .catalog-owner'], ['首行：#id（R2b 前在第二行）', '.catalog-row1 .catalog-id'], ['首行：关系计数（上游格；R2b 前在第二行）', '.catalog-row1 .catalog-rel-up']]) {
             await resetCounters(page);   // 2e M1：先清计数，再点；调用序列同步、确定，是主断言
             await clearDrawerSub(page);
             await first.locator(sel).first().click();
@@ -354,7 +357,7 @@ const HANDLERS = ['openWorkbench', 'openEditModal', 'deleteModel', 'openValidati
 
         // ===== R5 焦点归还 =====
         console.log('R5. 整条目点击后关闭 → 焦点归还表名按钮');
-        await first.locator('.catalog-row2 .catalog-id').click();
+        await first.locator('.catalog-row1 .catalog-id').click();
         await page.waitForSelector('#modelDetailDrawer.open', { timeout: WAIT });
         await page.evaluate(() => closeModelDrawer());
         await page.waitForFunction(() => !document.getElementById('modelDetailDrawer').classList.contains('open'), null, { timeout: WAIT });
@@ -368,10 +371,10 @@ const HANDLERS = ['openWorkbench', 'openEditModal', 'deleteModel', 'openValidati
 
         // ===== R6 拖选文本不打开 =====
         console.log('R6. 拖选文本后松开不打开抽屉');
-        // 2e：拖选一段更长的文本节点（第二行 .catalog-impl：有实现说明就是说明，没有就是「（未填写实现说明）」，恒非空）；拖不出选区 = 前提失败，不再静默计 PASS
-        const dragCell = first.locator('.catalog-row2 .catalog-impl');
+        // 2e：拖选一段更长的文本节点（#250 R2c 删了实现说明列，改用首行 .catalog-updated：最后更新时间，形如「2026-01-02 08:00:00」，恒非空）；拖不出选区 = 前提失败，不再静默计 PASS
+        const dragCell = first.locator('.catalog-row1 .catalog-updated');
         const box = await boxInView(dragCell);
-        expect(!!box, '前提：第二行 .catalog-impl 可见且有位置（拖选用）', box);
+        expect(!!box, '前提：首行 .catalog-updated 可见且有位置（拖选用；R2c 前用的是实现说明格）', box);
         if (box) {
             await resetCounters(page);
             // 选区文本在 click 的捕获阶段（先于列表委托）记下来：守卫被去掉时抽屉打开会清掉选区，松开之后再读就是空串，前提断言会红在错的地方
@@ -402,7 +405,7 @@ const HANDLERS = ['openWorkbench', 'openEditModal', 'deleteModel', 'openValidati
         });
         expect(!!leftover, `在条目外构造残留选区「${(leftover || '').slice(0, 12)}」`, leftover);
         if (leftover) {
-            await first.locator('.catalog-row2 .catalog-id').click();
+            await first.locator('.catalog-row1 .catalog-id').click();
             await page.waitForSelector('#modelDetailDrawer.open', { timeout: WAIT });
             expect(await drawerOpen(page), '残留选区存在时单击条目仍能打开（mousedown 已清旧选区，守卫不误挡）');
             await closeIfOpen(page);
@@ -412,11 +415,11 @@ const HANDLERS = ['openWorkbench', 'openEditModal', 'deleteModel', 'openValidati
         console.log('R7. .selected-row：条目内任意点击都选中（P30）');
         const selected = () => page.evaluate(() => Array.from(document.querySelectorAll('#modelListBody .selected-row')).map((e) => Number(e.getAttribute('data-id'))));
         const second = pick.second;
-        await first.locator('.catalog-row2 .catalog-id').click();
+        await first.locator('.catalog-row1 .catalog-id').click();
         await page.waitForSelector('#modelDetailDrawer.open', { timeout: WAIT });
-        expect(J(await selected()) === J([rowId]), '点条目第二行 → 该条目 .selected-row（且全表只有它）', await selected());
+        expect(J(await selected()) === J([rowId]), '点条目首行 → 该条目 .selected-row（且全表只有它）', await selected());
         await closeIfOpen(page);
-        await first.locator('.catalog-row2 .catalog-id').click();
+        await first.locator('.catalog-row1 .catalog-id').click();
         await page.waitForSelector('#modelDetailDrawer.open', { timeout: WAIT });
         expect(J(await selected()) === J([rowId]), '重复点击同一条目：保持选中（不是切换）', await selected());
         await closeIfOpen(page);
@@ -519,13 +522,13 @@ const HANDLERS = ['openWorkbench', 'openEditModal', 'deleteModel', 'openValidati
         // ===== R9 抽屉里不再有「迭代历史」入口（#121 C5d-1：抽屉瘦身成只读速览，足迹区与「迭代历史 →」一起删除；原 R9「归档任务数 > 0 才显示可点链接」随之改成「两种归档任务数都没有这个入口」）=====
         console.log('R9. 抽屉里没有「迭代历史」入口（归档任务数 3 与 0 的条目都一样）');
         await resetCounters(page);
-        await first.locator('.catalog-row2 .catalog-id').click();
+        await first.locator('.catalog-row1 .catalog-id').click();
         await page.waitForSelector('#modelDetailDrawer.open', { timeout: WAIT });
         await page.waitForSelector('#modelDrawerBody .mdc-actions', { timeout: WAIT });
         const body1 = await page.$eval('#modelDrawerBody', (b) => ({ text: b.textContent, buttons: Array.from(b.querySelectorAll('button')).map((x) => x.textContent) }));
         expect(!body1.text.includes('迭代历史') && !body1.buttons.includes('迭代历史 →'), `归档任务数 3 的条目（#${rowId}）：抽屉正文没有「迭代历史」字样、没有「迭代历史 →」按钮`, body1);
         await closeIfOpen(page);
-        await E(second).locator('.catalog-row2 .catalog-id').click();
+        await E(second).locator('.catalog-row1 .catalog-id').click();
         await page.waitForSelector('#modelDetailDrawer.open', { timeout: WAIT });
         await page.waitForSelector('#modelDrawerBody .mdc-actions', { timeout: WAIT });
         const body2 = await page.$eval('#modelDrawerBody', (b) => ({ text: b.textContent, buttons: Array.from(b.querySelectorAll('button')).map((x) => x.textContent) }));
@@ -603,7 +606,7 @@ const HANDLERS = ['openWorkbench', 'openEditModal', 'deleteModel', 'openValidati
         // ===== R10 重渲染后焦点兜底 + 悬停样式 =====
         console.log('R10. 重渲染替换 opener 后焦点仍归还；悬停样式；表名无下划线');
         const openerHandle = await first.locator('.model-open-btn').first().elementHandle();
-        await first.locator('.catalog-row2 .catalog-id').click();
+        await first.locator('.catalog-row1 .catalog-id').click();
         await page.waitForSelector('#modelDetailDrawer.open', { timeout: WAIT });
         await page.evaluate(() => renderModelsPage());   // 抽屉打开期间强制重渲染 → 原 opener 节点被替换
         const openerDetached = await openerHandle.evaluate(el => !document.contains(el)).catch(() => null);
@@ -617,19 +620,25 @@ const HANDLERS = ['openWorkbench', 'openEditModal', 'deleteModel', 'openValidati
         }, rowId);
         expect(openerDetached === true, '重渲染确实使原 opener 脱离 DOM（兜底分支被真正触发）', openerDetached);
         expect(fb.ok, '重渲染后焦点仍归还到该条目表名按钮（未掉到 body）', { openerDetached, ...fb });
-        // 悬停样式：读卡片（.catalog-group）的计算边框色 / 阴影；过渡（0.15s）期间的值不算数，每次都等连续 3 帧不变再取（事件驱动，不用 sleep）
-        const settledCard = () => page.evaluate((id) => new Promise((resolve) => {
-            const g = document.querySelector('#modelListBody [data-id="' + id + '"]').closest('.catalog-group');
+        // 悬停样式（#250 R2b：卡片去掉，条目没有自己的边框 / 阴影了；悬停反馈 = 条目底色）。FB-e A-L3：只比悬停前后条目的计算 backgroundColor（不锁颜色值），不再认「边框 / 阴影任一变化即过」——
+        // 条目没有边框色 / 阴影的悬停规则，那两项恒不变，留着只会让「悬停底色被删」的回归被别处的变化掩盖；
+        // 悬停对象 = 一个未选中、无焦点高亮的条目（选中色 / 高亮色带 !important，会盖住悬停色，等于测不到悬停规则——前提单独核）；过渡（0.15s）期间的值不算数，每次都等连续 3 帧不变再取（事件驱动，不用 sleep），没稳定也判红
+        const hoverId = await page.evaluate((rid) => { const e = Array.from(document.querySelectorAll('#modelListBody [data-id]')).find((x) => Number(x.getAttribute('data-id')) !== rid && !x.classList.contains('selected-row') && !x.hasAttribute('data-focus-highlight')); return e ? Number(e.getAttribute('data-id')) : null; }, rowId);
+        expect(hoverId !== null, '前提：存在一个未选中、无焦点高亮的条目作悬停对象', hoverId);
+        const hoverEntry = E(hoverId);
+        expect(await hoverEntry.evaluate((el) => !el.classList.contains('selected-row') && !el.hasAttribute('data-focus-highlight')), `前提：悬停对象 #${hoverId} 不带 selected-row / data-focus-highlight（带了会被 !important 的选中色盖住，测不到悬停底色）`);
+        const settledBg = () => page.evaluate((id) => new Promise((resolve) => {
+            const g = document.querySelector('#modelListBody [data-id="' + id + '"]');
             let last = null, same = 0, n = 0;
-            const tick = () => { const cs = getComputedStyle(g); const cur = cs.borderTopColor + '|' + cs.boxShadow; same = cur === last ? same + 1 : 0; last = cur; if (same >= 3 || ++n > 90) return resolve({ border: cs.borderTopColor, shadow: cs.boxShadow }); requestAnimationFrame(tick); };
+            const tick = () => { const cur = getComputedStyle(g).backgroundColor; same = cur === last ? same + 1 : 0; last = cur; if (same >= 3 || ++n > 90) return resolve({ bg: cur, stable: same >= 3 }); requestAnimationFrame(tick); };
             tick();
-        }), rowId);
+        }), hoverId);
         await page.mouse.move(2, 2);
-        const before = await settledCard();
-        await first.locator('.catalog-row2 .catalog-id').hover();
-        const afterHover = await settledCard();
-        const changed = afterHover.border !== before.border || afterHover.shadow !== before.shadow;
-        expect(changed, '悬停条目：卡片边框色或阴影相对悬停前有变化（读计算样式，不锁颜色值）', { before, afterHover });
+        const before = await settledBg();
+        await hoverEntry.locator('.catalog-row1 .catalog-id').hover();
+        const afterHover = await settledBg();
+        expect(before.stable === true && afterHover.stable === true, '悬停前后的底色都已稳定（连续 3 帧不变）', { before, afterHover });
+        expect(afterHover.bg !== before.bg, `悬停条目 #${hoverId}：条目计算底色（backgroundColor）相对悬停前有变化（只比底色、不锁颜色值）`, { before, afterHover });
         await first.locator('.model-open-btn').first().hover();
         const decos = await page.$$eval('#modelListBody .model-open-btn', els => els.slice(0, 4).map(e => getComputedStyle(e).textDecorationLine));
         expect(decos.length > 0, '前提：取到至少 1 个表名按钮（下面的 .every 不是对空集合成立）', decos.length);

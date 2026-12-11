@@ -76,8 +76,8 @@ let SCREENSHOT_DIR = null;   // 截图目录，ready() 之后赋值
 
 const ADMIN_ID = fx.ADMIN_ID;      // 1，admin
 const NONADMIN_ID = fx.CONTACT_ID; // 3，role=user（非 admin）
-// 非 admin 落地 Sys_Iteration 后必得 403 的 admin-only 预取端点（T9 精确豁免用）
-const NA_EXPECTED_403_PATH = '/api/sys-issues/intake-liaisons';
+// admin-only 的对接人候选端点：#249 起非 admin 落地 Sys_Iteration 不再请求它（T9 断言按方法 + 路径计数为 0）
+const NA_LIAISON_PATH = '/api/sys-issues/intake-liaisons';
 
 let db = null;               // 实例库连接，ready() 之后以 OPEN_READWRITE 打开
 const dbGet = (sql, params = []) => new Promise((res, rej) => db.get(sql, params, (e, row) => e ? rej(e) : res(row)));
@@ -408,9 +408,17 @@ async function main() {
         const naPage = await loginPage(browser, nonAdminTok);
         const naRequests = [];
         naPage.on('request', req => naRequests.push(req.url()));
-        // 2026-12-04 落点改为 Sys_Iteration：该页初始化必请求 admin-only 的 intake-liaisons，非 admin 得 403（T9 按路径精确豁免，见该处）
-        const naLiaisonStatuses = [];
-        naPage.on('response', r => { if (new URL(r.url()).pathname === NA_EXPECTED_403_PATH) naLiaisonStatuses.push(r.status()); });
+        // 2026-12-04 落点改为 Sys_Iteration；#249 起该页初始化只在 admin 时预取 intake-liaisons，非 admin 零请求（T9 按方法 + 路径计数，见该处）。
+        //   导航前注册：窗口 = 本页从导航到 T9 前的全程（含 networkidle + 固定等待）。
+        const naLiaisonReqs = [];      // GET + 路径恰为 intake-liaisons 的请求
+        const naListReqs = [];         // GET /api/sys-issues 列表请求：证明落地页初始化已越过预取点，零请求不是「页面没跑起来」的假绿
+        naPage.on('request', req => {
+            let p = null;
+            try { p = new URL(req.url()).pathname; } catch (_) { return; }
+            if (req.method() !== 'GET') return;
+            if (p === NA_LIAISON_PATH) naLiaisonReqs.push(req.url());
+            if (p === '/api/sys-issues') naListReqs.push(req.url());
+        });
         await naPage.goto(`${BASE_URL}/Legacy_Archive.html`);
         await naPage.waitForLoadState('networkidle');
         await naPage.waitForTimeout(500);
@@ -673,17 +681,12 @@ async function main() {
             `T9 admin page（T1-T8 全流程）无 JS 报错（实得=${page._consoleErrors.length}${page._consoleErrors.length ? '：' + page._consoleErrors.map(e => e.text).slice(0, 3).join(' | ') : ''}）`);
 
         const naLandedOnIteration = new URL(naPage.url()).pathname === '/Sys_Iteration.html';
-        // 落地页 Sys_Iteration 初始化时无条件预取 admin-only 的 intake-liaisons（Sys_Iteration.html siLoadIntakeLiaisons），
-        //   非 admin 必得 403，Chromium 记一条「Failed to load resource … 403」。豁免条件全部成立才放行：已落到系统迭代、
-        //   console 条目 url 的路径恰为该端点、该端点收到的全部响应都是 403；并断言这条 403 确实出现过（端点鉴权放宽时提醒豁免过期）。
-        const naLiaisonAll403 = naLiaisonStatuses.length > 0 && naLiaisonStatuses.every(s => s === 403);
-        const naExpected403 = naPage._consoleErrors.filter(e => {
-            if (!naLandedOnIteration || !naLiaisonAll403 || !/status of 403/.test(e.text)) return false;
-            try { return new URL(e.url).pathname === NA_EXPECTED_403_PATH; } catch (_) { return false; }
-        });
-        await shotOnFail(naPage, naLandedOnIteration && naLiaisonAll403 && naExpected403.length >= 1, 't9-na-liaison-403-seen',
-            `T9 前置：非 admin 落地系统迭代后 intake-liaisons 预取确为 403 且被记录（落地=${naLandedOnIteration}，响应=${JSON.stringify(naLiaisonStatuses)}，console 条目=${naExpected403.length}）`);
-        const naAllowlistedErrors = naPage._consoleErrors.filter(e => naExpected403.includes(e) ||
+        // #249：落地页 Sys_Iteration 初始化只在 isAdmin() 时预取 admin-only 的 intake-liaisons，非 admin 零请求，
+        //   console 里也就没有这条 403，不再需要任何豁免。前置断言（取代原「403 确实出现」）：已落到系统迭代、
+        //   列表请求已发出（初始化越过了预取点）、GET intake-liaisons 请求数 = 0。
+        await shotOnFail(naPage, naLandedOnIteration && naListReqs.length >= 1 && naLiaisonReqs.length === 0, 't9-na-liaison-zero-request',
+            `T9 前置：非 admin 落地系统迭代后零 GET intake-liaisons 请求（落地=${naLandedOnIteration}，列表请求=${naListReqs.length}，intake-liaisons 请求=${naLiaisonReqs.length}）`);
+        const naAllowlistedErrors = naPage._consoleErrors.filter(e =>
             (naLandedOnIteration && /at authFetch \(.*\/assets\/js\/app\.js/.test(e.text) && /TypeError: Failed to fetch/.test(e.text)));
         const naUnexpectedErrors = naPage._consoleErrors.filter(e => !naAllowlistedErrors.includes(e));
         await shotOnFail(naPage, naUnexpectedErrors.length === 0, 't9-console-clean-nonadmin',
@@ -769,7 +772,8 @@ async function main() {
     //   T0(2) + T1(6) + T2(2) + T3(2) + L1(1) + M2守卫(2) + T4(2) + T5(2) + T6基础(2) +
     //   M2字段集合(2) + T7(3) + M3截图键盘(3) + L3(2) + T6关闭(1) + T8(2) + M3tab键盘(2) +
     //   T9(3) + finally M1②+M4(6) + finally 原active恢复(1) = 46
-    //   （2026-12-04 T9 2→3：落点改系统迭代后加「intake-liaisons 403 确实出现」前置断言）
+    //   （2026-12-04 T9 2→3：落点改系统迭代后加「intake-liaisons 403 确实出现」前置断言；
+    //     #249 把该断言反转为「非 admin 零 GET intake-liaisons 请求」，断言数仍为 3）
     // 可跳过的 4 条（T0 两条/L1 一条/M2 none 字段一条）已在各自分支用 skippedAssertions+=N 记录，
     // 例如测试前 dev 库已有真实 active 批次时 T0 会跳 2 条——此时 EXPECTED 相应降到 44，不会像旧版
     // 写死 36 那样在"已有 active 批次"这个完全合理的环境下产生"锚点必然判红"的自相矛盾。

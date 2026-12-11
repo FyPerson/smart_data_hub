@@ -56,36 +56,32 @@ async function createSysIssue(tok, body) {
 let pass = 0, fail = 0;
 function must(c, m) { if (c) { console.log('  ✅ ' + m); pass++; } else { console.log('  ❌ ' + m); fail++; } }
 
-// [P5 收口·2026-08-06 协调人指令：原样对齐 test-sys-effort-days-playwright.js 的 C2 硬化版豁免范式]
-//   GET /sys-issues/intake-liaisons 是 admin-only 端点（index.js:3019 requireAdmin），dev 角色浏览本页面
-//   时的既有背景噪音（前端建单弹窗缓存逻辑在页面初始化时无条件预取一次），与本文件要验证的 work_note/
-//   双勾提交功能无关，非本次改动引入的新回归——出处 codex 269/270 号 L-1 两轮收口结论，同款范式照搬：
-//   ① pathname 精确锚定（非 URL 子串正则，防误命中）② 按 URL 记录全部响应状态码（非只记"出现过 403"）
-//   ③ 豁免条件=该 URL 命中路径 且 它收到的全部响应都是 403（任一非 403 都不豁免）④ 显式断言"预期的
-//   403 真的发生过"（若未来该端点鉴权放宽、403 不再出现，本断言会变红提醒豁免规则已过期）。
-//   本文件与 effort 脚本的差异：effort 只开一个 page，本文件 p1/p2/p3 三个 page 各自独立（gotoAs 开新页），
-//   故 statusesByUrl/consoleErrorsRaw 挂在每个 page 实例上，main() 末尾三页合并后统一判定。
-const SI_EXPECTED_403_PATH = '/api/sys-issues/intake-liaisons';
-function isExpectedIntakeLiaisonsUrl(url) {
-  if (!url) return false;
-  let pathname;
-  try { pathname = new URL(url).pathname; } catch (e) { return false; }
-  return pathname === SI_EXPECTED_403_PATH;
-}
-function urlAllResponsesAre403(url, statusesByUrl) {
-  const statuses = statusesByUrl.get(url) || [];
-  return statuses.length > 0 && statuses.every(s => s === 403);
-}
+// [#249] GET /sys-issues/intake-liaisons 是 admin-only 端点（requireAdmin）。Sys_Iteration 初始化原先无条件预取它，
+//   dev 角色必得 403，本文件曾对这条 403 做路径精确豁免；#249 起页面只在 isAdmin() 时预取：
+//   dev 页（p1/p2）零 GET 请求、admin 页（p3）仍发出且 200，console 里不再有这条 403，豁免整段撤掉。
+//   各页的请求记录挂在 page 实例上（gotoAs 在导航前注册监听），main() 末尾按页判定。
+const SI_LIAISON_PATH = '/api/sys-issues/intake-liaisons';
 
-async function gotoAs(browser, token) {
+async function gotoAs(browser, token, who) {
   const page = await browser.newPage();
-  const statusesByUrl = new Map();   // url -> [status, status, ...]（该 URL 收到过的全部响应状态码）
-  page.on('response', r => {
-    const u = r.url();
-    if (!statusesByUrl.has(u)) statusesByUrl.set(u, []);
-    statusesByUrl.get(u).push(r.status());
+  // FB-1（codex 140-A）：记账项 = { req（Request 对象）, url, seq }；响应 / 失败按 Request 对象逐条关联，不按 URL 归组；
+  //   seq 是同页单调序号（本页所有 GET 请求共用一个计数器，每个 GET 都占号，只比相对顺序），用来断言 admin 的预取先于首个列表请求。
+  let seq = 0;
+  const respByReq = new Map();       // Request -> status
+  const failedByReq = new Map();     // Request -> errorText
+  const liaisonReqs = [];            // GET + 路径恰为 intake-liaisons 的请求（导航前注册，覆盖本页全程）
+  const listReqs = [];               // GET /api/sys-issues 列表请求：证明初始化越过了预取点，零请求不是页面没跑起来
+  page.on('request', req => {
+    let p = null;
+    try { p = new URL(req.url()).pathname; } catch (_) { return; }
+    if (req.method() !== 'GET') return;
+    const item = { req, url: req.url(), seq: ++seq };
+    if (p === SI_LIAISON_PATH) liaisonReqs.push(item);
+    if (p === '/api/sys-issues') listReqs.push(item);
   });
-  const consoleErrorsRaw = [];   // { text, url }（既有 50x 噪音过滤保留，与 403 豁免正交，两条各管各的）
+  page.on('response', r => { respByReq.set(r.request(), r.status()); });
+  page.on('requestfailed', req => { failedByReq.set(req, (req.failure() || {}).errorText || 'failed'); });
+  const consoleErrorsRaw = [];   // { text, url }（既有 50x 噪音过滤保留）
   page.on('console', m => {
     if (m.type() !== 'error') return;
     if (/Failed to load resource: the server responded with a status of 50[0-9]/.test(m.text())) return;
@@ -99,8 +95,12 @@ async function gotoAs(browser, token) {
   await page.goto(`${BASE}/Sys_Iteration.html`);
   await page.waitForLoadState('networkidle');
   await page.waitForTimeout(700);
-  page._statusesByUrl = statusesByUrl;
+  page._respByReq = respByReq;
+  page._failedByReq = failedByReq;
   page._consoleErrorsRaw = consoleErrorsRaw;
+  page._liaisonReqs = liaisonReqs;
+  page._listReqs = listReqs;
+  page._who = who;   // 'dev' | 'admin'
   return page;
 }
 async function openDrawer(page, id) { await page.evaluate(i => siOpenDrawer(i), id); await page.waitForTimeout(700); }
@@ -165,10 +165,10 @@ async function main() {
   await api(devBTok, 'POST', `/api/sys-issues/${issueId}/estimate`, { dev_estimated_at: futureEst(31) });
 
   const browser = await chromium.launch();
-  const allPages = [];   // p1/p2/p3 汇总（P5 收口末尾合并各页 statusesByUrl/consoleErrorsRaw 用）
+  const allPages = [];   // p1/p2/p3 登记（P5 收口末尾按页判定：dev 页零请求、admin 页 200；console 全集不豁免任何 403）
   try {
     // ===== P1 按钮改名（示例用户B视角·开发中态本人有 submit 按钮）=====
-    const p1 = await gotoAs(browser, devATok);
+    const p1 = await gotoAs(browser, devATok, 'dev');
     await openDrawer(p1, issueId);
     const actsTxt = await p1.evaluate(() => { const b = document.getElementById('siDActions'); return b ? b.innerText : ''; });
     must(/标记我的开发完成/.test(actsTxt), `P1 操作区按钮文案=「标记我的开发完成」（实际="${actsTxt.replace(/\s+/g, ' ').trim().slice(0, 50)}"）`);
@@ -177,7 +177,7 @@ async function main() {
     await p1.close();
 
     // ===== P2/P4 示例用户B提交带 work_note =====
-    const p2 = await gotoAs(browser, devATok);
+    const p2 = await gotoAs(browser, devATok, 'dev');
     await openDrawer(p2, issueId);
     // 打开提交弹窗
     await p2.evaluate(() => { siModalSubmit(siDetail.issue); });
@@ -228,7 +228,7 @@ async function main() {
     must(dB && dB.work_note === '示例开发B：联调验证通过', `P3c 示例开发B work_note 独立正确`);
 
     // ===== 成员区展示（admin 视角看两人工作说明块）=====
-    const p3 = await gotoAs(browser, adminTok);
+    const p3 = await gotoAs(browser, adminTok, 'admin');
     await openDrawer(p3, issueId);
     const memberSecHtml = await p3.evaluate(() => {
       const secs = [...document.querySelectorAll('.u-detail-section')];
@@ -241,25 +241,22 @@ async function main() {
     await p3.close();
 
     // ── [P5] 全程无（非预期）console error——p1/p2/p3 三页各自独立判定后再汇总 ──
-    // ⚠️ 三页身份不同（p1/p2=devA，p3=admin），不能把三页的 statusesByUrl 合并成一张全局 Map 再判定——
-    //   同一 URL 在 devA 页恒 403、在 admin 页恒 200，合并后该 URL 的状态码数组会变成 [403,403,200]，
-    //   "全部为 403" 条件被 admin 的合法 200 拖累而失真（跑出来才发现，非纸面推导）。豁免判定必须
-    //   锚定"发起该请求的这一页自己观测到的历史"，与 effort 脚本单页场景的差异正在这里。
-    // 先显式断言"预期豁免的前提条件"确实发生过——豁免不是凭空假设，是因为真的观测到了这个 403
-    // （且该 URL 在发生 403 的那一页收到的**全部**响应都是 403，没有夹杂其他状态码）。
-    function pageHasExpected403(p) {
-      const urls = [...p._statusesByUrl.keys()].filter(isExpectedIntakeLiaisonsUrl);
-      return urls.some(u => urlAllResponsesAre403(u, p._statusesByUrl));
-    }
-    const expected403Occurred = allPages.some(pageHasExpected403);
-    must(expected403Occurred, `P5 前置：预期豁免的 intake-liaisons 403 应确实发生过且该 URL 在其所在页面收到的全部响应均为 403（否则豁免规则已过期，需要重新核实），实得各页该路径状态码=${JSON.stringify(allPages.map(p => [...p._statusesByUrl.keys()].filter(isExpectedIntakeLiaisonsUrl).map(u => ({ url: u, statuses: p._statusesByUrl.get(u) }))))}`);
-    // 精判：逐页过滤——console error 的 URL 命中路径精确锚定 **且** 该 URL 在同一页收到的全部响应均为
-    // 403，两者同时成立才豁免；任一非 403（哪怕只有一次）或未命中路径的，一律计入失败。
-    const allErrs = allPages.reduce((acc, p) => acc.concat(
-      p._consoleErrorsRaw
-        .filter(e => !(isExpectedIntakeLiaisonsUrl(e.url) && urlAllResponsesAre403(e.url, p._statusesByUrl)))
-        .map(e => e.text)
-    ), []);
+    // ⚠️ 三页身份不同（p1/p2=devA，p3=admin），按页各自判定，不合并。
+    // #249 前置断言（取代原「403 确实出现」）：dev 页——列表请求已发出（初始化越过预取点）且 GET intake-liaisons 零请求；
+    //   admin 页——仍发出预取，每条预取请求各有自己的响应且都是 200，并且预取序号先于首个列表请求（FB-1）。
+    const devPages = allPages.filter(p => p._who === 'dev');
+    const adminPages = allPages.filter(p => p._who === 'admin');
+    must(devPages.length === 2 && adminPages.length === 1, `P5 前置：dev 页 2 个、admin 页 1 个（实得 dev=${devPages.length}，admin=${adminPages.length}）`);
+    must(devPages.every(p => p._listReqs.length >= 1 && p._liaisonReqs.length === 0),
+      `P5 前置：dev 页零 GET intake-liaisons 请求，且页面初始化已发出列表请求（实得各 dev 页 列表请求/intake-liaisons 请求=${JSON.stringify(devPages.map(p => [p._listReqs.length, p._liaisonReqs.length]))}）`);
+    // 单条请求的结局文案：状态码 / 请求失败(errorText) / 未响应——每条请求按自己的 Request 对象取，不按 URL 归组
+    const reqOutcomeText = (p, i) => p._respByReq.has(i.req) ? `状态${p._respByReq.get(i.req)}` : p._failedByReq.has(i.req) ? `请求失败(${p._failedByReq.get(i.req)})` : '未响应';
+    must(adminPages.every(p => p._liaisonReqs.length >= 1 && p._liaisonReqs.every(i => p._respByReq.get(i.req) === 200)),
+      `P5 前置：admin 页仍发出 GET intake-liaisons，且每条请求各有自己的响应、全部 200（实得 逐条=${JSON.stringify(adminPages.map(p => p._liaisonReqs.map(i => `#${i.seq} ${reqOutcomeText(p, i)}`)))}）`);
+    must(adminPages.every(p => p._liaisonReqs.length >= 1 && p._listReqs.length >= 1 && p._liaisonReqs[0].seq < p._listReqs[0].seq),
+      `P5 前置：admin 页的预取发生在初始化阶段——首个 intake-liaisons 请求序号 < 首个列表请求序号（实得 ${JSON.stringify(adminPages.map(p => [p._liaisonReqs.length ? p._liaisonReqs[0].seq : null, p._listReqs.length ? p._listReqs[0].seq : null]))}）`);
+    // 无任何路径豁免：各页 console error 全数计入。
+    const allErrs = allPages.reduce((acc, p) => acc.concat(p._consoleErrorsRaw.map(e => e.text)), []);
     must(allErrs.length === 0, `P5 控制台无 JS 报错（${allErrs.length} 个${allErrs.length ? ': ' + allErrs.slice(0, 2).join(' | ') : ''}）`);
   } finally {
     try { await browser.close(); } catch (e) { must(false, `浏览器关闭失败：${e && e.message}`); }

@@ -33,18 +33,18 @@
  *   · 展开区 div.pane#pane-<id> 建在条目内第二行之后，三态 loading / error（带 button[data-pane-act="retry"]，不弹 toast）/ loaded；数据只经 textContent / el.title 写入；
  *     面板里指向其他模型的链接是 button[data-open-model="<id>"]（不用 .model-open-btn，不带 data-entry），点击打开该模型的抽屉；
  *   · renderModelsPage 只给「展开集合 ∩ 当前页 pageIds」建面板（驱动与用例会直接写 currentPage，状态里的展开集合不一定都在当前页）；单个面板的更新走 catalogApplyPane（只换面板与展开按钮，不重渲染列表，免得关掉用户打开的菜单）；
- *   · 「全部收起」button[data-catalog-act="collapse-all"] 在工具条里（C4c-4 起；C4c-3 时在排序条），逐个走核心 toggleExpand 收起；
+ *   · 「全部收起」button[data-catalog-act="collapse-all"] 在筛选带第二行最右（#250 R2c 起；此前在工具条 / 排序条），逐个走核心 toggleExpand 收起；
  *   · 数据重载（loadModels）成功后，listArrived 带来的 fetch-relations effect 逐个发出（旧展开内容已被核心置为加载态）。
  *
  * C4c-3（子批 3b，列表失败与 ready）：
  *   · loadModels 返回 'arrived' | 'discarded' | 'failed'；失败（非 2xx / 响应不是数组 / 网络错误 / 非 JSON，以及核心事件抛出的程序错误——后三类走 catch，一律按失败处理并在控制台记一条 warn）时经 catalogFailList 调核心 listFailed（令牌核对；在途展开里令牌已作废的 loading 变 error 可重试，旧数据保留），
  *     不弹 toast、不自动重试（P28）；失败后在列表区上方显示 #catalogListNotice：已成功过 →「列表刷新失败，显示的是上次数据」，从未成功 →「列表加载失败」，都带 button[data-catalog-act="retry-list"]，点击直接发一次列表请求；
- *   · #modelListBody[data-catalog-state]：只在「列表数据至少成功套用过一次」之后的渲染里是 "ready"；列表请求失败（直到下一次成功套用）是 "error"（旧数据仍显示）；数据到达前不设（catalogSyncListState 由 renderModelsPage 与失败路径调用）；列表区的「暂无模型数据」同样只在数据至少成功套用过一次之后显示（从未成功 / 数据还没到时留空，失败由提示说明）；
+ *   · #modelListBody[data-catalog-state]：只在「列表数据至少成功套用过一次」之后的渲染里是 "ready"；列表请求失败（直到下一次成功套用）是 "error"（旧数据仍显示）；数据到达前不设（catalogSyncListState 由 renderModelsPage 与失败路径调用）；列表区的空态（R4 起三分：暂无模型 / 没有符合筛选的模型 / 没有符合搜索的模型）同样只在数据至少成功套用过一次之后显示（从未成功 / 数据还没到时留空，失败由提示说明）；
  *   · 上游名 → 列表里的模型：与后端下游候选匹配同口径（仅 ASCII 字母不区分大小写，routes/model-center/model-relations.js 的 asciiLower），归一化后命中恰一行才做链接，命中多行或命中自身一律纯文本。
  *
  * C4c-4（子批 4a，页头 + 工具条 + 筛选单一来源）：
  *   · 页头 h1「模型中心」下的在册数 #catalogTotalCount = ModelCatalogCore.railCounts(allModelsData).total（含伴生），只在列表数据成功到达时更新（catalogUpdateTotal，loadModels 套用数据后调用）；
- *     数据到达前显示「—」，失败 / 被取代都不改；注册新模型 #registerNewModelBtn 与批量导入在页头右上，工具条（div.catalog-toolbar）里是 #searchKeyword、搜索按钮、三个排序键（updated_at / domain / id）与「全部收起」；
+ *     数据到达前显示「—」，失败 / 被取代都不改；注册新模型 #registerNewModelBtn 与批量导入在页头右上，#250 R2c 起工具条删除：#searchKeyword 与「全部收起」静态放在筛选带第二行（#catalogFilterRow2），搜索按钮删除（输入即过滤），排序键只剩列头 6 个；
  *   · 筛选的单一来源是模块级 catalogFilters：catalogSyncState / catalogViewRaw / getSortedModels 的 filters 一律取它，只有 catalogAdoptFilters 写它（核心返回新状态、且该事件可能改筛选时——focus、setFilter——由调用方交给它写回）；
  *   · 版本握手 mcc3（改核心 P36：搜索词 trim 后不变 / 翻到当前页 = 条件没变，不收起展开）。
  *
@@ -92,7 +92,7 @@
  *   · catalogLeaveUnowned：左栏入口 #catalogRailUnowned 不可见（≤640 左栏收起时它在 display:none 的祖先下）时，焦点改放折叠按钮 .catalog-rail-toggle，两者都不可见才放弃（否则 focus() 静默失败、焦点落回 body）。
  *
  * C4d-b（可访问性七条 D-26 + LOW-9 + 带入项 ③⑤；缓存串仍 mcat14，不再 bump）：
- *   · 列表容器 #modelListBody[role="list"] 的每个直接子元素都是 role="listitem"：每个组包装 [data-group]，以及「暂无模型数据」空态；列头 div.catalog-head 去掉 role="row"、各格去掉 role="columnheader"（它们不是表格结构，这两个角色在此无效）；aria-sort 留在排序按钮上（P39）；
+ *   · 列表容器 #modelListBody[role="list"] 的每个直接子元素都是 role="listitem"：每个组包装 [data-group]，以及空态（div.catalog-empty，文案见 catalogBuildEmpty）；列头 div.catalog-head 去掉 role="row"、各格去掉 role="columnheader"（它们不是表格结构，这两个角色在此无效）；aria-sort 留在排序按钮上（P39）；
  *   · 焦点移出菜单关闭（LOW-9）：document 级 focusin 监听 catalogOnFocusIn——有菜单打开、新获得焦点的元素既不在该菜单内也不在它的触发按钮内（Tab / Shift+Tab 走出去）→ 关闭全部菜单，不抢焦点；菜单项之间、触发按钮 ↔ 菜单项移动不关。至此 document 级监听共三条（click、capture 阶段 keydown、focusin），回调都同步；
  *   · P40：点「清除 N 项」（catalogRailClear）之后焦点移到左栏「全部模型」（[data-rail="view:"]）——清除按钮随筛选清空被「全部」字样替换，焦点否则落回 body；
  *   · 带入项 ⑤：highlightModel 开头先退出未归属模式（MC 初始化里只带 ?id=X（无 edit / validate / dev）的路径直接调它；C5b-1 R2 起 validate=1 / dev=1 置灰时的定位改走 focusCatalogModel，未归属模式下列表被隐藏，高亮会落在看不见的列表上）。
@@ -102,8 +102,8 @@
  *   · 业务域 span.catalog-domain 补 title = 完整显示文字（代码或映射名称；空值「未设置」不加 title）：首次渲染（catalogBuildEntry）与映射到达后就地改写（catalogApplyDomainNames）两处同口径，都取 catalogDomainTitle。
  *
  * C4e-a（配色 E，缓存串 mcat15 → mcat16；mcat15 已随 465f7d18 提交，提交后再改 CAT 必须 bump，整个 C4e 只 bump 这一次）：
- *   · renderPagination 的当前页按钮底色 / 边框由行内字面量 #d97706 改为 var(--color-accent)——#paginationControls 在 main.workbench-container 内，取 Model_Center.html 作用域 token 的 accent（#4f46e5）；
- *     其余分页按钮的灰系中性色、showDesignNotesPopover 的 #6366f1 标题色不变（气泡根 #designNotesPopover 在 Model_Center.html 的作用域列表内；气泡标题 #6366f1 不是琥珀、不在事实表范围内，C4e 保留不改）。
+ *   · renderPagination 的当前页底色 / 边框读作用域 token（R3b 起为浅底选中态，首屏只留「新建模型」实心主按钮）；
+ *     R3b 同批收口分页中性色、showDesignNotesPopover 标题色，气泡根 #designNotesPopover 仍在 Model_Center.html 的作用域列表内。
  *
  * C5 修复批 2（缓存串 mcat16 → mcat17；mcat16 已随 2330460d 提交，提交后再改 CAT 必须 bump）：
  *   · 对外事件：catalogTrackWrite 的 finally 里，在 catalogWritesDone++ 与 reloadCatalogIfStale() 之后向 document 派发 'modelcatalog:write-settled'——每个写请求结束（成败都算）派发一次；
@@ -113,6 +113,20 @@
  *   · catalogIsViewer：renderModelsPage 与 catalogRowAbilities 共用的只读账号判法；只读账号在 catalogRowAbilities 里一律按「不能编辑、不能验收」算（不调两个能力函数），地址参数入口因此不会给它任何能力；
  *   · catalogResolveAct(m, specs, act, area)：点击分发与地址参数入口共用的规格查找（各入口只算一次规格 catalogRowSpecs）；项可点而动作表没有分支时，点击侧按规格过期处理，地址参数侧给 blocked「暂不支持」；
  *   · catalogDispatchAct：这一行已不在数据里、规格里没有或置灰、动作表没有分支，一律零调用 + 重渲染，再由 catalogFocusAfterStale 把焦点放回同一行的触发按钮（置灰则表名按钮，行不在则列表里第一个可聚焦元素）。
+ *
+ * #250 R2a（目录页外观改版，顶部融合筛选替代左栏）：上文各段里的「左栏」「折叠按钮」「≤640 回退」是历史口径，现行是这样——
+ *   · 左栏 aside#catalogRail 与 ≤640 折叠按钮（catalogToggleRail / catalogRailOpen）已删；筛选带 div#catalogFilterbar.catalog-filterbar（Model_Center.html，在 #modelListSection 外、紧挨其上方）：
+ *     第一行视图胶囊 + 分层胶囊（取值按现有数据，没有「全部」胶囊）+ 最右端「未归属运维对象」开关（id catalogRailUnowned / catalogRailUnownedCount 保留）；第二行状态 / 业务域下拉（select#catalogFilterStatus / #catalogFilterDomain，[data-rail-group]，首项「全部」= 空串）+ 有筛选时「清除 N 项」；
+ *   · 每个入口仍调现有处理函数（胶囊 / 下拉 → catalogRailPick('<组>:<值>')，清除 → catalogRailClear，开关 → catalogToggleUnowned），函数名与状态逻辑不变；下拉 change 事件委托在筛选带上，更新完显式设 select.value；
+ *   · catalogLeaveUnowned 回焦到未归属开关（不再有折叠按钮回退）；catalogRailClear 的回焦目标是 #catalogFilterbar [data-rail="view:"]；
+ *   · 页头「其中 M 个需复验」（#catalogRecheckInfo，catalogRenderRecheckInfo）：M = catalogRailCounts.view.stale，M > 0 时是按钮（catalogRailPick('view:stale')）、M = 0 是纯文字，数据未到不显示；
+ *   · catalogEl 白名单新增属性 value、data-rail-group（option / select 用）。
+ *
+ * #250 R2b（列表单行版式；上文「第二行 .catalog-row2」「.catalog-mobile-meta」「≤640」是历史口径，现行是这样）——
+ *   · 每个条目只有一行 div.catalog-row1：展开 / 编号 .catalog-id（#id，R2c 起单独成格）/ 分层 / 模型（表名按钮 + 中文短名 + 标签 + 设计说明按钮，同在 .catalog-main）/ 业务域 .catalog-domain /
+ *     上游、下游两格 .catalog-rel（各带 catalog-rel-up / -down，数字右对齐，rel 为 null 时两格都是「—」；R2c 删实现说明与对象两格）/ 状态 / 最近验收 / 负责人 · 最后更新（div.catalog-ownerbox 里叠放 .catalog-owner 与 .catalog-updated）/ 操作；
+ *     .catalog-row2、.catalog-mobile-meta、.catalog-owner-m、.catalog-status-m、.catalog-acc-m 已删，状态徽章与最近验收格只构建一次（catalogBuildAcceptance 不再有 rootClass 参数）；
+ *   · 断点（Model_Center.html）：≥1200 全部列；768–1199 隐藏上游 / 下游；<768 再隐藏业务域与负责人 · 最后更新（tech_owner 排序键随之不可操作，DOM 里仍在）。
  *
  * 依赖（调用时才读）：
  *   app.js：currentUser、authFetch、escapeHtml、formatDateTimeUnified、showToast；
@@ -361,7 +375,7 @@
         }
 
         /**
-         * 排序按钮点击处理（button[data-sort-by]，共 8 个键：列头 layer / table_name / status / acceptance_at / tech_owner，工具条 updated_at / domain / id）：
+         * 排序按钮点击处理（button[data-sort-by]，R2c 起共 6 个键，全在列头：id / layer / table_name / status / acceptance_at / tech_owner；updated_at / domain 不再有界面入口）：
          * 第 1 次点 desc → 第 2 次 asc → 第 3 次清排序（回默认原始顺序）；三态由 ModelCatalogCore.toggleSort 给出
          * 排序切换后重置到第 1 页，避免停在超出新排序范围的旧页码。同时绑定列表的 click 委托（见 catalogBindList）。
          */
@@ -492,6 +506,11 @@
             loadModels().catch(e => console.warn('[模型目录] 列表重试失败：', e && e.message));
         }
 
+        /** #250 R4 修复批 FB-g：JS 触发的滚动（高亮定位、翻页回顶）的 behavior。系统设置「减弱动态效果」时用 'auto'（直接跳到位，不做平滑滚动动画），否则 'smooth'；没有 matchMedia 时按 'smooth'（原行为） */
+        function catalogScrollBehavior() {
+            return (typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches) ? 'auto' : 'smooth';
+        }
+
         // 高亮并滚动到指定模型
         function highlightModel(modelId) {
             catalogSetUnownedMode(false);   // C4d-b ⑤：?id=X / dev=1 的高亮定位也是明确的定位意图——未归属模式下列表被隐藏，先退出，否则高亮落在看不见的列表上（已处于列表模式时什么都不做）
@@ -512,7 +531,7 @@
                 const key = String(modelId);
                 const row = Array.from(document.querySelectorAll('#modelListBody [data-id]')).find(e => e.getAttribute('data-id') === key);
                 if (row) {
-                    row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    row.scrollIntoView({ behavior: catalogScrollBehavior(), block: 'center' });
                     row.setAttribute('data-focus-highlight', '');
                     setTimeout(() => {
                         row.removeAttribute('data-focus-highlight');
@@ -523,8 +542,8 @@
 
         // ==================== C4c-2：行 DOM 构建（数据只经 textContent / el.title 写入；DOM 契约见 scripts/test-model-catalog-baseline-playwright.js 头部）====================
         // 属性白名单：构建函数不提供 on* / href / src / style 的数据通道；data-* 键名只放行下面列出的几个（值经 setAttribute 写入：模型 id / 组 id / 动作词 / 业务域代码，不经 HTML 解析）
-        const catalogAttrKeys = ['type', 'role', 'id', 'disabled', 'hidden'];
-        const catalogDataKeys = ['id', 'group', 'entry', 'model-id', 'act', 'menu', 'sort-by', 'catalog-state', 'focus-highlight', 'domain-code', 'expand-toggle', 'pane-act', 'catalog-act', 'open-model', 'rail'];
+        const catalogAttrKeys = ['type', 'role', 'id', 'disabled', 'hidden', 'value', 'for'];   // #250 R2a：option 的 value（状态 / 业务域下拉）；label 的 for（FB-c 141-A L2：可见标签是原生 label，点它聚焦下拉）
+        const catalogDataKeys = ['id', 'group', 'entry', 'model-id', 'act', 'menu', 'sort-by', 'catalog-state', 'focus-highlight', 'domain-code', 'expand-toggle', 'pane-act', 'catalog-act', 'open-model', 'rail', 'rail-group'];
 
         /** 白名单元素构建：opts 的键只能是 className / text / title / type / role / id / disabled / hidden / aria-* / data-<白名单>；值为 undefined / null / false 的键跳过 */
         function catalogEl(tag, opts, children) {
@@ -602,10 +621,11 @@
             }).catch(e => console.warn('[模型目录] 业务域映射加载失败，显示业务域代码：', e && e.message));
         }
 
-        // ==================== C4c-4（4b）：左栏（数据只经 textContent / data-rail 属性写入，不经 HTML 解析）====================
-        const catalogRailKeys = ['view', 'layer', 'status', 'domain'];   // 左栏四组筛选，键与核心 FILTER_PREDICATES 一致
-        const catalogRailLayerDot = { ODS: 'dot-ods', DIM: 'dot-dim', DWD: 'dot-dwd', DWS: 'dot-dws', ADS: 'dot-ads' };   // 圆点色块的 class 只来自静态表，不拼数据
-        const catalogRailStatusDot = { CREATED: 'dot-created', DEVELOPING: 'dot-developing', REVIEWING: 'dot-reviewing', ONLINE: 'dot-online', OFFLINE: 'dot-offline' };
+        // ==================== C4c-4（4b）→ #250 R2a：筛选带（替代左栏；数据只经 textContent / data-rail / option value 属性写入，不经 HTML 解析）====================
+        // 函数名沿用 catalogRender/Bind/RefreshRail、catalogRailPick / Clear / Item / List / Key / Patch / Reconcile（只改实现，R0 复核记录第 4 节第 2 条）；DOM 在 #catalogFilterbar（D1 = F，Model_Center.html）：
+        //   第一行：视图胶囊 button[data-rail="view:<值>"] + 分层胶囊 button[data-rail="layer:<值>"]（取值按现有数据，没有「全部」胶囊）+ 最右端「未归属运维对象」开关 button#catalogRailUnowned；
+        //   第二行：select#catalogFilterStatus / select#catalogFilterDomain（[data-rail-group="status|domain"]，首项「全部」= 空串，各选项 `名称 (计数)`）+ 有筛选时「清除 N 项」。
+        const catalogRailKeys = ['view', 'layer', 'status', 'domain'];   // 筛选四组，键与核心 FILTER_PREDICATES 一致
         let catalogRailCounts = null;   // 最近一次成功到达的列表数据算出的 railCounts(allModelsData)；null = 数据还没到达过
         let catalogRailBound = false;
         // C4c-4（4c）：未归属对象。catalogUnownedStatus：loading（首次请求在途 / 尚未发出）| ok | error；catalogUnownedBusy：有请求在途；catalogUnownedSeq：请求序号（只认最新一次）
@@ -615,8 +635,6 @@
         let catalogUnownedBusy = false;
         let catalogUnownedSeq = 0;
         let catalogUnownedBound = false;
-        // C4d-a：≤640px 的左栏折叠状态（默认收起；只存在页面变量里，不持久化；>640 时按钮不显示，此变量无可见效果）
-        let catalogRailOpen = false;
 
         /** 一组筛选的当前取值：'' = 该组「全部」（视图的 'all' 也算「全部」） */
         function catalogRailValue(key) {
@@ -640,36 +658,47 @@
             return Object.prototype.hasOwnProperty.call(MODEL_STATUS_MAP, status) ? MODEL_STATUS_MAP[status] : String(status);
         }
 
-        /** 一个左栏项：value 为空 = 该组「全部」；count 为 null 显示「—」 */
-        function catalogRailItem(key, value, label, count, dot, warn) {
+        /** 一个筛选胶囊：value 为空 = 该组「全部」（只有视图组有「全部模型」胶囊）；count 为 null 显示「—」；warn = 需复验的警示计数色 */
+        function catalogRailItem(key, value, label, count, warn) {
             const on = catalogRailSame(key, catalogRailValue(key), value);
-            const cls = ['catalog-rail-item'];
-            if (on) cls.push('is-on');
-            if (value === '') cls.push('is-def');
+            const cls = ['catalog-pill'];
             if (warn) cls.push('is-warn');
-            const kids = [];
-            if (dot) kids.push(catalogEl('span', { className: 'catalog-rail-dot ' + dot, 'aria-hidden': 'true' }));
-            kids.push(catalogEl('span', { className: 'catalog-rail-lbl', text: label }));
-            kids.push(catalogEl('span', { className: 'catalog-rail-n', text: count === null ? '—' : String(count) }));
+            const kids = [
+                catalogEl('span', { className: 'catalog-pill-lbl', text: label }),
+                catalogEl('span', { className: 'catalog-pill-n', text: count === null ? '—' : String(count) }),
+            ];
             return catalogEl('button', { className: cls.join(' '), type: 'button', 'data-rail': key + ':' + value, 'aria-pressed': on ? 'true' : 'false' }, kids);
         }
 
-        /** 一组的取值列表：计数里出现过的值；当前选中的值不在其中（数据重载后已无）时补一项计数 0，保证选中态可见、能取消 */
+        /** 一个下拉（状态 / 业务域）：首项「全部」= 空串，其余 `名称 (计数)`，option 的 value = data-rail 的值部分；rows 已含「当前值已消失」补回的 0 计数项（catalogRailList） */
+        function catalogRailSelect(key, id, name, rows) {
+            const opts = [catalogEl('option', { value: '', text: '全部' })].concat(rows.map(r => catalogEl('option', { value: r.value, text: r.label + ' (' + r.count + ')' })));
+            return catalogEl('select', { className: 'catalog-filter-select', id: id, 'data-rail-group': key, 'aria-label': name }, opts);
+        }
+
+        /** 一组的取值列表：计数里出现过的值；当前选中的值不在其中（数据重载后已无）时补一项计数 0，保证选中态可见、能取消；
+         *  FB-c 141-A M1：筛选带里此刻持有焦点的胶囊（同组、非空值）若不在其中也补一项计数 0——「已消失的选中胶囊」被键盘取消选中后选中值回到「全部」，补回它才不会在重画时被删掉、焦点才留在原胶囊上（方案 §4.2）；焦点离开后的下一次重画自然移除 */
         function catalogRailList(key, list) {
             const rows = list.slice();
             const sel = catalogRailValue(key);
             if (sel !== '' && !rows.some(r => catalogRailSame(key, r.value, sel))) rows.push({ value: sel, count: 0 });
+            const bar = document.getElementById('catalogFilterbar');
+            const ae = document.activeElement;
+            if (bar && ae && ae !== bar && bar.contains(ae) && ae.tagName === 'BUTTON') {
+                const spec = ae.getAttribute('data-rail');
+                if (spec !== null && spec.indexOf(key + ':') === 0) {
+                    const held = spec.slice(key.length + 1);
+                    if (held !== '' && !rows.some(r => catalogRailSame(key, r.value, held))) rows.push({ value: held, count: 0 });
+                }
+            }
             return rows;
         }
 
-        function catalogRailSection(title, items, id) {
-            return catalogEl('div', { className: 'catalog-rail-sec', id: id }, [catalogEl('h5', { text: title })].concat(items));
-        }
-
-        /** 就地更新用的键（左栏；codex 41 起未归属面板同用）：左栏项取 data-rail，有 id 的取 id，清除按钮取 data-catalog-act；都没有的按「标签 + 首个 class」配对（同键多个时按出现顺序一一配对） */
+        /** 就地更新用的键（筛选带；codex 41 起未归属面板同用）：胶囊取 data-rail，option 取 value，有 id 的取 id，清除按钮取 data-catalog-act；都没有的按「标签 + 首个 class」配对（同键多个时按出现顺序一一配对） */
         function catalogRailKey(el) {
             const r = el.getAttribute('data-rail');
             if (r !== null) return 'r:' + r;
+            if (el.tagName === 'OPTION') return 'o:' + el.getAttribute('value');
             if (el.id) return 'i:' + el.id;
             const a = el.getAttribute('data-catalog-act');
             if (a !== null) return 'a:' + a;
@@ -701,58 +730,80 @@
             keep.forEach((el, i) => { if (parent.children[i] !== el) parent.insertBefore(el, parent.children[i] || null); });
         }
 
-        /** 重画左栏（同步）：计数取 catalogRailCounts，选中态取 catalogFilters；按键就地更新（已存在的按钮复用，焦点与进行中的点击都不受影响） */
+        /** 重画筛选带（同步）：计数取 catalogRailCounts，选中态取 catalogFilters；按键就地更新（已存在的胶囊 / 下拉 / option 复用，焦点与进行中的点击都不受影响）；更新完显式把两个下拉的 value 设成当前筛选值（界面显示与实际过滤始终一致） */
         function catalogRenderRail() {
-            const rail = document.getElementById('catalogRail');
-            if (!rail) return;
+            const bar = document.getElementById('catalogFilterbar');
+            if (!bar) return;
             const focused = document.activeElement;   // codex 41-L1：reconcile 可能把有焦点的按钮 insertBefore 搬动（搬动即失焦），对齐后归还
             const c = catalogRailCounts;
-            const total = c ? c.total : null;
             const n = catalogRailActiveCount();
-            // C4d-a：≤640px 的折叠按钮（左栏第一个子元素）；aria-controls 列出被它显示 / 隐藏的各区块 id；文字与「N 项」随筛选与折叠状态对齐
-            const toggle = catalogEl('button', {
-                className: 'catalog-rail-toggle', type: 'button', 'data-catalog-act': 'rail-toggle', 'aria-expanded': catalogRailOpen ? 'true' : 'false',
-                'aria-controls': 'catalogRailHead catalogRailSecView catalogRailSecLayer catalogRailSecStatus catalogRailSecDomain catalogRailOrphan',
-            }, [
-                catalogEl('span', { className: 'catalog-rail-toggle-lbl', text: '筛选 ' + (catalogRailOpen ? '▴' : '▾') }),
-                catalogEl('span', { className: 'catalog-rail-toggle-n', text: n > 0 ? n + ' 项' : '全部' }),
-            ]);
-            rail.classList.toggle('is-open', catalogRailOpen);
-            const head = catalogEl('div', { className: 'catalog-rail-head', id: 'catalogRailHead' }, [
-                catalogEl('b', { text: '筛选' }),
-                n > 0 ? catalogEl('button', { className: 'catalog-rail-clear', type: 'button', 'data-catalog-act': 'rail-clear', text: '清除 ' + n + ' 项' }) : catalogEl('span', { className: 'catalog-rail-all', text: '全部' }),
-            ]);
-            const viewSec = catalogRailSection('视图', [
-                catalogRailItem('view', '', '全部模型', c ? c.view.all : null, 'dot-all', false),
-                catalogRailItem('view', 'stale', '需复验', c ? c.view.stale : null, 'dot-stale', true),
-                catalogRailItem('view', 'pending', '未接入登记', c ? c.view.pending : null, 'dot-pending', false),
-                catalogRailItem('view', 'custom', '自定义脚本', c ? c.view.custom : null, 'dot-custom', false),
-            ], 'catalogRailSecView');
-            const layerSec = catalogRailSection('分层', [catalogRailItem('layer', '', '全部', total, 'dot-all', false)].concat(
-                catalogRailList('layer', c ? c.layer : []).map(r => catalogRailItem('layer', r.value, r.value, r.count, catalogRailLayerDot[r.value] || '', false))), 'catalogRailSecLayer');
-            const statusSec = catalogRailSection('状态', [catalogRailItem('status', '', '全部', total, 'dot-all', false)].concat(
-                catalogRailList('status', c ? c.status : []).map(r => catalogRailItem('status', r.value, catalogStatusText(r.value), r.count, Object.prototype.hasOwnProperty.call(catalogRailStatusDot, r.value) ? catalogRailStatusDot[r.value] : '', false))), 'catalogRailSecStatus');
-            const domainSec = catalogRailSection('业务域', [catalogRailItem('domain', '', '全部', total, 'dot-all', false)].concat(
-                catalogRailList('domain', c ? c.domain : []).map(r => catalogRailItem('domain', r.value, r.value === ModelCatalogCore.DOMAIN_NONE ? '未设置' : catalogDomainText(r.value), r.count, '', false))), 'catalogRailSecDomain');
-            const orphan = catalogEl('div', { className: 'catalog-rail-orphan', id: 'catalogRailOrphan' }, [
-                catalogEl('h5', { text: '未归属对象' }),
-                catalogEl('button', { className: 'catalog-rail-item catalog-rail-orphan-btn' + (catalogUnownedMode ? ' is-on' : ''), type: 'button', id: 'catalogRailUnowned', 'data-catalog-act': 'unowned', 'aria-pressed': catalogUnownedMode ? 'true' : 'false' }, [
-                    catalogEl('span', { className: 'catalog-rail-lbl', text: '对象清单' }),
-                    catalogEl('span', { className: 'catalog-rail-n', id: 'catalogRailUnownedCount', text: catalogUnownedCountText() }),
+            const layerRows = catalogRailList('layer', c ? c.layer : []);
+            // R2c（用户 12-07）：两行容器是静态 HTML，这里只对账各行里的筛选控件；第二行只对账 #catalogFilterRow2Dyn（状态 / 业务域 / 清除），同一行里静态的搜索框与「全部收起」不在对账范围内，打字时不会被移动
+            const row1El = document.getElementById('catalogFilterRow1');
+            const row2Dyn = document.getElementById('catalogFilterRow2Dyn');
+            if (!row1El || !row2Dyn) return;
+            const row1 = [
+                catalogEl('div', { className: 'catalog-pill-group', id: 'catalogFilterView' }, [
+                    catalogRailItem('view', '', '全部模型', c ? c.view.all : null, false),
+                    catalogRailItem('view', 'stale', '需复验', c ? c.view.stale : null, true),
+                    catalogRailItem('view', 'pending', '未接入登记', c ? c.view.pending : null, false),
+                    catalogRailItem('view', 'custom', '自定义脚本', c ? c.view.custom : null, false),
                 ]),
-                catalogEl('div', { className: 'catalog-rail-fine', text: '登记了但没挂到任何模型的运维对象' }),
-            ]);
-            catalogRailReconcile(rail, [toggle, head, viewSec, layerSec, statusSec, domainSec, orphan]);
-            if (focused && focused !== document.activeElement && rail.contains(focused)) focused.focus({ preventScroll: true });   // codex 41-L1
+                layerRows.length > 0 ? catalogEl('span', { className: 'catalog-filter-divider', id: 'catalogFilterDivider', 'aria-hidden': 'true' }) : null,
+                layerRows.length > 0 ? catalogEl('div', { className: 'catalog-pill-group', id: 'catalogFilterLayer' }, layerRows.map(r => catalogRailItem('layer', r.value, r.value, r.count, false))) : null,
+                catalogEl('button', { className: 'catalog-pill catalog-pill-unowned', type: 'button', id: 'catalogRailUnowned', 'data-catalog-act': 'unowned', 'aria-pressed': catalogUnownedMode ? 'true' : 'false' }, [
+                    catalogEl('span', { className: 'catalog-pill-lbl', text: '未归属运维对象' }),
+                    catalogEl('span', { className: 'catalog-pill-n', id: 'catalogRailUnownedCount', text: catalogUnownedCountText() }),
+                ]),
+            ].filter(Boolean);
+            const statusRows = catalogRailList('status', c ? c.status : []).map(r => ({ value: r.value, label: catalogStatusText(r.value), count: r.count }));
+            const domainRows = catalogRailList('domain', c ? c.domain : []).map(r => ({ value: r.value, label: r.value === ModelCatalogCore.DOMAIN_NONE ? '未设置' : catalogDomainText(r.value), count: r.count }));
+            const row2 = [
+                catalogEl('span', { className: 'catalog-filter-field', id: 'catalogFilterStatusField' }, [   // FB-c 141-A L2：标签与下拉成组（组内不换行）；标签是原生 label for=下拉 id，点标签聚焦下拉；下拉保留 aria-label 作可访问名称
+                    catalogEl('label', { className: 'catalog-filter-lbl', id: 'catalogFilterStatusLbl', for: 'catalogFilterStatus', text: '状态' }),
+                    catalogRailSelect('status', 'catalogFilterStatus', '按状态筛选', statusRows),
+                ]),
+                catalogEl('span', { className: 'catalog-filter-field', id: 'catalogFilterDomainField' }, [
+                    catalogEl('label', { className: 'catalog-filter-lbl', id: 'catalogFilterDomainLbl', for: 'catalogFilterDomain', text: '业务域' }),
+                    catalogRailSelect('domain', 'catalogFilterDomain', '按业务域筛选', domainRows),
+                ]),
+                n > 0 ? catalogEl('button', { className: 'catalog-filter-clear', type: 'button', 'data-catalog-act': 'rail-clear', text: '清除 ' + n + ' 项' }) : null,
+            ].filter(Boolean);
+            catalogRailReconcile(row1El, row1);
+            catalogRailReconcile(row2Dyn, row2);
+            ['status', 'domain'].forEach(k => {
+                const sel = document.getElementById(k === 'status' ? 'catalogFilterStatus' : 'catalogFilterDomain');
+                if (sel && sel.value !== catalogRailValue(k)) sel.value = catalogRailValue(k);
+            });
+            if (focused && focused !== document.activeElement && bar.contains(focused)) focused.focus({ preventScroll: true });   // codex 41-L1
         }
 
-        /** 列表数据成功到达时调用（紧跟 catalogUpdateTotal）：重算计数并重画左栏；失败 / 被取代的路径不调用，保留上次计数 */
+        /** 页头「其中 M 个需复验」（#250 R2a，方案 §4.2）：M = catalogRailCounts.view.stale；数据还没到达过时不显示数字（不显示 0）；M > 0 是可点的按钮（点它走 catalogRailPick('view:stale')），M = 0 是纯文字；就地更新，M 变化但仍 > 0 时按钮节点不换 */
+        function catalogRenderRecheckInfo() {
+            const box = document.getElementById('catalogRecheckInfo');
+            if (!box) return;
+            const c = catalogRailCounts;
+            if (!c) { catalogRailReconcile(box, []); return; }
+            const m = c.view.stale;
+            const linkHadFocus = !!document.activeElement && document.activeElement.id === 'catalogRecheckLink';   // FB-c 141-A M2：页头链接持有焦点而 M 变 0 时按钮会换成纯文字，焦点要有落点
+            catalogRailReconcile(box, [
+                catalogEl('span', { id: 'catalogRecheckPre', text: '，其中 ' }),
+                m > 0 ? catalogEl('button', { className: 'catalog-recheck-link', type: 'button', id: 'catalogRecheckLink', 'data-catalog-act': 'pick-recheck', text: m + ' 个需复验' }) : catalogEl('span', { id: 'catalogRecheckText', text: '0 个需复验' }),
+            ]);
+            if (linkHadFocus && !document.getElementById('catalogRecheckLink')) {
+                const pill = document.querySelector('#catalogFilterbar [data-rail="view:stale"]');   // 视图胶囊固定存在
+                if (pill) pill.focus({ preventScroll: true });
+            }
+        }
+
+        /** 列表数据成功到达时调用（紧跟 catalogUpdateTotal）：重算计数并重画筛选带与页头需复验数；失败 / 被取代的路径不调用，保留上次计数 */
         function catalogRefreshRail() {
             catalogRailCounts = ModelCatalogCore.railCounts(allModelsData);
             catalogRenderRail();
+            catalogRenderRecheckInfo();
         }
 
-        /** 点左栏某项（spec = "<组>:<值>"）：同组单选；再点已选中项回到该组「全部」；该组本来就是「全部」时再点「全部」什么都不做 */
+        /** 点筛选带某项（spec = "<组>:<值>"）：同组单选；再点已选中项回到该组「全部」；该组本来就是「全部」时再点「全部」什么都不做 */
         function catalogRailPick(spec) {
             const text = String(spec);
             const at = text.indexOf(':');
@@ -782,32 +833,37 @@
             catalogAdoptFilters(acc);
             currentPage = acc.page;
             renderModelsPage();
-            const allView = document.querySelector('#catalogRail [data-rail="view:"]');   // C4d-b P40：清除按钮随筛选清空消失，焦点移到左栏「全部模型」（否则落回 body）
+            const allView = document.querySelector('#catalogFilterbar [data-rail="view:"]');   // C4d-b P40：清除按钮随筛选清空消失，焦点移到筛选带的「全部模型」胶囊（否则落回 body）
             if (allView) allView.focus({ preventScroll: true });
         }
 
-        /** C4d-a：≤640px 折叠按钮——翻转页面变量并重画左栏（按钮就地更新，焦点留在按钮上） */
-        function catalogToggleRail() {
-            catalogRailOpen = !catalogRailOpen;
-            catalogRenderRail();
-        }
-
-        /** 左栏的 click 委托（绑在 #catalogRail 上；重画只替换子节点，监听不丢） */
+        /** 筛选带的委托（绑在 #catalogFilterbar 上：click = 胶囊 / 未归属开关 / 清除；change = 两个下拉；重画只就地更新子节点，监听不丢）+ 页头需复验链接的 click 委托（绑在 #catalogRecheckInfo 上） */
         function catalogBindRail() {
-            const rail = document.getElementById('catalogRail');
-            if (!rail || catalogRailBound) return;
+            const bar = document.getElementById('catalogFilterbar');
+            if (!bar || catalogRailBound) return;
             catalogRailBound = true;
-            rail.addEventListener('click', e => {
+            bar.addEventListener('click', e => {
                 const t = e.target;
                 if (!t || !t.closest) return;
-                const tg = t.closest('[data-catalog-act="rail-toggle"]');
-                if (tg && rail.contains(tg)) { catalogToggleRail(); return; }
                 const un = t.closest('[data-catalog-act="unowned"]');
-                if (un && rail.contains(un)) { catalogToggleUnowned(); return; }
+                if (un && bar.contains(un)) { catalogToggleUnowned(); return; }
                 const clr = t.closest('[data-catalog-act="rail-clear"]');
-                if (clr && rail.contains(clr)) { catalogRailClear(); return; }
-                const item = t.closest('[data-rail]');
-                if (item && rail.contains(item)) catalogRailPick(item.getAttribute('data-rail'));
+                if (clr && bar.contains(clr)) { catalogRailClear(); return; }
+                const item = t.closest('button[data-rail]');
+                if (item && bar.contains(item)) catalogRailPick(item.getAttribute('data-rail'));
+            });
+            bar.addEventListener('change', e => {
+                const t = e.target;
+                if (!t || !t.closest) return;
+                const sel = t.closest('select[data-rail-group]');
+                if (sel && bar.contains(sel)) catalogRailPick(sel.getAttribute('data-rail-group') + ':' + sel.value);
+            });
+            const stale = document.getElementById('catalogRecheckInfo');
+            if (stale) stale.addEventListener('click', e => {
+                const t = e.target;
+                if (!t || !t.closest) return;
+                const link = t.closest('[data-catalog-act="pick-recheck"]');
+                if (link && stale.contains(link)) catalogRailPick('view:stale');
             });
         }
 
@@ -852,6 +908,8 @@
         function catalogRenderUnowned() {
             const section = document.getElementById('modelListSection');
             if (section) section.classList.toggle('is-unowned', catalogUnownedMode);
+            const filterbar = document.getElementById('catalogFilterbar');
+            if (filterbar) filterbar.classList.toggle('is-unowned', catalogUnownedMode);   // R2c：搜索框与「全部收起」挪进筛选带后，未归属模式下照旧随列表隐藏（CSS .catalog-filterbar.is-unowned）
             const panel = document.getElementById('catalogUnownedPanel');
             if (!panel) return;
             panel.hidden = !catalogUnownedMode;
@@ -898,14 +956,11 @@
             catalogSetUnownedMode(!catalogUnownedMode);
         }
 
-        /** 点「返回模型列表」：退出模式，焦点放回左栏入口（原按钮随面板隐藏） */
+        /** 点「返回模型列表」：退出模式，焦点放回筛选带第一行最右端的「未归属运维对象」开关（原按钮随面板隐藏；开关在筛选带里，任何宽度下都可见） */
         function catalogLeaveUnowned() {
             catalogSetUnownedMode(false);
-            const shown = (el) => !!el && el.getClientRects().length > 0;   // display:none 的元素（含 display:none 祖先下的）没有盒子，focus() 会静默失败
             const un = document.getElementById('catalogRailUnowned');
-            if (shown(un)) { un.focus({ preventScroll: true }); return; }
-            const tg = document.querySelector('#catalogRail .catalog-rail-toggle');   // ≤640 左栏收起：入口不可见，焦点改放折叠按钮
-            if (shown(tg)) tg.focus({ preventScroll: true });
+            if (un && un.getClientRects().length > 0) un.focus({ preventScroll: true });   // display:none 的元素（含 display:none 祖先下的）没有盒子，focus() 会静默失败
         }
 
         /** 点「重试」或 ok 态的「刷新」（同一条路径）：有请求在途时什么都不做（按钮此时也是置灰的） */
@@ -1044,12 +1099,12 @@
             return v;
         }
 
-        /** 按 catalogAcceptanceViewOf 的结果建最近验收格（首行与 ≤640 第二行共用同一份结果，一个条目只算一次） */
-        function catalogBuildAcceptance(v, rootClass) {
+        /** 按 catalogAcceptanceViewOf 的结果建最近验收格（一个条目只算一次，只在单行里建一份） */
+        function catalogBuildAcceptance(v) {
             const kids = [catalogEl('span', { className: 'catalog-acc-text catalog-acc-' + v.kind, text: v.text })];
             if (v.date) kids.push(catalogEl('span', { className: 'catalog-acc-date', text: v.date }));
             if (v.staleBadge) kids.push(catalogEl('span', { className: 'catalog-acc-recheck', text: '需复验' }));
-            return catalogEl('div', { className: rootClass || 'catalog-cell catalog-acc', title: v.title }, kids);
+            return catalogEl('div', { className: 'catalog-cell catalog-acc', title: v.title }, kids);
         }
 
         function catalogCount(n) {
@@ -1329,27 +1384,28 @@
             catalogApplyPane(id);
         }
 
-        /** 状态徽章（D-33，唯一的徽章 class 写法，verify-badge-alias.js 的 gate 形态）：首行状态格与 ≤640 的第二行开头容器共用这一个构建函数 */
+        /** 状态徽章（D-33，唯一的徽章 class 写法，verify-badge-alias.js 的 gate 形态）：只在单行的状态格里建一份 */
         function catalogBuildStatusBadge(m) {
             const statusText = Object.prototype.hasOwnProperty.call(MODEL_STATUS_MAP, m.status) ? MODEL_STATUS_MAP[m.status] : m.status;
             return catalogEl('span', { className: 'u-status-badge ' + mdcStatusClass(m.status), title: statusText, text: statusText });
         }
 
-        /** 一个模型条目（主模型与伴生都是 [data-id]）：首行 = 展开按钮 / 分层 / 表名+中文短名+标签 / 状态 / 最近验收 / 负责人 / 操作；第二行 = #id / 实现说明首句 / 业务域 / 更新时间 / 关系计数；展开区（pane）由 renderModelsPage / catalogApplyPane 追加 */
+        /** 一个模型条目（主模型与伴生都是 [data-id]）：单行 = 展开按钮 / 编号 #id / 分层 / 模型（表名 + 中文短名 + 标签）/ 业务域 / 上游 / 下游 / 状态 / 最近验收 / 负责人 · 最后更新 / 操作；展开区（pane）由 renderModelsPage / catalogApplyPane 追加 */
         function catalogBuildEntry(m, canEdit, canValidate, isViewer, expanded) {
             const layer = catalogLayerOf(m);
             const isCompanion = !!m.companion_of;
             const isCustom = m.config_mode === 'custom';
             const modelId = String(m.id);
-            const ownerText = m.tech_owner ? m.tech_owner : '-';
+            const ownerHas = String(m.tech_owner === null || m.tech_owner === undefined ? '' : m.tech_owner).trim() !== '';   // 146-A A2：纯空白（含全角空格）也算空
+            const ownerText = ownerHas ? m.tech_owner : '—';   // #250 R4：空值统一「—」（目录页局部）
 
             const openBtn = catalogEl('button', {
                 className: 'model-open-btn', type: 'button', 'data-entry': 'open-drawer', 'data-model-id': modelId,
                 title: String(m.table_name) + (isCompanion ? ' [变更追踪伴生表]' : '') + (isCustom ? ' [手工模式]' : '') + '（点击查看详情）',
                 text: m.table_name,
             });
-            const mainKids = [openBtn];
-            if (m.table_comment) mainKids.push(catalogEl('span', { className: 'catalog-comment', text: m.table_comment }));
+            const mainKids = [openBtn];   // R2c（用户 12-07）：#id 移出模型格，改为首行第 2 格「编号」（.catalog-id，见 row1Kids）
+            if (m.table_comment) mainKids.push(catalogEl('span', { className: 'catalog-comment', title: String(m.table_comment), text: m.table_comment }));   // R2b 第 3 批：模型格被压窄后中文名常被省略号截断，完整中文名放 title（经 el.title，空中文名上面的 if 已跳过）
             if (m.category === 'core') mainKids.push(catalogEl('span', { className: 'catalog-tag catalog-tag-core', text: '核心' }));
             if (isCustom) mainKids.push(catalogEl('span', { className: 'catalog-tag catalog-tag-custom', text: '自定义脚本' }));
             if (isCompanion) mainKids.push(catalogEl('span', { className: 'catalog-tag catalog-tag-companion', text: '伴生' }));
@@ -1358,38 +1414,48 @@
             }
 
             const statusBadge = catalogBuildStatusBadge(m);   // 状态徽章（D-33）：构建函数见 catalogBuildStatusBadge
-            const accView = catalogAcceptanceViewOf(m);   // 最近验收摘要：一个条目只算一次，首行与第二行容器共用
-            const ownerTitle = m.tech_owner ? String(m.tech_owner) : null;   // 负责人全名（占位「-」不加 title）
+            const accView = catalogAcceptanceViewOf(m);   // 最近验收摘要：一个条目只算一次
+            const ownerTitle = ownerHas ? String(m.tech_owner) : null;   // 负责人全名（占位「—」不加 title）
+            const rel = m.rel === null || m.rel === undefined ? null : m.rel;
+            // 上游 / 下游两个数字格：rel 为 null（关系未取到）时都显示「—」；title 写「上游 N」等，列头只在 ≥1200 才有这两列（R2c 删「实现说明」「对象」两列）
+            const relCell = (kind, label, n) => catalogEl('span', { className: 'catalog-rel catalog-rel-' + kind, title: rel === null ? null : label + ' ' + catalogCount(n), text: rel === null ? '—' : String(catalogCount(n)) });
             const row1Kids = [
                 catalogBuildExpandToggle(m, expanded),
+                catalogEl('span', { className: 'catalog-id', text: '#' + modelId }),
                 catalogEl('span', { className: 'catalog-layer ' + (catalogLayerClass[layer] || 'catalog-layer-other'), text: layer }),
                 catalogEl('div', { className: 'catalog-main' }, mainKids),
+                catalogEl('span', { className: 'catalog-domain', title: catalogDomainTitle(m.domain), 'data-domain-code': m.domain === null || m.domain === undefined ? '' : String(m.domain), text: catalogDomainText(m.domain) }),
+                relCell('up', '上游', rel === null ? null : rel.up),
+                relCell('down', '下游', rel === null ? null : rel.down),
                 catalogEl('div', { className: 'catalog-cell catalog-status', title: statusBadge.title }, [statusBadge]),
                 catalogBuildAcceptance(accView),
-                catalogEl('div', { className: 'catalog-cell catalog-owner', title: ownerTitle, text: ownerText }),
+                // 负责人 · 最后更新叠在一格：负责人在上、更新时间在下；.catalog-owner 的类名与 title 不变
+                catalogEl('div', { className: 'catalog-ownerbox' }, [
+                    catalogEl('div', { className: 'catalog-cell catalog-owner', title: ownerTitle, text: ownerText }),
+                    catalogEl('span', { className: 'catalog-updated', text: (m.updated_at === null || m.updated_at === undefined || String(m.updated_at).trim() === '') ? '—' : formatDateTimeUnified(m.updated_at) }),
+                ]),
             ];
             if (!isViewer) row1Kids.push(catalogBuildActions(m, catalogActionSpecs(m, layer, canEdit, canValidate)));
 
-            const impl = ModelCatalogCore.firstSentence(m.impl_note);
-            const rel = m.rel === null || m.rel === undefined ? null : m.rel;
-            const row2Kids = [
-                // C4d-a：≤640px 才显示（宽屏 display:none）的容器——状态与最近验收（以及负责人）挪到第二行最前；与首行同一份数据、同一批构建函数
-                catalogEl('div', { className: 'catalog-mobile-meta' }, [
-                    // fix42b：状态徽章的页面包装层——窄屏长状态值的收缩约束写在它上面（Model_Center.html 的 .catalog-status-m），不用结构选择器去改共享层徽章
-                    catalogEl('span', { className: 'catalog-status-m' }, [catalogBuildStatusBadge(m)]),
-                    catalogBuildAcceptance(accView, 'catalog-cell catalog-acc-m'),
-                    catalogEl('span', { className: 'catalog-owner-m', title: ownerTitle, text: ownerText }),
-                ]),
-                catalogEl('span', { className: 'catalog-id', text: '#' + modelId }),
-                catalogEl('span', { className: 'catalog-impl' + (impl === '' ? ' catalog-impl-empty' : ''), title: impl === '' ? '' : String(m.impl_note).trim(), text: impl === '' ? '（未填写实现说明）' : impl }),
-                catalogEl('span', { className: 'catalog-domain', title: catalogDomainTitle(m.domain), 'data-domain-code': m.domain === null || m.domain === undefined ? '' : String(m.domain), text: catalogDomainText(m.domain) }),
-                catalogEl('span', { className: 'catalog-updated', text: formatDateTimeUnified(m.updated_at) }),
-                catalogEl('span', { className: 'catalog-rel', text: rel === null ? '—' : '对象 ' + catalogCount(rel.obj) + ' · 上游 ' + catalogCount(rel.up) + ' · 下游 ' + catalogCount(rel.down) }),
-            ];
-
             return catalogEl('div', { className: 'catalog-entry' + (isCompanion ? ' is-companion' : ''), 'data-id': modelId }, [
                 catalogEl('div', { className: 'catalog-row1' }, row1Kids),
-                catalogEl('div', { className: 'catalog-row2' }, row2Kids),
+            ]);
+        }
+
+        /**
+         * #250 R4 空结果区三分（方案 §4.2「空结果区『清除筛选』」行）：库里没有模型且四组都是「全部」→「暂无模型」无按钮；库里没有模型但有筛选 →「暂无模型」+「清除筛选」（146-A A1）；
+         * 库里有模型：四组（视图 / 分层 / 状态 / 业务域）任一组不是「全部」→「没有符合筛选的模型」+「清除筛选」；四组都是「全部」、只有搜索词 →「没有符合搜索的模型」无按钮。
+         * 节点仍是 div.catalog-empty[role=listitem]、#modelListBody 的唯一子元素；库里没有模型的判据与页头在册数同源（railCounts.total）。
+         * 按钮 [data-catalog-act="empty-clear"] 由 catalogBindList 的 click 委托接到 catalogRailClear。
+         */
+        function catalogBuildEmpty() {
+            const total = ModelCatalogCore.railCounts(allModelsData).total;
+            const filtered = catalogRailKeys.some(k => catalogRailValue(k) !== '');
+            if (total === 0 && !filtered) return catalogEl('div', { className: 'catalog-empty', role: 'listitem', text: '暂无模型' });
+            if (!filtered) return catalogEl('div', { className: 'catalog-empty', role: 'listitem', text: '没有符合搜索的模型' });
+            return catalogEl('div', { className: 'catalog-empty', role: 'listitem' }, [
+                catalogEl('span', { className: 'catalog-empty-msg', text: total === 0 ? '暂无模型' : '没有符合筛选的模型' }),
+                catalogEl('button', { className: 'catalog-act-btn catalog-empty-clear', type: 'button', 'data-catalog-act': 'empty-clear', text: '清除筛选' }),
             ]);
         }
 
@@ -1412,8 +1478,8 @@
             const expandedSet = new Set(expandedHere);
             const entryEls = new Map();
             const frag = document.createDocumentFragment();
-            // 「暂无模型数据」只在数据至少成功套用过一次之后显示：从未成功（首次加载失败 / 数据还没到）时列表区留空，失败由 #catalogListNotice 说明，不矛盾（C4c-3 3c）
-            if (view.totalModels === 0 && catalogListApplied) frag.appendChild(catalogEl('div', { className: 'catalog-empty', role: 'listitem', text: '暂无模型数据' }));
+            // 空态只在数据至少成功套用过一次之后显示：从未成功（首次加载失败 / 数据还没到）时列表区留空，失败由 #catalogListNotice 说明，不矛盾（C4c-3 3c）
+            if (view.totalModels === 0 && catalogListApplied) frag.appendChild(catalogBuildEmpty());
             view.pageGroups.forEach(g => {
                 const kids = [];
                 if (g.orphan) kids.push(catalogEl('div', { className: 'catalog-group-head', text: '主模型不在列表中' }));   // D-15：落单伴生组头
@@ -1473,8 +1539,8 @@
             // 上一页按钮
             const prevDisabled = currentPage === 1;
             paginationHTML += `<button onclick="goToPage(${currentPage - 1})"
-                style="padding:6px 12px; border:1px solid ${prevDisabled ? '#e2e8f0' : '#cbd5e0'}; background:${prevDisabled ? '#f8fafc' : 'white'};
-                border-radius:4px; cursor:${prevDisabled ? 'not-allowed' : 'pointer'}; color:${prevDisabled ? '#a0aec0' : '#4a5568'}; font-size:0.85em;"
+                style="padding:6px 12px; border:1px solid ${prevDisabled ? '#e2e8f0' : '#cbd5e1'}; background:${prevDisabled ? '#f8fafc' : 'white'};
+                border-radius:4px; cursor:${prevDisabled ? 'not-allowed' : 'pointer'}; color:${prevDisabled ? '#94a3b8' : '#334155'}; font-size:14px;"
                 ${prevDisabled ? 'disabled' : ''}>
                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align: middle;"><polyline points="15 18 9 12 15 6"/></svg>
                 上一页
@@ -1490,9 +1556,9 @@
 
             // 第一页 + 省略号
             if (startPage > 1) {
-                paginationHTML += `<button onclick="goToPage(1)" style="padding:6px 10px; border:1px solid #cbd5e0; background:white; border-radius:4px; cursor:pointer; color:#4a5568; font-size:0.85em; min-width:32px;">1</button>`;
+                paginationHTML += `<button onclick="goToPage(1)" style="padding:6px 10px; border:1px solid #cbd5e1; background:white; border-radius:4px; cursor:pointer; color:#334155; font-size:14px; min-width:32px;">1</button>`;
                 if (startPage > 2) {
-                    paginationHTML += `<span style="padding:0 5px; color:#a0aec0;">...</span>`;
+                    paginationHTML += `<span style="padding:0 5px; color:var(--color-text-secondary);">...</span>`;
                 }
             }
 
@@ -1500,24 +1566,24 @@
             for (let i = startPage; i <= endPage; i++) {
                 const isActive = i === currentPage;
                 paginationHTML += `<button onclick="goToPage(${i})"
-                    style="padding:6px 10px; border:1px solid ${isActive ? 'var(--color-accent)' : '#cbd5e0'};
-                    background:${isActive ? 'var(--color-accent)' : 'white'}; color:${isActive ? 'white' : '#4a5568'};
-                    border-radius:4px; cursor:pointer; font-size:0.85em; min-width:32px; font-weight:${isActive ? '600' : 'normal'};">${i}</button>`;
+                    style="padding:6px 10px; border:1px solid ${isActive ? 'var(--color-accent)' : '#cbd5e1'};
+                    background:${isActive ? 'var(--color-accent-soft)' : 'white'}; color:${isActive ? 'var(--color-accent-hover)' : '#334155'};
+                    border-radius:4px; cursor:pointer; font-size:14px; min-width:32px; font-weight:${isActive ? '600' : 'normal'};">${i}</button>`;
             }
 
             // 省略号 + 最后一页
             if (endPage < totalPages) {
                 if (endPage < totalPages - 1) {
-                    paginationHTML += `<span style="padding:0 5px; color:#a0aec0;">...</span>`;
+                    paginationHTML += `<span style="padding:0 5px; color:var(--color-text-secondary);">...</span>`;
                 }
-                paginationHTML += `<button onclick="goToPage(${totalPages})" style="padding:6px 10px; border:1px solid #cbd5e0; background:white; border-radius:4px; cursor:pointer; color:#4a5568; font-size:0.85em; min-width:32px;">${totalPages}</button>`;
+                paginationHTML += `<button onclick="goToPage(${totalPages})" style="padding:6px 10px; border:1px solid #cbd5e1; background:white; border-radius:4px; cursor:pointer; color:#334155; font-size:14px; min-width:32px;">${totalPages}</button>`;
             }
 
             // 下一页按钮
             const nextDisabled = currentPage === totalPages;
             paginationHTML += `<button onclick="goToPage(${currentPage + 1})"
-                style="padding:6px 12px; border:1px solid ${nextDisabled ? '#e2e8f0' : '#cbd5e0'}; background:${nextDisabled ? '#f8fafc' : 'white'};
-                border-radius:4px; cursor:${nextDisabled ? 'not-allowed' : 'pointer'}; color:${nextDisabled ? '#a0aec0' : '#4a5568'}; font-size:0.85em;"
+                style="padding:6px 12px; border:1px solid ${nextDisabled ? '#e2e8f0' : '#cbd5e1'}; background:${nextDisabled ? '#f8fafc' : 'white'};
+                border-radius:4px; cursor:${nextDisabled ? 'not-allowed' : 'pointer'}; color:${nextDisabled ? '#94a3b8' : '#334155'}; font-size:14px;"
                 ${nextDisabled ? 'disabled' : ''}>
                 下一页
                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align: middle;"><polyline points="9 18 15 12 9 6"/></svg>
@@ -1536,7 +1602,7 @@
             currentPage = r.state.page;
             renderModelsPage();
             // 滚动到表格顶部
-            document.getElementById('modelListSection')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); // #77 C3b：命名助手卡已迁出，滚动目标改为列表区块
+            document.getElementById('modelListSection')?.scrollIntoView({ behavior: catalogScrollBehavior(), block: 'start' }); // #77 C3b：命名助手卡已迁出，滚动目标改为列表区块
         }
 
         // 设计备注气泡卡片
@@ -1546,9 +1612,9 @@
             const rect = iconEl.getBoundingClientRect();
             const pop = document.createElement('div');
             pop.id = 'designNotesPopover';
-            pop.style.cssText = 'position:fixed; z-index:9999; background:white; border:1px solid #e2e8f0; border-radius:10px; box-shadow:0 8px 30px rgba(0,0,0,0.15); padding:16px 18px; max-width:420px; min-width:240px; font-size:0.88em; line-height:1.7; color:#334155; word-break:break-word; white-space:pre-wrap;';
+            pop.style.cssText = 'position:fixed; z-index:9999; background:white; border:1px solid #e2e8f0; border-radius:10px; box-shadow:0 8px 30px rgba(0,0,0,0.15); padding:16px 18px; max-width:420px; min-width:240px; font-size:14px; line-height:1.7; color:#334155; word-break:break-word; white-space:pre-wrap;';
             // 标题行
-            pop.innerHTML = '<div style="font-weight:600; color:#6366f1; margin-bottom:8px; font-size:0.85em; display:flex; align-items:center; gap:5px;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>设计说明</div><div style="color:#475569;">' + htmlContent + '</div>';
+            pop.innerHTML = '<div style="font-weight:600; color:var(--c-link); margin-bottom:8px; font-size:12px; display:flex; align-items:center; gap:5px;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>设计说明</div><div style="color:var(--color-text-secondary);">' + htmlContent + '</div>';
             document.body.appendChild(pop);
             // 定位：图标下方居中，超出屏幕则调整
             let left = rect.left + rect.width / 2 - pop.offsetWidth / 2;
@@ -1775,6 +1841,8 @@
                 const t = ev.target;
                 if (!(t instanceof Element)) return;
                 const entry = t.closest('[data-id]');
+                const emptyClear = t.closest('[data-catalog-act="empty-clear"]');   // #250 R4：空结果区「清除筛选」（不在 [data-id] 条目里）→ 现有 catalogRailClear
+                if (emptyClear && list.contains(emptyClear)) { catalogRailClear(); return; }
                 if (entry && list.contains(entry)) catalogSelectEntry(entry);
                 if (t.closest('.model-open-btn')) return;   // open-drawer 只由 MC 的 C7 委托处理（这里再处理会一次点击开两次抽屉）
                 const expandBtn = t.closest('[data-expand-toggle]');   // C4c-3：展开按钮 / 面板重试 / 面板里的模型链接（均不带 data-act，不进 C4-0 矩阵）
