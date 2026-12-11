@@ -251,6 +251,8 @@ document.addEventListener('DOMContentLoaded', () => {
 // SVG图标模板
 const SVG_ICONS = {
     clipboard: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1" ry="1"/></svg>',
+    // 故障记录（#205）：警示三角形，线框风格同上
+    alertTriangle: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>',
 };
 
 // HTML转义工具函数
@@ -670,6 +672,29 @@ function adjustNavbarForRole() {
         const iterationLink = projectNav.querySelector('a[href="/Sys_Iteration.html"], a[href="Sys_Iteration.html"]');
         if (iterationLink) iterationLink.insertAdjacentElement('afterend', projectLink);
         else projectNav.insertBefore(projectLink, projectNav.firstChild);
+    }
+    // #205 故障记录：面向所有登录用户（只读查看；登记由页面按 /api/incidents/meta 的 can_register 控制）。
+    //   必须排在项目管理注入之后：它要找「项目管理」当锚点，项目管理不在就退回系统迭代之后，再退回 nav-right 开头。
+    const incidentNav = document.querySelector('.navbar .nav-right');
+    if (incidentNav && !incidentNav.querySelector('a[href="/Incident_Record.html"], a[href="Incident_Record.html"]')) {
+        const incidentLink = document.createElement('a');
+        incidentLink.className = 'nav-item';
+        incidentLink.href = '/Incident_Record.html';
+        incidentLink.textContent = '故障记录';
+        // 固定 SVG 常量，不拼接用户数据。
+        incidentLink.insertAdjacentHTML('afterbegin', SVG_ICONS.alertTriangle);
+        incidentLink.firstElementChild.setAttribute('aria-hidden', 'true');
+        // Incident_Record.html 自带静态入口并已写好选中样式，上面的去重会跳过这段；这个分支只在该页静态导航缺少入口时兜底。
+        if (window.location.pathname === '/Incident_Record.html') {
+            incidentLink.classList.add('active');
+            incidentLink.setAttribute('aria-current', 'page');
+            incidentLink.style.color = '#d97706';
+            incidentLink.style.fontWeight = '600';
+        }
+        const anchorLink = incidentNav.querySelector('a[href="/Sys_Build.html"], a[href="Sys_Build.html"]')
+            || incidentNav.querySelector('a[href="/Sys_Iteration.html"], a[href="Sys_Iteration.html"]');
+        if (anchorLink) anchorLink.insertAdjacentElement('afterend', incidentLink);
+        else incidentNav.insertBefore(incidentLink, incidentNav.firstChild);
     }
     // 2026-12-04：「我的工作台」已拆除，原 viewer 隐藏工作台入口的分支随之删除。
 }

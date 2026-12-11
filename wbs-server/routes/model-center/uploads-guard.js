@@ -14,7 +14,7 @@ function uploadsResolveReal(p, strict) {
 const { MARKER } = require('./access-schema');
 const inside = (target, root) => target === root || target.startsWith(root + path.sep);
 function createUploadsGuard({ uploadDir, logger, resolveReal = uploadsResolveReal, setTimer = setTimeout, clearTimer = clearTimeout }) {
-    const protectedDirs = ['issue-lite', 'quick-log', 'legacy-archive', 'sysbuild']
+    const protectedDirs = ['issue-lite', 'quick-log', 'legacy-archive', 'sysbuild', 'incident']
         .map(m => resolveReal(path.join(uploadDir, m), false).real.toLowerCase());
     let state = { ready: false, migrated: null, entries: 0, expected: null };
     let paths = [], query, timer = null, loading = null, delay = 1000, stopped = false, warned = false;

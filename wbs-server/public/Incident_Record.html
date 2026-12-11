@@ -1,0 +1,1044 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>故障记录 - 智数协同平台</title>
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="assets/css/style.css?v=auto">
+    <link rel="stylesheet" href="assets/css/components.css?v=auto">
+    <style>
+        /* 故障记录页 · 页面专属样式
+           方案 docs/local/故障记录/故障记录_方案_20261210_v3.0.md §六；外观照系统迭代页（Sys_Iteration.html）：
+           抽屉 660px、弹窗 500px / .wide 720px、时间线、通知行、状态徽章全部取同一套数值与共享组件类（u- 前缀），
+           页面私有类用 inc- 前缀（si- 是系统迭代页的私有前缀，不跨页借用）。 */
+        .inc-wrap { width: 100%; }
+        .inc-muted { color: #9ca3af; }
+        .inc-empty { text-align: center; padding: 40px; color: #94a3b8; font-size: 13px; }
+        .inc-err-text { color: #dc2626; }
+
+        /* 按钮：同系统迭代页的两条页面专属补充（共享层未提供 -sm 尺寸与 inline-flex 对齐） */
+        .unified-page .u-btn-sm { padding: 5px 11px; font-size: 12px; }
+        .unified-page .u-btn-secondary, .unified-page .u-btn-danger {
+            display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; line-height: normal;
+        }
+        .unified-page .u-action-bar { align-items: center; }
+        .unified-page .u-detail-section h3 { display: flex; justify-content: space-between; align-items: center; }
+        .u-filter-bar label.inc-chk { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; font-size: 13px; color: #374151; white-space: nowrap; }
+        .u-filter-bar label.inc-chk input[type="checkbox"] { padding: 0; border: none; width: auto; margin: 0; }
+        .u-filter-bar input[type="date"] { width: 138px; }
+        .inc-flag { font-size: 12px; font-weight: 700; margin-left: 6px; white-space: nowrap; color: #b45309; }
+        .inc-title-cell { max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .inc-code { font-family: Consolas, 'SFMono-Regular', Menlo, monospace; white-space: nowrap; }
+
+        /* 抽屉（照 si-overlay / si-drawer：宽 660px，top 64px 避开固定导航栏） */
+        .inc-overlay { position: fixed; inset: 0; background: rgba(15,23,42,.45); display: none; z-index: 900; }
+        .inc-overlay.open { display: block; }
+        .inc-drawer { position: fixed; top: 64px; right: 0; height: calc(100% - 64px); width: 660px; max-width: 96vw; background: #fff; box-shadow: -4px 0 24px rgba(0,0,0,.15); transform: translateX(100%); transition: transform .25s; z-index: 901; display: flex; flex-direction: column; }
+        .inc-drawer.open { transform: translateX(0); }
+        .inc-drawer-head { padding: 16px 22px; border-bottom: 1px solid #eef2f7; display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+        .inc-drawer-head .inc-dh-title { font-size: 16px; font-weight: 700; line-height: 1.4; overflow-wrap: anywhere; }
+        .inc-drawer-head .inc-dh-meta { font-size: 12px; color: #64748b; margin-top: 6px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+        .inc-close { cursor: pointer; font-size: 24px; color: #94a3b8; line-height: 1; background: none; border: none; }
+        .inc-drawer-body { padding: 18px 22px; overflow-y: auto; flex: 1; }
+        /* 操作栏放在抽屉头与滚动区之间（不在滚动区里）：内容滚动时从栏下面干净地切走，不会有半截标签被吸顶栏压住；无动作时整条隐藏 */
+        .unified-page .inc-drawer-actions { margin: 0; padding: 10px 22px; border-bottom: 1px solid #eef2f7; background: #fff; }
+        .unified-page .inc-drawer-actions:empty { display: none; }
+        .inc-pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+        /* 附件区 */
+        .inc-att-item { display: flex; align-items: center; gap: 8px; padding: 6px 0; font-size: 12.5px; border-bottom: 1px dashed #f1f5f9; }
+        .inc-att-item:last-child { border-bottom: none; }
+        .inc-att-item .inc-att-name { color: #2563eb; cursor: pointer; background: none; border: none; padding: 0; font: inherit; text-align: left; overflow-wrap: anywhere; }
+        .inc-att-item .inc-att-del { color: #dc2626; cursor: pointer; font-size: 12px; margin-left: auto; background: none; border: none; }
+        .inc-att-meta { color: #9ca3af; font-size: 11px; }
+        .inc-thumb { display: inline-block; width: 48px; height: 48px; object-fit: cover; vertical-align: middle; margin: 2px 4px 2px 0; border: 1px solid #e5e7eb; border-radius: 4px; background: #f9fafb; font-size: 0; cursor: zoom-in; }
+        .inc-file-icon { display: inline-flex; width: 48px; height: 48px; align-items: center; justify-content: center; font-size: 20px; border: 1px solid #e5e7eb; border-radius: 4px; background: #f9fafb; flex-shrink: 0; }
+
+        /* 时间线（照 si-timeline / si-tl-*） */
+        .inc-timeline { position: relative; }
+        .inc-tl-item { display: flex; gap: 12px; padding: 7px 0; }
+        .inc-tl-time { font-size: 11px; color: #64748b; white-space: nowrap; width: 118px; flex-shrink: 0; padding-top: 2px; }
+        .inc-tl-dot { width: 9px; height: 9px; border-radius: 50%; background: #d97706; margin-top: 6px; flex-shrink: 0; }
+        .inc-tl-body { font-size: 12.5px; line-height: 1.55; flex: 1; min-width: 0; }
+        .inc-tl-evt { display: inline-block; font-weight: 700; padding: 1px 7px; border-radius: 4px; font-size: 11px; margin-right: 6px; background: #f1f5f9; color: #475569; }
+        .inc-tl-evt.inc-tl-amber { background: #fef3c7; color: #92400e; }
+        .inc-tl-evt.inc-tl-indigo { background: #e0e7ff; color: #4338ca; }
+        .inc-tl-evt.inc-tl-blue { background: #dbeafe; color: #1d4ed8; }
+        .inc-tl-evt.inc-tl-red { background: #fee2e2; color: #b91c1c; }
+        .inc-tl-evt.inc-tl-green { background: #d1fae5; color: #047857; }
+        .inc-tl-evt.inc-tl-rose { background: #fce7f3; color: #be185d; }
+        .inc-tl-evt.inc-tl-teal { background: #ccfbf1; color: #0f766e; }
+        .inc-tl-evt.inc-tl-orange { background: #fed7aa; color: #c2410c; }
+        .inc-tl-evt.inc-tl-gray { background: #f1f5f9; color: #475569; }
+        .inc-tl-to { color: #64748b; font-size: 11px; }
+        .inc-tl-op { color: #64748b; font-size: 11px; }
+        .inc-tl-note { white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 2px; }
+        .inc-tl-att { display: block; margin-top: 3px; }
+        .inc-tl-details { display: block; margin-top: 3px; }
+        .inc-tl-details summary { cursor: pointer; color: #374151; }
+        .inc-tl-change-list { margin: 4px 0 0; padding: 6px 8px; background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 6px; font-size: 12px; }
+        .inc-tl-change-row { padding: 4px 0; }
+        .inc-tl-change-row + .inc-tl-change-row { border-top: 1px dashed #e5e7eb; }
+        .inc-tl-change-field { color: #6b7280; font-weight: 600; margin-bottom: 3px; }
+        .inc-tl-change-pair { display: flex; flex-wrap: wrap; gap: 6px; }
+        .inc-tl-change-box { flex: 1 1 180px; min-width: 0; border-radius: 6px; padding: 4px 8px; border: 1px solid transparent; }
+        .inc-tl-change-old { background: #f3f4f6; border-color: #e5e7eb; }
+        .inc-tl-change-new { background: #ecfdf5; border-color: #a7f3d0; }
+        .inc-tl-change-tag { display: inline-block; font-size: 11px; font-weight: 700; padding: 0 5px; border-radius: 3px; margin-bottom: 2px; }
+        .inc-tl-change-old .inc-tl-change-tag { background: #e5e7eb; color: #4b5563; }
+        .inc-tl-change-new .inc-tl-change-tag { background: #a7f3d0; color: #065f46; }
+        .inc-tl-change-val { word-break: break-all; white-space: pre-wrap; color: #111827; }
+
+        /* 弹窗（照 si-modal-overlay / si-modal：500px，.wide 720px，head / body / foot 三段固定） */
+        .inc-modal-overlay { position: fixed; inset: 0; background: rgba(15,23,42,.5); display: none; align-items: center; justify-content: center; z-index: 1200; }
+        .inc-modal-overlay.open { display: flex; }
+        .inc-modal { background: #fff; border-radius: 12px; width: 500px; max-width: 94vw; max-height: 90vh; display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 20px 50px rgba(0,0,0,.25); }
+        .inc-modal.wide { width: 720px; }
+        .inc-modal-head { padding: 16px 22px; border-bottom: 1px solid #eef2f7; font-size: 15px; font-weight: 700; display: flex; justify-content: space-between; align-items: center; flex-shrink: 0; }
+        .inc-modal-body { padding: 18px 22px; flex: 1; overflow-y: auto; min-height: 0; overscroll-behavior: contain; }
+        .inc-modal-overlay.busy .inc-close, .inc-modal-overlay.busy .inc-modal-foot [data-inc="close-modal"] { opacity: .45; cursor: not-allowed; }
+        .inc-modal-foot { padding: 14px 22px; border-top: 1px solid #eef2f7; display: flex; justify-content: flex-end; gap: 9px; flex-shrink: 0; }
+        .inc-modal-err { background: #fef2f2; border: 1px solid #fecaca; border-radius: 6px; padding: 8px 11px; color: #b91c1c; font-size: 12px; line-height: 1.5; margin-bottom: 14px; display: none; }
+        .inc-modal-err.show { display: block; }
+        .inc-note-box { background: #fffbeb; border: 1px solid #fde68a; border-radius: 6px; padding: 8px 11px; color: #92400e; font-size: 12px; line-height: 1.5; margin-bottom: 14px; }
+        .inc-radio-row { display: flex; gap: 16px; flex-wrap: wrap; }
+        .inc-radio-col { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; }
+        .inc-opt { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; font-size: 13px; font-weight: 400; }
+        .u-form-group .inc-opt input { width: auto; padding: 0; }
+        .inc-sys-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px 12px; }
+
+        /* 文件选择预览（照 si-file-preview） */
+        .inc-file-preview { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 8px; }
+        .inc-file-preview .inc-file-item { position: relative; width: 76px; height: 76px; border: 1px solid #e5e7eb; border-radius: 6px; overflow: hidden; background: #f9fafb; display: flex; align-items: center; justify-content: center; font-size: 11px; color: #6b7280; text-align: center; padding: 4px; box-sizing: border-box; flex-direction: column; }
+        .inc-file-preview .inc-file-item img { width: 100%; height: 100%; object-fit: cover; cursor: zoom-in; }
+        .inc-file-preview .inc-file-name { font-size: 11px; color: #6b7280; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 64px; }
+        .inc-file-preview .inc-file-rm { position: absolute; top: 2px; right: 2px; width: 18px; height: 18px; border-radius: 50%; background: rgba(0,0,0,.6); color: #fff; border: none; cursor: pointer; font-size: 12px; line-height: 1; display: flex; align-items: center; justify-content: center; }
+        .inc-file-preview .inc-file-rm:hover { background: #dc2626; }
+
+        /* 图片放大 lightbox（照 si-img-lightbox，z-index 压过弹窗） */
+        .inc-lightbox { display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,.85); z-index: 3000; cursor: zoom-out; justify-content: center; align-items: center; flex-direction: column; padding: 24px; box-sizing: border-box; }
+        .inc-lightbox.show { display: flex; }
+        .inc-lightbox img { max-width: 92vw; max-height: 82vh; object-fit: contain; box-shadow: 0 8px 32px rgba(0,0,0,.5); border-radius: 4px; cursor: default; }
+        .inc-lightbox-close { position: absolute; top: 16px; right: 24px; color: #fff; font-size: 40px; line-height: 1; cursor: pointer; user-select: none; }
+        .inc-lightbox-caption { margin-top: 12px; color: #e5e7eb; font-size: 13px; text-align: center; max-width: 92vw; word-break: break-all; }
+    </style>
+</head>
+
+<body class="unified-page">
+    <!-- 顶部导航栏（复用全站 navbar；「故障记录」入口排在「项目管理」之后，本页静态写好选中态，写法同 Sys_Build.html 的项目管理） -->
+    <nav class="navbar fixed-header">
+        <div class="nav-left">
+            <div class="nav-logo">
+                <svg viewBox="0 0 24 24" fill="none" stroke="url(#logo-gradient-inc)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <defs><linearGradient id="logo-gradient-inc" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" style="stop-color:#d97706"/><stop offset="100%" style="stop-color:#b45309"/></linearGradient></defs>
+                    <circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>
+                </svg>
+            </div>
+            <div class="nav-title">智数协同平台</div>
+        </div>
+        <div class="nav-right">
+            <a href="/Data_Collab.html" class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>数据协作</a>
+            <a href="/Issue_Lite.html" class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>数据开发</a>
+            <a href="/Data_Correction.html" class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>数据修正</a>
+            <a href="/Sys_Iteration.html" class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>系统迭代</a>
+            <a href="/Sys_Build.html" class="nav-item"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1" ry="1"/></svg>项目管理</a>
+            <a href="/Incident_Record.html" class="nav-item active" aria-current="page" style="color:#d97706; font-weight:600;"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>故障记录</a>
+            <div class="nav-dropdown">
+                <button class="nav-dropdown-trigger"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>数据中心<svg class="arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg></button>
+                <div class="nav-dropdown-menu">
+                    <a href="/Dashboard.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="9" y1="21" x2="9" y2="9"/></svg>建设总览</a>
+                    <a href="/Asset_Center.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>资产中心</a>
+                    <a href="/Model_Center.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>模型中心</a>
+                    <a href="/Metrics.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>指标中心</a>
+                </div>
+            </div>
+            <a href="/Statistics.html" class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="20" x2="12" y2="10"/><line x1="18" y1="20" x2="18" y2="4"/><line x1="6" y1="20" x2="6" y2="16"/></svg>统计中心</a>
+            <a href="/Doc_Viewer.html" target="_blank" class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>文档中心</a>
+            <div class="nav-divider"></div>
+            <div id="userProfileArea"></div>
+        </div>
+    </nav>
+
+    <main class="workbench-container">
+        <div class="inc-wrap">
+            <!-- 筛选栏：状态 / 原因类别 / 受影响系统 / 发生时间段 / 与我有关 / 关键字；登记按钮仅 meta 说能登记时出现 -->
+            <div class="u-filter-bar">
+                <select id="incFStatus" title="状态"><option value="">全部状态（不含已作废）</option></select>
+                <select id="incFCause" title="原因类别"><option value="">全部原因类别</option></select>
+                <select id="incFSystem" title="受影响系统"><option value="">全部受影响系统</option></select>
+                <span class="u-filter-label">发生时间</span>
+                <input type="date" id="incFFrom" title="发生时间起">
+                <span class="u-filter-label">至</span>
+                <input type="date" id="incFTo" title="发生时间止">
+                <label class="inc-chk"><input type="checkbox" id="incFMine"> 与我有关</label>
+                <input type="text" id="incFKeyword" placeholder="搜索标题 / 现象 / 原因说明 / 编号…">
+                <div style="flex:1;"></div>
+                <button class="u-btn-primary" id="incRegisterBtn" data-inc="register" style="display:none;">+ 登记故障</button>
+            </div>
+
+            <div class="u-corr-table-wrap">
+                <table class="u-corr-table u-table-compact" id="incTable">
+                    <thead>
+                        <tr>
+                            <th>编号</th><th>标题</th><th>状态</th><th>登记方式</th><th>发生时间</th><th>恢复时间</th>
+                            <th>持续时长</th><th>受影响系统</th><th>原因类别</th><th>建单人</th><th>跟进人</th>
+                        </tr>
+                    </thead>
+                    <tbody id="incTbody"><tr><td colspan="11" class="inc-empty">加载中…</td></tr></tbody>
+                </table>
+            </div>
+            <div class="u-pagination" id="incPagination"></div>
+        </div>
+    </main>
+
+    <!-- 详情抽屉 -->
+    <div class="inc-overlay" id="incOverlay" data-inc="close-drawer"></div>
+    <div class="inc-drawer" id="incDrawer">
+        <div class="inc-drawer-head">
+            <div>
+                <div class="inc-dh-title" id="incDTitle"></div>
+                <div class="inc-dh-meta" id="incDMeta"></div>
+            </div>
+            <button class="inc-close" data-inc="close-drawer" aria-label="关闭">&times;</button>
+        </div>
+        <div class="u-action-bar inc-drawer-actions" id="incActionBar"></div>
+        <div class="inc-drawer-body" id="incDBody"></div>
+    </div>
+
+    <!-- 通用动作弹窗 -->
+    <div class="inc-modal-overlay" id="incModalOverlay">
+        <div class="inc-modal" id="incModalBox">
+            <div class="inc-modal-head"><span id="incMHead"></span><button class="inc-close" data-inc="close-modal" aria-label="关闭">&times;</button></div>
+            <div class="inc-modal-body" id="incMBody"></div>
+            <div class="inc-modal-foot">
+                <button class="u-btn-secondary" data-inc="close-modal">取消</button>
+                <button class="u-btn-primary" id="incMConfirm" data-inc="confirm">确定</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 图片放大 lightbox -->
+    <div id="incLightbox" class="inc-lightbox" data-inc="close-lightbox">
+        <span class="inc-lightbox-close" data-inc="close-lightbox" title="关闭">&times;</span>
+        <img id="incLightboxImg" alt="">
+        <div class="inc-lightbox-caption" id="incLightboxCaption"></div>
+    </div>
+
+    <script src="assets/js/app.js?v=auto"></script>
+    <script src="assets/js/unify-helpers.js?v=auto"></script>
+    <script src="assets/js/u-paste.js?v=auto"></script>
+    <script>
+    'use strict';
+    // ============================================================
+    // 故障记录页。接口形状以 routes/incident/routes.js、notify.js 为准：
+    //   GET /api/incidents/meta · /handler-candidates · /incidents · /incidents/:id
+    //   POST /api/incidents（登记）· /incidents/:id/actions/:code · /incidents/:id/notify
+    //   GET /incidents/:id/notify-read-status · /incidents/attachments/:attId/download · POST …/remove
+    // 前端只做提示，权威在后端：不做必填 / 状态 / 权限的预判拦截，后端拒绝时把 message 原样显示在弹窗内（toast 兜底）。
+    // ============================================================
+    const INC_UPASTE_KIT_EXPECTED = 'upaste3';   // 与 u-paste.js 的 KIT_VERSION 握手；缓存串由服务端自动注入
+    const INC = {
+        meta: null,
+        list: { page: 1, pageSize: 20, total: 0, items: [] },
+        openId: null,        // 抽屉里当前记录的 id
+        openToken: 0,        // 抽屉打开令牌：异步回包核对它，过期的丢弃
+        detail: null,        // 抽屉里当前详情（GET /incidents/:id 的整个返回）
+        thumbGen: 0, thumbUrls: [],
+        modal: null,         // 当前弹窗 { submit, ... }
+        modalReq: 0,         // 弹窗打开请求令牌（登记 / 转交 / 改派要先等候选名单）：晚到的回包若已有更新的打开请求或弹窗已开就丢弃
+        files: [],           // 弹窗里已选的附件（File[]）
+        notifying: false,
+    };
+    const $ = (id) => document.getElementById(id);
+
+    // 属性与文本都转义引号（app.js 里的 escapeHtml 有两份、后一份不转义引号，本页自带一份）
+    function esc(v) {
+        if (v === null || v === undefined) return '';
+        return String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    }
+    const dash = (v) => (v === null || v === undefined || v === '' ? '—' : esc(v));
+
+    // 状态 → 徽章语义层 class 片段（白名单；样式只在共享层 components.css，页内不写任何 sem-* 规则）。
+    //   键集与后端 routes/incident/rules.js 的状态一致；登记在 scripts/verify-badge-alias.js 的 PAGE_ALIAS_SPECS（Incident_Record.html，sem 模式）。
+    const INC_STATUS_CLS = Object.freeze({ handling: 'sem-active', await_cause: 'sem-wait', await_confirm: 'sem-review', archived: 'sem-done', voided: 'sem-voided' });
+    // class gate：状态不在白名单内一律返回空串（徽章降级为共享层 base 默认态），不拼接任何原值。
+    function incStatusClass(code) {
+        if (Object.prototype.hasOwnProperty.call(INC_STATUS_CLS, code)) return INC_STATUS_CLS[code];
+        return '';
+    }
+    function statusBadge(code, label) {
+        return `<span class="u-status-badge ${incStatusClass(code)}" data-status="${esc(code)}">${esc(label || code)}</span>`;
+    }
+    function fmtDur(min) {
+        if (min === null || min === undefined) return '—';
+        if (min < 60) return min + ' 分钟';
+        const h = Math.floor(min / 60), m = min % 60;
+        if (h < 24) return h + ' 小时' + (m ? ' ' + m + ' 分' : '');
+        const d = Math.floor(h / 24), hh = h % 24;
+        return d + ' 天' + (hh ? ' ' + hh + ' 小时' : '');
+    }
+    const pad2 = (n) => String(n).padStart(2, '0');
+    function nowLocalInput() {
+        const d = new Date();
+        return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+    }
+    // 通知时刻：发送成功时后端存的是 ISO（带 Z），已读时刻是本地串；统一显示到分钟
+    function fmtNotifyTime(v) {
+        if (!v) return '';
+        if (/T.*Z$/.test(v)) { const d = new Date(v); if (!isNaN(d)) return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`; }
+        return String(v).slice(0, 16);
+    }
+
+    // ---- 通用 API ----
+    async function incApi(path, { method = 'GET', body = null, form = null } = {}) {
+        const opt = { method };
+        if (form) opt.body = form;
+        else if (body !== null) { opt.headers = { 'Content-Type': 'application/json' }; opt.body = JSON.stringify(body); }
+        let res;
+        try { res = await authFetch('/api' + path, opt); }
+        catch (e) { return { ok: false, status: 0, data: { message: '网络异常，请稍后重试' } }; }
+        if (!res) return { ok: false, aborted: true };    // 401：authFetch 已跳转登录
+        let data = null;
+        try { data = await res.json(); } catch (_) { data = null; }
+        return res.ok ? { ok: true, status: res.status, data } : { ok: false, status: res.status, data };
+    }
+    const errMsg = (r, fb) => (r && r.data && (r.data.message || r.data.error)) || fb || '操作失败';
+
+    // ============================================================
+    // 启动
+    // ============================================================
+    document.addEventListener('DOMContentLoaded', async () => {
+        const ok = await checkAuth();
+        if (!ok) return;
+        incInitUPaste();
+        await incLoadMeta();
+        incBuildFilters();
+        await incLoadList(1);
+        const deep = parseInt(new URLSearchParams(location.search).get('incident'), 10);
+        if (deep > 0) incOpenDrawer(deep);    // 深链 ?incident=<id>（钉钉消息里的链接）
+    });
+
+    async function incLoadMeta() {
+        const r = await incApi('/incidents/meta');
+        if (r.ok) {
+            INC.meta = r.data;
+            $('incRegisterBtn').style.display = r.data.can_register ? '' : 'none';
+        } else if (!r.aborted) {
+            // 选项（状态 / 原因类别 / 受影响系统 / 动作文案）取不到：页面在列表上方给出常驻提示，登记按钮保持隐藏，动作按钮点击时再提示，不静默报 TypeError
+            const msg = '选项加载失败：' + errMsg(r) + '。登记、筛选和动作暂不可用，请刷新页面重试。';
+            showToast(msg, 'error');
+            $('incTable').insertAdjacentHTML('beforebegin', `<div class="inc-note-box inc-err-text" id="incMetaErr">${esc(msg)}</div>`);
+        }
+    }
+    function incBuildFilters() {
+        const m = INC.meta;
+        if (!m) return;
+        $('incFStatus').insertAdjacentHTML('beforeend', m.statuses.map((s) => `<option value="${esc(s.code)}">${esc(s.label)}</option>`).join(''));
+        $('incFCause').insertAdjacentHTML('beforeend', m.cause_categories.map((c) => `<option value="${esc(c.code)}">${esc(c.label)}</option>`).join(''));
+        $('incFSystem').insertAdjacentHTML('beforeend', m.affected_systems.map((s) => `<option value="${esc(s)}">${esc(s)}</option>`).join(''));
+        for (const id of ['incFStatus', 'incFCause', 'incFSystem', 'incFFrom', 'incFTo', 'incFMine']) $(id).addEventListener('change', () => incLoadList(1));
+        let timer = null;
+        $('incFKeyword').addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => incLoadList(1), 300); });
+    }
+
+    // ============================================================
+    // 列表
+    // ============================================================
+    let incListSeq = 0;
+    async function incLoadList(page) {
+        if (page) INC.list.page = page;
+        const seq = ++incListSeq;
+        const q = new URLSearchParams();
+        q.set('page', INC.list.page); q.set('pageSize', INC.list.pageSize);
+        const add = (k, v) => { if (v) q.set(k, v); };
+        add('status', $('incFStatus').value); add('cause_category', $('incFCause').value); add('affected_system', $('incFSystem').value);
+        add('occurred_from', $('incFFrom').value); add('occurred_to', $('incFTo').value);
+        if ($('incFMine').checked) q.set('mine', '1');
+        add('keyword', $('incFKeyword').value.trim());
+        const r = await incApi('/incidents?' + q.toString());
+        if (seq !== incListSeq || r.aborted) return;
+        if (!r.ok) { $('incTbody').innerHTML = `<tr><td colspan="11" class="inc-empty inc-err-text">列表加载失败：${esc(errMsg(r))}</td></tr>`; return; }
+        // 请求页超过按返回 total 算出的末页（如筛选「处理中」时最后一条被归档）：total 为 0 直接在第 1 页渲染空列表，否则回到末页重查
+        const total = r.data.total || 0;
+        const lastPage = Math.max(1, Math.ceil(total / INC.list.pageSize));
+        if (INC.list.page > lastPage) {
+            if (total > 0) return incLoadList(lastPage);
+            INC.list.page = 1;
+            INC.list.items = [];
+            INC.list.total = 0;
+            incRenderList();
+            return;
+        }
+        INC.list.items = r.data.items || [];
+        INC.list.total = total;
+        INC.list.page = r.data.page || INC.list.page;
+        incRenderList();
+    }
+    function incRenderList() {
+        const items = INC.list.items;
+        if (!items.length) {
+            $('incTbody').innerHTML = '<tr><td colspan="11" class="inc-empty">暂无故障记录</td></tr>';
+        } else {
+            $('incTbody').innerHTML = items.map((it) => `<tr data-inc="open-row" data-id="${it.id}">
+                <td class="inc-code">${esc(it.code)}</td>
+                <td><div class="inc-title-cell" title="${esc(it.title)}">${esc(it.title)}${it.unconfirmed_by_handler ? '<span class="inc-flag" title="归档时跟进人尚未确认">未经跟进人确认</span>' : ''}</div></td>
+                <td>${statusBadge(it.status, it.status_label)}</td>
+                <td>${esc(it.register_mode_label)}</td>
+                <td>${dash(it.occurred_at)}</td>
+                <td>${dash(it.recovered_at)}</td>
+                <td>${fmtDur(it.duration_minutes)}</td>
+                <td class="ellip" title="${esc((it.affected_systems || []).join('、'))}">${esc((it.affected_systems || []).join('、'))}</td>
+                <td>${dash(it.cause_category_label)}</td>
+                <td>${dash(it.creator_name)}</td>
+                <td>${dash(it.handler_name)}</td>
+            </tr>`).join('');
+        }
+        const { page, pageSize, total } = INC.list;
+        const pages = Math.max(1, Math.ceil(total / pageSize));
+        $('incPagination').innerHTML = `<span class="u-page-info">共 ${total} 条 · 第 ${page} / ${pages} 页</span>
+            <button class="u-btn-secondary u-page-btn" data-inc="page-prev" ${page <= 1 ? 'disabled' : ''}>上一页</button>
+            <button class="u-btn-secondary u-page-btn" data-inc="page-next" ${page >= pages ? 'disabled' : ''}>下一页</button>`;
+    }
+    // 用动作 / 刷新返回的详情更新列表里对应的一行（不重新请求列表）
+    function incPatchListRow(inc) {
+        const i = INC.list.items.findIndex((x) => x.id === inc.id);
+        if (i >= 0) { INC.list.items[i] = inc; incRenderList(); }
+    }
+
+    // ============================================================
+    // 抽屉
+    // ============================================================
+    async function incOpenDrawer(id) {
+        const token = ++INC.openToken;
+        incRevokeThumbs();
+        INC.openId = id; INC.detail = null;
+        $('incDTitle').textContent = '加载中…'; $('incDMeta').innerHTML = ''; $('incActionBar').innerHTML = '';
+        $('incDBody').innerHTML = '<div class="inc-empty">加载中…</div>';
+        $('incOverlay').classList.add('open'); $('incDrawer').classList.add('open');
+        const r = await incApi('/incidents/' + id);
+        if (token !== INC.openToken || r.aborted) return;
+        if (!r.ok) { $('incDTitle').textContent = '故障记录'; $('incDBody').innerHTML = `<div class="inc-empty inc-err-text">${esc(errMsg(r, '加载失败'))}</div>`; return; }
+        incApplyDetail(r.data);
+    }
+    function incCloseDrawer() {
+        INC.openToken++; INC.openId = null; INC.detail = null;
+        incRevokeThumbs();
+        $('incOverlay').classList.remove('open'); $('incDrawer').classList.remove('open');
+    }
+    // 一份详情（动作 / 刷新 / 登记的返回）同时刷新抽屉和列表行
+    function incApplyDetail(d) {
+        if (!d || !d.incident) return;
+        incPatchListRow(d.incident);
+        if (INC.openId !== d.incident.id) return;
+        INC.detail = d;
+        incRenderDrawer(d);
+    }
+    async function incRefreshDetail() {
+        if (!INC.openId) return;
+        const id = INC.openId, token = INC.openToken;
+        const r = await incApi('/incidents/' + id);
+        if (token !== INC.openToken || r.aborted) return;
+        if (r.ok) incApplyDetail(r.data); else showToast('详情刷新失败：' + errMsg(r), 'error');
+    }
+
+    const INC_ACTION_ORDER = ['reply', 'edit', 'resolve', 'fill_cause', 'archive', 'recur', 'reject_cause', 'archive_proxy', 'reopen', 'transfer', 'reassign', 'void'];
+    const INC_PRIMARY = new Set(['resolve', 'fill_cause', 'archive']);
+    const INC_DANGER = new Set(['void']);
+    // 时间线动作徽章颜色（照 SI_TL_CLS 的语义分族：建立 amber / 程序性 indigo / 回复 blue / 退回、重开 red / 完成 green / 变更留痕 rose / 其余 gray）
+    const INC_TL_CLS = {
+        register: 'inc-tl-amber', reply: 'inc-tl-blue', edit: 'inc-tl-rose', resolve: 'inc-tl-green', recur: 'inc-tl-red',
+        fill_cause: 'inc-tl-teal', reject_cause: 'inc-tl-red', archive: 'inc-tl-green', archive_proxy: 'inc-tl-orange',
+        reopen: 'inc-tl-red', transfer: 'inc-tl-indigo', reassign: 'inc-tl-indigo', void: 'inc-tl-gray', remove_attachment: 'inc-tl-gray',
+    };
+    function actionLabel(code) { return (INC.meta && INC.meta.actions && INC.meta.actions[code] && INC.meta.actions[code].label) || code; }
+
+    function incRenderDrawer(d) {
+        const inc = d.incident;
+        $('incDTitle').textContent = inc.code + ' ' + inc.title;
+        $('incDMeta').innerHTML = statusBadge(inc.status, inc.status_label)
+            + `<span>${esc(inc.register_mode_label)}登记</span>`
+            + (inc.unconfirmed_by_handler ? '<span class="inc-flag" style="margin-left:0;">未经跟进人确认</span>' : '');
+        const scroll = $('incDBody').scrollTop;
+        $('incActionBar').innerHTML = incActionBarHtml(d);
+        $('incDBody').innerHTML = incBasicHtml(inc) + incCauseHtml(inc) + incAttachmentsHtml(d) + incNotifyHtml(d) + incTimelineHtml(d);
+        $('incDBody').scrollTop = scroll;
+        incLoadThumbs();
+    }
+
+    // 操作栏只放详情接口返回的可用动作（d.actions 已按「权限 ∧ 状态」算好）；前端不另判
+    function incActionBarHtml(d) {
+        const codes = INC_ACTION_ORDER.filter((c) => (d.actions || []).includes(c));
+        const btns = codes.map((c) => {
+            const cls = INC_PRIMARY.has(c) ? 'u-btn-primary' : (INC_DANGER.has(c) ? 'u-btn-danger' : 'u-btn-secondary');
+            return `<button class="${cls} u-btn-sm" data-inc="act" data-code="${esc(c)}">${esc(actionLabel(c))}</button>`;
+        }).join('');
+        return btns;
+    }
+    function incBasicHtml(inc) {
+        const sys = (inc.affected_systems || []).map((s) => (s === '其他' && inc.affected_other_note ? `其他（${esc(inc.affected_other_note)}）` : esc(s))).join('、');
+        const kv = (label, v, full) => `<div class="u-kv-item${full ? ' full' : ''}"><label>${label}</label><div class="v">${v}</div></div>`;
+        return `<div class="u-detail-section"><h3>基本信息</h3><div class="u-kv-grid">
+            ${kv('编号', `<span class="inc-code">${esc(inc.code)}</span>`)}
+            ${kv('登记方式', esc(inc.register_mode_label))}
+            ${kv('发生时间', dash(inc.occurred_at))}
+            ${kv('恢复时间', dash(inc.recovered_at))}
+            ${kv('持续时长', fmtDur(inc.duration_minutes))}
+            ${kv('受影响系统', sys || '—')}
+            ${kv('建单人', dash(inc.creator_name))}
+            ${kv('跟进人', dash(inc.handler_name))}
+            ${kv('登记时间', dash((inc.created_at || '').slice(0, 16)))}
+            ${kv('现象', `<div class="inc-pre">${esc(inc.phenomenon)}</div>`, true)}
+        </div></div>`;
+    }
+    function incCauseHtml(inc) {
+        if (!inc.cause_category) return '';
+        const kv = (label, v, full) => `<div class="u-kv-item${full ? ' full' : ''}"><label>${label}</label><div class="v">${v}</div></div>`;
+        return `<div class="u-detail-section" id="incCauseSection"><h3>故障原因</h3><div class="u-kv-grid">
+            ${kv('原因类别', esc(inc.cause_category_label))}
+            ${inc.cause_needs_object ? kv('具体对象', `<div class="inc-pre">${dash(inc.cause_object)}</div>`) : ''}
+            ${kv('原因说明', `<div class="inc-pre">${dash(inc.cause_note)}</div>`, true)}
+            ${kv('处理方式', `<div class="inc-pre">${dash(inc.cause_handling)}</div>`, true)}
+            ${inc.cause_measures ? kv('应对措施', `<div class="inc-pre">${esc(inc.cause_measures)}</div>`, true) : ''}
+        </div></div>`;
+    }
+    function fmtSize(n) {
+        if (n === null || n === undefined) return '';
+        if (n < 1024) return n + ' B';
+        if (n < 1048576) return (n / 1024).toFixed(1) + ' KB';
+        return (n / 1048576).toFixed(1) + ' MB';
+    }
+    function incThumbHtml(a) {
+        return `<img class="inc-thumb" data-att-id="${a.id}" data-att-name="${esc(a.original_name)}" alt="${esc(a.original_name)}" title="${esc(a.original_name)}">`;
+    }
+    function incAttachmentsHtml(d) {
+        const atts = d.attachments || [];
+        if (!atts.length) return '';
+        const rows = atts.map((a) => `<div class="inc-att-item" data-att-row="${a.id}">
+            ${a.is_image ? incThumbHtml(a) : '<span class="inc-file-icon">📎</span>'}
+            <div style="min-width:0;">
+                <button class="inc-att-name" data-inc="att-dl" data-id="${a.id}" data-name="${esc(a.original_name)}">${esc(a.original_name)}</button>
+                <div class="inc-att-meta">${esc(a.uploaded_by_name || '')} · ${esc((a.created_at || '').slice(0, 16))} · ${esc(fmtSize(a.file_size))}</div>
+            </div>
+            ${a.can_remove ? `<button class="inc-att-del" data-inc="att-rm" data-id="${a.id}">移除</button>` : ''}
+        </div>`).join('');
+        return `<div class="u-detail-section" id="incAttSection"><h3>附件<span class="inc-muted" style="font-weight:400;">${atts.length} 个</span></h3>${rows}</div>`;
+    }
+
+    // ---- 通知区：照 siNotifyStatusText / siNotifyRowHtml；两行始终显示，按钮按详情接口的 can_send / can_query_read 出 ----
+    function notifyStatusText(status, readAt, notifiedAt, canSend) {
+        if (status === 'sent') {
+            if (readAt) return `<span class="u-nt-ok">📖 已读 · 通知于 ${esc(fmtNotifyTime(notifiedAt))} · 已读于 ${esc(fmtNotifyTime(readAt))}</span>`;
+            return notifiedAt ? `<span class="u-nt-ok">✅ 已于 ${esc(fmtNotifyTime(notifiedAt))} 通知</span>` : '<span class="u-nt-ok">✅ 已通知</span>';
+        }
+        if (status === 'failed') return `<span class="u-nt-fail">⚠️ 通知失败${canSend ? '，可重试' : ''}</span>`;
+        return '<span class="u-nt-muted">— 未发送钉钉通知</span>';
+    }
+    function incNotifyHtml(d) {
+        // 两行（跟进人、建单人）始终显示状态与已读时间；发送 / 重新通知 / 重试只给 can_send，查询已读只给 can_query_read
+        const rows = (d.notifications || []).map((n) => {
+            const label = (n.slot === 'handler' ? '跟进人 ' : '建单人 ') + (n.recipient_name || '');
+            const btnText = n.status === 'sent' ? '重新通知' : (n.status === 'failed' ? '重试' : '发送通知');
+            let btns = n.can_send ? `<button class="u-btn-secondary u-nb-btn" data-inc="notify" data-recipient="${n.recipient_id}">${btnText}</button>` : '';
+            let readBox = '';
+            if (n.can_query_read && n.status === 'sent' && !n.read_at) {
+                btns += `<button class="u-btn-secondary u-nb-btn" data-inc="readq" data-recipient="${n.recipient_id}">查询已读</button>`;
+                readBox = `<span class="u-nr-read-result" id="incReadBox_${n.recipient_id}"></span>`;
+            }
+            return `<div class="u-notify-row" data-slot="${esc(n.slot)}"><span class="u-nr-label">${esc(label)}</span><span class="u-nr-body">${notifyStatusText(n.status, n.read_at, n.notified_at, n.can_send)}${btns}${readBox}</span></div>`;
+        }).join('');
+        if (!rows) return '';
+        return `<div class="u-detail-section" id="incNotifySection"><h3>钉钉通知（手动触发）</h3>${rows}
+            <div class="u-hint">通知不会改变记录状态，也不写时间线；已归档、已作废的记录不能再发。</div></div>`;
+    }
+
+    // ---- 时间线 ----
+    function incOperatorHtml(e) {
+        let t;
+        if (e.by_super_admin) t = e.on_behalf_of_name ? `平台管理员 ${esc(e.operator_name)} 代 ${esc(e.on_behalf_of_name)}` : `平台管理员 ${esc(e.operator_name)}`;
+        else t = esc(e.operator_name);
+        return `<span class="inc-tl-op">${t}</span>`;
+    }
+    const chgVal = (v) => (v === null || v === undefined || v === '' ? '（空）' : esc(v));
+    function incChangesHtml(changes) {
+        if (!Array.isArray(changes) || !changes.length) return '';
+        const rows = changes.filter((c) => c && typeof c.field === 'string').map((c) => `<div class="inc-tl-change-row"><div class="inc-tl-change-field">${esc(c.field)}</div>
+            <div class="inc-tl-change-pair">
+                <div class="inc-tl-change-box inc-tl-change-old"><span class="inc-tl-change-tag">修改前</span><div class="inc-tl-change-val">${chgVal(c.old)}</div></div>
+                <div class="inc-tl-change-box inc-tl-change-new"><span class="inc-tl-change-tag">修改后</span><div class="inc-tl-change-val">${chgVal(c.new)}</div></div>
+            </div></div>`).join('');
+        if (!rows) return '';
+        return `<details class="inc-tl-details"><summary>查看改动（${changes.length} 项）</summary><div class="inc-tl-change-list">${rows}</div></details>`;
+    }
+    function incTimelineHtml(d) {
+        const events = d.events || [];
+        const atts = d.attachments || [];
+        const labels = {};
+        for (const [code, a] of Object.entries((INC.meta && INC.meta.actions) || {})) labels[code] = a.label;
+        const items = events.map((e) => {
+            const cls = INC_TL_CLS[e.action] || 'inc-tl-gray';
+            const label = e.action_label || labels[e.action] || e.action;
+            const stLabel = (s) => (INC.meta && (INC.meta.statuses.find((x) => x.code === s) || {}).label) || s;
+            let to = '';
+            if (e.from_status && e.to_status && e.from_status !== e.to_status) to = `<span class="inc-tl-to">${esc(stLabel(e.from_status))} → ${esc(stLabel(e.to_status))}</span>`;
+            else if (!e.from_status && e.to_status) to = `<span class="inc-tl-to">→ ${esc(stLabel(e.to_status))}</span>`;
+            const evAtts = atts.filter((a) => a.event_id === e.id);
+            const attHtml = evAtts.length ? '<span class="inc-tl-att">' + evAtts.map((a) => (a.is_image
+                ? incThumbHtml(a)
+                : `<button class="inc-att-name" data-inc="att-dl" data-id="${a.id}" data-name="${esc(a.original_name)}">📎 ${esc(a.original_name)}</button> `)).join('') + '</span>' : '';
+            const note = e.note ? `<div class="inc-tl-note">${e.action === 'remove_attachment' ? '移除了附件：' : ''}${esc(e.note)}</div>` : '';
+            return `<div class="inc-tl-item" data-event="${e.id}" data-action="${esc(e.action)}">
+                <div class="inc-tl-time">${esc((e.created_at || '').slice(0, 16))}</div>
+                <div class="inc-tl-dot"></div>
+                <div class="inc-tl-body"><span class="inc-tl-evt ${cls}">${esc(label)}</span>${incOperatorHtml(e)} ${to}${note}${attHtml}${incChangesHtml(e.changes)}</div>
+            </div>`;
+        }).join('');
+        return `<div class="u-detail-section" id="incTimelineSection"><h3>时间线</h3>${items ? '<div class="inc-timeline">' + items + '</div>' : '<div class="inc-muted">暂无记录</div>'}</div>`;
+    }
+
+    // ---- 附件：鉴权下载（不用 /uploads 直链）----
+    async function incDownloadAtt(attId, name) {
+        try {
+            const res = await authFetch('/api/incidents/attachments/' + attId + '/download');
+            if (!res) return;
+            if (!res.ok) { let m = '下载失败'; try { const j = await res.json(); m = j.message || j.error || m; } catch (_) {} showToast(m, 'error'); return; }
+            const blob = await res.blob();
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url; a.download = name || 'attachment';
+            document.body.appendChild(a); a.click(); a.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 1500);
+        } catch (e) {
+            showToast('下载失败：' + ((e && e.message) || '网络异常') + '，请重试', 'error');
+        }
+    }
+    async function incRemoveAtt(attId) {
+        if (!confirm('确认移除该附件？')) return;
+        const r = await incApi('/incidents/attachments/' + attId + '/remove', { method: 'POST', body: {} });
+        if (r.aborted) return;
+        if (!r.ok) { showToast(errMsg(r, '移除失败'), 'error'); await incRefreshDetail(); return; }
+        showToast('已移除', 'success');
+        incApplyDetail(r.data);
+    }
+    // 缩略图：经鉴权接口取 blob（同一附件一轮只取一次），抽屉关闭 / 切换 / 重渲时回收
+    function incRevokeThumbs() {
+        INC.thumbGen++;
+        for (const u of INC.thumbUrls) { try { URL.revokeObjectURL(u); } catch (_) {} }
+        INC.thumbUrls = [];
+    }
+    async function incLoadThumbs() {
+        const gen = ++INC.thumbGen;
+        for (const u of INC.thumbUrls) { try { URL.revokeObjectURL(u); } catch (_) {} }
+        INC.thumbUrls = [];
+        const imgs = Array.from(document.querySelectorAll('#incDBody img.inc-thumb[data-att-id]'));
+        const got = new Map();
+        const place = (img, url) => {
+            if (!img.isConnected) return;
+            if (!url) { img.replaceWith(Object.assign(document.createElement('span'), { className: 'inc-file-icon', textContent: '⚠️', title: '预览加载失败' })); return; }
+            img.addEventListener('error', () => { if (img.isConnected) img.replaceWith(Object.assign(document.createElement('span'), { className: 'inc-file-icon', textContent: '⚠️', title: '预览加载失败' })); }, { once: true });
+            img.src = url;
+            img.dataset.loaded = '1';
+        };
+        for (const img of imgs) {
+            if (gen !== INC.thumbGen) return;
+            const id = img.getAttribute('data-att-id');
+            if (got.has(id)) { place(img, got.get(id)); continue; }
+            try {
+                const res = await authFetch('/api/incidents/attachments/' + id + '/download');
+                if (gen !== INC.thumbGen) return;
+                if (!res || !res.ok) { got.set(id, null); place(img, null); continue; }
+                const blob = await res.blob();
+                if (gen !== INC.thumbGen) return;
+                const url = URL.createObjectURL(blob);
+                INC.thumbUrls.push(url);
+                got.set(id, url);
+                place(img, url);
+            } catch (_) { got.set(id, null); place(img, null); }
+        }
+    }
+
+    // ---- 通知 ----
+    async function incNotify(recipientId, btn) {
+        if (INC.notifying || !INC.openId) return;
+        INC.notifying = true;
+        const oldText = btn.textContent;
+        btn.disabled = true; btn.textContent = '发送中…';
+        try {
+            const r = await incApi('/incidents/' + INC.openId + '/notify', { method: 'POST', body: { recipient_id: Number(recipientId) } });
+            if (r.aborted) return;
+            if (!r.ok) showToast('通知失败（' + errMsg(r, '发送失败') + '）', 'error');
+            else if (r.data && r.data.partial_success) showToast(r.data.warning || '通知已发送，但状态记录失败，请勿重复发送', 'warning');
+            await incRefreshDetail();    // 行内状态句就是反馈
+        } finally {
+            INC.notifying = false;
+            if (btn.isConnected) { btn.disabled = false; btn.textContent = oldText; }
+        }
+    }
+    async function incQueryRead(recipientId) {
+        const box = $('incReadBox_' + recipientId);
+        if (box) box.innerHTML = '<span class="u-nt-idle">查询中…</span>';
+        const r = await incApi('/incidents/' + INC.openId + '/notify-read-status?recipient=' + recipientId);
+        if (r.aborted) return;
+        const out = (html) => { if (box) box.innerHTML = html; else showToast(html.replace(/<[^>]+>/g, ''), 'info'); };
+        if (!r.ok) { out(`<span class="u-nt-fail">⚠️ 查询失败（${esc(errMsg(r))}）</span>`); return; }
+        const x = r.data || {};
+        if (x.read) {
+            out(`<span class="u-nt-ok">📖 已读 · 于 ${esc(fmtNotifyTime(x.read_at) || '—')}</span>`);
+            await incRefreshDetail();
+            return;
+        }
+        if (x.read_status === 'unqueryable') out(x.unqueryable_reason === 'expired' ? '<span class="u-nt-muted">— 超期无法查询</span>' : '<span class="u-nt-muted">— 暂时无法查询</span>');
+        else if (x.read_status === 'recipient_unresolved') out('<span class="u-nt-warn">⚠️ 收件人未解析，无法查询已读</span>');
+        else out('<span class="u-nt-warn">⏳ 尚未读取</span>');
+    }
+
+    // ============================================================
+    // 弹窗
+    // ============================================================
+    function incOpenModal({ title, bodyHtml, wide, confirmLabel, danger, submit, after, onOpen }) {
+        if (incConfirmBusy) return;           // 有提交在途：不替换弹窗、不重置附件（先于下面所有动作）
+        INC.modalReq++;
+        incResetFiles();
+        INC.modal = { submit, after };
+        $('incMHead').textContent = title;
+        $('incMBody').innerHTML = `<div class="inc-modal-err" id="incMErr" role="alert"></div>` + bodyHtml;
+        $('incModalBox').classList.toggle('wide', !!wide);
+        const btn = $('incMConfirm');
+        btn.textContent = confirmLabel || '确定';
+        btn.className = danger ? 'u-btn-danger' : 'u-btn-primary';
+        btn.disabled = false;
+        $('incModalOverlay').classList.add('open');
+        if (onOpen) onOpen();
+    }
+    function incCloseModal() {
+        if (incConfirmBusy) return;           // 提交中不许关（Esc / 取消 / 右上角 / 其余路径都经这里），回包后才恢复
+        $('incModalOverlay').classList.remove('open');
+        INC.modal = null;
+        incResetFiles();
+    }
+    function incModalErr(msg) {
+        const el = $('incMErr');
+        if (!el) { if (msg) showToast(msg, 'error'); return; }
+        el.textContent = msg || '';
+        el.classList.toggle('show', !!msg);
+        if (msg) el.scrollIntoView({ block: 'nearest' });
+    }
+    let incConfirmBusy = false;
+    async function incConfirm() {
+        const m = INC.modal;
+        if (!m || incConfirmBusy) return;
+        incConfirmBusy = true;
+        const btn = $('incMConfirm');
+        const oldLabel = btn.textContent;
+        btn.disabled = true; btn.textContent = '提交中…'; incModalErr('');
+        $('incModalOverlay').classList.add('busy');
+        let r;
+        try { r = await m.submit(); } catch (e) { r = { ok: false, data: { message: '操作异常：' + (e && e.message || e) } }; }
+        incConfirmBusy = false;
+        $('incModalOverlay').classList.remove('busy');
+        btn.textContent = oldLabel;
+        if (INC.modal !== m) return;          // 期间弹窗已被关闭 / 换掉
+        if (r && r.aborted) { btn.disabled = false; return; }
+        if (!r || !r.ok) { incModalErr(errMsg(r)); btn.disabled = false; return; }
+        incCloseModal();
+        if (m.after) m.after(r.data); else incApplyDetail(r.data);
+        incLoadList();                        // 状态 / 跟进人 / 筛选排序字段可能变了：按当前筛选重查，保持当前页
+    }
+
+    // ---- 表单构件 ----
+    const grp = (label, inner, req, hint) => `<div class="u-form-group"><label>${label}${req ? ' <span class="u-req">*</span>' : ''}</label>${inner}${hint ? `<div class="u-hint">${hint}</div>` : ''}</div>`;
+    const tip = () => `<div class="inc-note-box">${esc((INC.meta && INC.meta.form_tip) || '')}</div>`;
+    function sysCheckboxes(selected) {
+        const sel = new Set(selected || []);
+        return `<div class="inc-sys-grid">${INC.meta.affected_systems.map((s) => `<label class="inc-opt"><input type="checkbox" name="incSys" value="${esc(s)}" ${sel.has(s) ? 'checked' : ''}> ${esc(s)}</label>`).join('')}</div>`;
+    }
+    function sysOtherInput(note, shown) {
+        return `<div id="incSysOtherWrap" style="margin-top:8px;${shown ? '' : 'display:none;'}"><input type="text" id="incSysOther" placeholder="选了「其他」请写明是哪个系统" value="${esc(note || '')}"></div>`;
+    }
+    const readSystems = () => Array.from(document.querySelectorAll('input[name="incSys"]:checked')).map((el) => el.value);
+    const val = (id) => { const el = $(id); return el ? el.value : ''; };
+    const toMinute = (v) => (v || '').replace('T', ' ');
+    const fromMinute = (v) => (v || '').replace(' ', 'T');
+
+    // 附件选择（≤5 个、20MB、扩展名只做提示，不拦；去重按 name+size+lastModified）
+    function pickerHtml() {
+        const up = (INC.meta && INC.meta.upload) || {};
+        const exts = (up.exts || []).map((e) => e.replace(/^\./, '')).join(' / ');
+        return grp('附件（可选）', `<input type="file" id="incPickerInput" multiple style="display:none">
+            <button type="button" class="u-btn-secondary u-btn-sm" data-inc="pick">＋ 选择文件</button>
+            <span class="inc-muted" style="font-size:12px;margin-left:6px;">也可以直接 Ctrl+V 贴图</span>
+            <div class="inc-file-preview" id="incPreview_main"></div>`,
+        false, `最多 ${up.max_files || 5} 个，单个不超过 ${Math.round((up.max_bytes || 20971520) / 1048576)}MB；支持：${esc(exts)}`);
+    }
+    function incResetFiles() {
+        for (const f of INC.files) if (f._objUrl) { try { URL.revokeObjectURL(f._objUrl); } catch (_) {} }
+        INC.files = [];
+        if (window.UPaste) UPaste.resetSeq('main');
+    }
+    function incCollectFiles(list) {
+        let n = 0;
+        for (const f of Array.from(list || [])) {
+            if (INC.files.some((x) => x.name === f.name && x.size === f.size && x.lastModified === f.lastModified)) continue;
+            INC.files.push(f); n++;
+        }
+        incRenderFiles();
+        return n;
+    }
+    function incRenderFiles() {
+        const wrap = $('incPreview_main');
+        if (!wrap) return;
+        wrap.innerHTML = INC.files.map((f, i) => {
+            const isImg = /\.(png|jpe?g|gif|webp|bmp)$/i.test(f.name);
+            if (isImg && !f._objUrl) f._objUrl = URL.createObjectURL(f);
+            return `<div class="inc-file-item" title="${esc(f.name)}">${isImg ? `<img src="${esc(f._objUrl)}" alt="${esc(f.name)}" data-inc="zoom" data-cap="${esc(f.name)}">` : `<span>📎</span><span class="inc-file-name">${esc(f.name)}</span>`}
+                <button type="button" class="inc-file-rm" data-inc="rm-file" data-idx="${i}" title="移除">&times;</button></div>`;
+        }).join('');
+    }
+    function incInitUPaste() {
+        if (!window.UPaste) { console.error('[贴图共享层] u-paste.js 未加载'); return; }
+        UPaste.checkVersion(INC_UPASTE_KIT_EXPECTED, 'Incident_Record.html');
+        UPaste.register({
+            scopeResolver: () => {
+                const ov = $('incModalOverlay');
+                if (!ov || !ov.classList.contains('open')) return null;
+                return $('incMBody') || { querySelectorAll: () => [] };
+            },
+            selector: '[id^="incPreview_"]',
+            keyOf: (el) => el.id.replace(/^incPreview_/, ''),
+            collect: (key, files) => incCollectFiles(files),
+        });
+    }
+    // 附件类动作用 multipart（后端：只有 multipart 才收文件）；其余走 JSON
+    function buildForm(fields) {
+        const form = new FormData();
+        for (const [k, v] of Object.entries(fields)) { if (v !== undefined && v !== null) form.append(k, Array.isArray(v) ? JSON.stringify(v) : String(v)); }
+        for (const f of INC.files) form.append('files', f, f.name);
+        return form;
+    }
+
+    // ---- 登记 ----
+    async function incOpenRegister() {
+        if (!INC.meta) { showToast('选项加载失败，请刷新页面后重试', 'error'); return; }
+        if (incConfirmBusy) return;
+        const mt = ++INC.modalReq;
+        const cr = await incApi('/incidents/handler-candidates');
+        if (mt !== INC.modalReq || incConfirmBusy || $('incModalOverlay').classList.contains('open')) return;   // 已有更新的打开请求 / 弹窗已开 / 提交在途：丢弃晚到的回包
+        if (cr.aborted) return;
+        if (!cr.ok) { showToast('跟进人候选加载失败：' + errMsg(cr), 'error'); return; }
+        const cands = cr.data.items || [];
+        const body = tip()
+            + grp('登记方式', `<div class="inc-radio-row"><label class="inc-opt"><input type="radio" name="incMode" value="live" checked> 事发（故障进行中，处理中登记）</label><label class="inc-opt"><input type="radio" name="incMode" value="after"> 事后（已恢复，补登记）</label></div>`, true)
+            + grp('标题', '<input type="text" id="incFTitle" maxlength="100">', true)
+            + grp('现象', '<textarea id="incFPhen"></textarea>', true)
+            + grp('发生时间', `<input type="datetime-local" id="incFOcc">`, true)
+            + `<div id="incRecWrap" style="display:none;">${grp('恢复时间', '<input type="datetime-local" id="incFRec">', true)}</div>`
+            + grp('受影响系统', sysCheckboxes([]) + sysOtherInput('', false), true)
+            + grp('跟进人', `<select id="incFHandler"><option value="">请选择</option>${cands.map((u) => `<option value="${u.id}">${esc(u.name)}</option>`).join('')}</select>`, true, '跟进人回复处理情况、恢复后填写原因')
+            + pickerHtml();
+        incOpenModal({
+            title: '登记故障', bodyHtml: body, wide: true, confirmLabel: '登记',
+            submit: () => incApi('/incidents', { method: 'POST', form: buildForm({
+                register_mode: (document.querySelector('input[name="incMode"]:checked') || {}).value,
+                title: val('incFTitle'), phenomenon: val('incFPhen'), occurred_at: toMinute(val('incFOcc')),
+                recovered_at: (document.querySelector('input[name="incMode"]:checked') || {}).value === 'after' ? toMinute(val('incFRec')) : undefined,
+                affected_systems: readSystems(), affected_other_note: val('incSysOther'), handler_id: val('incFHandler'),
+            }) }),
+            after: (d) => { showToast('已登记 ' + d.incident.code, 'success'); INC.openToken++; INC.openId = d.incident.id; $('incOverlay').classList.add('open'); $('incDrawer').classList.add('open'); INC.detail = d; incRenderDrawer(d); },
+            onOpen: () => { $('incFOcc').value = nowLocalInput(); },
+        });
+    }
+
+    // ---- 各动作的弹窗 ----
+    const REASON_HINT = {
+        recur: '确认故障复发：记录退回「处理中」，恢复时间清空。',
+        reject_cause: '把原因退回跟进人重填；跟进人再打开时会带上上次填的内容。',
+        archive_proxy: '跟进人尚未确认就归档：记录会标「未经跟进人确认」。',
+        reopen: '重新打开已归档的记录：回到「待填原因」。',
+        transfer: '转交后你对这条记录只读。',
+        reassign: '改派后原跟进人对这条记录只读。',
+        void: '作废后不能恢复，请写明理由。',
+    };
+    async function incOpenAction(code) {
+        const d = INC.detail;
+        if (!d) return;
+        if (!INC.meta) { showToast('选项加载失败，请刷新页面后重试', 'error'); return; }
+        const inc = d.incident;
+        const id = inc.id;
+        const post = (payload) => incApi(`/incidents/${id}/actions/${code}`, { method: 'POST', ...(payload instanceof FormData ? { form: payload } : { body: payload }) });
+        const label = actionLabel(code);
+
+        if (code === 'archive') {
+            incOpenModal({ title: '归档', bodyHtml: '<div>确认归档这条故障记录？归档后不能再回复、编辑，附件不能再移除（建单人仍可重新打开）。</div>', confirmLabel: '确认归档', submit: () => post({}) });
+            return;
+        }
+        if (code === 'reply') {
+            incOpenModal({ title: '回复', wide: true, bodyHtml: tip() + grp('内容', '<textarea id="incFContent" rows="4"></textarea>', true) + pickerHtml(), confirmLabel: '发送',
+                submit: () => post(buildForm({ content: val('incFContent') })) });
+            return;
+        }
+        if (code === 'edit') {
+            const hasOther = (inc.affected_systems || []).includes('其他');
+            incOpenModal({ title: '编辑', wide: true, confirmLabel: '保存',
+                bodyHtml: grp('标题', `<input type="text" id="incFTitle" maxlength="100" value="${esc(inc.title)}">`, true)
+                    + grp('现象', `<textarea id="incFPhen">${esc(inc.phenomenon)}</textarea>`, true)
+                    + grp('发生时间', `<input type="datetime-local" id="incFOcc" value="${esc(fromMinute(inc.occurred_at))}">`, true)
+                    + (inc.recovered_at ? grp('恢复时间', `<input type="datetime-local" id="incFRec" value="${esc(fromMinute(inc.recovered_at))}">`, true) : '')
+                    + grp('受影响系统', sysCheckboxes(inc.affected_systems) + sysOtherInput(inc.affected_other_note, hasOther), true),
+                submit: () => post({
+                    title: val('incFTitle'), phenomenon: val('incFPhen'), occurred_at: toMinute(val('incFOcc')),
+                    ...(inc.recovered_at ? { recovered_at: toMinute(val('incFRec')) } : {}),
+                    affected_systems: readSystems(), affected_other_note: val('incSysOther'),
+                }) });
+            return;
+        }
+        if (code === 'resolve') {
+            incOpenModal({ title: '确认已解决', confirmLabel: '确认已解决',
+                bodyHtml: '<div class="inc-note-box">确认后记录进入「待填原因」，由跟进人填写故障原因。</div>' + grp('恢复时间', '<input type="datetime-local" id="incFRec">', true, '默认当前时刻，可按实际恢复时间修改'),
+                onOpen: () => { $('incFRec').value = nowLocalInput(); },
+                submit: () => post({ recovered_at: toMinute(val('incFRec')) }) });
+            return;
+        }
+        if (code === 'fill_cause') { incOpenFillCause(inc, post); return; }
+        // 需要理由的动作：复发退回、退回重填、代为归档、重新打开、转交、改派、作废
+        const needHandler = code === 'transfer' || code === 'reassign';
+        let handlerHtml = '';
+        if (needHandler) {
+            if (incConfirmBusy) return;
+            const tk = INC.openToken;   // 等候选名单期间用户可能已关闭 / 切换抽屉：回来后不再给别的记录弹窗
+            const mt = ++INC.modalReq;
+            const cr = await incApi('/incidents/handler-candidates?incident=' + id);
+            if (tk !== INC.openToken || INC.openId !== id) return;
+            if (mt !== INC.modalReq || incConfirmBusy || $('incModalOverlay').classList.contains('open')) return;   // 连点 / 已有弹窗 / 提交在途
+            if (cr.aborted) return;
+            if (!cr.ok) { showToast('跟进人候选加载失败：' + errMsg(cr), 'error'); return; }
+            handlerHtml = grp('新跟进人', `<select id="incFHandler"><option value="">请选择</option>${(cr.data.items || []).map((u) => `<option value="${u.id}">${esc(u.name)}</option>`).join('')}</select>`, true);
+        }
+        const recHtml = code === 'archive_proxy' && inc.status === 'handling' ? grp('恢复时间', '<input type="datetime-local" id="incFRec">', true, '处理中代为归档须填写恢复时间') : '';
+        incOpenModal({
+            title: label, danger: code === 'void', confirmLabel: label,
+            bodyHtml: `<div class="inc-note-box">${esc(REASON_HINT[code] || '')}</div>` + handlerHtml + recHtml + grp('理由', '<textarea id="incFReason" rows="3"></textarea>', true),
+            onOpen: () => { if ($('incFRec')) $('incFRec').value = nowLocalInput(); },
+            submit: () => post({
+                reason: val('incFReason'),
+                ...(needHandler ? { handler_id: val('incFHandler') } : {}),
+                ...($('incFRec') ? { recovered_at: toMinute(val('incFRec')) } : {}),
+            }),
+        });
+    }
+
+    // 填原因：9 类单选，需「具体对象」的类别出现必填输入框（提示语取 meta 的 hint）；退回重填后再打开时带上次内容
+    function incOpenFillCause(inc, post) {
+        const cats = INC.meta.cause_categories;
+        const cur = inc.cause_category || '';
+        const radios = cats.map((c) => `<label class="inc-opt"><input type="radio" name="incCause" value="${esc(c.code)}" ${cur === c.code ? 'checked' : ''}> ${esc(c.label)}</label>`).join('');
+        incOpenModal({
+            title: '填原因', wide: true, confirmLabel: '提交原因',
+            bodyHtml: tip()
+                + grp('原因类别', `<div class="inc-radio-col" id="incCauseRadios">${radios}</div>`, true)
+                + `<div id="incCauseObjWrap" style="display:none;">${grp('具体对象', `<input type="text" id="incFCauseObj" value="${esc(inc.cause_object || '')}">`, true, '')}</div>`
+                + grp('原因说明', `<textarea id="incFCauseNote">${esc(inc.cause_note || '')}</textarea>`, true)
+                + grp('处理方式', `<textarea id="incFCauseHandling">${esc(inc.cause_handling || '')}</textarea>`, true)
+                + grp('应对措施', `<textarea id="incFCauseMeasures">${esc(inc.cause_measures || '')}</textarea>`, false, '选填：后续如何避免再次发生')
+                + pickerHtml(),
+            onOpen: () => incSyncCauseObj(),
+            submit: () => {
+                const c = document.querySelector('input[name="incCause"]:checked');
+                const cat = c ? cats.find((x) => x.code === c.value) : null;
+                return post(buildForm({
+                    cause_category: c ? c.value : '',
+                    ...(cat && cat.needs_object ? { cause_object: val('incFCauseObj') } : {}),
+                    cause_note: val('incFCauseNote'), cause_handling: val('incFCauseHandling'), cause_measures: val('incFCauseMeasures'),
+                }));
+            },
+        });
+    }
+    function incSyncCauseObj() {
+        const c = document.querySelector('input[name="incCause"]:checked');
+        const cat = c ? INC.meta.cause_categories.find((x) => x.code === c.value) : null;
+        const wrap = $('incCauseObjWrap');
+        if (!wrap) return;
+        wrap.style.display = cat && cat.needs_object ? '' : 'none';
+        if (cat && cat.needs_object) {
+            const hint = wrap.querySelector('.u-hint');
+            const text = cat.hint || '';
+            if (hint) { hint.textContent = text; }
+            else if (text) { wrap.querySelector('.u-form-group').insertAdjacentHTML('beforeend', `<div class="u-hint">${esc(text)}</div>`); }
+        }
+    }
+
+    // ============================================================
+    // 图片放大
+    // ============================================================
+    let incLbPrevOverflow = '';
+    function incOpenLightbox(url, caption) {
+        const lb = $('incLightbox');
+        $('incLightboxImg').src = url;
+        $('incLightboxCaption').textContent = caption || '';
+        if (!lb.classList.contains('show')) incLbPrevOverflow = document.body.style.overflow;
+        lb.classList.add('show');
+        document.body.style.overflow = 'hidden';
+    }
+    function incCloseLightbox(ev) {
+        if (ev && ev.target && ev.target.id === 'incLightboxImg') return;
+        const lb = $('incLightbox');
+        if (!lb.classList.contains('show')) return;
+        lb.classList.remove('show');
+        $('incLightboxImg').src = '';
+        document.body.style.overflow = incLbPrevOverflow;
+    }
+
+    // ============================================================
+    // 事件分发（全部用 data-inc 委托，不拼内联 onclick）
+    // ============================================================
+    document.addEventListener('click', (ev) => {
+        const t = ev.target.closest('[data-inc]');
+        if (!t) return;
+        const kind = t.getAttribute('data-inc');
+        switch (kind) {
+            case 'open-row': incOpenDrawer(Number(t.dataset.id)); break;
+            case 'register': incOpenRegister(); break;
+            case 'close-drawer': incCloseDrawer(); break;
+            case 'close-modal': incCloseModal(); break;
+            case 'confirm': incConfirm(); break;
+            case 'close-lightbox': incCloseLightbox(ev); break;
+            case 'page-prev': if (INC.list.page > 1) incLoadList(INC.list.page - 1); break;
+            case 'page-next': incLoadList(INC.list.page + 1); break;
+            case 'act': incOpenAction(t.dataset.code); break;
+            case 'att-dl': incDownloadAtt(t.dataset.id, t.dataset.name); break;
+            case 'att-rm': incRemoveAtt(t.dataset.id); break;
+            case 'notify': incNotify(t.dataset.recipient, t); break;
+            case 'readq': incQueryRead(t.dataset.recipient); break;
+            case 'pick': { const el = $('incPickerInput'); if (el) el.click(); break; }
+            case 'rm-file': {
+                const f = INC.files[Number(t.dataset.idx)];
+                if (f && f._objUrl) { try { URL.revokeObjectURL(f._objUrl); } catch (_) {} }
+                INC.files.splice(Number(t.dataset.idx), 1); incRenderFiles(); break;
+            }
+            case 'zoom': incOpenLightbox(t.getAttribute('src'), t.dataset.cap); break;
+            default: break;
+        }
+    });
+    // 缩略图（没有 data-inc，避免和行点击冲突）：点开放大
+    document.addEventListener('click', (ev) => {
+        const img = ev.target.closest('img.inc-thumb');
+        if (img && img.src && img.dataset.loaded === '1') incOpenLightbox(img.src, img.getAttribute('data-att-name'));
+    });
+    document.addEventListener('change', (ev) => {
+        const t = ev.target;
+        if (t.id === 'incPickerInput') { incCollectFiles(t.files); t.value = ''; return; }
+        if (t.name === 'incMode') { const w = $('incRecWrap'); if (w) w.style.display = t.value === 'after' ? '' : 'none'; return; }
+        if (t.name === 'incCause') { incSyncCauseObj(); return; }
+        if (t.name === 'incSys') { const w = $('incSysOtherWrap'); if (w) w.style.display = readSystems().includes('其他') ? '' : 'none'; }
+    });
+    document.addEventListener('keydown', (ev) => {
+        if (ev.key !== 'Escape') return;
+        if ($('incLightbox').classList.contains('show')) incCloseLightbox(null);
+        else if ($('incModalOverlay').classList.contains('open')) incCloseModal();
+        else if ($('incDrawer').classList.contains('open')) incCloseDrawer();
+    });
+    window.addEventListener('pagehide', incResetFiles);
+    </script>
+</body>
+
+</html>

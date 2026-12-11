@@ -3,7 +3,7 @@ const fs = require('node:fs'), path = require('node:path');
 const C = require('./version-codec');
 const P = require('./migration-packages');
 const { deriveCompanionTableName, isHeldByParent } = require('./register');
-const MODULE_ROOTS = Object.freeze(['collab', 'issues', 'issue-lite', 'quick-log', 'legacy-archive', 'correction', 'sys-iteration', 'sysbuild']);
+const MODULE_ROOTS = Object.freeze(['collab', 'issues', 'issue-lite', 'quick-log', 'legacy-archive', 'correction', 'sys-iteration', 'sysbuild', 'incident']);
 const canonical = value => P.relativePath(value).toLowerCase();
 function covers(entries, rel) {
     const target = canonical(rel);

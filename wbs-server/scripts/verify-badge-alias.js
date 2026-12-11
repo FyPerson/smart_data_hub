@@ -543,6 +543,36 @@ const PAGE_ALIAS_SPECS = [
         rawConcatForbidden: [/u-status-badge (?:sem-)?\$\{(?!mdcStatusClass\()/],
         requiresComponentsCss: true,
     },
+    {
+        // #205 故障记录 T2（2026-12-10）：状态徽章全在页内内联脚本里用模板串写（statusBadge），渲染点恰 1 处；
+        //   class 片段只经 incStatusClass(code) 取（hasOwnProperty 白名单，未命中返回空串，徽章落共享层 base 默认态）。
+        //   后端状态集取 routes/incident/routes.js 的 STATUS_FILTERS（五态，与 rules.js 的状态文案表同一批）。
+        file: 'Incident_Record.html',
+        mode: 'sem',
+        sharedJs: [],
+        expectStatuses: {
+            handling: 'sem-active', await_cause: 'sem-wait', await_confirm: 'sem-review',
+            archived: 'sem-done', voided: 'sem-voided',
+        },
+        mapConst: 'INC_STATUS_CLS',
+        backendSources: [
+            {
+                label: 'routes/incident/routes.js STATUS_FILTERS',
+                mode: 'equal',
+                file: path.join(__dirname, '..', 'routes', 'incident', 'routes.js'),
+                extract: (src) => {
+                    const m = src.match(/const\s+STATUS_FILTERS\s*=\s*\[([^\]]*)\]/);
+                    return m ? [...m[1].matchAll(/'([^']+)'/g)].map((x) => x[1]) : [];
+                },
+            },
+        ],
+        classGate: 'incStatusClass',
+        renderGate: ['incStatusClass', 'incStatusClass(code)'],
+        renderGateCount: { incStatusClass: 1, 'incStatusClass(code)': 1 },
+        forbiddenClasses: ['sem-legacy'],
+        rawConcatForbidden: [/u-status-badge (?:sem-)?\$\{(?!incStatusClass\()/],
+        requiresComponentsCss: true,
+    },
 
 ];
 
@@ -1172,6 +1202,11 @@ const SCRIPT_REGISTRY = Object.freeze({
     'Periodic_Fetch.html': {
         'assets/js/app.js': '同上，本页无任务卡/任务抽屉；徽章由页内 pfStatusClass 产出',
         'assets/js/auth-landing.js': '只返回按角色选择的页面路径，不碰 DOM',
+    },
+    'Incident_Record.html': {
+        'assets/js/app.js': '同上，本页无任务卡/任务抽屉；徽章由页内 incStatusClass 产出',
+        'assets/js/unify-helpers.js': '共享 helper，由 verify-unify-static.js 断言③⑧ 覆盖',
+        'assets/js/u-paste.js': '贴图粘贴扩展，不写 class',
     },
     'Model_Center.html': {
         'assets/js/app.js': '同上，本页无任务卡/任务抽屉；徽章由 model-status.js 的 mdcStatusClass 产出（抽屉经页内 mdcEl、列表经 model-catalog.js 的 catalogEl）',

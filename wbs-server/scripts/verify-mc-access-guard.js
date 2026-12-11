@@ -50,19 +50,20 @@ async function units() {
         await assert.rejects(u.run("INSERT INTO mc_protected_paths VALUES ('invalid', 'unknown', 'fixture')"), /CHECK/);
         await assert.rejects(u.run('INSERT INTO mc_protected_paths VALUES (?, ?, ?)', rows[0]), /UNIQUE/);
     }));
-    await check('pending: 未判定公共路径503，原四目录先403，畸形编码/控制字符先400', async () => {
+    await check('pending: 未判定公共路径503，原五目录先403，畸形编码/控制字符先400', async () => {
         const { g } = makeGuard();
         try {
             assert.equal(call(g, '/collab/public.txt').status, 503);
-            for (const m of ['issue-lite', 'quick-log', 'legacy-archive', 'sysbuild']) assert.equal(call(g, '/' + m + '/hidden.txt').status, 403);
+            for (const m of ['issue-lite', 'quick-log', 'legacy-archive', 'sysbuild', 'incident']) assert.equal(call(g, '/' + m + '/hidden.txt').status, 403);
             for (const p of ['/collab/%ZZ', '/collab/%00', '/collab/%01']) assert.equal(call(g, p).status, 400);
             assert.deepEqual(g.getReadiness(), { ready: false, code: 'NOT_READY', migrated: null, entries: 0, expected: null });
         } finally { g.stop(); }
     });
-    for (const schema of [false, true]) await check('unmigrated: ' + (schema ? '没有base标记' : '迁移表不存在') + '公共200，四目录403，只WARN一次', () => fixture(async u => {
+    for (const schema of [false, true]) await check('unmigrated: ' + (schema ? '没有base标记' : '迁移表不存在') + '公共200，五目录403，只WARN一次', () => fixture(async u => {
         assert.equal(await u.g.start(u.all), true);
         assert.equal(call(u.g, '/collab/public.txt').next, true);
         assert.equal(call(u.g, '/sysbuild/hidden.txt').status, 403);
+        assert.equal(call(u.g, '/incident/hidden.txt').status, 403);
         await u.g.load();
         assert.equal(u.warnings.length, 1);
         assert.deepEqual(u.g.getReadiness(), { ready: true, code: null, migrated: false, entries: 0, expected: null });
@@ -282,7 +283,7 @@ async function main() {
     await fx.ready();
     try {
         root = fs.mkdtempSync(path.join(testEnv.env().dataDir, 'access-unit-'));
-        for (const name of ['tester/model_1', 'collab', 'issue-lite', 'quick-log', 'legacy-archive', 'sysbuild']) fs.mkdirSync(path.join(root, name), { recursive: true });
+        for (const name of ['tester/model_1', 'collab', 'issue-lite', 'quick-log', 'legacy-archive', 'sysbuild', 'incident']) fs.mkdirSync(path.join(root, name), { recursive: true });
         fs.writeFileSync(path.join(root, 'tester/model_1/one.sql'), 'SELECT 1');
         fs.writeFileSync(path.join(root, 'tester/file.txt'), 'private file');
         fs.symlinkSync(path.join(root, 'tester/model_1'), path.join(root, 'collab/link'), 'junction');

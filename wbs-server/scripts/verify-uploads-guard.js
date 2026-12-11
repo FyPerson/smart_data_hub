@@ -10,8 +10,8 @@
  *   express.static 吐出原文。
  *
  * 修复：统一挂在 `/uploads`，原解析已迁入 routes/model-center/uploads-guard.js：
- *   decodeURIComponent(req.path) 一次，随后用 realpath 容器归属判定四目录（issue-lite / quick-log /
- *   legacy-archive / sysbuild），不用前缀正则另开路径解析。解码时机与 send 对齐；畸形编码和控制字符400。
+ *   decodeURIComponent(req.path) 一次，随后用 realpath 容器归属判定受限目录（issue-lite / quick-log /
+ *   legacy-archive / sysbuild / incident），不用前缀正则另开路径解析。解码时机与 send 对齐；畸形编码和控制字符400。
  *   #121 C2a 随后叠加保护清单；本套快照库未迁移时 collab 仍200，已迁移清单与启动503另由 verify-mc-access-guard 覆盖。
  *
  * 二次收口（codex 13 HIGH + codex 14 建议·guard 终态=realpath 容器归属）：仅 decode+正则 会陷入
@@ -22,7 +22,7 @@
  *   realpath 与 send 同源，故 realpath 解不到的非规范 quirk（段尾点/空格、..%20）本平台亦不泄漏。
  *
  * 本脚本覆盖（≥40 条断言）：
- *   ① 四目录编码变体全堵（核心回归）——issue-lite / quick-log / legacy-archive / sysbuild 各造一个
+ *   ① 受限目录编码变体全堵（核心回归）——issue-lite / quick-log / legacy-archive / sysbuild / incident 各造一个
  *      带 SECRET 标记的真实探针文件，每模块测明文 / %2D连字符编码 / 首字母编码 / %2F分隔符编码
  *      四种变体，逐条断言拦截 + 聚合断言全部响应体均不含任一探针 SECRET（无一变体泄漏原文）。
  *      %2F 变体收紧为严格 403（codex 13 MED-1：早前放宽 403/404 会让"落到 404"掩盖真绕过）。
@@ -173,6 +173,12 @@ const PROBES = [
     encHyphen: 'sys%62uild',
     encFirst: '%73ysbuild',
   },
+  {
+    mod: 'incident', file: 'SEC_PROBE_INCIDENT.txt',
+    secret: 'SECRET_INCIDENT_9f8e7d3a2b1c',
+    encHyphen: 'in%63ident',   // %63 = 'c'（本目录名没有连字符，用中间一个字母的编码）
+    encFirst: '%69ncident',     // %69 = 'i'
+  },
 ];
 
 const COLLAB_SECRET = 'COLLAB_PASS_THROUGH_OK_9f8e7d3a2b1c';
@@ -276,10 +282,10 @@ async function main() {
         `status=${r.status} bodyHead=${(r.raw || '').slice(0, 200)}`);
     }
 
-    // 聚合断言：四目录 × 四变体共16次响应，均不得泄漏探针 SECRET。
+    // 聚合断言：五目录 × 四变体共20次响应，均不得泄漏探针 SECRET。
     const anyLeak = PROBES.some(p => allRawBodies.some(b => b.includes(p.secret)));
-    check('聚合校验：四目录×四编码变体全部响应体均不含任一探针 SECRET 标记（无一变体泄漏原文）',
-      !anyLeak, anyLeak ? '发现泄漏，见上方逐条明细' : '12 次响应均无泄漏');
+    check('聚合校验：五目录×四编码变体全部响应体均不含任一探针 SECRET 标记（无一变体泄漏原文）',
+      !anyLeak, anyLeak ? '发现泄漏，见上方逐条明细' : `${allRawBodies.length} 次响应均无泄漏`);
 
     // ===== ⑤ 横切 / 文件系统别名类绕过全堵（codex 13 HIGH + codex 14 建议·realpath 容器归属回归）=====
     // guard 终态=realpath 容器归属（见 server.js:791 附近）：path.join(UPLOAD_DIR, decode) 解 \ 与 ./..
@@ -320,8 +326,8 @@ async function main() {
       noLeak(`${p.mod} ..%20 排序横切(collab/..%20/${p.mod}) → 403/404 不泄漏`, r, p.secret);
     }
     const anyTravLeak = PROBES.some(p => traversalBodies.some(b => b.includes(p.secret)));
-    check('⑤聚合：反斜杠/正斜杠/%2F/任意前缀 ..横切 + 大写 + 段尾点/空格 + ..%20 共 27 变体全部响应体均不含 SECRET（无一泄漏）',
-      !anyTravLeak, anyTravLeak ? '发现横切泄漏，见上方逐条明细' : '27 次横切响应均无泄漏');
+    check('⑤聚合：反斜杠/正斜杠/%2F/任意前缀 ..横切 + 大写 + 段尾点/空格 + ..%20 共 45 变体全部响应体均不含 SECRET（无一泄漏）',
+      !anyTravLeak, anyTravLeak ? '发现横切泄漏，见上方逐条明细' : `${traversalBodies.length} 次横切响应均无泄漏`);
 
     // ===== ⑥ realpath 核心价值实证 + codex 15 加固回归 =====
     // ⑥a junction/reparse 横切（codex 15 MED-4）：在公开 collab 下造一个指向受限 issue-lite 目录的

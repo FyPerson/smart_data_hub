@@ -743,6 +743,8 @@ const db = new sqlite3.Database(DB_FILE, (err) => {
         itLedgerModule.initSchema();
         // 项目管理（系统建设记录，#113）：同 it-ledger 自开独立连接，沿用同位置惯例（紧跟其后）。
         sysbuildModule.initSchema();
+        // 故障记录：同样复用项目管理模块的连接层自开独立连接，紧跟 sysbuild 之后。
+        incidentModule.initSchema();
         uploadsGuard.start(dbAllAsync);
         // #77 C2b-2：实现对象启动序列（等 model_impl_objects 建好 → norm_v1 幂等重算 → 排定每日 07:30 核验）。
         //   implObjectsModule 在文件后部实例化（本回调异步晚于顶层同步执行，同上方各模块先例）；失败只记日志，不阻断服务。
@@ -4075,7 +4077,7 @@ app.get('/api/version', (req, res) => {
 });
 
 // [#106 S3a] 汇总就绪接口（无需认证、只读、不写库、不触发任何初始化）：W3 临时实例启动器据此等「测试所需模块全部就绪」，W10 部署后核对复用。
-//   模块名（稳定小写短名）：core / issue / issue_v1750 / issue_lite / quick_log / collab_dualcheck / correction / sys_iteration / periodic / legacy_archive / it_ledger / sysbuild。
+//   模块名（稳定小写短名）：core / issue / issue_v1750 / issue_lite / quick_log / collab_dualcheck / correction / sys_iteration / periodic / legacy_archive / it_ledger / sysbuild / incident。
 //   每项 { ready, code }：就绪 code=null；未就绪 code 只取错误对象上形态合法的 code，否则 INIT_FAILED（状态对象里的 error 多为中文长句，原文不出）/ 无错误则 NOT_READY；
 //   it_ledger 沿用 LEDGER_DRAINING / LEDGER_UNAVAILABLE / LEDGER_NOT_READY。全部就绪 200，否则 503（同样带 JSON 体）。
 //   各模块的访问函数是只读折算（utils/health-ready.js），不改它们现有的中间件与 503 行为。
@@ -4098,6 +4100,7 @@ app.get('/api/health/ready', (req, res) => {
             legacy_archive: () => legacyArchiveModule.getReadiness(),
             it_ledger: () => itLedgerModule.getReadiness(),
             sysbuild: () => sysbuildModule.getReadiness(),
+            incident: () => incidentModule.getReadiness(),
             uploads_guard: () => uploadsReadiness,
         },
     });
@@ -17384,6 +17387,14 @@ const sysbuildModule = require('./routes/sysbuild')({
   dingtalkNotify, readSystemConfig, backgroundJobs: INSTANCE_CONFIG.background === 'on',
 });
 app.use('/api', sysbuildModule.router);
+
+// 故障记录：复用项目管理模块的连接层（独立连接 + 写事务），路由只注册 /incidents*；附件落 uploads/incident/（受限目录，只经登录接口下载）。
+const incidentModule = require('./routes/incident')({
+  logger, DB_FILE, authenticateToken, UPLOAD_DIR, normalizeAttachmentExt, safeDeleteFileSync, COLLAB_ALLOWED_EXTS_UNION,
+  dingtalkNotify, readSystemConfig, sendIssueDingtalkRaw, getSafePlatformBaseUrl, callDingtalkWithTokenRetry,
+  // 测试钩子开关：照 sysbuild 的注入不传（工厂里缺省为关）
+});
+app.use('/api', incidentModule.router);
 
 // ============================================================
 // MCP Demo - 数仓对话查询

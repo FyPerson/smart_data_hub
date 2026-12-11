@@ -18,6 +18,7 @@
  *   首跑核对点：实例库是从来源库副本隔离化来的，各列表页是否有数据（Periodic_Fetch 表为空时记已登记 SKIP，非空时必须真抽到徽章）；Model_Center 的 openFn 需要实例里至少一个模型（否则记 EMPTY_TABLE → 未登记即判红）。
  *
  * ⚠️ 只读浏览：只 goto 列表页读 computed style，不点任何按钮、不提交表单、不写库。
+ *    唯一例外（#205 故障记录，2026-12-10）：实例库里没有故障记录，开页前经接口造 4 条（标题带 [BADGEPW]）、收尾直写实例库删掉；其余页不造数。
  * ⚠️ 依赖库内有数据：某页列表若一条徽章都没有，该页记 SKIP 而不是 FAIL
  *    （空库不代表接线坏；真要覆盖需先造数，那属于 S5b 视觉基线重拍的范围）。
  * ⚠️ 纯新增脚本资产：不改 public/ 下任何业务页面。
@@ -29,7 +30,7 @@ const { chromium } = require('playwright');
 const testEnv = require('./lib/test-env');
 
 let BASE_URL = null;   // [#106 S4d-5] ready() 之后赋值：testEnv.env().baseUrl
-let DB_PATH = null;    // [#106 S4d-5] ready() 之后赋值：testEnv.env().dbPath（实例库，只读用于取 admin 用户）
+let DB_PATH = null;    // [#106 S4d-5] ready() 之后赋值：testEnv.env().dbPath（实例库；取 admin 用户时只读打开。#205 起另有一处读写：故障记录造数的收尾清理 cleanupIncidentRecords 直写该库删记录）
 let browser = null;    // [#106 S4d-5] 提到模块级：入口 .catch 里要尽力关浏览器
 
 // ── 14 层语义色板期望值（与 components.css :root 同源；改色值需同步这里）──────────
@@ -249,8 +250,66 @@ const PAGES = [
         },
         legacyDirect: ['rgb(209, 250, 229)', 'rgb(241, 245, 249)'],
     },
+    {
+        // #205 故障记录 T2（2026-12-10）：列表默认不含「已作废」，故实测覆盖 active / wait / review / done 四类（voided 在库里造了也看不到，列「未覆盖·不判红」）。
+        //   实例库里没有故障记录，所以本套件在开页之前经接口各造一条（见 seedIncidentRecords，标题带 [BADGEPW]，收尾删掉）；其余页仍是只读浏览。
+        key: 'Incident_Record',
+        file: 'Incident_Record.html',
+        listSelector: '#incTbody tr[data-id]',
+        badgeSelector: '#incTbody .u-status-badge',
+        classToTier: {
+            'sem-active': 'active', 'sem-wait': 'wait', 'sem-review': 'review',
+            'sem-done': 'done', 'sem-voided': 'voided',
+        },
+        legacyDirect: ['rgb(209, 250, 229)', 'rgb(241, 245, 249)'],
+    },
 
 ];
+
+// ── 故障记录造数（只为让 Incident_Record 列表出现各态徽章；经页面自己的接口，不直接写库）──────────
+//   处理中 / 待填原因 / 待确认 / 已归档各一条；创建人 = 本套件的管理员，跟进人 = 候选名单里第一个非本人账号（令牌由 test-env 按该账号签）。
+const INC_SEED_TAG = '[BADGEPW]';
+async function seedIncidentRecords(adminToken) {
+    const call = async (method, p, tk, body) => {
+        const r = await fetch(`${BASE_URL}${p}`, { method, headers: { Authorization: `Bearer ${tk}`, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+        let j = null; try { j = await r.json(); } catch (_) { /* 非 json */ }
+        return { status: r.status, body: j };
+    };
+    const adminId = JSON.parse(Buffer.from(adminToken.split('.')[1], 'base64').toString('utf8')).id;
+    const cand = await call('GET', '/api/incidents/handler-candidates', adminToken);
+    const handler = cand.status === 200 && cand.body && Array.isArray(cand.body.items) ? cand.body.items.find((u) => u.id !== adminId) : null;
+    if (!handler) return { ok: false, why: `取不到可作跟进人的账号（handler-candidates → ${cand.status}）` };
+    const handlerToken = await testEnv.signToken(handler.id);
+    const pad = (n) => String(n).padStart(2, '0');
+    const ago = (min) => { const d = new Date(Date.now() - min * 60000); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+    const base = (title, extra) => Object.assign({ title: `${INC_SEED_TAG} ${title}`, phenomenon: '徽章实测造数', affected_systems: ['BMS'], handler_id: handler.id }, extra);
+    const FILL = { cause_category: 'program_defect', cause_note: '徽章实测造数', cause_handling: '无' };
+    const steps = [];
+    const mk = async (title, extra) => { const r = await call('POST', '/api/incidents', adminToken, base(title, extra)); steps.push(`登记「${title}」→ ${r.status}`); return r.status === 200 ? r.body.incident.id : null; };
+    const act = async (tk, id, code, body) => { const r = await call('POST', `/api/incidents/${id}/actions/${code}`, tk, body || {}); steps.push(`${code}#${id} → ${r.status}`); return r.status === 200; };
+    const ids = [];
+    const a = await mk('处理中', { register_mode: 'live', occurred_at: ago(60) });
+    const b = await mk('待填原因', { register_mode: 'after', occurred_at: ago(300), recovered_at: ago(240) });
+    const c = await mk('待确认', { register_mode: 'after', occurred_at: ago(300), recovered_at: ago(240) });
+    const d = await mk('已归档', { register_mode: 'after', occurred_at: ago(300), recovered_at: ago(240) });
+    let ok = [a, b, c, d].every(Boolean);
+    if (ok) {
+        ok = (await act(handlerToken, c, 'fill_cause', FILL)) && (await act(handlerToken, d, 'fill_cause', FILL)) && (await act(adminToken, d, 'archive'));
+    }
+    for (const x of [a, b, c, d]) if (x) ids.push(x);
+    return { ok, ids, why: ok ? '' : steps.join('；') };
+}
+// 收尾删掉本套件造的记录（直写实例库；只删标题带 INC_SEED_TAG 的记录及其事件 / 附件 / 通知行）
+async function cleanupIncidentRecords() {
+    const db = await new Promise((resolve, reject) => { const d = new sqlite3.Database(DB_PATH, sqlite3.OPEN_READWRITE, (e) => (e ? reject(e) : resolve(d))); });
+    const run = (sql, params) => new Promise((resolve, reject) => db.run(sql, params || [], (e) => (e ? reject(e) : resolve())));
+    try {
+        for (const t of ['incident_events', 'incident_attachments', 'incident_notifications']) {
+            await run(`DELETE FROM ${t} WHERE incident_id IN (SELECT id FROM incidents WHERE title LIKE ?)`, [`${INC_SEED_TAG}%`]);
+        }
+        await run('DELETE FROM incidents WHERE title LIKE ?', [`${INC_SEED_TAG}%`]);
+    } finally { await closeDbChecked(db); }
+}
 
 // ============================================================
 // 允许 SKIP 的页面白名单：key → 为什么这一页此刻抽不到徽章是可接受的。
@@ -341,6 +400,12 @@ async function main() {
 
     const { token, closeError } = await signAsAdmin();
     check(!closeError, '取 admin 后关闭实例库', closeError ? (closeError && closeError.message) : undefined);   // 关库错误计失败（原来被吞）
+    // 造数之后到「收尾断言」结束的整段包在 try / finally 里：中途抛错也要把造的记录删掉（清理在 teardown 之前，实例库此时还在）
+    let incidentSeeded = false;
+    try {
+    const seed = await seedIncidentRecords(token);
+    incidentSeeded = true;
+    check(seed.ok, `故障记录造数（处理中 / 待填原因 / 待确认 / 已归档各一条，共 ${seed.ids ? seed.ids.length : 0} 条）`, seed.why);
     browser = await chromium.launch();
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const page = await context.newPage();
@@ -732,6 +797,9 @@ async function main() {
     check(consoleErrors.length === 0, `${PAGES.length} 页浏览全程无 console error`,
         consoleErrors.length ? `${consoleErrors.length} 条：${consoleErrors.slice(0, 3).join(' | ')}` : '');
 
+    } finally {
+        if (incidentSeeded) { try { await cleanupIncidentRecords(); } catch (e) { check(false, '故障记录造数收尾清理', e && e.message); } }
+    }
     // [#106 S4d-5] 浏览器关闭失败 / teardown 失败计失败（原 `await browser.close()` 裸 await）；先于汇总行，让汇总数字包含这两项
     try { await browser.close(); browser = null; } catch (e) { check(false, '浏览器关闭', e && e.message); }
     try { await testEnv.teardown(); } catch (e) { check(false, 'teardown（收掉自起实例；变量组形态为空操作）', e && e.message); }

@@ -1080,9 +1080,9 @@ function sectionControls() {
 
 function sectionRealRepo() {
     const keys = (o) => Object.keys(o);
-    check('S.16a', '真实登记表：MIGRATED 146、EXEMPT 46、INFRA 20，三类互不相交（并集 212）；EXEMPT_NO_READY 的键都在 MIGRATED 里；DB_PATH_ASSERTERS 为空',
-        keys(REAL_REG.MIGRATED).length === 146 && keys(REAL_REG.EXEMPT).length === 46 && keys(REAL_REG.INFRA).length === 20
-        && new Set([...keys(REAL_REG.MIGRATED), ...keys(REAL_REG.EXEMPT), ...keys(REAL_REG.INFRA)]).size === 212 && 'inspect-mc-retirement-backup.js' in REAL_REG.EXEMPT && keys(REAL_REG.EXEMPT_NO_READY).every((n) => n in REAL_REG.MIGRATED) && keys(REAL_REG.DB_PATH_ASSERTERS).length === 0,
+    check('S.16a', '真实登记表：MIGRATED 148、EXEMPT 46、INFRA 20，三类互不相交（并集 214）；EXEMPT_NO_READY 的键都在 MIGRATED 里；DB_PATH_ASSERTERS 为空',
+        keys(REAL_REG.MIGRATED).length === 148 && keys(REAL_REG.EXEMPT).length === 46 && keys(REAL_REG.INFRA).length === 20
+        && new Set([...keys(REAL_REG.MIGRATED), ...keys(REAL_REG.EXEMPT), ...keys(REAL_REG.INFRA)]).size === 214 && 'inspect-mc-retirement-backup.js' in REAL_REG.EXEMPT && keys(REAL_REG.EXEMPT_NO_READY).every((n) => n in REAL_REG.MIGRATED) && keys(REAL_REG.DB_PATH_ASSERTERS).length === 0,
         { m: keys(REAL_REG.MIGRATED).length, e: keys(REAL_REG.EXEMPT).length, i: keys(REAL_REG.INFRA).length });
     // S3b 的 8 个代表脚本必须仍在 MIGRATED（名单取自 S3b，独立写在这里，不引用被测登记表的键集合）；S4b 批次的名单另核（含 G2 / G3，以及两个无 ready 的脚本不在）
     const S3B_REPS = ['test-codex-perm-e2e.js', 'test-requester-done-creator-visibility-playwright.js', 'test-sys-config-hide-playwright.js', 'verify-collab-attach-archive.js', 'verify-correction-creator-e2e.js', 'verify-dingtalk-file-helper.js', 'verify-issue-lite-archive-keeps-completion.js', 'verify-issue-lite-d4.js'];
@@ -1122,9 +1122,10 @@ function sectionRealRepo() {
     const S113 = ['verify-sysbuild-e2e.js', 'verify-sysbuild-api.js', 'verify-sysbuild-browser.js', 'verify-sysbuild-predeploy.js'];   // #113 C1c / C2a / C7 / C9
     const S208 = ['test-sys-hold-note-playwright.js', 'test-sys-hold-note-mutations-playwright.js'];   // #208 C3：备注附件表单/历史/下载与前端变异（名单独立写在这里，不从登记表派生）
     const S121 = ['verify-mc-c1a2-lock-http.js', 'verify-mc-c1b1-register-http.js', 'verify-mc-c1b2-delete-restore-http.js', 'verify-mc-version-packages.js', 'verify-mc-save-version-http.js', 'verify-mc-info-versions-http.js', 'verify-mc-page-state-http.js', 'verify-mc-acceptance-http.js', 'verify-mc-publish-http.js', 'verify-mc-access-guard.js', 'verify-mc-migration-tasks.js', 'verify-mc-migration-packages.js', 'verify-mc-migration-inventory.js', 'verify-mc-retire-migration.js', 'verify-mc-legacy-attachments-http.js', 'verify-mc-rollback-schema.js', 'test-model-page-playwright.js', 'test-c6-auth-landing-playwright.js','verify-c7-retired-http.js', 'test-c7-task-retirement-playwright.js']; // C2e新增基线表；C3a-2新增page-state；C3a-3新增模型页浏览器用例；合入 main 后 MIGRATED146 / EXEMPT45 / 并集213（线上 C3g 退役两个旧工作台套件后是 142 / 45 / 207，C3a-3 当时是 148 / 45 / 213）。
-    const ALL_MIG = [...S3B_REPS, ...S4B1, ...S4B2A, ...S4B2B, ...S4C1, ...S4C2, ...S4D1, ...S4D2, ...S4D3, ...S4D4, ...S4D5, ...S6B, ...S113, ...S208, ...S121];
-    check('S.16e', '真实 MIGRATED 分批精确合并为 146 个，S121 为 20 个；没有 ready 的 void-migration / periodic-push 与不登记的 v1740 / collab-resume 四个不在',
-        S3B_REPS.length === 8 && S4B1.length === 12 && S4B2A.length === 3 && S4B2B.length === 2 && S4C1.length === 27 && S4C2.length === 4 && S4D1.length === 15 && S4D2.length === 15 && S4D3.length === 11 && S4D4.length === 12 && S4D5.length === 10 && S6B.length === 1 && S113.length === 4 && S208.length === 2 && S121.length === 20 && new Set(ALL_MIG).size === 146
+    const SINC = ['verify-incident-api.js', 'test-incident-playwright.js'];   // 故障记录 T1 / T2（2026-12-10）：接口测试与浏览器冒烟，名单独立写在这里
+    const ALL_MIG = [...S3B_REPS, ...S4B1, ...S4B2A, ...S4B2B, ...S4C1, ...S4C2, ...S4D1, ...S4D2, ...S4D3, ...S4D4, ...S4D5, ...S6B, ...S113, ...S208, ...S121, ...SINC];
+    check('S.16e', '真实 MIGRATED 分批精确合并为 148 个，S121 为 20 个、SINC 为 2 个；没有 ready 的 void-migration / periodic-push 与不登记的 v1740 / collab-resume 四个不在',
+        S3B_REPS.length === 8 && S4B1.length === 12 && S4B2A.length === 3 && S4B2B.length === 2 && S4C1.length === 27 && S4C2.length === 4 && S4D1.length === 15 && S4D2.length === 15 && S4D3.length === 11 && S4D4.length === 12 && S4D5.length === 10 && S6B.length === 1 && S113.length === 4 && S208.length === 2 && S121.length === 20 && SINC.length === 2 && new Set(ALL_MIG).size === 148
         && 'test-issue-c6d-notify-playwright.js' in REAL_REG.SOURCE_READERS
         && ALL_MIG.every((n) => n in REAL_REG.MIGRATED) && keys(REAL_REG.MIGRATED).every((n) => ALL_MIG.includes(n)) && NOT_MIG.every((n) => !(n in REAL_REG.MIGRATED)),
         { m: keys(REAL_REG.MIGRATED).filter((n) => !ALL_MIG.includes(n)), miss: ALL_MIG.filter((n) => !(n in REAL_REG.MIGRATED)) });
@@ -1182,8 +1183,8 @@ function sectionRealRepo() {
     const r = spawnSync(process.execPath, [path.join(__dirname, 'verify-test-isolation-static.js')], { encoding: 'utf8', timeout: 300000, windowsHide: true });
     const m = (r.stdout || '').trim().match(/^OK verify-test-isolation-static: scanned=(\d+) migrated=(\d+) exempt=(\d+) infra=(\d+) baseline=(\d+)\((.*)\) other=(\d+) sourceReaders=(\d+) selfIsolated=(\d+) dbPathAsserters=(\d+)$/);
     const n = m ? m.slice(1, 11).map((x, i) => (i === 5 ? x : Number(x))) : null;
-    check('S.15', '端到端（只读真实工作树）：守卫本体退出码 0，migrated 146 / exempt 46 / infra 20 / baseline 11 / sourceReaders / selfIsolated 6 与登记表和基线全等；dbPathAsserters 0；扫描总数等于各类合计',
-        r.status === 0 && n !== null && n[1] === 146 && n[2] === 46 && n[3] === 20 && n[4] === 11 && n[7] === Object.keys(REAL_REG.SOURCE_READERS).length && n[8] === Object.keys(REAL_REG.SELF_ISOLATED).length && n[8] === 6 && n[9] === 0 && n[0] === n[1] + n[2] + n[3] + n[4] + n[6], { status: r.status, out: (r.stdout || '').slice(0, 300), err: (r.stderr || '').slice(0, 300) });
+    check('S.15', '端到端（只读真实工作树）：守卫本体退出码 0，migrated 148 / exempt 46 / infra 20 / baseline 11 / sourceReaders / selfIsolated 6 与登记表和基线全等；dbPathAsserters 0；扫描总数等于各类合计',
+        r.status === 0 && n !== null && n[1] === 148 && n[2] === 46 && n[3] === 20 && n[4] === 11 && n[7] === Object.keys(REAL_REG.SOURCE_READERS).length && n[8] === Object.keys(REAL_REG.SELF_ISOLATED).length && n[8] === 6 && n[9] === 0 && n[0] === n[1] + n[2] + n[3] + n[4] + n[6], { status: r.status, out: (r.stdout || '').slice(0, 300), err: (r.stderr || '').slice(0, 300) });
     const own = ['verify-test-isolation-static.js', 'verify-test-isolation-static-suite.js'].map((f) => ({ f, hits: L.scanTier1(f, fs.readFileSync(path.join(__dirname, f), 'utf8')).map((h) => `${h.code}@${h.line}`) }));
     check('S.17', '守卫本体与自检套件自己是未登记类：Tier-1 零命中（合成片段都经 cat 拼接，没有整串触发字面量）', own.every((o) => o.hits.length === 0), own);
 }

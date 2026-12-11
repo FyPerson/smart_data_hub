@@ -192,6 +192,10 @@ const MIGRATED = Object.freeze({
     'verify-sysbuild-browser.js': Object.freeze({}),
     // #113 C9：部署前私有演练；普通模式进FAMILY，变异留阶段边界。
     'verify-sysbuild-predeploy.js': Object.freeze({}),
+    // 故障记录 T1：后端接口测试（自起临时实例，钉钉走替身）。
+    'verify-incident-api.js': Object.freeze({}),
+    // 故障记录 T2：页面冒烟（Playwright，自起临时实例；登记方式照 test-quick-log-playwright.js，进验收批跑清单 test-acceptance-batch.json）。
+    'test-incident-playwright.js': Object.freeze({}),
 });
 
 /** 已迁移脚本里「豁免必须调用 ready()」的（显式列出，附理由；理由本身由分析器核对：这类脚本不得有任何网络 / 库 / 进程 I/O）。原在 verify-test-env-suite.js，S4a 搬来 */

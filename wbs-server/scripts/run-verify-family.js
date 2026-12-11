@@ -98,6 +98,8 @@ function buildFamilyMembers(root, serviceMembers) {
   add('verify-sysbuild-browser', scripts('verify-sysbuild-browser'));
   // C9：普通模式的私有部署前演练；耗时更长的变异自检留阶段单独运行。
   add('verify-sysbuild-predeploy', scripts('verify-sysbuild-predeploy'));
+  // 故障记录 T1：后端接口测试（自起临时实例）。
+  add('verify-incident-api', scripts('verify-incident-api'));
   // verify-sysbuild-api --self-test 不进 FAMILY：2026-11-01 起默认为过滤模式（每条变异只跑 expect 命中的用例，另有子集基线与空跑对照），
   //   408 条变异时约 5 分钟（274–315 秒），550 条时实测 411–423 秒（C4a 修订批，日志 tmp/c4a/fix_selftest_all.log / main_selftest_2.log），仍超过「单成员 3 分钟」的纳入线；
   //   在每个 sysbuild 阶段边界手动跑（锚点「阶段边界自检」），不放进全量验证。`--self-test --full`（每条变异跑全部用例）408 条时约 3.3 小时、550 条按比例更长

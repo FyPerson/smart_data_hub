@@ -47,6 +47,8 @@ const EXPECTED_PAGES = [
   'Asset_Center.html', 'Dashboard.html', 'Data_Collab.html', 'Data_Correction.html', 'Issue_Lite.html', 'Issue_Tracker.html', 'IT_Ledger.html',
   'Legacy_Archive.html', 'Metrics.html', 'Model_Center.html', 'Periodic_Fetch.html', 'Quick_Log.html', 'Statistics.html',
   'Sys_Build.html', 'Sys_Iteration.html', 'Model_Workbench.html',
+  // 2026-12-10：#205 故障记录新页（Incident_Record.html）带「数据中心」下拉，登记在此（页面进版本库后本守卫才看得见它）
+  'Incident_Record.html',
   // #121 C3g（2026-11-26）：Model_Workbench.html 是新模型页（导航块原样抄自旧配置台）；C5b-2 起它的当前页高亮落在「模型中心」项上
 ];
 /** 「数据中心」下拉触发器带高亮的页面：资产中心 / 建设总览 / 指标中心 / 模型中心 / 模型页这五页属于该分组（现状如此，写进清单锁住） */
