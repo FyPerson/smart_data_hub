@@ -23,6 +23,7 @@ const crypto = require('crypto');     // C2：reassign operation_id 用 randomUU
 const multer = require('multer');     // C3b 附件上传（自建，对齐 corrections.js:9 范式；§10.3 deps 表 multer=自建）
 const T = require('./transitions');   // 状态机常量单一来源（§3.7，T-M4）
 const { createExpirySweep, SYSTEM_ACTOR, civilMillis } = require('./expiry-sweep');
+const OH = require('./overdue-hold');   // [超期自动暂缓 方案 v1.5] 恢复来源判定与（C2 起）超期分类共用片段
 const archiveOrigin = require('./archive-origin');
 const SF = require('./status-families');   // C0/C2：主状态族常量 + W06 白名单（§4.0/§5.3，联合 SSOT）
 const { assertMainStatusTransition } = require('./status-transition-guard');   // C2 交付物①：不变量 7 三层组合统一入口
@@ -43,6 +44,17 @@ class SysTransitionError extends Error {
     // [§14·S11 MED-1] 可选第 4 参——响应体附加字段（如 need_reason/gap_days），不影响既有三参调用点
     // （extra undefined 时 sendSysTransitionError 不 spread 任何多余键，逐字兼容全部存量 throw 语句）。
     this.extra = (extra && typeof extra === 'object') ? extra : undefined;
+  }
+}
+
+// [超期自动暂缓 方案 v1.5 §八第 3 点] 引擎对 overdue_hold 的「业务放弃」信号——只在系统调用路径内部抛出，
+//   由 sysIssueTransition 自己的 catch 接住：回滚确认后返回 { ok:false, abandoned:true, reason }，不向外抛。
+//   reason 只有五种（§八第 3 点逐条列出）：not_found / status_changed / no_transition / reclassified / update_noop。
+class OverdueHoldAbandon extends Error {
+  constructor(reason) {
+    super(`overdue_hold 放弃：${reason}`);
+    this.name = 'OverdueHoldAbandon';
+    this.reason = reason;
   }
 }
 
@@ -2550,6 +2562,9 @@ module.exports = (deps) => {
       if (migrationBodyOk && !SYS_SCHEMA_STATE.error) {
         SYS_SCHEMA_STATE.ready = true;
         if (deps.expirySweepEnabled === true && !expirySweepShutdown) { if (expirySweep.start()) logger.info('[sys-expiry] 周期扫描已排定'); } // #106：调度决策的同步可观察信号（只在 start() 真正排定时打印，与 impl-objects 同口径；下一行就绪日志在决策之后打印），隔离实例验证用，不改变行为
+        // [超期自动暂缓 §八第 5、6 点] 第二个扫描实例：隔离实例同款开关（deps.overdueHoldSweepEnabled），日志文案刻意不复用 [sys-expiry]
+        //   （verify-instance-startup 按那一行判 #73）；带写入参数当前值，部署记录据此核对参数读到的是开还是关。
+        if (deps.overdueHoldSweepEnabled === true && !expirySweepShutdown) { if (overdueHoldSweep.start()) logger.info('[sys-overdue-hold] 超期暂缓扫描已排定', { write: overdueHoldWriteOn() }); }
         logger.info(`[系统迭代 C1] ✅ sys ${SYS_REQUIRED_TABLES.length}表就绪 + C0 受理门约束就位，写入口放行。`);
       }
     }
@@ -4783,9 +4798,8 @@ module.exports = (deps) => {
   //   不静默放行残留授权直接复活；hold/resume 是同一轮内的暂停/恢复，既非新一轮也非授权退出常规流程
   //   的时刻，授权应继续存活到本轮真正走到五事件之一（verify-sys-fastrelease-termination.js [1b] hold
   //   对照组已覆盖：授权活跃时 hold，六列应原样保留）。
-  const FAST_RELEASE_ACTIVE_AUTH_WHERE_SQL =
-    'fast_release_auth_at IS NOT NULL AND fast_release_revoked_at IS NULL AND fast_release_consumed_at IS NULL ' +
-    'AND released_at IS NULL AND online_source IS NULL AND (reopened_at IS NULL OR fast_release_auth_at >= reopened_at)';
+  //   [超期自动暂缓 C2] 定义移到 overdue-hold.js，供预查脚本共用（字符串逐字不变）；本处只留引用，上面的长注释与下面的说明仍适用。
+  const FAST_RELEASE_ACTIVE_AUTH_WHERE_SQL = OH.FAST_RELEASE_ACTIVE_AUTH_WHERE_SQL;
   //   ⚠️ 与 isActiveFastReleaseAuth 逐字同源（同一组六列判据的 SQL 形态），供状态机 UPDATE 在 WHERE 层
   //   做"事务内持锁期间"的纵深防御复核——理论必中（整个事务串行持有 BEGIN IMMEDIATE 写锁，调用点已用
   //   JS 判据 isActiveFastReleaseAuth(row) 决定要不要终结，此处只是把同一条件在 WHERE 层重申一遍），
@@ -4870,7 +4884,7 @@ module.exports = (deps) => {
   //   日历运算）。消费点把本片段接在需要"可消费"而非"仅残留"语义的 WHERE 位置，替换
   //   FAST_RELEASE_ACTIVE_AUTH_WHERE_SQL 原字面量（见方案 §3 归属表逐点枚举）。
   const FAST_RELEASE_CONSUMABLE_AUTH_WHERE_SQL =
-    `${FAST_RELEASE_ACTIVE_AUTH_WHERE_SQL} AND ? < datetime(fast_release_auth_at,'start of day','+1 day','+8 hours')`;
+    `${FAST_RELEASE_ACTIVE_AUTH_WHERE_SQL} AND ? < ${OH.FAST_RELEASE_AUTH_EXPIRES_AT_SQL}`;   // [超期自动暂缓 C2] 到期公式引用共用片段，值逐字不变
 
   // ── B1'·先行上线授权超时收回·幂等超时终结内核（方案 20260816_v1.2 §4，418-H1' 收口后的精确定位）──
   //   【唯一所有权声明】本函数是**超时终结副作用的唯一所有者**——超时场景下的清六列/清执行人集合
@@ -5456,6 +5470,222 @@ module.exports = (deps) => {
     throw new SysTransitionError(403, 'NOT_AUTHORIZED_FOR_NOTIFY', '仅本单在册开发或管理员可发送对接测试通知');
   }
 
+  // ============================================================
+  // [超期自动暂缓 方案 v1.5 §五、§六] 自动暂缓的系统调用凭据，恢复的来源判定、权限与目标解析
+  // ============================================================
+  // 系统调用凭据：模块私有 Symbol，只有本模块内的 overdueHoldOne（C2 起由超期扫描调用）持有。引擎对
+  //   overdue_hold 要求 opts.systemCall === 本凭据 ∧ 操作人 ID === 系统 ID，两条都满足才放行（§五第 3 点）。
+  //   opts 是引擎的独立参数，与请求体 payload 分开；R0 第 9 项已核：其他调用引擎的地方都不从请求数据构造
+  //   opts，请求也构造不出这个 Symbol。
+  const OVERDUE_HOLD_CALL = Symbol('sys-overdue-hold-call');
+  function isOverdueHoldSystemCall(opts, actor) {
+    return !!opts && opts.systemCall === OVERDUE_HOLD_CALL
+      && !!actor && Number(actor.id) === SYSTEM_ACTOR.id;
+  }
+  // 引擎 overdue_hold 的唯一调用入口。recheckInTxn(row) 是扫描给的锁内复核（C2 用本轮快照时刻重新分类，
+  //   仍是「会暂缓」才返回 true）。返回引擎结果：{ ok:true, ... } 已提交；{ ok:false, abandoned:true, reason }
+  //   业务放弃；普通失败照常抛错；回滚未确认抛带 expirySweepFatal 的错（§八第 3 点）。
+  //   首参名用 id：verify-sys-timeline-label-coverage 按 sysIssueTransition(id, '字面量动作', ...) 识别直调并核
+  //   该动作流水有中文标签，换别的名字会被它判为无法归类。
+  async function overdueHoldOne(id, expectedFromStatus, recheckInTxn) {
+    return sysIssueTransition(id, 'overdue_hold', expectedFromStatus, SYSTEM_ACTOR, {},
+      { systemCall: OVERDUE_HOLD_CALL, recheckInTxn });
+  }
+
+  // 恢复的「通用 403」：不提状态、暂缓前状态、锚点（§四末行、§六第 1 点）。无权的人、非管理员请求不存在的单号
+  //   都得到这一个响应（防止借错误码差异探测单子是否存在、处于什么状态）。
+  function resumeDeniedError() {
+    return new SysTransitionError(403, 'NOT_AUTHORIZED_FOR_RESUME', '无权恢复该单');
+  }
+
+  // 「有效在册开发」（§六第 3 点）：本人在本单有一行 removed_at IS NULL，且 dev_status 属于合法取值中除
+  //   excused 以外的值。空值、未知值、已免除、已移除都不算；按 issue_id 限定，其他单的成员身份不算。
+  //   [C2] 取值来自 overdue-hold.js 的 VALID_ROSTER_DEV_STATUSES（分类的例外 3 与恢复权限共用同一份）；加载时与
+  //   KNOWN_DEV_STATUSES 去 excused 逐项自检，不等就 throw（防两处漂移，fail-closed）。
+  const RESUME_VALID_DEV_STATUSES = OH.VALID_ROSTER_DEV_STATUSES;
+  {
+    const expected = KNOWN_DEV_STATUSES.filter(s => s !== 'excused');
+    if (expected.length !== RESUME_VALID_DEV_STATUSES.length || expected.some((s, i) => s !== RESUME_VALID_DEV_STATUSES[i])) {
+      throw new Error(`[超期自动暂缓] VALID_ROSTER_DEV_STATUSES 与 KNOWN_DEV_STATUSES 去 excused 不一致：${JSON.stringify(RESUME_VALID_DEV_STATUSES)} vs ${JSON.stringify(expected)}`);
+    }
+  }
+  async function isValidRosterMemberForResume(issueId, actorId) {
+    const placeholders = RESUME_VALID_DEV_STATUSES.map(() => '?').join(', ');
+    const hit = await dbGetAsync(
+      `SELECT 1 FROM sys_issue_dev_assignees
+        WHERE issue_id = ? AND user_id = ? AND removed_at IS NULL AND dev_status IN (${placeholders})`,
+      [issueId, actorId, ...RESUME_VALID_DEV_STATUSES]
+    );
+    return !!hit;
+  }
+
+  // 本轮暂缓来源判定（§六第 2 点），锁内只做一次，权限、hold_source 守卫、恢复目标解析共用这一份结果。
+  //   A = 本轮暂缓锚点（暂缓流水里 id 最大的一条）；B = 最近一次状态变化（§7.1 同一条件，id 最大的一条）。
+  //   · 自动：A 与 B 是同一条 ∧ A 的操作人是系统 ID ∧ A 的前置状态 ∈ 本类型 overdue_hold.from；
+  //   · 手动：A 与 B 是同一条，但不满足后两条之一；
+  //   · 判断不了：读取异常 / 找不到 A / A 的前置状态为空 / A 与 B 不是同一条。
+  //   reason 的判定顺序即管理员拿到的错误优先级（codex 621 M-3）：读取异常 → 缺锚点或前置状态为空 →
+  //   锚点错轮。前置状态为空的 A 本身不满足 B 的条件，必须先于 A/B 比较判掉，否则会被误报成错轮。
+  //   系统 ID 独占（R0 第 12 项，本机库与 12-10 生产快照都成立）：系统 ID 写 hold 流水只限超期扫描，以后新增
+  //   用系统身份写 hold 的路径，必须回来改这里的认定条件。
+  //   单子当前不在已暂缓（codex 622 M-1，方案 §六第 1 点「单子不在暂缓时，没有本轮锚点，按判断不了处理」）：
+  //   不查锚点，直接判断不了——否则流水里最近一次状态变化恰好还是一条自动暂缓记录时（主表被直接改过等），
+  //   建单人会通过权限判定，随后拿到暴露当前状态的状态冲突错误。管理员之后照常得到原有的状态冲突错误。
+  async function resolveResumeHoldSourceInTxn(row) {
+    if (row.status !== '已暂缓') return Object.freeze({ kind: 'unknown', reason: 'not_held', anchor: null });
+    let anchor, latest;
+    try {
+      anchor = await dbGetAsync(
+        `SELECT id, from_status, operator_id FROM sys_issue_timeline
+          WHERE issue_id = ? AND ${OH.HOLD_ANCHOR_EVENT_WHERE_SQL}
+          ORDER BY id DESC LIMIT 1`,
+        [row.id]
+      );
+      latest = await dbGetAsync(
+        `SELECT id FROM sys_issue_timeline
+          WHERE issue_id = ? AND ${OH.STATUS_CHANGE_EVENT_WHERE_SQL}
+          ORDER BY id DESC LIMIT 1`,
+        [row.id]
+      );
+    } catch (e) {
+      logger.error('[系统迭代] 恢复来源判定读取失败:', e && e.message);
+      return Object.freeze({ kind: 'unknown', reason: 'read_error', anchor: null });
+    }
+    return classifyHoldSource(row, anchor, latest);
+  }
+  // 来源判定的纯函数部分（C3 D-C3-1，恢复权限与列表 / 详情的「自动」标记共用这一份，不另写第二份）：
+  //   输入单据（用 type）、锚点行（id、from_status、operator_id，可为空）、最近状态变化行（id，可为空），
+  //   返回 { kind, reason, anchor }。不读库、不看单据当前状态（not_held、read_error 留在 resolveResumeHoldSourceInTxn）。
+  //   判定顺序即错误优先级：找不到锚点 → 前置状态为空 → 锚点错轮 → 自动 / 手动。
+  function classifyHoldSource(row, anchor, latest) {
+    if (!anchor) return Object.freeze({ kind: 'unknown', reason: 'no_anchor', anchor: null });
+    if (anchor.from_status === null || anchor.from_status === undefined || anchor.from_status === '') {
+      return Object.freeze({ kind: 'unknown', reason: 'empty_prior', anchor: null });
+    }
+    if (!latest || Number(latest.id) !== Number(anchor.id)) {
+      return Object.freeze({ kind: 'unknown', reason: 'anchor_mismatch', anchor: null });
+    }
+    const overdueT = (T.TRANSITIONS[row.type] || []).find(t => t.action === 'overdue_hold');
+    const isAuto = Number(anchor.operator_id) === SYSTEM_ACTOR.id
+      && !!overdueT && Array.isArray(overdueT.from) && overdueT.from.includes(anchor.from_status);
+    return Object.freeze({
+      kind: isAuto ? 'auto' : 'manual',
+      reason: null,
+      anchor: Object.freeze({ id: Number(anchor.id), fromStatus: anchor.from_status }),
+    });
+  }
+
+  // 列表与详情的暂缓展示派生（C3 D-C3-2，方案 §十）。输入：带 OH.HOLD_DISPLAY_COLUMNS_SQL 六列的行（须有 status、type）；
+  //   source 可选——详情传自己刚由 resolveResumeHoldSourceInTxn 得到的那一份判定，使同一请求里「自动」标记与 can_resume
+  //   用同一份结果；列表不传，由辅助列经 classifyHoldSource 现判（同一个纯函数）。
+  //   写回三个字段并删掉七个辅助列（不下发前端）：
+  //   · hold_auto：已暂缓 ∧ 来源判定为 auto；判断不了、非暂缓都为 false。
+  //   · hold_note_start_kind：非暂缓 → null；锚点缺失 / 锚点时间为空 / 来源判定为 unknown → 'unavailable'；
+  //     本轮有未作废的原备注（hold_note_last_id 非空）→ 时间有效为 'note'、时间取不到为 'unavailable'；
+  //     本轮没有有效原备注 → 'anchor'（从锚点起算）。
+  //   · hold_note_start_at：note 取最近一条有效备注的写入时间，anchor 取锚点写入时间，其余 null。
+  function deriveHoldDisplay(row, source) {
+    const held = row.status === '已暂缓';
+    let kind = null, startAt = null, auto = false;
+    if (held) {
+      let src = source;
+      if (!src) {
+        const anchor = (row.hold_anchor_id === null || row.hold_anchor_id === undefined) ? null
+          : { id: row.hold_anchor_id, from_status: row.hold_anchor_from, operator_id: row.hold_anchor_operator };
+        const latest = (row.hold_latest_change_id === null || row.hold_latest_change_id === undefined) ? null : { id: row.hold_latest_change_id };
+        src = classifyHoldSource(row, anchor, latest);
+      }
+      auto = src.kind === 'auto';
+      const anchorAt = row.hold_anchor_at;
+      // 时间校验口径 = overdue-hold.js 的 isValidCivilDatetime（YYYY-MM-DD HH:MM:SS + 日历往返，挡 2030-02-30 这类进位日期）：
+      //   先判锚点时间（不合法即不可用，即使有有效备注），再按有无备注 id、备注时间是否合法分 note / unavailable / anchor。
+      if (src.kind === 'unknown' || !OH.isValidCivilDatetime(anchorAt)) kind = 'unavailable';
+      else if (row.hold_note_last_id !== null && row.hold_note_last_id !== undefined) {
+        // 本轮有有效原备注：时间取不到（NULL / 空串 / 非字符串）→ 无法计算，不退回锚点（方案 §十）
+        if (OH.isValidCivilDatetime(row.hold_note_last_at)) { kind = 'note'; startAt = row.hold_note_last_at; }
+        else kind = 'unavailable';
+      }
+      else { kind = 'anchor'; startAt = anchorAt; }
+    }
+    row.hold_auto = auto;
+    row.hold_note_start_kind = kind;
+    row.hold_note_start_at = startAt;
+    for (const col of OH.HOLD_DISPLAY_HELPER_COLUMNS) delete row[col];
+    return row;
+  }
+
+  // 恢复权限（§六第 3 点）：三条依据各自独立成立，满足任一即可。管理员不看来源；建单人、有效在册开发只在
+  //   自动暂缓时成立。在册查询读库失败按无权处理（非管理员的结果只有放行与通用 403 两种，不另给一种错误，
+  //   否则错误码差异会透露这张单是自动暂缓），同时记错误日志。
+  async function resumePermittedInTxn(row, actor, holdSource) {
+    if (actor && actor.role === 'admin') return true;
+    if (!holdSource || holdSource.kind !== 'auto') return false;
+    const actorId = actor && Number(actor.id);
+    if (!(actorId > 0)) return false;
+    if (Number(row.created_by) === actorId) return true;
+    try {
+      return await isValidRosterMemberForResume(row.id, actorId);
+    } catch (e) {
+      logger.error('[系统迭代] 恢复权限在册判定读取失败，按无权处理:', e && e.message);
+      return false;
+    }
+  }
+
+  // 恢复目标解析（§六第 2、4、5 点），在引擎事务内、权限通过之后调用，只用来源判定那一份结果（不另查锚点）。
+  //   错误优先级：读取异常 → 500；缺锚点或前置状态为空 → 409 RESUME_NO_PRIOR_STATUS（原有码）；锚点错轮 →
+  //   409 RESUME_HOLD_ANCHOR_MISMATCH（新码）。目标校验：活跃态并集、本类型合法状态两道不变；第三道按来源
+  //   分开——自动暂缓须 ∈ 本类型 overdue_hold.from，手动暂缓须 ∈ 本类型 hold.from，不取并集。
+  //   降级（目标∈VERIFY/RELEASE 族而花名册不满足门禁 → 降回开发族）沿用原恢复端点逻辑，结果写进 degrade。
+  // 受理排期改造 §4.2/§B：删「待评估/已排期」→「待指派」。活跃态并集 = 变更流 + bug + config 各自 hold.from
+  //   （与 overdue_hold.from 的待验证 / 待上线）的并集——已上线/已关闭=终态，旁路态/INTAKE 不在内。bug 的
+  //   「处理中」、config 的「待处理」分别在 S2、S1a 补入（此前漏列导致 RESUME_TARGET_INVALID，见原端点注释）。
+  const RESUME_ACTIVE_STATES = ['待指派', '开发中', '待验证', '待上线', '处理中', '待处理'];
+  async function resolveResumeTargetInTxn(row, holdSource, degrade) {
+    if (!holdSource || holdSource.reason === 'read_error') {
+      throw new SysTransitionError(500, 'RESUME_SOURCE_READ_FAILED', '读取暂缓记录失败，未恢复，请稍后重试');
+    }
+    if (holdSource.reason === 'no_anchor' || holdSource.reason === 'empty_prior') {
+      throw new SysTransitionError(409, 'RESUME_NO_PRIOR_STATUS', '无法定位暂缓前状态（timeline 缺暂缓事件）');
+    }
+    // not_held 走不到这里（单子不在已暂缓时 [1] 查不到 resume 转换，先报原有状态错误）；万一走到，落入下面
+    //   「无锚点」分支 fail-closed，不恢复。
+    if (holdSource.reason === 'anchor_mismatch' || !holdSource.anchor) {
+      throw new SysTransitionError(409, 'RESUME_HOLD_ANCHOR_MISMATCH', '暂缓记录异常，无法确定恢复目标，请联系平台管理员核查');
+    }
+    let target = holdSource.anchor.fromStatus;
+    // C10 末次审 #2（codex149）：存量兼容——历史 hold 流水的旧态「待评估/已排期」映射为「待指派」（C1 迁移只改
+    //   sys_issues.status 未回改 timeline 历史值）。自动暂缓的前置状态只会是待验证 / 待上线，不受影响。
+    if (target === '待评估' || target === '已排期') target = '待指派';
+    const sourceAction = holdSource.kind === 'auto' ? 'overdue_hold' : 'hold';
+    const sourceT = (T.TRANSITIONS[row.type] || []).find(t => t.action === sourceAction);
+    if (!RESUME_ACTIVE_STATES.includes(target) || !(T.ALLOWED_STATUSES[row.type] || []).includes(target)
+        || !sourceT || !Array.isArray(sourceT.from) || !sourceT.from.includes(target)) {
+      throw new SysTransitionError(409, 'RESUME_TARGET_INVALID', `暂缓前状态「${target}」非合法活跃态，不可恢复`);
+    }
+    // [codex C3 对抗审 HIGH-A 回填] 降级回 DEV 族——暂缓窗口内成员换血/移除完成态成员后，若仍机械恢复到暂缓前
+    //   的 VERIFY/RELEASE 态，会被 [2b] 进族门禁（在册≥1∧全完成）永久拒绝。目标∈VERIFY/RELEASE 族且 roster
+    //   当前不满足门禁时，降级为本类型 DEV 族状态（走 enteringDev 门，只要求在册≥1）。零在册单降级后仍被
+    //   enteringDev 拦（现有行为）；逃生口是暂缓期先加成员（bug 暂缓期花名册冻结，见方案 §十九）。
+    const targetFamily = SF.familyOfStatus(row.type, target);
+    if (targetFamily === 'VERIFY' || targetFamily === 'RELEASE') {
+      const rosterRows = await dbAllAsync(`SELECT dev_status FROM sys_issue_dev_assignees WHERE issue_id = ? AND removed_at IS NULL`, [row.id]);
+      const { activeCount: rosterActiveCount, allComplete: rosterAllComplete } = analyzeRosterForGate(rosterRows);
+      if (!(rosterActiveCount >= 1 && rosterAllComplete)) {
+        degrade.degraded = true;
+        degrade.originalTarget = target;
+        return SF.SYS_DEV_STATUSES[row.type][0];
+      }
+    }
+    return target;
+  }
+
+  // 手动暂缓与自动暂缓共用的副作用（§五第 4 点）：清受阻字段；bug 单重置建单人侧通知列组（本轮暂缓通知锚点）。
+  //   不终结先行上线授权（自动暂缓由 §7.3 例外 1 保证授权有效的单不会被暂缓）。注释细节见 case 'hold'。
+  function pushHoldSideEffectFrags(type, setFrags) {
+    setFrags.push(...SYS_CLEAR_BLOCKED_FIELDS_SQL);
+    if (type === 'bug') setFrags.push(...SYS_CLEAR_CREATOR_NOTIFY_FIELDS_SQL);
+  }
+
   // 唯一允许写 sys_issues.status 的函数（H-2 铁律，照 correctionTransition）：
   //   事务内读真实 status + 流转合法性（查 transitions 常量）+ 双 WHERE（含 expectedFrom）守卫 changes≠1→409 +
   //   权限分流（roleGuard/ownerGuard）+ 闸门校验（requiredPayload）+ sideEffects 写入 + timeline 写入 + COMMIT。
@@ -5463,6 +5693,20 @@ module.exports = (deps) => {
   //   actor = { id, name, role }；payload 按 action 携带闸门输入。成功返 { ok, fromStatus, toStatus }；
   //   业务/并发错误抛 SysTransitionError（endpoint 捕获转 HTTP）。
   async function sysIssueTransition(issueId, action, expectedFromStatus, actor, payload = {}, opts = {}) {
+    // [超期自动暂缓 §五第 3 点、§八第 3 点] overdue_hold 只认系统调用（凭据 ∧ 系统 ID），否则开事务前就 403——
+    //   不读单、不分放弃与否（管理员也不例外，任何 HTTP 请求都触发不了：该动作没有路由）。
+    //   系统调用必须带期望来源状态，缺了是调用方错误，500 fail-closed；锁内复核回调缺失时，下方调用它那一步
+    //   自然抛错，事务按普通失败回滚，不另设入口检查。
+    const overdueSystemCall = action === 'overdue_hold' && isOverdueHoldSystemCall(opts, actor);
+    if (action === 'overdue_hold') {
+      if (!overdueSystemCall) throw new SysTransitionError(403, 'NOT_AUTHORIZED_FOR_TRANSITION', '无权执行此状态流转');
+      if (typeof expectedFromStatus !== 'string' || !expectedFromStatus) {
+        throw new SysTransitionError(500, 'OVERDUE_HOLD_CALL_INVALID', 'overdue_hold 系统调用缺期望来源状态');
+      }
+    }
+    let resumeHoldSource = null;   // [超期自动暂缓 §六第 2 点] resume 时锁内一次来源判定的结果，下方各处共用
+    let resumePermitted = false;   // [超期自动暂缓 §六第 1 点] resume 专用权限判定的结果，[3] hold_source 守卫读它
+    const resumeDegrade = { degraded: false, originalTarget: null };   // 恢复降级信息，引擎局部量，随返回值只读带出
     await sysBeginImmediate();
     try {
       // R-6：事务内读 DB 真实状态作为 fromStatus（+ 权限/闸门用列）。
@@ -5487,9 +5731,38 @@ module.exports = (deps) => {
            FROM sys_issues WHERE id = ?`,
         [issueId]
       );
-      if (!row) throw new SysTransitionError(404, 'SYS_ISSUE_NOT_FOUND', '迭代单不存在');
+      if (!row) {
+        // [超期自动暂缓 §八第 3 点] 放弃条件 1：锁内查无此单（存在管理员物理删除 DELETE /sys-issues/:id）。
+        if (overdueSystemCall) throw new OverdueHoldAbandon('not_found');
+        // [超期自动暂缓 §六第 1 点] 非管理员恢复不存在的单号，与无权同响应（防探测单号）；管理员仍得原有 404。
+        if (action === 'resume' && !(actor && actor.role === 'admin')) throw resumeDeniedError();
+        throw new SysTransitionError(404, 'SYS_ISSUE_NOT_FOUND', '迭代单不存在');
+      }
       const fromStatus = row.status;
       const type = row.type;
+
+      // [超期自动暂缓 §六第 1 点] 恢复先判权限再判状态：只对 resume，在读到单据之后、查转换与解析目标之前，
+      //   锁内做一次来源判定 + 专用权限判定。无权一律通用 403（不论单子是否在暂缓、是哪种暂缓），之后才轮到
+      //   原有的状态冲突错误——先报「状态不对」会把非管理员看不到的单的状态泄露出去。其他动作的校验先后不变。
+      if (action === 'resume') {
+        resumeHoldSource = await resolveResumeHoldSourceInTxn(row);
+        resumePermitted = await resumePermittedInTxn(row, actor, resumeHoldSource);
+        if (!resumePermitted) throw resumeDeniedError();
+      }
+
+      // [超期自动暂缓 §八第 3 点] 放弃条件 2–4，在读单之后、通用冲突报错之前判断：已被别人推进、当前状态没有
+      //   overdue_hold 转换、锁内用本轮快照时刻重新分类不再是「会暂缓」。复核回调由扫描提供（C2），抛错按失败。
+      //   复核回调是布尔契约（codex 622 M-2）：true 继续、false 放弃，其余返回值是调用方的实现错误，按普通失败
+      //   抛出——不能悄悄计成「已变化」，否则扫描适配层看不到这类缺陷。
+      if (overdueSystemCall) {
+        if (fromStatus !== expectedFromStatus) throw new OverdueHoldAbandon('status_changed');
+        if (!T.findTransition(type, 'overdue_hold', fromStatus)) throw new OverdueHoldAbandon('no_transition');
+        const recheck = await opts.recheckInTxn(row);
+        if (recheck === false) throw new OverdueHoldAbandon('reclassified');
+        if (recheck !== true) {
+          throw new SysTransitionError(500, 'OVERDUE_HOLD_RECHECK_CONTRACT', `overdue_hold 锁内复核回调须返回 true 或 false（实际为 ${typeof recheck}）`);
+        }
+      }
 
       // [1] 查 transition 常量（type + action + fromStatus → 唯一 transition）
       const transition = T.findTransition(type, action, fromStatus);
@@ -5575,11 +5848,16 @@ module.exports = (deps) => {
       }
 
       // 目标态解析（codex 15 M-1：动态目标态必须在事务内解析，杜绝 stale 并发读）：
-      //   opts.resolveToStatusInTxn(row) 优先——resume 这类动态目标态（其常量 to=null 表示"动态解析"）
-      //   在本事务内（BEGIN IMMEDIATE + 读到真实 row 之后）解析，与下方 UPDATE 原子化；
-      //   回调返 null/抛 SysTransitionError 表示无法解析（如 timeline 缺暂缓事件）。否则用常量 resolveToStatus。
+      //   其余动作可传 opts.resolveToStatusInTxn(row)，在本事务内（读到真实 row 之后）解析动态目标态，与下方 UPDATE 原子化；
+      //   回调返 null/抛 SysTransitionError 表示无法解析。resume 与 overdue_hold 不用钩子，见下方分支。否则用常量 resolveToStatus。
       let toStatus;
-      if (typeof opts.resolveToStatusInTxn === 'function') {
+      if (action === 'resume') {
+        // [超期自动暂缓 §六第 2、4 点] 恢复目标由引擎按锁内那一次来源判定解析（原恢复端点的动态目标回调已并入
+        //   resolveResumeTargetInTxn，不再另查锚点），按来源分开校验目标集合。
+        toStatus = await resolveResumeTargetInTxn(row, resumeHoldSource, resumeDegrade);
+      } else if (action !== 'overdue_hold' && typeof opts.resolveToStatusInTxn === 'function') {
+        // overdue_hold 的目标态由引擎按转换常量解析（落到末尾的 resolveToStatus 分支），不应用调用方的钩子；
+        //   resume 已在上面的第一个分支由引擎解析，钩子同样不会被调用。
         toStatus = await opts.resolveToStatusInTxn(row);
       } else if (transition.dynamicTarget === 'initial_status') {
         // 受理排期改造 §9：dynamicTarget='initial_status' 的具名边（引擎内**仅 reactivate** 走此分支——
@@ -5671,8 +5949,9 @@ module.exports = (deps) => {
           throw new SysTransitionError(500, 'DIRECT_ONLINE_VERDICT_MISSING',
             `目标态「${SYS_ONLINE_STATUS}」缺少免上线直翻裁决（action=${action}，directFlip=${noCommitOnlineVerdict ? noCommitOnlineVerdict.directFlip : '(引擎未产生裁决)'}）——进「已上线」必须经准入四条件判定，拒绝无裁决放行`);
         }
+        // [超期自动暂缓 §五第 6 点] overdue_hold 走自己的 OVERDUE_HOLD routeKind（守卫反向拒绝它走 ADMIN_TRANSITION）。
         assertMainStatusTransition({
-          routeKind: isNoCommitDirectOnline ? 'NO_COMMIT_ONLINE' : 'ADMIN_TRANSITION',
+          routeKind: action === 'overdue_hold' ? 'OVERDUE_HOLD' : (isNoCommitDirectOnline ? 'NO_COMMIT_ONLINE' : 'ADMIN_TRANSITION'),
           action, actionKind: null, issueType: type,
           before: fromStatus, after: toStatus, rosterActiveCount, rosterAllComplete,
         });
@@ -5747,6 +6026,12 @@ module.exports = (deps) => {
         const isCreator = Number(row.created_by) === Number(actor.id) && Number(actor.id) > 0;
         if (transition.roleGuard === 'creator_or_admin' && !(isAdmin || isCreator)) permitted = false;
         if (transition.ownerGuard === 'assignee' && !isAssignee) permitted = false;  // 严格本人，不放行 admin
+        // [超期自动暂缓 §五第 3 点] roleGuard='system'：系统调用凭据 ∧ 操作人=系统 ID（入口处已判过一次，此处按
+        //   转换常量再判一次，两层都不放松）。管理员不例外。
+        if (transition.roleGuard === 'system' && !(action === 'overdue_hold' && overdueSystemCall)) permitted = false;
+        // [超期自动暂缓 §六第 1 点] roleGuard='hold_source'：直接用读单后那一次专用权限判定的结果；拿不到判定
+        //   结果（不是 resume、或判定未通过）就拒绝。
+        if (transition.roleGuard === 'hold_source' && !(action === 'resume' && resumePermitted === true)) permitted = false;
         // ⚠️ 默认拒绝未知 roleGuard（codex C2 常规审 MED-1·结构性 fail-open 收口）：上面逐个判断已知 guard 字符串，
         //   permitted 初值 true——若未来 transition 拼错/新增未实现的 roleGuard 值（C3/C4 正新增受理动作 transition·
         //   高发期），会**静默放行**。此处对**非空未知 roleGuard** 显式拒绝（配置错误 fail-closed）。
@@ -5755,6 +6040,7 @@ module.exports = (deps) => {
         if (transition.roleGuard && !T.KNOWN_ROLE_GUARDS.has(transition.roleGuard)) {
           throw new SysTransitionError(500, 'UNKNOWN_ROLE_GUARD', `未实现的 roleGuard 配置：${transition.roleGuard}（transition 常量错误·fail-closed 拒绝）`);
         }
+        if (!permitted && transition.roleGuard === 'hold_source') throw resumeDeniedError();
         if (!permitted) throw new SysTransitionError(403, roleGuardDenyCode, roleGuardDenyCode === 'NOT_BOUND_LIAISON' ? '仅管理员或该单对接人可执行此操作' : '无权执行此状态流转');
       }
 
@@ -6831,8 +7117,9 @@ module.exports = (deps) => {
           const reason = (typeof payload.reason === 'string' ? payload.reason.trim() : '');
           if (!reason) throw new SysTransitionError(400, 'HOLD_REASON_REQUIRED', '请填写暂缓原因');
           summary = reason;
+          // [超期自动暂缓 §五第 4 点] 下面两项副作用已抽成 pushHoldSideEffectFrags，与 case 'overdue_hold' 共用；
+          //   原注释保留说明来由。
           // F2b 修（ultracode）：暂缓 blocked 单清受阻三件套（§⑥ 暂缓即解除受阻，resume 回开发中不残留 blocked 致卡死；不动评估）
-          setFrags.push(...SYS_CLEAR_BLOCKED_FIELDS_SQL);
           // ⭐⭐ S3b（**主会话抽查**推翻 S3 首版·此时尚未送 codex 审）：随状态 UPDATE 同事务重置建单人侧通知列组——本轮暂缓通知锚点
           //   （见常量定义处注释）。**必须 bug-only**（`type === 'bug'`）——变更流 hold 从未重置过
           //   creator_notify_*，是既有已上线行为；该列组被 intake_return（受理退改自动通知建单人）等场景
@@ -6841,9 +7128,7 @@ module.exports = (deps) => {
           //   就无害"的旁路清理，而是**抹掉已有场景写入的状态**，是真实回归。收窄=保持变更流现状=零回归；
           //   不收窄=给已上线功能引入新副作用。同 S2 roster 冻结守卫 bug-only 口径（assertRosterNotFrozen
           //   同样只在 issueType==='bug' 时生效），同一任务内同性质改动口径必须一致。
-          if (type === 'bug') {
-            setFrags.push(...SYS_CLEAR_CREATOR_NOTIFY_FIELDS_SQL);
-          }
+          pushHoldSideEffectFrags(type, setFrags);
           // [组 B·B1·授权终结事件制·codex 368 号 MED-2 收口·明确不动] hold 不终结活跃授权——暂缓是同一轮
           //   内的暂停（既非新一轮，也非五事件之一），授权应继续存活到本轮真正走到验收/上线/拒绝/作废。
           //   verify-sys-fastrelease-termination.js [1b] 已有对照组覆盖：授权活跃时 hold，六列应逐列原样
@@ -6853,19 +7138,28 @@ module.exports = (deps) => {
           //   某个触碰点时再被正常收集，不因本批改动而提前收敛。
           break;
         }
+        case 'overdue_hold': {
+          // [超期自动暂缓 §五第 4 点] 单独一个分支，不落入 case 'hold' 的「原因必填」（扫描传空载荷）；原因由引擎
+          //   按单子当前状态生成，扫描代码不传原因。副作用与手动暂缓共用 pushHoldSideEffectFrags。
+          //   流水 action_code 取转换常量 'hold'、操作人为系统（[7] 通用写入）。
+          summary = `${fromStatus}超过 7 天，系统自动暂缓`;
+          pushHoldSideEffectFrags(type, setFrags);
+          break;
+        }
         case 'resume': {
           // [组 B·B1·授权终结事件制] 同上 case 'hold' 一带——不终结活跃授权，理由同款（同一轮内的恢复，
           //   不是五事件之一）。
           // ⭐ [bug暂缓方案 20260803 v0.4 §4.2/口径 #1] resume 两流统一 reason 必填——bug 流新增 resume
           //   条目本就理由必填，变更流侧 transitions.js 的 resume requiredPayload 同步从 [] 改 ['reason']
-          //   （行为变更，见该处注释）。C1 只加必填校验 + 把 reason 拼进 summary，既有 resumeDegradeInfo
+          //   （行为变更，见该处注释）。C1 只加必填校验 + 把 reason 拼进 summary，既有 resumeDegrade
           //   降级留痕逻辑保留不动（不得丢失）。
           const reason = (typeof payload.reason === 'string' ? payload.reason.trim() : '');
           if (!reason) throw new SysTransitionError(400, 'RESUME_REASON_REQUIRED', '请填写恢复原因');
-          // [codex C3 对抗审 HIGH-A 回填] timeline 如实记录实际恢复到的状态；若 resolveToStatusInTxn 判定
+          // [codex C3 对抗审 HIGH-A 回填] timeline 如实记录实际恢复到的状态；若 resolveResumeTargetInTxn 判定
           //   降级（暂缓期在册不满足 VERIFY/RELEASE 进族门），summary 备注"自动降级"+原目标，供审计追溯
           //   （非静默改写历史，实际发生了什么就记什么）。
-          const info = opts.resumeDegradeInfo;
+          // [超期自动暂缓 C1] 降级信息改读引擎局部量（目标解析已收归引擎），不再读调用方传入的 opts 载体。
+          const info = resumeDegrade;
           summary = (info && info.degraded)
             ? `恢复到「${toStatus}」（自动降级，原目标「${info.originalTarget}」因暂缓期在册不满足进族门禁）｜原因：${reason}`
             : `恢复到「${toStatus}」｜原因：${reason}`;
@@ -6890,6 +7184,9 @@ module.exports = (deps) => {
         `UPDATE sys_issues SET ${setClause} WHERE id = ? AND status = ?${whereExtra}`,
         [toStatus, ...setParams, issueId, fromStatus, ...whereParams]
       );
+      // [超期自动暂缓 §八第 3 点] 放弃条件 5：overdue_hold 的主更新执行成功且明确返回 changes===0。只认这一种；
+      //   结果缺失、行数为其他值仍按下方 409 算失败（不能把原来合并的判断整段改成放弃）。
+      if (overdueSystemCall && upd && upd.changes === 0) throw new OverdueHoldAbandon('update_noop');
       if (!upd || upd.changes !== 1) {
         throw new SysTransitionError(409, 'CONCURRENT_STATE_CHANGE', '迭代单状态已变更，请刷新重试');
       }
@@ -7000,7 +7297,11 @@ module.exports = (deps) => {
       //   同 S2 roster 冻结守卫 bug-only 口径，同一任务内同性质改动处理口径必须一致。
       // ⚠️ 必须同时显式按 action==='resume' 收窄——本段位于 switch 之后的通用流程区，其余动作（accept/
       //   return/close/…）都会经过这里，不加判断会把每次任意状态流转都错误地清空开发侧通知列组。
-      if (action === 'resume' && type === 'bug') {
+      // [超期自动暂缓 C1·用户 12-11 定] 再收窄到「恢复目标是 bug 的开发族（处理中）」：bug 自动暂缓于待验证 /
+      //   待上线后恢复回原状态时开发的活已做完，不是「重启」，不清开发的通知记录；降级回处理中照旧清。
+      //   原有路径（bug 手动暂缓只从处理中进入，恢复目标恒为处理中）行为不变。按引擎解析出的恢复目标判断，
+      //   不看 GATE 之后的 finalToStatus（与改动前一致）。
+      if (action === 'resume' && type === 'bug' && SF.isInFamily(type, toStatus, 'DEV')) {
         await dbRunAsync(
           `UPDATE sys_issue_dev_assignees
               SET notify_status = 'not_sent', notified_at = NULL, read_at = NULL,
@@ -7189,8 +7490,40 @@ module.exports = (deps) => {
         ok: true, fromStatus, toStatus: finalToStatus, notifyAfterCommit: transition.notifyAfterCommit || null,
         noCommitOnline: noCommitOnlineForCaller,
         etaInfo: etaOutcome,   // [组A] 仅 intake_accept 非 null；makeTransitionEndpoint 据此附加响应字段 + 追加通知
+        // [超期自动暂缓 C1] 恢复降级信息的只读副本（仅 resume 非 null），恢复端点据此拼 degraded / original_target。
+        resume: action === 'resume'
+          ? Object.freeze({ degraded: resumeDegrade.degraded === true, originalTarget: resumeDegrade.originalTarget || null })
+          : null,
       };
     } catch (txErr) {
+      // [超期自动暂缓 §八第 3 点·R0 第 9 项] 系统调用改用显式 ROLLBACK：sysRollback() 吞掉回滚异常，分不出「回滚
+      //   未确认」。回滚失败时给错误标 expirySweepFatal（调度器据此停扫），照 #73 expiryTransaction 先例；
+      //   无论成败都释放互斥。回滚确认后，业务放弃返回 { ok:false, abandoned:true, reason }，其余错误原样抛出。
+      //   其他调用方的收尾不变。
+      if (overdueSystemCall) {
+        // 回滚未确认的判定只看「ROLLBACK 有没有拒绝」，不看拒绝值的形态（codex 624 M-1：拒绝值可能是 null 等假值）；
+        //   停扫错误在 catch 里直接构造，统一新建可写对象（codex 622 M-3：原抛出值可能是字符串、null、冻结对象），
+        //   消息用固定文案、不对原值做字符串转换（原值可能无法转换），原失败与回滚失败分别挂在 cause / rollbackError。
+        let fatal = null;
+        try {
+          await dbRunAsync('ROLLBACK');
+        } catch (rollbackError) {
+          fatal = new Error(txErr instanceof OverdueHoldAbandon
+            ? '超期自动暂缓放弃后回滚未确认'
+            : '超期自动暂缓失败后回滚未确认');
+          fatal.cause = txErr;
+          fatal.rollbackError = rollbackError;
+          fatal.expirySweepFatal = true;
+        } finally {
+          releaseSysTxn();
+        }
+        if (fatal) {
+          logger.error('[sys-overdue-hold] 回滚未确认，停止超期暂缓扫描，需检查连接并重启', { issueId });
+          throw fatal;
+        }
+        if (txErr instanceof OverdueHoldAbandon) return { ok: false, abandoned: true, reason: txErr.reason };
+        throw txErr;
+      }
       try { await sysRollback(); } catch (_) { /* ignore */ }
       throw txErr;
     }
@@ -9585,7 +9918,10 @@ module.exports = (deps) => {
                       AND commit_ref IS NOT NULL
                       AND trim(commit_ref, char(32) || char(9) || char(10) || char(13)) <> ''
                     ORDER BY id ASC
-                 )) AS all_commit_refs
+                 )) AS all_commit_refs,
+                -- [超期自动暂缓 C3·D-C3-2] 暂缓展示辅助六列（与详情共用同一份 SQL 片段，后处理 deriveHoldDisplay 读完即删，不下发）。
+                --   片段不含占位符，非暂缓单全为 NULL。
+                ${OH.HOLD_DISPLAY_COLUMNS_SQL}
            FROM sys_issues`;
     return { selectSql, selectParams };
   }
@@ -9799,6 +10135,9 @@ module.exports = (deps) => {
           r.frontend_commit_refs = '[]';               // 前端组置空（不进前后端分母）
         }
         delete r.all_commit_refs;                       // 内部合并列不外泄（前端不需要额外字段）
+        // [超期自动暂缓 C3·D-C3-2] 「自动」标记与备注起点：与详情走同一个 deriveHoldDisplay / classifyHoldSource（不另写判定），
+        //   辅助六列在函数内删除，不下发。
+        deriveHoldDisplay(r);
       }
       res.json({ items: rows, total: rows.length });
     } catch (err) {
@@ -10089,6 +10428,27 @@ module.exports = (deps) => {
         await __testHooks.holdNoteAfterTimelineReadHook({ issueId: id, timeline });
       }
       Object.assign(row, holdNoteCapabilities(row, { id: uid, role }, timeline));
+      // [超期自动暂缓 C3·D-C3-4 / 方案 §六第 7 点] can_resume：已暂缓 ∧ 恢复权限判定通过（与 POST /resume 引擎同一对函数，
+      //   来源判定在本临界区内只做一次，权限、「自动」标记共用这一份）。刻意不并进 holdNoteCapabilities（它有整对象全等断言）。
+      const holdSourceForDetail = await resolveResumeHoldSourceInTxn(row);
+      row.can_resume = row.status === '已暂缓' && await resumePermittedInTxn(row, { id: uid, role }, holdSourceForDetail);
+      // [C3·D-C3-2] 「自动」标记与备注起点：同一临界区内取暂缓展示辅助列，交给与列表同一个 deriveHoldDisplay；
+      //   hold_auto 取上面这份来源判定，与 can_resume 同源。
+      //   取列失败只降级备注天数：记错误日志、备注天数置「无法计算」，「自动」标记仍按上面那份来源判定，详情照常返回（can_resume 已在上面算好，不受影响）。
+      //   不在已暂缓的单直接取派生默认值（与列表一致：false / null / null），不查展示列；读取失败的降级只对已暂缓单生效。
+      if (row.status !== '已暂缓') {
+        row.hold_auto = false; row.hold_note_start_kind = null; row.hold_note_start_at = null;
+      } else {
+        try {
+          const holdCols = await dbGetAsync(`SELECT sys_issues.status AS status, sys_issues.type AS type, ${OH.HOLD_DISPLAY_COLUMNS_SQL} FROM sys_issues WHERE id = ?`, [id]);
+          const hd = deriveHoldDisplay({ ...holdCols, status: row.status, type: row.type }, holdSourceForDetail);
+          row.hold_auto = hd.hold_auto; row.hold_note_start_kind = hd.hold_note_start_kind; row.hold_note_start_at = hd.hold_note_start_at;
+        } catch (e) {
+          logger.error('[系统迭代] 详情暂缓展示列读取失败:', e && e.message);
+          row.hold_auto = holdSourceForDetail.kind === 'auto';   // 与 deriveHoldDisplay 同一表达式，仍取上面那份来源判定
+          row.hold_note_start_kind = 'unavailable'; row.hold_note_start_at = null;
+        }
+      }
       holdNoteAttachments = await dbAllAsync(
         `SELECT id, note_id, added_event_id, removed_event_id, original_name, file_size, mime_type,
                 status, uploaded_by, uploaded_by_name, created_at, removed_at
@@ -15481,91 +15841,24 @@ module.exports = (deps) => {
     }
   });
 
-  // ── POST /sys-issues/:id/resume：暂缓恢复（已暂缓 → 暂缓前活跃态，admin，H-1/RC-M2）──────────
-  //   恢复目标 = timeline 中最近一条 to_status='已暂缓' 事件的 from_status（进入暂缓那刻的活跃态），
-  //   校验属当前 type 合法活跃态（非终态/旁路态），查不到/不合法则 409。走 sysIssueTransition（expectedFrom='已暂缓'）。
-  router.post('/sys-issues/:id/resume', authenticateToken, requireSysSchemaReady, requireAdmin, async (req, res) => {
+  // ── POST /sys-issues/:id/resume：暂缓恢复（已暂缓 → 暂缓前活跃态，H-1/RC-M2）──────────
+  //   [超期自动暂缓 方案 v1.5 §六第 1 点] 去掉 requireAdmin（保留登录与模块就绪校验）：权限改由引擎在锁内按本轮
+  //   暂缓来源判定——手动暂缓仅管理员；自动暂缓另许建单人、本单有效在册开发。无权一律通用 403，且先于状态
+  //   冲突错误；非管理员请求不存在的单号与无权同响应。
+  //   恢复目标、降级判定原来是本端点的局部回调（resolveToStatusInTxn），现并入引擎 resolveResumeTargetInTxn，
+  //   与权限共用锁内那一次来源判定（§六第 2 点「一次判定、各处共用」）。降级信息随引擎返回值只读带出。
+  //   ⚠️ 历史兼容（§12.7）：存量 hold 流水 from_status=待评估/已排期 的旧单恢复映射待指派，逻辑随回调一并迁入引擎。
+  router.post('/sys-issues/:id/resume', authenticateToken, requireSysSchemaReady, async (req, res) => {
     const id = parsePositiveId(req.params.id);
     if (!id) return res.status(400).json({ error: '无效的迭代单 ID', code: 'INVALID_SYS_ISSUE_ID' });
     try {
-      // codex 15 M-1：暂缓前态解析挪进 sysIssueTransition 事务内（resolveToStatusInTxn 回调），
-      //   与 UPDATE 原子化——杜绝"事务外读 holdEv → 另一请求 resume+再 hold → 本请求用 stale target 恢复"的并发错态。
-      // 受理排期改造 §4.2/§B：删「待评估/已排期」→「待指派」。与 hold.from（transitions.js·待指派/开发中/待验证/待上线）同源
-      //   （resume 只能回暂缓前活跃态·hold.from 即活跃态权威集·INTAKE 态禁 hold 故不在内）。
-      //   ⚠️ 历史兼容（§12.7）：存量 hold timeline from_status=待评估/已排期 的旧单 resume 映射待指派 → 属 C1 迁移范围（C0 阶段生产 sys 空表·无历史 hold）。
-      // ⭐⭐ S2（bug暂缓方案 §4.2·实现错回填）：本常量此前只列变更流活跃态——写这行时 bug 还没有 hold/resume
-      //   （S1 才新增，见 transitions.js bug hold/resume 条目）。bug 的 hold.from 只有 ['处理中']，即 bug
-      //   resume 唯一可能的暂缓前态恒为「处理中」，若不加入本表，resume 会在事务内被下方 `!ACTIVE_STATES.includes(target)`
-      //   拦截，抛 409 RESUME_TARGET_INVALID——**bug hold→resume 全流程此前从未真正跑通过**（S1 才新增见 transitions.js bug hold/resume 条目）。下方紧跟 `T.ALLOWED_STATUSES[row.type].includes(target)`
-      //   仍按 type 精确二次校验，加入「处理中」不会让 feature/improvement 误通过（其 ALLOWED_STATUSES 不含处理中）。
-      // [S1a·config 流激活] 同理补「待处理」——config 的 hold.from 含 D_PRE 态「待处理」（同 feature/improvement
-      //   的 hold.from 含「待指派」，与 bug 收窄到仅 ['处理中'] 不同），config 可从「待处理」暂缓，resume 必须
-      //   能把它认作合法活跃态才能恢复回去（本次实测踩到——首跑即撞 RESUME_TARGET_INVALID，同 bug 当年 S1→S2
-      //   同一模式的坑）。二次校验（ALLOWED_STATUSES[row.type]）同样兜底：'待处理' 对 bug 也在其 ALLOWED_STATUSES
-      //   内，但 bug 的 hold.from 结构上不含'待处理'，故 target 永远不会是它，加入本表对 bug 零副作用。
-      const ACTIVE_STATES = ['待指派', '开发中', '待验证', '待上线', '处理中', '待处理'];   // 变更流 + bug + config 活跃态并集（已上线/已关闭=终态，旁路态/INTAKE 不在内）
-      // [codex C3 对抗审 HIGH-A 回填] resume 降级回 DEV 族——暂缓窗口内成员换血/移除完成态成员后，若仍机械
-      //   恢复到暂缓前的 VERIFY/RELEASE 态，会被 [2b] 的进族门禁（enteringVerify/enteringRelease 要求
-      //   在册≥1∧全完成）永久拒绝，且 resume 目标由 timeline 历史确定性推导、无法绕过（return/reopen/derive
-      //   均救不了这条单）。降级方案（用户拍板）：目标∈VERIFY/RELEASE 族且 roster 当前不满足门禁条件时，把
-      //   恢复目标降级为该 issue_type 的 DEV 族状态（feature/improvement=开发中，bug=处理中），走
-      //   enteringDev 门（仅要求在册≥1，比 VERIFY/RELEASE 的"全完成"宽松）；满足原门则照旧恢复原目标不降级。
-      //   零在册单降级后仍会被 enteringDev 拦（合理，非本次要解决的问题）——逃生口是暂缓期先给单加至少 1 名
-      //   成员再 resume（D_PRE 族允许 add，矩阵 §4.3"预指派，主状态不动"）。
-      //   降级信息通过 resumeDegradeInfo 传给 switch-case 写 timeline summary（如实记录+备注"自动降级"）。
-      const resumeDegradeInfo = { degraded: false, originalTarget: null };
-      const resolveToStatusInTxn = async (row) => {
-        // 此回调在 BEGIN IMMEDIATE + 读到真实 row（status 已守 expectedFrom='已暂缓'）之后、同事务内执行。
-        const holdEv = await dbGetAsync(
-          `SELECT from_status FROM sys_issue_timeline
-            WHERE issue_id = ? AND event_type = 'status_change' AND action_code = 'hold' AND to_status = '已暂缓'
-            ORDER BY id DESC LIMIT 1`,
-          [row.id]
-        );
-        let target = holdEv && holdEv.from_status;
-        if (!target) throw new SysTransitionError(409, 'RESUME_NO_PRIOR_STATUS', '无法定位暂缓前状态（timeline 缺暂缓事件）');
-        // C10 末次审 #2（codex149）：存量兼容——历史 hold timeline from_status 记录的旧态（受理排期改造前的
-        //   「待评估/已排期」·C1 迁移只改 sys_issues.status 未回改 timeline 历史值）映射为「待指派」（新前段活跃态）。
-        //   否则旧值 ∉ ACTIVE_STATES → RESUME_TARGET_INVALID 致存量已暂缓单永久无法 resume（兑现方案 §12.7/§366 承诺）。
-        //   生产 sys 空表·当前无历史 hold·此为防御性闭合（zero-risk·映射后仍过下方 ACTIVE_STATES 校验）。
-        if (target === '待评估' || target === '已排期') target = '待指派';
-        // 校验 target 是当前 type 的合法【活跃态】（非终态/旁路态；防注入非法态）
-        // [S1a 补丁 V·V4·codex 505-A L1] 补第三道：target 须属于**该 type 自己 hold 条目的 from 集合**
-        //   （非仅"活跃态并集 + ALLOWED_STATUSES 通用集"）——bug 的 hold.from 恰为 ['处理中']（口径 #5，
-        //   不照抄变更流四态），若 timeline 脏数据把 bug 某次 hold 行的 from_status 写成"待处理"（bug
-        //   从未允许从待处理 hold），前两道判断仍会放行（'待处理' ∈ ACTIVE_STATES ∧ ∈
-        //   ALLOWED_STATUSES.bug），resume 会把单据恢复到该类型 hold 从未允许过的态。本闸把"resume
-        //   目标必须是当初 hold 时真实可能落到的态"这条不变量钉死，与 hold 声明同源（同一份
-        //   CONFIG_FLOW_TRANSITIONS/等四流常量），非硬编码第二份清单。
-        const holdT = (T.TRANSITIONS[row.type] || []).find(t => t.action === 'hold');
-        if (!ACTIVE_STATES.includes(target) || !(T.ALLOWED_STATUSES[row.type] || []).includes(target) || !holdT || !holdT.from.includes(target)) {
-          throw new SysTransitionError(409, 'RESUME_TARGET_INVALID', `暂缓前状态「${target}」非合法活跃态，不可恢复`);
-        }
-        const targetFamily = SF.familyOfStatus(row.type, target);
-        if (targetFamily === 'VERIFY' || targetFamily === 'RELEASE') {
-          const rosterRows = await dbAllAsync(`SELECT dev_status FROM sys_issue_dev_assignees WHERE issue_id = ? AND removed_at IS NULL`, [row.id]);
-          // [275-M1 收口] 同上，消费共用 analyzeRosterForGate。
-          const { activeCount: rosterActiveCount, allComplete: rosterAllComplete } = analyzeRosterForGate(rosterRows);
-          if (!(rosterActiveCount >= 1 && rosterAllComplete)) {
-            resumeDegradeInfo.degraded = true;
-            resumeDegradeInfo.originalTarget = target;
-            return SF.SYS_DEV_STATUSES[row.type][0];
-          }
-        }
-        return target;
-      };
-      // sysIssueTransition 内 findTransition('resume', '已暂缓') 守前置态；expectedFrom='已暂缓' 双守；动态目标态事务内解析
-      // ⭐ [bug暂缓方案 20260803 v0.4 口径 #1·实现错回填] 本路由此前硬编码 payload={}（历史遗留——resume
-      //   requiredPayload 原为 []，不需要任何 body 字段，硬编码零成本）。C1 把 resume 的 requiredPayload
-      //   改为 ['reason'] 后，case 'resume' 靠 payload.reason 做必填校验——若此处仍传 {}，客户端无论传什么
-      //   reason 都会被丢弃，必现 400 RESUME_REASON_REQUIRED（本方案 S1 验证阶段实测命中，非本方案有意行为，
-      //   是 makeTransitionEndpoint 通用路径与本专用路由"payload 转发"这一步此前不同源的真实实现缺口，
-      //   随 reason 必填一并补齐——修复对齐 makeTransitionEndpoint 的 `req.body || {}` 范式）。
-      const r = await sysIssueTransition(id, 'resume', '已暂缓', sysActor(req), req.body || {}, { resolveToStatusInTxn, resumeDegradeInfo });
+      // ⭐ [bug暂缓方案 20260803 v0.4 口径 #1·实现错回填] payload 转发 req.body（resume 理由必填，case 'resume'
+      //   靠 payload.reason 校验；此前硬编码 {} 会丢掉客户端传的 reason）。expectedFrom='已暂缓' 双守。
+      const r = await sysIssueTransition(id, 'resume', '已暂缓', sysActor(req), req.body || {});
       const respBody = { id, status: r.toStatus };
-      if (resumeDegradeInfo.degraded) {
+      if (r.resume && r.resume.degraded) {
         respBody.degraded = true;
-        respBody.original_target = resumeDegradeInfo.originalTarget;
+        respBody.original_target = r.resume.originalTarget;
       }
       res.json(respBody);
     } catch (err) { sendSysTransitionError(res, err); }
@@ -22397,19 +22690,30 @@ module.exports = (deps) => {
   // #73 owns only transactions it successfully opened. A failed BEGIN must not
   // roll back someone else's transaction. Unlike legacy best-effort rollback,
   // an unconfirmed rollback halts this worker and leaves explicit diagnostics.
-  async function expiryTransaction(operation) {
+  //   rollbackLabel：回滚未确认那条日志的前缀。缺省是 #73 原文（#73 的调用不传）；超期暂缓扫描候选读取传自己的文案，
+  //   免得它的回滚故障被记在 #73 名下。
+  async function expiryTransaction(operation, rollbackLabel = '[系统迭代 #73] 回滚未确认，停止后台扫描，需检查连接并重启') {
     await sysBeginImmediate();
     try {
       const value = await operation();
       await sysCommit();
       return value;
     } catch (error) {
+      let toThrow = error;
       try { await dbRunAsync('ROLLBACK'); }
       catch (rollbackError) {
-        error.expirySweepFatal = true;
-        logger.error('[系统迭代 #73] 回滚未确认，停止后台扫描，需检查连接并重启', { message:rollbackError.message });
+        if (error instanceof Error && Object.isExtensible(error)) {
+          error.expirySweepFatal = true;   // 常规情形（#73 的 Error 路径）：原样标记，与此前逐字相同
+        } else {
+          // 原异常是 null / 字符串 / 冻结对象等，标记不上（赋值会抛错或不生效，调度器收不到停扫信号）：新建带标记的 Error，
+          //   原值留在 cause，回滚异常留在 rollbackError（codex 625 M1，同 C1 引擎的做法）。
+          toThrow = new Error(`${rollbackLabel}（原异常不是可标记的 Error）`, { cause: error });
+          toThrow.expirySweepFatal = true;
+          toThrow.rollbackError = rollbackError;
+        }
+        logger.error(rollbackLabel, { message: rollbackError && rollbackError.message });
       } finally { releaseSysTxn(); }
-      throw error;
+      throw toThrow;
     }
   }
   async function expiryReadNow() {
@@ -22425,7 +22729,7 @@ module.exports = (deps) => {
     listCandidates:() => expiryTransaction(async () => {
       const now = await expiryReadNow();
       const rows = await dbAllAsync(`SELECT id FROM sys_issues WHERE ${FAST_RELEASE_ACTIVE_AUTH_WHERE_SQL}
-        AND datetime(fast_release_auth_at,'start of day','+1 day','+8 hours') <= ? ORDER BY id`, [now]);
+        AND ${OH.FAST_RELEASE_AUTH_EXPIRES_AT_SQL} <= ? ORDER BY id`, [now]);   // [超期自动暂缓 C2] 到期公式引用共用片段，值逐字不变
       return rows.map(row => row.id);
     }),
     expireOne:id => expiryTransaction(async () => {
@@ -22438,8 +22742,112 @@ module.exports = (deps) => {
     }),
   });
 
+  // ============================================================
+  // [超期自动暂缓 方案 v1.5 §八] 第二个扫描实例：待验证 / 待上线超期自动暂缓
+  // ============================================================
+  // 调度器复用 createExpirySweep（只加了日志文案参数，调度逻辑一字未动，codex 620 D-2）；本段是适配层：
+  //   · listCandidates：expiryTransaction 内取一次快照时刻 + 一次分类查询（OH.classifyOverdue，预查脚本共用），
+  //     计三类数（会暂缓 / 例外三分项 / 无法定位；未到期不计）；写入参数关 → 返回 []（只计数不写库）；开 → 返回会暂缓的 id（升序）；
+  //   · expireOne：调 overdueHoldOne，锁内复核（引擎事务内、本轮快照时刻、按单号重跑同一个分类函数）仍是「会暂缓」才写；
+  //   · 汇报：包一层 logger，在调度器打「完成」那条 info 时把本层本轮统计合并进 meta，同一条日志。
+  // 适配层与调度器的契约（codex 621 M-1）：已提交 → true；业务放弃 → false（放弃数由本层计）；普通失败 → 抛错（调度器计失败并退避）；
+  //   回滚未确认 / 系统 ID 被占用 → 抛带 expirySweepFatal 的错（调度器停扫）。不向调度器返回结果对象。
+  // 写入参数 deps.overdueHoldWriteEnabled：只有严格等于 true 才写（模块内缺省关；server.js 由 .env 的 SYS_OVERDUE_HOLD_WRITE === '1' 换算，
+  //   启动时读一次，运行期不再读）。时钟复用 expiryReadNow（deps.expirySweepClock）。
+  const OVERDUE_HOLD_LABELS = Object.freeze({
+    scanFailed: '[sys-overdue-hold] 超期暂缓扫描单张失败',
+    scanDone: '[sys-overdue-hold] 超期暂缓扫描完成',
+    stopped: '[sys-overdue-hold] 超期暂缓扫描已停止',
+    scheduleFailed: '[sys-overdue-hold] 超期暂缓调度失败',
+  });
+  const overdueHoldWriteOn = () => deps.overdueHoldWriteEnabled === true;
+  // 向调度器抛错前把非 Error 的拒绝值（null / 字符串 / 对象）包成 Error，原值留在 cause：调度器要读 error.message 与 error.expirySweepFatal，
+  //   读 null 的属性会在它的 catch 里再抛、中断本轮（codex 625 M1）。已是 Error 的原样返回（保留已有的 expirySweepFatal 标记）。
+  //   消息用固定文案、不对原值做字符串转换。
+  function overdueHoldAsError(value) {
+    return value instanceof Error ? value : new Error('[sys-overdue-hold] 抛出了非 Error 的值', { cause: value });
+  }
+  let overdueHoldFirstCall = true;   // 方案 §八第 1 点：本实例的第一次 listCandidates 调用记为启动补扫（失败也算），其余只记快照时刻，不推断是哪一轮
+  let overdueHoldRound = null;       // 本轮统计；每次 listCandidates 重建，查询失败时清空
+  async function overdueHoldListCandidates() {
+    const startup = overdueHoldFirstCall;   // 先读出并清掉标记，再开事务：首次调用的成功日志或失败日志独占它，失败后的补试不再标启动补扫
+    overdueHoldFirstCall = false;
+    let snapshotAt = null;
+    try {
+      const round = await expiryTransaction(async () => {
+        snapshotAt = await expiryReadNow();
+        const classified = await OH.classifyOverdue(dbAllAsync, snapshotAt);
+        const expected = new Map(classified.items.filter(it => it.result.kind === 'will_hold').map(it => [it.id, it.status]));
+        // 完成日志只带三类计数与「无法定位」的单号和原因（§七第 1 点要求记单号；§九规定预计暂缓 / 例外在关闭期间只计数，名单由预查脚本出）
+        const unlocatableList = classified.items.filter(it => it.result.kind === 'unlocatable').map(it => ({ id: it.id, reason: it.result.reason }));
+        return { snapshotAt, startup, write: overdueHoldWriteOn(), counts: classified.counts, unlocatableList, expected, committed: 0, changed: 0 };
+      }, '[sys-overdue-hold] 回滚未确认，停止超期暂缓扫描，需检查连接并重启');
+      overdueHoldRound = round;
+      return round.write ? [...round.expected.keys()] : [];
+    } catch (error) {
+      overdueHoldRound = null;
+      // 候选查询失败时调度器不写完成日志（走它自己的调度失败日志），这里补记一条带快照时刻的失败日志（§八第 1 点）
+      logger.error('[sys-overdue-hold] 超期暂缓候选查询失败', { snapshotAt, startup, message: error && error.message });
+      throw overdueHoldAsError(error);
+    }
+  }
+  // 锁内复核（引擎事务内调用）：先查系统 ID 有没有被真实用户占用（同 #73，有 → 停扫），再用本轮快照时刻按单号重跑分类，
+  //   结果仍是「会暂缓」才返回 true。查不到这张单（已删）→ 无分类结果 → false（引擎本身在读单时已先处理查无此单）。
+  async function overdueHoldRecheck(id, snapshotAt) {
+    if (await dbGetAsync('SELECT id FROM users WHERE id=?', [SYSTEM_ACTOR.id])) {
+      const error = new Error('系统审计ID已被用户占用，停止超期暂缓扫描');
+      error.expirySweepFatal = true; throw error;
+    }
+    const classified = await OH.classifyOverdue(dbAllAsync, snapshotAt, { issueId: id });
+    return classified.items.length === 1 && classified.items[0].result.kind === 'will_hold';
+  }
+  async function overdueHoldExpireOne(id) {
+    const round = overdueHoldRound;
+    const expectedFrom = round && round.expected.get(id);
+    if (!expectedFrom) throw new Error(`[sys-overdue-hold] 单 ${id} 不是本轮候选`);
+    let result;
+    try { result = await overdueHoldOne(id, expectedFrom, () => overdueHoldRecheck(id, round.snapshotAt)); }
+    catch (error) { throw overdueHoldAsError(error); }
+    if (result && result.ok === true) { round.committed++; return true; }
+    if (result && result.abandoned === true) { round.changed++; return false; }
+    throw new Error(`[sys-overdue-hold] 单 ${id} 引擎返回了约定之外的结果`);
+  }
+  // 把本层本轮统计合并进调度器「完成」那条日志（调度器本身不改）；其余日志原样转发。
+  function overdueHoldSweepLogger(base) {
+    return {
+      info(message, meta) {
+        const round = overdueHoldRound;
+        if (message !== OVERDUE_HOLD_LABELS.scanDone || !round) return base.info(message, meta);
+        const c = round.counts;
+        return base.info(message, {
+          ...meta,
+          snapshotAt: round.snapshotAt, startup: round.startup, writeEnabled: round.write,
+          willHold: c.will_hold,
+          exception: { total: c.exception_total, fastRelease: c.exception_fast_release, plannedRelease: c.exception_planned_release, noValidRoster: c.exception_no_valid_roster },
+          unlocatable: c.unlocatable,
+          unlocatableList: round.unlocatableList,   // 无法定位的单号与原因（原因是代码，如 no_entry_event）；会暂缓 / 例外的单号不进日志
+          committed: round.committed, changed: round.changed, failedCount: Array.isArray(meta && meta.failed) ? meta.failed.length : 0,
+        });
+      },
+      error: (...args) => base.error(...args),
+    };
+  }
+  const overdueHoldSweep = createExpirySweep({
+    isReady:() => SYS_SCHEMA_STATE.ready, readNow:expiryReadNow, logger:overdueHoldSweepLogger(logger), labels:OVERDUE_HOLD_LABELS,
+    setTimer:deps.overdueHoldSweepTimers && deps.overdueHoldSweepTimers.setTimer,
+    clearTimer:deps.overdueHoldSweepTimers && deps.overdueHoldSweepTimers.clearTimer,
+    listCandidates:overdueHoldListCandidates,
+    expireOne:overdueHoldExpireOne,
+  });
+
   const _internals = {
     expirySweep,
+    // [超期自动暂缓 C2] 第二个扫描实例与适配层各件（供 verify 经真实 createExpirySweep 接线、直调分类）
+    overdueHoldSweep,
+    overdueHoldSweepAdapter: { listCandidates: overdueHoldListCandidates, expireOne: overdueHoldExpireOne, recheck: overdueHoldRecheck,
+      wrapLogger: overdueHoldSweepLogger, labels: OVERDUE_HOLD_LABELS, round: () => overdueHoldRound },
+    classifyOverdue: (now, opts) => OH.classifyOverdue(dbAllAsync, now, opts),
+    classifyOverdueRow: OH.classifyOverdueRow,
     SYS_SCHEMA_STATE,
     // [S4a·A5·#67 六写点补齐] scope-change deadline changes 构造纯函数——供 verify-sys-timeline-trace-coverage.js
     // 直调四格（未传/同值/首次/更新），本函数不接 db、无副作用（RC-L2 防复刻漂移，同本文件既有导出先例）。
@@ -22447,6 +22855,9 @@ module.exports = (deps) => {
     // [#208 暂缓单备注] 纯判定函数，供 verify-sys-hold-note.js 直调（与端点、详情能力位同一实现）。
     findHoldAnchorId, holdNoteAddVerdict, holdNoteModifyVerdict, holdNoteCapabilities,
     parseHoldNoteContentBody, parseHoldNoteVoidBody,
+    // [超期自动暂缓 C3] 来源判定纯函数与列表 / 详情的暂缓展示派生，供 verify-sys-overdue-hold.js 直调（与列表、详情同一实现）。
+    classifyHoldSource, deriveHoldDisplay, resolveResumeHoldSourceInTxn,
+    isHoldNoteOrigin, holdNoteVoidedOriginIds,
     // [B·B.8·2026-09-09 方案 v1.5] 提交原地修正回滚三注入点 + 详情锁可释放屏障——仅 SYS_TEST_HOOKS=1 时
     // 生产分支才会读取，导出对象本身在任意环境下都存在（供 verify 判空/赋值），不代表生效。
     __testHooks,
@@ -22503,6 +22914,9 @@ module.exports = (deps) => {
     runSysMigration,
     // C2：状态机 + helper（verify require 真实逻辑）
     sysIssueTransition,
+    // [超期自动暂缓 C1] 引擎 overdue_hold 的唯一调用入口（持有系统调用凭据），只供进程内验证脚本直调；生产里
+    //   只有超期扫描（C2）调用。_internals 本身只在进程内可见，HTTP 请求够不着。
+    overdueHoldOne,
     sysActor,
     parsePositiveId,
     SysTransitionError,
@@ -22746,5 +23160,5 @@ module.exports = (deps) => {
   // [#106 S3a] 只读就绪访问函数（汇总就绪接口 GET /api/health/ready 用）：只折算 SYS_SCHEMA_STATE，不碰库、不触发初始化；既有 /api/sys-issues/_readiness 与 503 行为不变
   const getReadiness = () => require('../../utils/health-ready').summarizeState(SYS_SCHEMA_STATE);
 
-  return { initSchema, router, getReadiness, _internals, stopExpirySweep:() => { expirySweepShutdown = true; return expirySweep.stop(); } };
+  return { initSchema, router, getReadiness, _internals, stopExpirySweep:() => { expirySweepShutdown = true; return Promise.all([expirySweep.stop(), overdueHoldSweep.stop()]); } };
 };

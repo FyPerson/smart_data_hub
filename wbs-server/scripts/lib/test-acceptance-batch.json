@@ -105,6 +105,7 @@
     {"label":"test-incident-playwright","rel":"scripts/test-incident-playwright.js","needsService":true,"timeoutMs":1200000},
     {"label":"test-sys-eta-generation-playwright","rel":"scripts/test-sys-eta-generation-playwright.js","needsService":true,"timeoutMs":1200000},
     {"label":"test-sys-bug-hold-frontend-playwright","rel":"scripts/test-sys-bug-hold-frontend-playwright.js","needsService":true,"timeoutMs":1200000},
+    {"label":"test-sys-overdue-hold-playwright","rel":"scripts/test-sys-overdue-hold-playwright.js","needsService":true,"timeoutMs":1200000},
     {"label":"test-sys-liaison-test-frontend-playwright","rel":"scripts/test-sys-liaison-test-frontend-playwright.js","needsService":true,"timeoutMs":1200000},
     {"label":"test-sys-release-mgmt-playwright","rel":"scripts/test-sys-release-mgmt-playwright.js","exclusive":true,"timeoutMs":1200000},
     {"label":"test-attach-archive-frontend-playwright","rel":"scripts/test-attach-archive-frontend-playwright.js","needsService":true,"timeoutMs":1200000},

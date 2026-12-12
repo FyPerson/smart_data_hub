@@ -367,9 +367,23 @@ const IMPROVEMENT_FLOW_TRANSITIONS = [
     notifyAfterCommit: null,
   },
   {
+    // [超期自动暂缓 方案 v1.5 §五] 自动暂缓：待验证 / 待上线停留超期 → 已暂缓。只由后台扫描经引擎触发——
+    //   roleGuard 'system'：引擎要求模块私有调用凭据 + 操作人为系统 ID，两条都满足才放行，管理员也不例外；
+    //   不注册任何路由，buildMeta 不下发本条目。流水 action_code 沿用 'hold'：现有按暂缓记录取数的代码
+    //   （恢复取暂缓前状态、#208 本轮暂缓锚点、「已暂缓 N 天」徽章）都认这一条。原因由引擎按来源状态生成，
+    //   不收 payload。本条目与手动 hold 各自独立，手动 hold 的 from 一字不动（bug 手动暂缓仍只许处理中）。
+    action: 'overdue_hold',
+    from: ['待验证', '待上线'], to: '已暂缓',
+    roleGuard: 'system', ownerGuard: null,
+    requiredPayload: [],
+    sideEffects: ['同手动暂缓：清受阻字段；bug 重置建单人侧通知列组（本轮通知锚点）'],
+    timelineEvent: 'status_change', actionCode: 'hold',
+    notifyAfterCommit: null,
+  },
+  {
     action: 'resume',                       // 暂缓恢复：已暂缓 → 暂缓前活跃态（admin，timeline 可解析，H-1/RC-M2）
     from: ['已暂缓'], to: null,             // to 动态解析（resolveToStatus，从 timeline 取暂缓前 from_status）
-    roleGuard: 'admin', ownerGuard: null,
+    roleGuard: 'hold_source', ownerGuard: null,   // [超期自动暂缓 §六] 按本轮暂缓来源判定：手动暂缓仅管理员；自动暂缓另许建单人、本单有效在册开发（判定见 index.js resolveResumeHoldSourceInTxn）
     // ⚠️ [行为变更] requiredPayload 从 [] 改为 ['reason']（bug暂缓方案 20260803 v0.4 口径 #1：两流 resume
     //   统一必填理由——bug 流新增的 resume 条目本就理由必填，变更流不能是"同名动作两套契约"）。既有调用方
     //   （前端弹窗 + verify 脚本）须同步补传 reason，否则 400（方案 §10.3 回归清单）。
@@ -706,9 +720,23 @@ const FEATURE_FLOW_TRANSITIONS = [
     notifyAfterCommit: null,
   },
   {
+    // [超期自动暂缓 方案 v1.5 §五] 自动暂缓：待验证 / 待上线停留超期 → 已暂缓。只由后台扫描经引擎触发——
+    //   roleGuard 'system'：引擎要求模块私有调用凭据 + 操作人为系统 ID，两条都满足才放行，管理员也不例外；
+    //   不注册任何路由，buildMeta 不下发本条目。流水 action_code 沿用 'hold'：现有按暂缓记录取数的代码
+    //   （恢复取暂缓前状态、#208 本轮暂缓锚点、「已暂缓 N 天」徽章）都认这一条。原因由引擎按来源状态生成，
+    //   不收 payload。本条目与手动 hold 各自独立，手动 hold 的 from 一字不动（bug 手动暂缓仍只许处理中）。
+    action: 'overdue_hold',
+    from: ['待验证', '待上线'], to: '已暂缓',
+    roleGuard: 'system', ownerGuard: null,
+    requiredPayload: [],
+    sideEffects: ['同手动暂缓：清受阻字段；bug 重置建单人侧通知列组（本轮通知锚点）'],
+    timelineEvent: 'status_change', actionCode: 'hold',
+    notifyAfterCommit: null,
+  },
+  {
     action: 'resume',                       // 暂缓恢复：已暂缓 → 暂缓前活跃态（admin，timeline 可解析，H-1/RC-M2）
     from: ['已暂缓'], to: null,             // to 动态解析（resolveToStatus，从 timeline 取暂缓前 from_status）
-    roleGuard: 'admin', ownerGuard: null,
+    roleGuard: 'hold_source', ownerGuard: null,   // [超期自动暂缓 §六] 按本轮暂缓来源判定：手动暂缓仅管理员；自动暂缓另许建单人、本单有效在册开发（判定见 index.js resolveResumeHoldSourceInTxn）
     requiredPayload: ['reason'],
     sideEffects: ['恢复到最近一次进入暂缓前的活跃态（校验属当前 type 合法活跃态，否则 409）'],
     timelineEvent: 'status_change', actionCode: 'resume',
@@ -1025,9 +1053,23 @@ const BUG_FLOW_TRANSITIONS = [
     notifyAfterCommit: null,                 // 通知走手动按钮，不挂自动 marker
   },
   {
+    // [超期自动暂缓 方案 v1.5 §五] 自动暂缓：待验证 / 待上线停留超期 → 已暂缓。只由后台扫描经引擎触发——
+    //   roleGuard 'system'：引擎要求模块私有调用凭据 + 操作人为系统 ID，两条都满足才放行，管理员也不例外；
+    //   不注册任何路由，buildMeta 不下发本条目。流水 action_code 沿用 'hold'：现有按暂缓记录取数的代码
+    //   （恢复取暂缓前状态、#208 本轮暂缓锚点、「已暂缓 N 天」徽章）都认这一条。原因由引擎按来源状态生成，
+    //   不收 payload。本条目与手动 hold 各自独立，手动 hold 的 from 一字不动（bug 手动暂缓仍只许处理中）。
+    action: 'overdue_hold',
+    from: ['待验证', '待上线'], to: '已暂缓',
+    roleGuard: 'system', ownerGuard: null,
+    requiredPayload: [],
+    sideEffects: ['同手动暂缓：清受阻字段；bug 重置建单人侧通知列组（本轮通知锚点）'],
+    timelineEvent: 'status_change', actionCode: 'hold',
+    notifyAfterCommit: null,
+  },
+  {
     action: 'resume',                       // 恢复：已暂缓 → 处理中（admin，理由必填）
     from: ['已暂缓'], to: null,              // 动态解析（resolveToStatus；本流恒「处理中」）
-    roleGuard: 'admin', ownerGuard: null,
+    roleGuard: 'hold_source', ownerGuard: null,   // [超期自动暂缓 §六] 按本轮暂缓来源判定：手动暂缓仅管理员；自动暂缓另许建单人、本单有效在册开发（判定见 index.js resolveResumeHoldSourceInTxn）
     requiredPayload: ['reason'],
     sideEffects: [
       '恢复到最近一次进入暂缓前的活跃态',
@@ -1304,9 +1346,23 @@ const CONFIG_FLOW_TRANSITIONS = [
     notifyAfterCommit: null,
   },
   {
+    // [超期自动暂缓 方案 v1.5 §五] 自动暂缓：待验证 / 待上线停留超期 → 已暂缓。只由后台扫描经引擎触发——
+    //   roleGuard 'system'：引擎要求模块私有调用凭据 + 操作人为系统 ID，两条都满足才放行，管理员也不例外；
+    //   不注册任何路由，buildMeta 不下发本条目。流水 action_code 沿用 'hold'：现有按暂缓记录取数的代码
+    //   （恢复取暂缓前状态、#208 本轮暂缓锚点、「已暂缓 N 天」徽章）都认这一条。原因由引擎按来源状态生成，
+    //   不收 payload。本条目与手动 hold 各自独立，手动 hold 的 from 一字不动（bug 手动暂缓仍只许处理中）。
+    action: 'overdue_hold',
+    from: ['待验证', '待上线'], to: '已暂缓',
+    roleGuard: 'system', ownerGuard: null,
+    requiredPayload: [],
+    sideEffects: ['同手动暂缓：清受阻字段；bug 重置建单人侧通知列组（本轮通知锚点）'],
+    timelineEvent: 'status_change', actionCode: 'hold',
+    notifyAfterCommit: null,
+  },
+  {
     action: 'resume',                       // 暂缓恢复：已暂缓 → 暂缓前活跃态（同 improvement，理由必填）
     from: ['已暂缓'], to: null,
-    roleGuard: 'admin', ownerGuard: null,
+    roleGuard: 'hold_source', ownerGuard: null,   // [超期自动暂缓 §六] 按本轮暂缓来源判定：手动暂缓仅管理员；自动暂缓另许建单人、本单有效在册开发（判定见 index.js resolveResumeHoldSourceInTxn）
     requiredPayload: ['reason'],
     sideEffects: ['恢复到最近一次进入暂缓前的活跃态（校验属当前 type 合法活跃态，否则 409）'],
     timelineEvent: 'status_change', actionCode: 'resume',
@@ -1471,7 +1527,9 @@ function buildMeta() {
 
   for (const type of Object.keys(TRANSITIONS)) {
     statusLabels[type] = ALLOWED_STATUSES[type] || [];
-    typeFlows[type] = transitionsForType(type).map(t => ({
+    // [超期自动暂缓 §五第 3 点] roleGuard='system' 的条目（overdue_hold）只供后台扫描，不下发前端——前端按
+    //   typeFlows 渲染动作按钮，下发了就会出现一个点了必 403 的按钮。
+    typeFlows[type] = transitionsForType(type).filter(t => t.roleGuard !== 'system').map(t => ({
       action: t.action,
       from: t.from,                              // 数组 / '*'
       to: t.to,                                  // 字符串 / 映射 / null（前端据此判断是否旁路动作）
@@ -1523,7 +1581,8 @@ function buildMeta() {
 //   roleGuard 返 500 UNKNOWN_ROLE_GUARD），故必须同步删；verify-sys-meta 断言"所有非空 roleGuard ∈ 本集"，
 //   若哪里还残留旧字符串会立刻红灯。
 // C2.5 撤销·R2：+'intake_liaison_only'（仅受理人白名单·不含 admin·变更流 issue_reject 专用·判定见 index.js 引擎段）
-const KNOWN_ROLE_GUARDS = new Set(['admin', 'intake_liaison', 'creator_or_admin', 'intake_liaison_only']);
+// [超期自动暂缓 §五/§六] +'system'（仅后台扫描：模块私有调用凭据 ∧ 操作人=系统 ID）+'hold_source'（resume：按本轮暂缓来源判定）。
+const KNOWN_ROLE_GUARDS = new Set(['admin', 'intake_liaison', 'creator_or_admin', 'intake_liaison_only', 'system', 'hold_source']);
 
 // 受理排期改造 C3（codex C3 常规审 MED-1）：受理门动作运行期不变量集——**仅被 sysIssueTransition 引擎消费**（[3.5] 处校验）：
 //   这些经引擎流转的受理动作**仅当 intake_required=1 才可执行**（transitions.js:84「intake_required=1 才走」升级为引擎 fail-closed·

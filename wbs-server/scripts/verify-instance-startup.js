@@ -83,6 +83,9 @@ function unexpectedMigrationLines(out) {
 }
 const SCHED_SWEEP_LOG =/\[sys-expiry\] 周期扫描已排定/;
 const SCHED_VERIFY_LOG = /\[impl-objects\] 每日核验已排定/;
+// codex 626 L3：「关闭后台任务」分支用整份日志（到子进程退出）核对：任何带 [sys-overdue-hold] 前缀的行（排定 / 扫描完成 / 单张失败 / 调度失败 / 已停止 / 候选查询失败）都不应出现
+const HOLD_ANY_LOG = /\[sys-overdue-hold\]/;
+const SCHED_HOLD_LOG = /\[sys-overdue-hold\] 超期暂缓扫描已排定/;   // [超期自动暂缓 C2] 第二个扫描实例的排定信号，写法同 SCHED_SWEEP_LOG
 /** 在有界时间内等日志出现某模式；等不到返回 false（调用方据此判红，不当作通过） */
 async function waitForLog(rec, re, timeoutMs) {
     const t0 = Date.now();
@@ -693,6 +696,7 @@ if (process.env.PROBE_MODE === 'fetch') {
         const srvA = spawnServer(A, { port: portA, env: { DB_ENCRYPTION_KEY: 'short' } }); // 非法进程键：隔离模式必须忽略它
         const readyA = await waitReady(srvA, 90000);
         must(readyA.ready, `子进程在期限内就绪（端口 ${portA}，DB_ENCRYPTION_KEY=short 被忽略）`, `${readyA.reason}\n${tail(srvA, 25)}`);
+        let sysReadyA = false;
         if (readyA.ready) {
             const v = readyA.version;
             const pkg = require('../package.json');
@@ -726,6 +730,7 @@ if (process.env.PROBE_MODE === 'fetch') {
             const unexpectedA = unexpectedMigrationLines(srvA.out);
             must(sysReady && unexpectedA.length === 0, '模板已完全迁移：用例 1 实例的日志里没有迁移语句再执行（需求跟踪每次启动重建后补的 6 列除外）', unexpectedA.slice(0, 5).join('\n'));
             must(sysReady && !SCHED_SWEEP_LOG.test(srvA.out), '隔离默认：没有「[sys-expiry] 周期扫描已排定」（过期扫描未排定）', tail(srvA, 40));
+            sysReadyA = !!sysReady;
             must(!BG_TRACE.test(srvA.out), '隔离默认：日志中也没有扫描完成 / 每日核验痕迹（辅助）', tail(srvA, 40));
             const pvA = await probeImplVerify(portA, TEST_JWT_SECRET);
             must(pvA.status === 503 && pvA.json && pvA.json.code === 'VERIFY_DISABLED', '隔离默认：模型中心三端核验关闭（手动核验端点 503 VERIFY_DISABLED）', JSON.stringify(pvA));
@@ -734,6 +739,8 @@ if (process.env.PROBE_MODE === 'fetch') {
         must(!fs.existsSync(srvA.marker), '守卫未触发：没有试图打开测试临时根之外的库（用例 1）');
         await stopServer(srvA);
         must(srvA.exited && !pidAlive(srvA.pid), '子进程 A 已退出');
+        // codex 626 L3：在启动用例收尾检查整份日志（模块就绪、启动探测、直到进程退出）——隔离默认不排定、也没有任何扫描完成 / 失败痕迹
+        must(sysReadyA && srvA.exited && !SCHED_HOLD_LOG.test(srvA.out) && !HOLD_ANY_LOG.test(srvA.out), '隔离默认：整份日志（模块就绪、启动探测直到进程退出）里没有「[sys-overdue-hold]」任何行——没有排定、没有扫描完成 / 失败（超期暂缓扫描未排定）', tail(srvA, 40));
         const idAfterA = await instanceDb.checkInstanceIdentity(A.dbFile, { expectedInstance: A.id, expectedParent: A.parent });
         must(idAfterA.ok, '运行后库内身份仍一致（服务没有改写它）', JSON.stringify(idAfterA));
         const checkoutAfterA = snapshotCheckout();
@@ -755,6 +762,8 @@ if (process.env.PROBE_MODE === 'fetch') {
             //   下面 60 秒上限只是给“排定日志出现得晚”留余量；迁移一旦失败，等多久都救不回来（日志不会再出现），所以保留 60 秒不是为了容错，而是让这种情形以明确的“等不到”判红而不是挂起。
             const schedSweep = await waitForLog(srvB, SCHED_SWEEP_LOG, 60000);
             must(schedSweep, '对照组：出现「[sys-expiry] 周期扫描已排定」（证明用例 1 里的「没有该行」不是正则写偏）', tail(srvB, 40));
+            const schedHold = await waitForLog(srvB, SCHED_HOLD_LOG, 60000);
+            must(schedHold, '对照组：出现「[sys-overdue-hold] 超期暂缓扫描已排定」（证明用例 1 里的「没有该行」不是正则写偏）', tail(srvB, 40));
             const unexpectedB = unexpectedMigrationLines(srvB.out);
             must(unexpectedB.length === 0, '模板已完全迁移：用例 2 实例的日志里同样没有迁移语句再执行', unexpectedB.slice(0, 5).join('\n'));
             const schedVerify = await waitForLog(srvB, SCHED_VERIFY_LOG, 60000);
@@ -765,6 +774,71 @@ if (process.env.PROBE_MODE === 'fetch') {
         must(!fs.existsSync(srvB.marker), '守卫未触发（用例 2）');
         await stopServer(srvB);
         must(srvB.exited && !pidAlive(srvB.pid), '子进程 B 已退出');
+
+        // ======================= 2b. 超期暂缓写入开关：经真实 server.js 进程验证（C4 H1，codex 628）=======================
+        //   verify-sys-overdue-hold.js 的 C2-13 只对 server.js 里的换算表达式求值、再给模块注入布尔值；这里把「环境变量 → server.js 换算 → 模块 deps → 启动补扫是否写库」
+        //   整条链放到真实进程上：库里预置一张确定到期、会被暂缓的单（待验证、进入时间 2000-01-01、有一名有效在册开发、无授权、无批次），
+        //   以 SYS_OVERDUE_HOLD_WRITE = 缺失 / 空串 / 'true' / '1' 各起一个后台任务开启的隔离实例（SDH_BACKGROUND_JOBS=on，仍是隔离模式、外部调用走替身）。
+        //   四组都从启动日志核对：启动补扫确实执行（完成日志带 startup: true）、日志里的写入参数与本组一致、该单被分类为「会暂缓」（willHold: 1）；
+        //   前三组该单整行、流水、在册行逐列不变（committed: 0）；'1' 组恰被暂缓一次。.env 由预加载脚本注入为一行注释，保证写入参数只来自进程环境变量，不受开发机本地 .env 影响。
+        section('2b 超期暂缓写入开关：SYS_OVERDUE_HOLD_WRITE 缺失 / 空串 / true / 1 经真实服务入口的启动补扫');
+        {
+            const OHW_ID = 9001;
+            const ohwSeed = [
+                `INSERT INTO sys_issues (id, type, status, priority, title, description, system_name, source, created_by, created_by_name, assigned_to, assigned_to_name, intake_required, creator_notify_status, creator_notified_at, creator_notify_message_key, creator_notify_error, creator_read_at, creator_notify_sent_by, blocked, blocked_reason, blocked_at) VALUES (${OHW_ID}, 'feature', '待验证', 'P2', '写入开关真实入口夹具', '合成数据', 'BMS', '内部', 1, '管理员', NULL, NULL, 1, 'sent', '2000-01-02 03:04:05', 'mk-夹具', 'err-夹具', '2000-01-03 00:00:00', 1, 1, '夹具受阻', '2000-01-01 00:00:00');`,
+                `INSERT INTO sys_issue_dev_assignees (issue_id, user_id, user_name, is_primary, dev_status) VALUES (${OHW_ID}, 5, '开发', 0, 'code_submitted');`,
+                `INSERT INTO sys_issue_timeline (issue_id, event_type, from_status, to_status, summary, action_code, operator_id, operator_name, created_at) VALUES (${OHW_ID}, 'status_change', '开发中', '待验证', '夹具：进入待验证', NULL, 1, '管理员', '2000-01-01 00:00:00');`,
+            ].join('\n');
+            const snapOhw = async (dbFile) => JSON.stringify({
+                issue: await readonlyAll(dbFile, `SELECT * FROM sys_issues WHERE id=${OHW_ID}`),
+                timeline: await readonlyAll(dbFile, `SELECT * FROM sys_issue_timeline WHERE issue_id=${OHW_ID} ORDER BY id`),
+                roster: await readonlyAll(dbFile, `SELECT * FROM sys_issue_dev_assignees WHERE issue_id=${OHW_ID} ORDER BY id`),
+            });
+            const groups = [
+                ['缺失', undefined, false],
+                ['空串', '', false],
+                ["'true'（代表性非 '1' 值）", 'true', false],
+                ["'1'", '1', true],
+            ];
+            for (const [label, value, expectWrite] of groups) {
+                const W = makeInstance('ohw');
+                await prepareDb(W, { extra: ohwSeed });
+                const before = await snapOhw(W.dbFile);
+                const portW = await pickPort();
+                const srvW = spawnServer(W, { port: portW, envInject: '# 写入开关用例：.env 不提供任何取值\n', env: { SDH_BACKGROUND_JOBS: 'on', DB_ENCRYPTION_KEY: '', SYS_OVERDUE_HOLD_WRITE: value } });
+                const readyW = await waitReady(srvW, 90000);
+                must(readyW.ready, `[写入开关 ${label}] 实例就绪（后台任务开启）`, `${readyW.reason}\n${tail(srvW, 25)}`);
+                let done = false;
+                if (readyW.ready) {
+                    must(await waitForLog(srvW, SCHED_HOLD_LOG, 60000), `[写入开关 ${label}] 出现「超期暂缓扫描已排定」`, tail(srvW, 30));
+                    done = await waitForLog(srvW, /\[sys-overdue-hold\] 超期暂缓扫描完成/, 90000);
+                    must(done, `[写入开关 ${label}] 启动补扫已执行（出现「超期暂缓扫描完成」）`, tail(srvW, 40));
+                    // C4 629 预筛 LOW-3：不再固定睡 1500 毫秒——库快照在子进程退出（stopServer 并核 exited）之后才读（831 行），那时写盘已完成；完成日志本身在本轮提交之后才打印。
+                }
+                const schedLine = (/\[sys-overdue-hold\] 超期暂缓扫描已排定[^\n]*/.exec(srvW.out) || [''])[0];
+                const doneIdx = srvW.out.indexOf('[sys-overdue-hold] 超期暂缓扫描完成');
+                const doneText = doneIdx >= 0 ? srvW.out.slice(doneIdx, doneIdx + 1500) : '';
+                const pick = (re) => { const m = re.exec(doneText); return m ? m[1] : null; };
+                const wantW = String(expectWrite);
+                must(new RegExp(`write: ${wantW}\\b`).test(schedLine), `[写入开关 ${label}] 排定日志里的写入参数 write: ${wantW}`, schedLine);
+                must(pick(/startup: (\w+)/) === 'true', `[写入开关 ${label}] 完成日志标记为启动补扫（startup: true）`, doneText.slice(0, 400));
+                must(pick(/writeEnabled: (\w+)/) === wantW, `[写入开关 ${label}] 完成日志里的写入参数与本组一致（writeEnabled: ${wantW}）`, doneText.slice(0, 400));
+                must(pick(/willHold: (\d+)/) === '1', `[写入开关 ${label}] 预置的到期单被分类为「会暂缓」（willHold: 1，证明不写是开关挡的、不是没认出来）`, doneText.slice(0, 600));
+                must(pick(/committed: (\d+)/) === (expectWrite ? '1' : '0'), `[写入开关 ${label}] 本轮提交数 committed: ${expectWrite ? 1 : 0}`, doneText.slice(0, 900));
+                await stopServer(srvW);
+                must(srvW.exited && !pidAlive(srvW.pid), `[写入开关 ${label}] 子进程已退出`);
+                must(!fs.existsSync(srvW.marker), `[写入开关 ${label}] 守卫未触发`);
+                const after = await snapOhw(W.dbFile);
+                if (!expectWrite) {
+                    must(after === before, `[写入开关 ${label}] 该单整行（含 6 个通知列与受阻字段）、流水、在册行逐列不变`, after === before ? '' : `before=${before.slice(0, 400)}\nafter=${after.slice(0, 400)}`);
+                } else {
+                    const rowsW = await readonlyAll(W.dbFile, `SELECT status FROM sys_issues WHERE id=${OHW_ID}`);
+                    const holdsW = await readonlyAll(W.dbFile, `SELECT * FROM sys_issue_timeline WHERE issue_id=${OHW_ID} AND action_code='hold'`);
+                    must(rowsW[0] && rowsW[0].status === '已暂缓' && holdsW.length === 1 && holdsW[0].from_status === '待验证' && holdsW[0].to_status === '已暂缓' && holdsW[0].operator_name === '系统',
+                        `[写入开关 ${label}] 该单恰被暂缓一次（主表状态已暂缓 + 恰一条 hold 流水：待验证 → 已暂缓、操作人系统）`, JSON.stringify({ rowsW, holdsW }).slice(0, 600));
+                }
+            }
+        }
 
         // ======================= 3. 拒绝启动 =======================
         section('3 拒绝启动（带陷阱：打开业务库 / 监听即写标记并退出）');
@@ -911,6 +985,7 @@ if (process.env.PROBE_MODE === 'fetch') {
             const srvE = spawnServer(E, { port: portE, env: { DB_ENCRYPTION_KEY: REAL_KEY } });   // 进程里放着「真」键：隔离实例必须忽略它
             const readyE = await waitReady(srvE, 90000);
             must(readyE.ready, `外部调用闸实例就绪（端口 ${portE}）`, `${readyE.reason || ''}\n${tail(srvE, 25)}`);
+            let sysReadyE = false;   // C4 LOW-3：系统迭代模块「就绪」日志已出现——「没有排定」类判据必须在它之后才有判别力（#73 与超期暂缓扫描都在该模块就绪点排定）
             if (readyE.ready) {
                 must(readyE.version.mode === 'isolated' && readyE.version.external === 'stub' && readyE.version.background === 'off', '/api/version：isolated / stub / off', JSON.stringify(readyE.version));
 
@@ -970,13 +1045,17 @@ if (process.env.PROBE_MODE === 'fetch') {
                 // ---- 周期任务关闭，但启动期一次性维护照常 ----
                 const recalc = await waitForLog(srvE, /\[impl-objects\] norm_v1 重算完成：扫描 1 行，更新 1 行/, 60000);
                 must(recalc, '周期任务关闭（background=off）下，模型中心启动期的一次性 norm_v1 重算照常执行（扫描 1 行，更新 1 行）', tail(srvE, 30));
-                must(!SCHED_VERIFY_LOG.test(srvE.out) && !SCHED_SWEEP_LOG.test(srvE.out), '两个周期任务都没有排定（没有「每日核验已排定」「周期扫描已排定」）', tail(srvE, 30));
+                sysReadyE = await waitForLog(srvE, SYS_READY_LOG, 90000);
+                must(sysReadyE, '周期任务关闭（background=off）：系统迭代模块就绪日志已出现（之后核「没有排定」才不是赶在排定点之前看日志）', tail(srvE, 30));
+                must(sysReadyE && !SCHED_VERIFY_LOG.test(srvE.out) && !SCHED_SWEEP_LOG.test(srvE.out), '两个周期任务都没有排定（没有「每日核验已排定」「周期扫描已排定」）', tail(srvE, 30));
                 const pvE = await probeImplVerify(portE, TEST_JWT_SECRET);
                 must(pvE.status === 503 && pvE.json && pvE.json.code === 'VERIFY_DISABLED', '三端核验关闭（手动核验端点 503 VERIFY_DISABLED）', JSON.stringify(pvE));
             }
             must(!fs.existsSync(srvE.marker), '守卫未触发：没有打开测试根之外的库、没有监听其他端口、没有向非回环地址发起连接 / fetch（用例 5）', fs.existsSync(srvE.marker) ? fs.readFileSync(srvE.marker, 'utf8') : '');
             await stopServer(srvE);
             must(srvE.exited && !pidAlive(srvE.pid), '外部调用闸实例已退出');
+            // codex 626 L3：用例收尾核整份日志（到进程退出），background=off 下超期暂缓扫描不排定、也没有扫描完成 / 失败痕迹
+            must(sysReadyE && srvE.exited && !SCHED_HOLD_LOG.test(srvE.out) && !HOLD_ANY_LOG.test(srvE.out), '周期任务关闭（background=off）：整份日志（直到进程退出）里没有「[sys-overdue-hold]」任何行——超期暂缓扫描没有排定、没有扫描完成 / 失败', tail(srvE, 30));
             const implAfter = await readonlyAll(E.dbFile, "SELECT hash_algo, reg_hash FROM model_impl_objects WHERE obj_name = 'sdh_s1b_probe'");
             must(implAfter.length === 1 && implAfter[0].hash_algo === 'norm_v1' && implAfter[0].reg_hash && implAfter[0].reg_hash !== 'raw-old-hash', '一次性重算的结果落库：hash_algo = norm_v1、reg_hash 已重算', JSON.stringify(implAfter));
             const idAfterE = await instanceDb.checkInstanceIdentity(E.dbFile, { expectedInstance: E.id, expectedParent: E.parent });

@@ -17280,10 +17280,15 @@ const sysIterModule = require('./routes/sys-iteration')({
   //   verify 体系进程内自建 app 不传本字段 ⇒ 模块内缺省启用（测试生态零改动）；生产由本行显式注入，
   //   忘配 env 的失败方向=禁用（对"暂不上线"诉求 fail-closed）。两步化上线时生产 .env 置 1 开启。
   fastlaneAuthorizeEnabled: process.env.SYS_FASTLANE_ENABLE === '1',
+  // [超期自动暂缓 方案 v1.5 §八第 5、6 点] 第二个扫描实例（待验证 / 待上线超期自动暂缓）：扫描启用；写入参数只有 .env 的
+  //   SYS_OVERDUE_HOLD_WRITE 严格等于 '1' 才写（缺失 / 空 / 其他值 = 关，只计数不写库；启动时读一次，切换须重启）。
+  //   隔离实例的关闭由下面展开里的 overdueHoldSweepEnabled: false 覆盖（展开必须在最后）。
+  overdueHoldSweepEnabled: true,
+  overdueHoldWriteEnabled: process.env.SYS_OVERDUE_HOLD_WRITE === '1',
   expirySweepEnabled: true, // #73: schema ready starts catch-up and daily 08:00 expiry, even if new authorization is disabled.
   // [#106 S1a] 隔离实例默认关闭周期任务（SDH_BACKGROUND_JOBS=on 才开）。正常模式展开空对象，上面的 true 原样生效；
   //   刻意不改写上一行的字面量 true（verify-sys-expiry-sweep-lifecycle 静态解析它）。
-  ...(INSTANCE_CONFIG.background === 'on' ? {} : { expirySweepEnabled: false }),
+  ...(INSTANCE_CONFIG.background === 'on' ? {} : { expirySweepEnabled: false, overdueHoldSweepEnabled: false }),
 });
 app.use('/api', sysIterModule.router);
 

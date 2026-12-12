@@ -572,6 +572,9 @@ console.log('\n═══ [XSS-406-L1] 编号值插入 HTML 属性/onclick 前必
     function siReleaseScheduleBadgeHtml() { return ''; }
     function siTechLeadNotifyBadgeHtml() { return ''; }
     function siHeldDaysHtml() { return ''; }
+    // [超期自动暂缓 C3] 列表行模板与详情头部新增的两个暂缓徽章 helper——本沙箱只验派生编号显示，空实现打桩（同上）。
+    function siHoldAutoHtml() { return ''; }
+    function siHoldNoteDaysHtml() { return ''; }
     function isAdmin() { return true; }
     let __capturedHtml = null;
     const document = {
@@ -676,6 +679,9 @@ console.log('\n═══ [407-L1] siSafeIdAttr 契约收紧：空串/布尔/十�
     function siReleaseScheduleBadgeHtml() { return ''; }
     function siTechLeadNotifyBadgeHtml() { return ''; }
     function siHeldDaysHtml() { return ''; }
+    // [超期自动暂缓 C3] 列表行模板与详情头部新增的两个暂缓徽章 helper——本沙箱只验派生编号显示，空实现打桩（同上）。
+    function siHoldAutoHtml() { return ''; }
+    function siHoldNoteDaysHtml() { return ''; }
     function isAdmin() { return true; }
     let __capturedHtml = null;
     const document = {

@@ -75,7 +75,10 @@ class MainStatusGuardError extends Error {
 //       ROUTE_KINDS 数组条目数不变，"进已上线入口计数"的沿革记录得以延续（只是这一条入口换了具体走法）。
 //   新名 `FAST_RELEASE_CONFIRM`：不再叫"DIRECT"（不再是"直接跳过"语义，两步化的核心正是"不再直接"——
 //   先挂牌再由值班执行人确认），改叫"CONFIRM"精确对应新机制的动作本质（执行人确认后触发翻牌）。
-const ROUTE_KINDS = ['CREATE', 'ADMIN_TRANSITION', 'GATE', 'RELEASE', 'RESET', 'NO_COMMIT_ONLINE', 'FAST_RELEASE_CONFIRM'];
+// ⭐ [超期自动暂缓 方案 v1.5 §五第 6 点] 第 8 种 routeKind：OVERDUE_HOLD——后台扫描的自动暂缓，只服务一条边
+//   「待验证 / 待上线 → 已暂缓」、action 恒 'overdue_hold'。按「一个 routeKind 对应一条边」的惯例单独登记，
+//   不放宽 ADMIN_TRANSITION（ADMIN_TRANSITION 反向拒绝 action='overdue_hold'，见该分支）。
+const ROUTE_KINDS = ['CREATE', 'ADMIN_TRANSITION', 'GATE', 'RELEASE', 'RESET', 'NO_COMMIT_ONLINE', 'FAST_RELEASE_CONFIRM', 'OVERDUE_HOLD'];
 const RELEASE_ACTION_KINDS = ['publish', 'hotfix', 'execute'];
 
 // 白名单外 / 边非法 / 未知状态 → 409（状态机排他冲突，方案 §10）。
@@ -113,6 +116,8 @@ const ALLOWED_TARGET_FAMILIES = {
   //   action 名与业务准入判据（本 routeKind 靠先行上线执行人集合全员 done，非 evaluateNoCommitDirectOnline
   //   四条件），由 ① 层单独钉死。
   FAST_RELEASE_CONFIRM: ['RELEASE'],
+  // [超期自动暂缓 §五第 6 点] 自动暂缓只写「已暂缓」，「已暂缓」归 D_PRE 族（status-families.js）。
+  OVERDUE_HOLD: ['D_PRE'],
 };
 
 // H1（91 号审）：RELEASE 的 action×actionKind 合法配对（开发计划 §2.5——publish=变更流 publish 动作／
@@ -126,10 +131,11 @@ const RELEASE_ACTION_ACTIONKIND_PAIRS = {
 /**
  * assertMainStatusTransition —— 不变量 7 三层组合的统一入口。
  * @param {object} p
- * @param {'CREATE'|'ADMIN_TRANSITION'|'GATE'|'RELEASE'|'RESET'|'NO_COMMIT_ONLINE'|'FAST_RELEASE_CONFIRM'} p.routeKind
+ * @param {'CREATE'|'ADMIN_TRANSITION'|'GATE'|'RELEASE'|'RESET'|'NO_COMMIT_ONLINE'|'FAST_RELEASE_CONFIRM'|'OVERDUE_HOLD'} p.routeKind
  * @param {string|null} p.action - CREATE 固定 'create'；ADMIN_TRANSITION 传 findTransition 解析出的具名 action
  *   （accept/resume/schedule/close/...）；RELEASE 传实际 action（publish/execute-release，供上层记录，本函数
- *   校验用 actionKind 不用这个字段）；GATE 恒 null，本函数强制校验其为 null（合成边，无统一动作码）。
+ *   校验用 actionKind 不用这个字段）；GATE 恒 null，本函数强制校验其为 null（合成边，无统一动作码）；
+ *   OVERDUE_HOLD 恒 'overdue_hold'（ADMIN_TRANSITION 反过来拒绝 'overdue_hold'）。
  * @param {'publish'|'hotfix'|'execute'|null} p.actionKind - 仅 RELEASE 必填三值枚举，其余 routeKind 必须为 null。
  * @param {string} p.issueType
  * @param {string|null} p.before - CREATE 专属 null；其余 routeKind 必须是该 issueType 的已知状态。
@@ -168,6 +174,10 @@ function assertMainStatusTransition(p) {
     if (action !== 'create') reject409(`CREATE routeKind 的 action 必须固定为 'create'，实际=${action}`);
   } else if (routeKind === 'ADMIN_TRANSITION') {
     if (typeof action !== 'string' || !action) reject409('ADMIN_TRANSITION 必须传 findTransition 解析出的具名 action（resume 亦须传 action="resume"）');
+    // [超期自动暂缓 §五第 6 点] 自动暂缓只走 OVERDUE_HOLD——不让它借 ADMIN_TRANSITION 的 findTransition 通用分支放行。
+    if (action === 'overdue_hold') reject409('overdue_hold 只能以 OVERDUE_HOLD routeKind 校验（不放宽 ADMIN_TRANSITION）');
+  } else if (routeKind === 'OVERDUE_HOLD') {
+    if (action !== 'overdue_hold') reject409(`OVERDUE_HOLD routeKind 的 action 必须固定为 'overdue_hold'（本入口只服务"超期自动暂缓"这一条边），实际=${action}`);
   } else if (routeKind === 'NO_COMMIT_ONLINE') {
     // [C9] 本 routeKind 只服务一条边，action 恒为 'accept'——传别的一律拒（fail-closed，防调用方误用本
     //   入口给其它动作开后门；"只允许一条边"这条限制在下方 ① 层还会再校一次 before→after，两层都不放松）。
@@ -268,10 +278,18 @@ function assertMainStatusTransition(p) {
       //   已作废/已关闭 等非活跃终态（familyOfStatus 只按族分类，不管"是不是暂缓前可能停留的活跃态"）。
       //   "暂缓恢复"的语义只能回到暂缓前的活跃态，唯一权威来源=该 issue_type 的 hold transition 的 from
       //   集合（transitions.js 单一定义，禁在此处硬编码复制第二份"活跃态"清单——写读同源）。
+      // ⭐ [超期自动暂缓 方案 v1.5 §十四·R0 第 4 项] 静态集合 = 本类型 hold.from ∪ overdue_hold.from：
+      //   自动暂缓于待验证 / 待上线的 bug 单恢复时，目标不在 bug 的 hold.from（只有处理中）里，只认 hold.from
+      //   会把它拒掉。本守卫只做静态可达；按暂缓来源分开的目标校验（自动 → overdue_hold.from、手动 → hold.from，
+      //   不取并集）在引擎 resolveResumeTargetInTxn。
       const holdTransition = T.transitionsForType(issueType).find(t => t.action === 'hold');
-      const legalResumeTargets = (holdTransition && Array.isArray(holdTransition.from)) ? holdTransition.from : [];
+      const overdueHoldTransition = T.transitionsForType(issueType).find(t => t.action === 'overdue_hold');
+      const legalResumeTargets = [
+        ...((holdTransition && Array.isArray(holdTransition.from)) ? holdTransition.from : []),
+        ...((overdueHoldTransition && Array.isArray(overdueHoldTransition.from)) ? overdueHoldTransition.from : []),
+      ];
       if (!legalResumeTargets.includes(after)) {
-        reject409(`resume 目标「${after}」不在合法恢复态集合内（issue_type=${issueType} 的 hold.from=${JSON.stringify(legalResumeTargets)}）`);
+        reject409(`resume 目标「${after}」不在合法恢复态集合内（issue_type=${issueType} 的 hold.from ∪ overdue_hold.from=${JSON.stringify(legalResumeTargets)}）`);
       }
       // resume 的真实目标态由调用方查 timeline 动态解析（"暂缓前处于哪个活跃态"）——本函数拿不到 timeline，
       //   只做静态可达性检查：after 已确认落在 hold.from 白名单内，这里只需求出其所属族（可能是
@@ -354,6 +372,17 @@ function assertMainStatusTransition(p) {
       reject409(`FAST_RELEASE_CONFIRM 边非法：${before}→${after}（仅允许 ${verifyStatus}→已上线·先行上线执行确认翻牌）`);
     }
     afterFamily = 'RELEASE';
+  } else if (routeKind === 'OVERDUE_HOLD') {
+    // [超期自动暂缓 §五第 6 点] 唯一合法边：本类型 overdue_hold.from（待验证 / 待上线）→ 已暂缓。
+    //   from 集合读 transitions.js 的 overdue_hold 条目（写读同源，不在此硬编码第二份）。
+    //   目标另外钉死为「已暂缓」（codex 622 LOW）：不只跟着转换表走，转换表里的目标被误改成同族别的状态
+    //   （如待指派）时守卫照样拒绝。
+    const overdueHoldTransition = T.transitionsForType(issueType).find(t => t.action === 'overdue_hold');
+    const overdueFrom = (overdueHoldTransition && Array.isArray(overdueHoldTransition.from)) ? overdueHoldTransition.from : [];
+    if (!(overdueFrom.includes(before) && after === '已暂缓' && after === overdueHoldTransition.to)) {
+      reject409(`OVERDUE_HOLD 边非法：${before}→${after}（仅允许 ${overdueFrom.join('/') || '(无)'}→已暂缓）`);
+    }
+    afterFamily = SF.familyOfStatus(issueType, after);
   } else if (routeKind === 'RELEASE') {
     // Step0-2 回填：RELEASE 三 actionKind 边均=待上线→已上线（进已上线的**批次侧**入口；C9 起另有
     //   NO_COMMIT_ONLINE 一条免上线直翻边，两者是"进已上线"的全部明示入口，见文件头 ROUTE_KINDS 注释）。

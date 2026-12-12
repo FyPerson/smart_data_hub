@@ -69,7 +69,9 @@ const {fakeTimers}=require('./verify-sys-expiry-sweep-scheduler');
   const id=await g.seed();let failRollback=true;
   g.hooks.beforeRun=async sql=>{if(sql.includes('UPDATE sys_issues SET fast_release_auth_by'))throw Error('expiry write failed');if(sql==='ROLLBACK'&&failRollback){failRollback=false;throw Error('rollback not confirmed');}};
   await g.mod._internals.expirySweep.runNow();delete g.hooks.beforeRun;
-  check('回滚未确认停扫并留错误日志',g.mod._internals.expirySweep.status().halted&&g.logs.some(l=>l.level==='error'&&String(l.args[0]).includes('回滚未确认')));
+  check('回滚未确认停扫并留错误日志',g.mod._internals.expirySweep.status().halted&&g.logs.some(l=>l.level==='error'&&l.args[0]==='[系统迭代 #73] 回滚未确认，停止后台扫描，需检查连接并重启'));
+  const failedLog=g.logs.find(l=>l.level==='error'&&l.args[0]==='[系统迭代 #73] 授权到期扫描失败');
+  check('回滚未确认时单张失败日志带该单 ID 且 message 为原异常原文（C6 631 M1）',!!failedLog&&failedLog.args[1].issueId===id&&failedLog.args[1].message==='expiry write failed');
   await g.rawRun('ROLLBACK');check('夹具独占连接人工恢复后原数据保留',!!(await g.get('SELECT fast_release_auth_at FROM sys_issues WHERE id=?',[id])).fast_release_auth_at);
  }finally{await g.stop();}
  const stoppedTimers=fakeTimers();const h=await start({enabled:true,timers:stoppedTimers,stopBeforeReady:true});

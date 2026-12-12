@@ -39,6 +39,11 @@ const FRONTEND_DERIVED = {
   // [追加批·M2] 48h 圈红判据收归后端——同 online_source_kind 一样是列表端点逐行 computed（非 SELECT
   //   原始列），随响应体下发；前端 siPostAcceptFlagHtml 改读此字段，不再自算浏览器本地时区。
   post_release_accept_overdue: '后端列表端点逐行 isPostReleaseAcceptOverdue(r) 派生，随响应下发；48h 圈红判据权威在后端（与写入 released_at 同进程同时区，避免前端跨时区误判）',
+  // [超期自动暂缓 C3·D-C3-2] 三个字段同上：列表端点逐行 deriveHoldDisplay(r) 派生（输入是 SELECT 里 OH.HOLD_DISPLAY_COLUMNS_SQL 的六个辅助列，
+  //   用完即删、不下发），随响应下发；「自动」标记与备注天数（siHoldAutoHtml / siHoldNoteDaysHtml）只认这三个派生字段，不读辅助列。
+  hold_auto: '后端列表端点逐行 deriveHoldDisplay(r) 派生（经 classifyHoldSource，与恢复权限同一判定），随响应下发；「自动」标记只认此派生字段',
+  hold_note_start_kind: '后端列表端点逐行 deriveHoldDisplay(r) 派生（note / anchor / unavailable / null），随响应下发；备注天数文案分支只认此字段',
+  hold_note_start_at: '后端列表端点逐行 deriveHoldDisplay(r) 派生（起点写入时间），随响应下发；备注天数由前端按本地日期相减',
 };
 
 // ── 取前端列表行渲染路径消费的字段 ──────────────────────────────

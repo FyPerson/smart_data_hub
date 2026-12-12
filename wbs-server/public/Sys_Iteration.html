@@ -2720,6 +2720,32 @@
             return `<span class="si-flag" style="color:#b45309">已暂缓 ${days} 天</span>`;
         } catch (e) { return ''; }
     }
+    // [超期自动暂缓 C3·D-C3-3·方案 §十] 「自动」小标记：后端 hold_auto（同一个 classifyHoldSource 判定；判断不了不显示）。
+    //   颜色用蓝，避开红色（红色留给超期天数）。上面的 siHeldDaysHtml 一字不动（用户 12-10 定）。
+    function siHoldAutoHtml(status, holdAuto) {
+        if (status !== '已暂缓' || holdAuto !== true) return '';
+        return `<span class="si-flag" style="color:#0369a1" title="超过 7 天未处理，系统自动暂缓">自动</span>`;
+    }
+    // [C3] 暂缓备注天数：kind 与起点由后端给（hold_note_start_kind / hold_note_start_at，列表与详情同一份派生），天数在前端按本地日期算。
+    //   日期解析与取整原样照抄 siHeldDaysHtml（前 10 位、本地日期、Math.round、负数夹 0）。
+    //   kind：'note' → 「备注 N 天前」；'anchor' → 「本轮未写备注 · N 天」（从暂缓记录起算）；其余取值（含 'unavailable'）或起点解析失败 → 「备注天数无法计算」。
+    //   N > 7 标红（si-flag blocked 的红色），否则灰色。
+    function siHoldNoteDaysHtml(status, kind, startAt) {
+        if (status !== '已暂缓' || !kind) return '';
+        const unavailable = `<span class="si-flag unsched">备注天数无法计算</span>`;
+        if (kind !== 'note' && kind !== 'anchor') return unavailable;
+        try {
+            const m = String(startAt || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+            if (!m) return unavailable;
+            const start = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+            const now = new Date();
+            const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+            const diff = Math.round((today - start) / 86400000);
+            const days = diff < 0 ? 0 : diff;
+            const text = kind === 'note' ? `备注 ${days} 天前` : `本轮未写备注 · ${days} 天`;
+            return `<span class="si-flag ${days > 7 ? 'blocked' : 'unsched'}">${text}</span>`;
+        } catch (e) { return unavailable; }
+    }
     // [待上线可见性 20260812 v1.0·§3.1/D2/D3/D4] 「待上线」单的批次归属 flag——两态**互斥**，单函数出口。
     //   业务缺口：执行人移单只清 release_id、status 保持「待上线」不变，于是"被移出"和"从未排期"两种
     //   单在列表里长得一模一样，建单人看不出自己的单已被人拿下来（生产 #12/#22 正是这两种成因）。
@@ -3281,7 +3307,10 @@
                 siFastlaneAuthFlagHtml(i) +
                 siFastlaneFlagHtml(i) +
                 siTechLeadNotifyBadgeHtml(i) +
-                siHeldDaysHtml(i.status, i.last_held_at);
+                siHeldDaysHtml(i.status, i.last_held_at) +
+                // [超期自动暂缓 C3·方案 §十一] 「已暂缓 N 天」之后依次：自动标记、备注天数（红 / 灰由天数 > 7 决定）
+                siHoldAutoHtml(i.status, i.hold_auto) +
+                siHoldNoteDaysHtml(i.status, i.hold_note_start_kind, i.hold_note_start_at);
             // [S13·§15.3 矩阵行2] 血缘徽章子编号——origin_issue_id 是直接父的真实 id（非族根），查得到父行
             //   就经 siIssueDisplayNo 取它自己的展示号（父若本身是派生单→子编号；父是根单→#根，两者
             //   都由 siIssueDisplayNo 一处判断，本处不重复分叉）；查不到原样回退真实 id（缺根降级同款克制）。
@@ -3782,7 +3811,10 @@
             //   前两处=列表行/详情 kv「返工」行），列表有徽章而抽屉头没有会造成点进即消失的观感断层。
             (Number(iss.return_count) > 0 ? `<span class="si-flag returned">· 打回×${Number(iss.return_count)}</span>` : '') +
             (iss.reopen_count ? `<span class="si-flag reopen">· 返工×${iss.reopen_count}</span>` : '') +
-            (iss.blocked ? `<span class="si-flag blocked">· 受阻中</span>` : '');
+            (iss.blocked ? `<span class="si-flag blocked">· 受阻中</span>` : '') +
+            // [超期自动暂缓 C3·方案 §十一] 详情头部：已暂缓时加「自动」标记与备注天数（与列表同一对渲染函数；详情不加「已暂缓 N 天」）
+            siHoldAutoHtml(iss.status, iss.hold_auto) +
+            siHoldNoteDaysHtml(iss.status, iss.hold_note_start_kind, iss.hold_note_start_at);
 
         // ⭐ 角色权限重构 v2.1 §6（S5 通知手动化·D4）：技术负责人通知未发送/失败红条——漏发不能只靠详情页
         //   红条被发现（本身也是兜底信号，见列表徽章 siNotifyBadgeHtml）。条件=待受理 ∧ 有活动轮 ∧
@@ -6676,6 +6708,9 @@
                 if (!(isAdminUser || isBoundLiaisonUser || unboundClaim)) continue;
             }
             else if (SI_CREATOR_ACTIONS.has(a)) { if (!(isAdminUser || isCreatorUser)) continue; }               // resubmit_intake/edit_in_revision = admin∨建单人
+            // [超期自动暂缓 C3·D-C3-4·方案 §六第 7 点] 恢复按钮只认后端详情下发的 can_resume（已暂缓 ∧ 恢复权限判定通过：
+            //   管理员 / 自动暂缓的建单人与有效在册开发）；管理员也走它（不在暂缓的单本来没有 resume 动作）。前端是 UI 镜像，真闸在后端。
+            else if (a === 'resume') { if (!iss.can_resume) continue; }
             else if (!isAdminUser && !liaisonAction) continue;   // change_intake_mode + 其余 admin 动作 = 仅 admin
 
             // ⭐ 角色权限重构 C0（codex 复审 MED-3）：change_intake_mode **整体下线**——受理门已焊死为全类型必经，
@@ -8460,12 +8495,16 @@
     function siModalResume(iss) {
         const key = 'resume-spec';
         siPickerReset(key);
+        // C5 F1·C-2：spec 附件上传只许协调人（管理员 ∨ 本单对接人，后端 POST /sys-issues/:id/attachments 的 isCoordinator 判定）；
+        //   建单人 / 在册开发（超期自动暂缓起也能恢复）选了附件只会上传失败还被提示去详情页补传，所以非协调人不渲染「补充证据材料」这一组，
+        //   弹窗只有「重启原因」。判定与页面里其余协调人入口同一写法（isAdmin() || isSiBoundLiaison(iss)，如 :5676），不新造；管理员 / 对接人弹窗不变。
+        const canUploadSpec = isAdmin() || isSiBoundLiaison(iss);
         siModal('重启 ' + siIssueDisplayNoById(iss.id), [
             fTextarea('reason', '重启原因', '', true, '必填，trim 后非空'),
-            { k: null, html: `<div class="u-form-group"><label>补充证据材料（选填，图片/PDF/Excel/Word/csv/txt/md 单个≤20MB，压缩包 zip/rar/7z 单个≤50MB，最多5个）</label>
+            ...(canUploadSpec ? [{ k: null, html: `<div class="u-form-group"><label>补充证据材料（选填，图片/PDF/Excel/Word/csv/txt/md 单个≤20MB，压缩包 zip/rar/7z 单个≤50MB，最多5个）</label>
                 ${siFilePickerHtml(key, '选择文件')}
                 <div class="u-hint">证据非强制：两步链下上传失败不影响重启本身生效，失败会提示到详情页补传。</div></div>`
-            },
+            }] : []),
         ], async v => {
             const reason = (v.reason || '').trim();
             if (!reason) { showToast('重启原因必填', 'error'); return false; }

@@ -675,7 +675,15 @@ section('C AES 纯函数与 server.js 原实现逐字节同口径');
     must(/const UPLOAD_DIR = INSTANCE_CONFIG\.uploadDir;/.test(src) && /const ARCHIVE_DIR = INSTANCE_CONFIG\.archiveDir;/.test(src), 'UPLOAD_DIR / ARCHIVE_DIR 取自实例配置');
     must(!/^const (DB_FILE|UPLOAD_DIR|ARCHIVE_DIR) = path\.join\(__dirname/m.test(src), '旧的三处写死路径定义已删除');
     must(/const PORT = parseInt\(process\.env\.PORT \|\| '3000'\);/.test(src) && src.indexOf("const PORT = parseInt") < posDotenv, 'PORT 仍在 dotenv 之前读取（读取顺序不变）');
-    must(/\.\.\.\(INSTANCE_CONFIG\.background === 'on' \? \{\} : \{ expirySweepEnabled: false \}\)/.test(src) && /expirySweepEnabled: true,/.test(src), 'sys-iteration 过期扫描：保留字面量 true + 隔离默认关闭的覆盖');
+    must(/\.\.\.\(INSTANCE_CONFIG\.background === 'on' \? \{\} : \{ expirySweepEnabled: false, overdueHoldSweepEnabled: false \}\)/.test(src) && /expirySweepEnabled: true,/.test(src), 'sys-iteration 过期扫描：保留字面量 true + 隔离默认关闭的覆盖（同一展开里连带关闭超期暂缓扫描）');
+    {   // [超期自动暂缓 C2] 第二个扫描实例的启用字面量必须在隔离展开行之前（后者覆盖前者）；写入参数只认 .env 的 '1'
+        const srcLf = src.replace(/\r\n/g, '\n');
+        // 按行锚定（整行只有这一个键值，注释里提到不算），各只出现 1 次；位置用锚定匹配到的那一行
+        const holdTrueLines = [...srcLf.matchAll(/^\s*overdueHoldSweepEnabled: true,\s*$/gm)];
+        const spreadLines = [...srcLf.matchAll(/^\s*\.\.\.\(INSTANCE_CONFIG\.background === 'on' \? \{\} : \{ expirySweepEnabled: false, overdueHoldSweepEnabled: false \}\),\s*$/gm)];
+        must(holdTrueLines.length === 1 && spreadLines.length === 1 && spreadLines[0].index > holdTrueLines[0].index, 'sys-iteration 超期暂缓扫描：保留字面量 overdueHoldSweepEnabled: true（整行锚定、仅一行），且在隔离展开行（整行锚定、仅一行）之前', JSON.stringify({ enable: holdTrueLines.length, spread: spreadLines.length }));
+        must(srcLf.match(/^\s*overdueHoldWriteEnabled: process\.env\.SYS_OVERDUE_HOLD_WRITE === '1',\s*$/gm)?.length === 1, 'sys-iteration 超期暂缓写入参数（整行锚定、仅一行）：只有 .env 的 SYS_OVERDUE_HOLD_WRITE 严格等于 \'1\' 才为 true');
+    }
     must(/\.\.\.\(INSTANCE_CONFIG\.background === 'on' \? \{\} : \{ verifyEnabled: false \}\)/.test(src) && /verifyEnabled: true,/.test(src), '模型中心三端核验：保留字面量 true + 隔离默认关闭的覆盖');
     must(/reconcileStorageDir: INSTANCE_CONFIG\.itReconcileDir/.test(src) && /inspectionSheetStorageDir: INSTANCE_CONFIG\.itInspectionSheetDir/.test(src) && /INSTANCE_CONFIG\.mode === 'isolated' \? \{/.test(src), 'it-ledger 注入：隔离模式传 reconcileStorageDir / inspectionSheetStorageDir，正常模式展开空对象');
     // 主会话裁定（修复批 2）：主库打开回调保持与生产一致，不做二次身份复核，也不包装启动序列（残余登记在 server.js 启动前核对处的注释）
