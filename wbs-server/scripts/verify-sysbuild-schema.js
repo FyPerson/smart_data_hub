@@ -415,7 +415,7 @@ const EXPECTED_UPDATABLE = {
   sysbuild_attachments: ['deleted_at', 'deleted_by', 'masked_at', 'masked_by', 'mask_reason'],
   sysbuild_send_intents: ['status', 'attempts', 'last_error', 'updated_at'],
   sysbuild_card_instances: ['status'],
-  sysbuild_tasks: ['title', 'body', 'rev', 'updated_at', 'handle_status', 'assignee_user_id', 'prior_assignee_user_id', 'planned_on', 'close_kind', 'result_text', 'resolved_by', 'resolved_at', 'kind', 'scope_impact', 'disposition', 'disposition_text', 'classified_by', 'classified_at', 'work_hours', 'delay_node_id', 'delay_days', 'demand_party_id', 'route', 'basis_round_id', 'actual_delay_days', 'status_since'],
+  sysbuild_tasks: ['title', 'body', 'created_by', 'rev', 'updated_at', 'handle_status', 'assignee_user_id', 'prior_assignee_user_id', 'planned_on', 'close_kind', 'result_text', 'resolved_by', 'resolved_at', 'kind', 'scope_impact', 'disposition', 'disposition_text', 'classified_by', 'classified_at', 'work_hours', 'delay_node_id', 'delay_days', 'demand_party_id', 'route', 'basis_round_id', 'actual_delay_days', 'status_since'],
   sysbuild_task_confirm_rounds: ['status','closed_at','close_reason','kind','scope_impact','delay_node_id','delay_days','scope_version_id','arbitration_choice','arbitrated_by','arbitration_delegation_id','arbitration_by_proxy'],
   sysbuild_task_confirm_votes: ['status','decided_by','delegation_id','decision_text','decided_at'],
 };

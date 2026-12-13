@@ -232,6 +232,83 @@ function defineTaskChainCases({ test, U, api, sqlGet, sqlRun, addMember, confirm
     assert.equal(t.holders[0].user_id,U.cand);
     assert.equal(t.rev,prev.rev+1);
   });
+  // #278（12-13 用户定）：提出人在任务从未被 PM 处理过之前可以改标题、描述，改前改后进任务记录；管理员可以把提出人改为本项目在册成员。
+  conversion('T36','提出人在 PM 处理前改标题和描述',async ({task,run,raw,view}) => {
+    assert.equal((await view(U.del)).actions.creator_edit,true);
+    assert.equal((await view(U.pm)).actions.creator_edit,false);
+    assert.equal((await raw(U.pm,task,'creator-edit',{title:'PM 代改'})).status,403);
+    for (const body of [{title:'联调反馈'},{title:'夹带',assignee_user_id:U.m1},{title:''},{title:'夹带附件',attachment_ids:[]}]) {
+      assert.equal((await raw(U.del,task,'creator-edit',body)).status,400,JSON.stringify(body));
+    }
+    assert.ok((await view(U.del)).item_notifications.triage.recipients.some(r=>r.may_send),'前提：编辑前有可提醒 PM 的候选');
+    const edited=await ok(raw(U.del,task,'creator-edit',{title:'联调反馈（补）',body:'补充验收条件和截图'}));
+    assert.deepEqual(edited.next_notify,[],'只改文字不带出下一步提醒');
+    const t=edited.task;
+    assert.equal(t.rev,task.rev+1);
+    assert.equal(t.handle_status,'pm_pending');
+    assert.equal(t.title,'联调反馈（补）');
+    assert.equal(t.body,'补充验收条件和截图');
+    assert.equal(t.created_by,U.del);
+    assert.equal(t.status_since,task.status_since);
+    assert.equal(t.history[0].event_type,'work_task_creator_edited');
+    assert.deepEqual(t.history[0].details.changes,{
+      title:{from:'联调反馈',to:'联调反馈（补）'}, body:{from:'补充验收条件',to:'补充验收条件和截图'} });
+    const fixed=await run(U.superAdmin,t,'admin-edit',{title:'联调反馈（更正）',reason:'录入错误'},'pm_pending');
+    assert.equal((await view(U.del)).actions.creator_edit,true,'管理员更正不算处理');
+    const cleared=await run(U.del,fixed,'creator-edit',{body:''},'pm_pending');
+    assert.equal(cleared.body,null);
+    assert.deepEqual(cleared.history[0].details.changes,{body:{from:'补充验收条件和截图',to:null}});
+    assert.equal((await raw(U.del,task,'creator-edit',{title:'过期版本'})).status,409);
+  });
+  test('链路 T36 处理过的任务退回待 PM 后提出人不能再改',async () => {
+    const {judge,run,raw,view}=await setup();
+    const back=await run(U.m1,await judge(),'assess',{decision:'return',reason:'不归我办'},'pm_pending');
+    assert.equal((await view(U.del)).actions.creator_edit,false);
+    const denied=await raw(U.del,back,'creator-edit',{title:'退回后再改'});
+    assert.equal(denied.status,409,denied.text);
+    assert.match(denied.text,/任务已经开始处理/);
+    assert.equal((await view()).rev,back.rev);
+  });
+  test('链路 T33 管理员把提出人改为在册成员，新提出人接手编辑',async () => {
+    const {pid,task,run,raw,view,demand}=await setup();
+    await addMember(pid,U.inactive);
+    await addMember(pid,U.cand2,{removed:true});
+    // U.inactive 与 U.x3 是同一账号：只在本段短暂停用，结束即恢复（夹具约定）
+    await sqlRun("UPDATE users SET status = 'disabled' WHERE id = ?", [U.inactive]);
+    try {
+      for (const created_by of [U.cand,U.inactive,U.cand2,'abc',0]) {
+        assert.equal((await raw(U.superAdmin,task,'admin-edit',{created_by,reason:'改提出人'})).status,400,String(created_by));
+      }
+    } finally {
+      await sqlRun("UPDATE users SET status = 'active' WHERE id = ?", [U.inactive]);
+    }
+    assert.equal((await view()).rev,task.rev);
+    assert.equal((await raw(U.pm,task,'admin-edit',{created_by:U.m1,reason:'改提出人'})).status,403);
+    const t=await run(U.superAdmin,task,'admin-edit',{created_by:U.m1,reason:'统一由开发组提出'},'pm_pending');
+    assert.equal(t.created_by,U.m1);
+    assert.equal(t.demand_party_id,demand.party,'不动归属需求部门');
+    const nameOf=async uid=>(await sqlGet('SELECT COALESCE(display_name,username) AS name FROM users WHERE id=?',[uid])).name;
+    assert.deepEqual(t.history[0].details.changes,{created_by:{from:U.del,to:U.m1,from_name:await nameOf(U.del),to_name:await nameOf(U.m1)}});
+    assert.equal((await view(U.m1)).actions.creator_edit,true);
+    assert.equal((await view(U.del)).actions.creator_edit,false);
+    assert.equal((await raw(U.del,t,'creator-edit',{title:'旧提出人再改'})).status,403);
+    const byNew=await run(U.m1,t,'creator-edit',{title:'新提出人补充'},'pm_pending');
+    assert.equal(byNew.title,'新提出人补充');
+    // 396 L2：提出人编辑只改文字，不改原交接人——建单人仍凭交接身份可提醒 PM
+    assert.equal((await view(U.del)).item_notifications.triage.allowed,true,'T36 不改原交接人');
+    const pm=await run(U.superAdmin,byNew,'admin-edit',{created_by:U.pm,reason:'PM 也可作提出人'},'pm_pending');
+    assert.equal(pm.created_by,U.pm);
+    assert.equal((await view(U.pm)).actions.creator_edit,true,'现任 PM 不在成员表也算成员');
+    assert.equal((await raw(U.superAdmin,pm,'admin-edit',{created_by:U.pm,reason:'没变'})).status,400);
+    // 396 L3：只读成员可以被设为提出人，但不能自行编辑
+    await addMember(pid,U.ro);
+    const ro=await run(U.superAdmin,pm,'admin-edit',{created_by:U.ro,reason:'只读成员作提出人'},'pm_pending');
+    assert.equal((await view(U.ro)).actions.creator_edit,false);
+    assert.equal((await raw(U.ro,ro,'creator-edit',{title:'只读改'})).status,403);
+    assert.equal((await view()).rev,ro.rev);
+    const event=await sqlGet(`SELECT COUNT(*) AS n FROM sysbuild_events WHERE project_id=? AND object_id=? AND event_type='work_task_admin_edited'`,[pid,task.id]);
+    assert.equal(event.n,3);
+  });
 
   test('阶段清单 暂停仍可查、禁提交，里程碑禁建，任务和卡片同时阻断',async () => {
     const {pid,node,task,run}=await setup();
@@ -397,6 +474,53 @@ const mutations = [
     file:'rules.js',
     from:"['todo','rework'].includes(t.taskStatus) ? null : '当前状态不能提交验收'",
     to:"['todo','rework','in_review'].includes(t.taskStatus) ? null : '当前状态不能提交验收'",
+  }]},
+  // #278（12-13）
+  { id:'T36 任何成员都能改别人提的任务', expect:['链路 T36 提出人在 PM 处理前改标题和描述'], edits:[{
+    file:'rules.js',
+    from:"can: (identity, project, t) => !identity.isReadonly && identity.isMember && identity.userId === t.creatorUserId,\n    state: t => t.taskStatus === 'pm_pending'",
+    to:"can: (identity, project, t) => !identity.isReadonly && identity.isMember,\n    state: t => t.taskStatus === 'pm_pending'",
+  }]},
+  { id:'T36 处理过再退回仍可改', expect:['链路 T36 处理过的任务退回待 PM 后提出人不能再改'], edits:[{
+    file:'rules.js',
+    from:"t.taskStatus === 'pm_pending' && t.neverHandled === true ? null",
+    to:"t.taskStatus === 'pm_pending' ? null",
+  }]},
+  { id:'T36 管理员更正算作处理', expect:['链路 T36 提出人在 PM 处理前改标题和描述'], edits:[{
+    file:'work.js', from:"const UNHANDLED_TRANSITIONS = ['T01','T33','T36'];", to:"const UNHANDLED_TRANSITIONS = ['T01','T36'];",
+  }]},
+  { id:'T36 编辑不留改前改后', expect:['链路 T36 提出人在 PM 处理前改标题和描述'], edits:[{
+    file:'work.js', from:"'work_task_creator_edited',{ transition:'T36',changes }", to:"'work_task_creator_edited',{ transition:'T36' }",
+  }]},
+  { id:'T36 描述不写库', expect:['链路 T36 提出人在 PM 处理前改标题和描述'], edits:[{
+    file:'task-transitions.js', from:'[next.title, next.body, next.created_by,', to:'[next.title, task.body, next.created_by,',
+  }]},
+  { id:'T33 提出人可改为任意账号', expect:['链路 T33 管理员把提出人改为在册成员'], edits:[{
+    file:'work.js', from:"if (!row) throw invalid('提出人须为本项目在册成员','created_by');", to:'',
+  }]},
+  { id:'T33 提出人不写库', expect:['链路 T33 管理员把提出人改为在册成员'], edits:[{
+    file:'task-transitions.js', from:'[next.title, next.body, next.created_by,', to:'[next.title, next.body, task.created_by,',
+  }]},
+  // codex 395 修复批
+  { id:'T36 编辑带出下一步提醒', expect:['链路 T36 提出人在 PM 处理前改标题和描述'], edits:[{
+    file:'work.js', from:"!['T17','T33','T36'].includes(handoff.details.transition)", to:"!['T17','T33'].includes(handoff.details.transition)",
+  }]},
+  { id:'T33 停用账号可作提出人', expect:['链路 T33 管理员把提出人改为在册成员'], edits:[{
+    file:'work.js', from:"WHERE u.id=? AND u.status='active' AND", to:'WHERE u.id=? AND',
+  }]},
+  { id:'T33 已移除成员可作提出人', expect:['链路 T33 管理员把提出人改为在册成员'], edits:[{
+    file:'work.js', from:'WHERE m.project_id=p.id AND m.user_id=u.id AND m.joined_at IS NOT NULL AND m.removed_at IS NULL))', to:'WHERE m.project_id=p.id AND m.user_id=u.id AND m.joined_at IS NOT NULL))',
+  }]},
+  { id:'T36 编辑改了原交接人', expect:['链路 T33 管理员把提出人改为在册成员'], edits:[{
+    file:'item-notify.js', from:"NOT IN ('T17','T33','T34','T36')", to:"NOT IN ('T17','T33','T34')",
+  }]},
+  { id:'T36 只读提出人可改', expect:['链路 T33 管理员把提出人改为在册成员'], edits:[{
+    file:'rules.js',
+    from:"can: (identity, project, t) => !identity.isReadonly && identity.isMember && identity.userId === t.creatorUserId,\n    state: t => t.taskStatus === 'pm_pending'",
+    to:"can: (identity, project, t) => identity.isMember && identity.userId === t.creatorUserId,\n    state: t => t.taskStatus === 'pm_pending'",
+  }]},
+  { id:'T33 改提出人不记姓名', expect:['链路 T33 管理员把提出人改为在册成员'], edits:[{
+    file:'work.js', from:'if (changes.created_by) Object.assign(changes.created_by, await creatorNames(q,changes.created_by));', to:'',
   }]},
 ];
 module.exports = { defineTaskChainCases, beginTask, mutations };

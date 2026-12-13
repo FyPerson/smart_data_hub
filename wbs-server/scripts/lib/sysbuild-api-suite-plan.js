@@ -167,6 +167,8 @@ function definePlanCases(T) {
       //   办理规则键（结论 / 仅供参考 / 标记 / 交裁定 / 知会异议 / 结论确认 / 拆分 / 归属 / 记单号 / 对已有结论提异议 / 改期知会异议，共 15 个）随 S4 / S7 删除
       entry_create_process: 'register_process', entry_create_supplement: 'register_supplement',
       task_assign:'maintain', task_judge:'maintain', task_assess:'maintain', task_pm_review:'maintain', task_return:'maintain', task_withdraw:'maintain', task_recall:'maintain', task_reopen:'maintain',
+      // #278（12-13）：提出人在任务进入处理前自行修改标题、描述 = maintain（暂停项目可改，已终止 / 已结项不可）
+      work_task_creator_edit:'maintain',
       task_confirm_decide:'maintain', task_confirm_withdraw:'maintain', task_arbitrate:'maintain', task_notify_triage:'maintain', task_notify_assess:'maintain',
       task_notify_lead_assess:'maintain', task_notify_confirm:'maintain', task_notify_result:'maintain', task_notify_review:'maintain',
       confirm_manual_notify:'resolve', schedule_manual_notify:'resolve', notify_objection_pm:'accept',

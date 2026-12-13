@@ -665,7 +665,7 @@
             task_round_created:'登记确认轮次', task_round_voided:'作废确认轮次', task_vote_decided:'需求部门表态', task_round_concluded:'确认轮次结束',
             work_task_created: '新增阶段任务', work_task_resolved: '记录任务结果',
             material_applicable_restored: '恢复材料为适用', material_card_removed: '删除自建材料卡片',
-            record_removed: '平台管理员移除记录', work_task_admin_edited: '平台管理员编辑任务',
+            record_removed: '平台管理员移除记录', work_task_admin_edited: '平台管理员编辑任务', work_task_creator_edited: '提出人编辑任务',
         });
         function dotTone(eventType) {
             if (['package_version_effective', 'confirmation_recorded', 'node_closed', 'golive_recorded', 'task_round_concluded', 'work_task_resolved'].includes(eventType)) return 'green';

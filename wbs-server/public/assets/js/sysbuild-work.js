@@ -569,6 +569,11 @@
         if (actions.return) dialog('交回 PM','return',[
             {...select('reason','交回原因',Object.entries(V().reasonLabels)),required:true},textField('text','交回说明',500,true),
         ],v=>({reason:v.reason,text:v.text}));
+        // #278：提出人在任务从未被 PM 处理过之前可改标题和描述（服务端判定，页面只按 actions 显示）
+        if (actions.creator_edit) dialog('编辑任务','creator-edit',[
+            {name:'title',label:'任务标题',value:task.title,max:100,required:true,full:true},
+            {...textField('body','任务内容',4000),value:task.body || ''},
+        ],v=>({title:v.title,body:v.body}),false);
         for (const [key,action,title] of [
             ['recall','recall','收回重判'],['withdraw_round','withdraw-round','撤回确认'],['reopen','reopen','重新处理'],['withdraw','withdraw','撤销任务'],
         ]) {

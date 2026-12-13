@@ -112,6 +112,9 @@ async function target(id, task) {
 }
 
 const FRONT_MUTATIONS = [
+    // #278（12-13）
+    { id: 'creator-edit-hidden', file: 'sysbuild-work.js', from: "if (actions.creator_edit) dialog('编辑任务','creator-edit',[", to: "if (false) dialog('编辑任务','creator-edit',[", expect: '提出人编辑任务', expectFailure: '[creator-edit-button]' },
+    { id: 'creator-edit-history-label', file: 'sysbuild-item-view.js', from: "const changeLabels = {title:'标题',planned_on:'计划完成日',body:'任务内容',created_by:'提出人'};", to: "const changeLabels = {title:'标题',planned_on:'计划完成日',created_by:'提出人'};", expect: '提出人编辑任务', expectFailure: '[creator-edit-history]' },
     { id: 'text-sink', file: 'sysbuild-ui.js', from: 'n.textContent = String(text);', to: 'n.innerHTML = String(text);', expect: '文字按原文显示', expectFailure: '[literal-text]' },
     { id: 'session-clear', file: 'sysbuild-ui.js', from: "if (e.key !== 'token' && e.key !== 'user' && e.key !== null) return;\n        clearSession();", to: "if (e.key !== 'token' && e.key !== 'user' && e.key !== null) return;\n        void 0;", expect: '换号清理', expectFailure: '[session-cleared]' },
     { id: 'request-session-guard', file: 'sysbuild-ui.js', from: 'if (!valid(c)) throw new StaleView();', to: 'if (false) throw new StaleView();', expect: '旧表单不能跨登录提交', expectFailure: 'account change must be rejected before issuing a write' },
@@ -896,6 +899,32 @@ async function run(options) {
             await custom.getByText('不适用', { exact: true }).waitFor();
             const state = await api(people.pm, 'GET', '/projects/' + pid + '/materials');
             assert.strictEqual(state.cards.find((card) => card.name === '部门自建材料卡').complete, true);
+        }],
+        // #278（12-13）：提出人在任务从未被 PM 处理过之前，在抽屉里「编辑任务」改标题和描述；操作历史显示改前改后
+        ['提出人编辑任务', async (page) => {
+            const pid = await project('提出人编辑_' + suffix);
+            const plan = await api(people.pm, 'GET', '/projects/' + pid + '/plan');
+            const dev = plan.nodes.find((node) => node.template_key === 'b_dev');
+            if (dev.status === 'not_started') await api(people.pm, 'POST', '/nodes/' + dev.id + '/start', {});
+            const created = (await api(people.pm, 'POST', '/nodes/' + dev.id + '/tasks', { title: '浏览器提出的任务', body: '原始描述' }, 201)).task;
+            await visit(page, '#project=' + pid + '&tab=plan&work_task=' + created.id);
+            const dialog = page.locator('#sbuiDialog');
+            await target('creator-edit-button', () => page.getByRole('button', { name: '编辑任务', exact: true }).click({ timeout: 15000 }));
+            assert.strictEqual(await dialog.locator('[name="title"]').inputValue(), '浏览器提出的任务', '[creator-edit-prefill] 标题预填原值');
+            assert.strictEqual(await dialog.locator('textarea[name="body"]').inputValue(), '原始描述', '[creator-edit-prefill] 描述预填原值');
+            await dialog.locator('[name="title"]').fill('浏览器改后的标题');
+            await dialog.locator('textarea[name="body"]').fill('改后的描述');
+            await dialog.getByRole('button', { name: '编辑任务', exact: true }).click();
+            await dialog.waitFor({ state: 'hidden' });
+            await target('creator-edit-history', async () => {
+                await page.getByRole('heading', { name: '浏览器改后的标题', exact: true }).waitFor();
+                const saved = (await api(people.pm, 'GET', '/tasks/' + created.id)).task;
+                assert.strictEqual(saved.body, '改后的描述');
+                assert.strictEqual(saved.history[0].event_type, 'work_task_creator_edited');
+                await page.getByText('操作历史（2）', { exact: true }).click(); // 历史默认折叠
+                await contains(page, '提出人编辑');
+                await contains(page, '标题 浏览器提出的任务 → 浏览器改后的标题 · 任务内容 原始描述 → 改后的描述');
+            });
         }],
         ['新内容区窄宽不溢出', async (page) => {
             await page.setViewportSize({ width: 390, height: 844 });

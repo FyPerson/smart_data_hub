@@ -713,6 +713,12 @@ const OBJECT_OPS = Object.freeze({
     can: (identity, project, t) => canActAsPm(identity) || (!identity.isReadonly && identity.isMember && identity.userId === t.creatorUserId),
     state: t => ['done','closed'].includes(t.taskStatus) ? '已结束的任务不能撤销' : null,
   }),
+  // 提出人自行修改标题、描述（2026-12-13 用户定：任务从未被 PM 处理过才可以改；处理过后退回待 PM 处理也不能再改）。
+  //   t.neverHandled = 任务只有建单（T01）、管理员更正（T33）、提出人编辑（T36）三种流转，由端点按事件表核出。
+  work_task_creator_edit: Object.freeze({
+    can: (identity, project, t) => !identity.isReadonly && identity.isMember && identity.userId === t.creatorUserId,
+    state: t => t.taskStatus === 'pm_pending' && t.neverHandled === true ? null : '任务已经开始处理，提出人不能再修改',
+  }),
   work_task_notify: Object.freeze({
     can: (identity, project, t) => t.handoff || canActAsPm(identity) || (canRegisterEntry(identity) && Number(identity.userId) === Number(t.creatorUserId)),
     state: t => ['todo','rework'].includes(t.taskStatus) && !t.selfRecipient ? null : '当前无需提醒办理',
@@ -857,6 +863,7 @@ const OP_KIND = Object.freeze({
   task_notify_result: 'maintain',
   task_return: 'maintain',
   task_withdraw: 'maintain',
+  work_task_creator_edit: 'maintain',
   work_task_notify: 'maintain',
   work_task_result: 'maintain',
   task_notify_review: 'maintain',

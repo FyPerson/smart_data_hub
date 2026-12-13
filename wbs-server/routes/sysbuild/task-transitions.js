@@ -122,13 +122,13 @@ async function applyTransition(q, user, task, patch, event, details = {}) {
   }
   if (changed && ended) next.resolved_by = Number(user.id);
   const update = await q.run(
-    `UPDATE sysbuild_tasks SET title=?,planned_on=?,handle_status=?,demand_party_id=?,route=?,
+    `UPDATE sysbuild_tasks SET title=?,body=?,created_by=?,planned_on=?,handle_status=?,demand_party_id=?,route=?,
        assignee_user_id=?,prior_assignee_user_id=?,disposition=?,disposition_text=?,classified_by=?,classified_at=?,
        kind=?,scope_impact=?,delay_node_id=?,delay_days=?,basis_round_id=?,work_hours=?,actual_delay_days=?,
        close_kind=?,result_text=?,resolved_by=?,resolved_at=CASE WHEN ? THEN datetime('now','localtime') ELSE ? END,
        status_since=CASE WHEN ? THEN datetime('now','localtime') ELSE status_since END,
        rev=rev+1,updated_at=datetime('now','localtime') WHERE id=? AND rev=? AND handle_status=?`,
-    [next.title, next.planned_on, status, next.demand_party_id, next.route, next.assignee_user_id,
+    [next.title, next.body, next.created_by, next.planned_on, status, next.demand_party_id, next.route, next.assignee_user_id,
       next.prior_assignee_user_id, next.disposition, next.disposition_text, next.classified_by, next.classified_at,
       next.kind, next.scope_impact, next.delay_node_id, next.delay_days, next.basis_round_id, next.work_hours,
       next.actual_delay_days, next.close_kind, next.result_text, next.resolved_by, changed && ended ? 1 : 0,

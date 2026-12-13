@@ -18,7 +18,11 @@
         task_round_created:'记录调整轮次',task_round_voided:'作废轮次',task_vote_decided:'部门表态',
         task_round_concluded:'确认结束',work_task_review_submitted:'提交自测',work_task_review_rejected:'退回重改',
         work_task_review_approved:'验收通过',work_task_resolved:'完成任务',work_task_admin_edited:'管理员更正',
+        work_task_creator_edited:'提出人编辑',
     };
+    const changeLabels = {title:'标题',planned_on:'计划完成日',body:'任务内容',created_by:'提出人'};
+    // 改前改后：任务内容可能很长，历史表里只显示前 60 字（完整内容在事件记录里）；其余字段完整显示（codex 397 L1）
+    const brief = value => value == null || value === '' ? '空' : String(value).length > 60 ? String(value).slice(0,60)+'…' : String(value);
     const conclusions = {
         agree:'同意',object:'不同意',dispute:'不一致或需顺延',return:'交回 PM',escalate:'提请下一环节',
         adopt:'采纳开发意见',keep:'维持原判',drop:'变更去向',...choices,
@@ -78,7 +82,10 @@
             const parts=[d.via==='direct'?'PM 直接完成（未经验收）':'',directions[d.disposition],conclusions[d.decision],
                 reason,d.text || d.result_text || d.disposition_text,d.proxy_reason];
             if (d.changes) for (const [key,change] of Object.entries(d.changes)) {
-                parts.push((key==='title'?'标题':'计划完成日')+' '+(change.from || '空')+' → '+(change.to || '空'));
+                const from=key==='created_by' ? change.from_name || (change.from==null ? null : '#'+change.from) : change.from;
+                const to=key==='created_by' ? change.to_name || (change.to==null ? null : '#'+change.to) : change.to;
+                const shown=value=>key==='body' ? brief(value) : value == null || value === '' ? '空' : String(value);
+                parts.push((changeLabels[key] || key)+' '+shown(from)+' → '+shown(to));
             }
             return [row.created_at,action,row.operator_name || '—',parts.filter(Boolean).join(' · ') || '—'];
         });

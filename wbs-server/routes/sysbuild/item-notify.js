@@ -30,11 +30,11 @@ async function intentFloor(q, kind, task) {
   return ROUND_KINDS.includes(kind) ? null : task.status_since;
 }
 
-// 表态尚未收齐或管理员仅更正文字时，原交接人的权限仍然有效。
+// 表态尚未收齐、管理员仅更正文字（T33）或提出人仅改标题描述（T36，#278）时，原交接人的权限仍然有效。
 async function handoffBy(q, task, userId) {
   const action = await q.get(
     `SELECT operator_id FROM sysbuild_events WHERE project_id=? AND object_type='work_task' AND object_id=?
-       AND json_extract(payload_json,'$.transition') NOT IN ('T17','T33','T34')
+       AND json_extract(payload_json,'$.transition') NOT IN ('T17','T33','T34','T36')
        ORDER BY id DESC LIMIT 1`, [task.project_id,task.id]);
   return action?.operator_id === userId;
 }

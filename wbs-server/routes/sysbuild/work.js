@@ -505,12 +505,25 @@ function createWorkRoutes({ db, logger, readonlyIds, writeRoles, attachmentHelpe
     canReopenNode: ['in_progress','not_started'].includes(task.node_status) && !task.is_golive_milestone,
   });
 
+  // 任务是否从未被处理过（#278，12-13 用户定）：只有建单 T01、管理员更正 T33、提出人编辑 T36 三种流转才算没处理过。
+  //   不带流转号的事件（提醒、附件等）不算处理；payload 读不出来按处理过算（宁可不让改）。只在待 PM 处理时查库。
+  const UNHANDLED_TRANSITIONS = ['T01','T33','T36'];
+  async function neverHandled(q, task) {
+    if (task.handle_status !== 'pm_pending') return false;
+    const row = await q.get(`SELECT 1 FROM (
+        SELECT CASE WHEN json_valid(payload_json) THEN json_extract(payload_json,'$.transition') ELSE '?' END AS tr
+          FROM sysbuild_events WHERE project_id=? AND object_type='work_task' AND object_id=?)
+      WHERE tr IS NOT NULL AND tr NOT IN (${UNHANDLED_TRANSITIONS.map(() => '?').join(',')}) LIMIT 1`,
+      [task.project_id, task.id, ...UNHANDLED_TRANSITIONS]);
+    return !row;
+  }
+
   async function taskState(q, context, task, review) {
     const { identity, developer } = context;
     const { holders, current, step } = await actors.holdersOf(q,task,identity.project,accessOptions,review);
     const holderId = holders[0]?.user_id ?? null;
     const target = {
-      ...taskTarget(task), isDeveloper:developer?.userId === identity.userId, developerId:developer?.userId ?? null,
+      ...taskTarget(task), neverHandled:await neverHandled(q,task), isDeveloper:developer?.userId === identity.userId, developerId:developer?.userId ?? null,
       handoff:await handoffBy(q,task,identity.userId), selfRecipient:identity.userId === task.assignee_user_id,
       holderId, acceptorId:task.handle_status === 'in_review' ? holderId : null,
       reviewStatus:review.status, submissionOperatorId:review.latest_submission?.operator_id ?? null,
@@ -550,7 +563,7 @@ function createWorkRoutes({ db, logger, readonlyIds, writeRoles, attachmentHelpe
       return:allowed('task_return'), withdraw:allowed('task_withdraw'), reopen:allowed('task_reopen'),
       complete:allowed('work_task_complete'), submit_review:allowed('work_task_result'), review:allowed('work_task_review'),
       notify:allowed('work_task_notify'), notify_review:canRemind && review.status === 'submitted' && reminderBlock === null,
-      notify_review_block:reminderBlock, admin_edit:allowed('work_task_admin_edit'),
+      notify_review_block:reminderBlock, admin_edit:allowed('work_task_admin_edit'), creator_edit:allowed('work_task_creator_edit'),
       admin_remove:canRemove && !removeBlock, admin_remove_block:removeBlock,
     };
     return { ...task, step:state.step, is_mine:state.isMine, holders:state.holders, current_round:current,
@@ -606,7 +619,8 @@ function createWorkRoutes({ db, logger, readonlyIds, writeRoles, attachmentHelpe
     const task = await taskDetail(q,context,await loadTask(q,id));
     const next_notify = [];
     const handoff = task.history.find(e=>e.details.transition);
-    if (handoff && !['T17','T33'].includes(handoff.details.transition)) {
+    // 只改文字的流转（管理员更正 T33、提出人编辑 T36）不带出下一步提醒（#278 codex 395 M1）
+    if (handoff && !['T17','T33','T36'].includes(handoff.details.transition)) {
       for (const [kind,notice] of Object.entries(task.item_notifications)) {
         const recipients = notice.recipients.filter(r=>r.may_send).map(r=>({user_id:r.user_id,name:r.name}));
         if (recipients.length) next_notify.push({ kind, task_id:id, round_id:notice.round_id, recipients });
@@ -973,12 +987,48 @@ function createWorkRoutes({ db, logger, readonlyIds, writeRoles, attachmentHelpe
     const patch = {};
     if (has(body,'title')) patch.title = readText(body.title,'title','任务标题',TITLE_MAX);
     if (has(body,'planned_on')) patch.planned_on = planDay(body.planned_on);
+    if (has(body,'created_by')) patch.created_by = await projectPerson(q,task.project_id,body.created_by);
+    const changes = changesOf(task,patch);
+    if (!Object.keys(changes).length) throw invalid('没有要修改的内容','title');
+    if (changes.created_by) Object.assign(changes.created_by, await creatorNames(q,changes.created_by));
+    await flow.applyTransition(q,user,task,patch,'work_task_admin_edited',{ transition:'T33',reason,changes,by_super_admin:true });
+  }
+
+  // 改前改后只记有变化的字段（文本两端都是库里存的原样与新值）。
+  function changesOf(task, patch) {
     const changes = {};
     for (const field of Object.keys(patch)) {
-      if (task[field] !== patch[field]) changes[field] = { from:task[field], to:patch[field] };
+      if ((task[field] ?? null) !== (patch[field] ?? null)) changes[field] = { from:task[field] ?? null, to:patch[field] ?? null };
     }
+    return changes;
+  }
+
+  // 改提出人时把前后两人的姓名一并记进事件（记录当时的名字，页面直接显示）。
+  async function creatorNames(q, { from, to }) {
+    const nameOf = async id => id == null ? null
+      : (await q.get('SELECT COALESCE(display_name,username) AS name FROM users WHERE id=?',[id]))?.name ?? null;
+    return { from_name:await nameOf(from), to_name:await nameOf(to) };
+  }
+
+  // 新提出人只能是本项目的人：现任 PM，或已加入、未移除的成员；账号须仍启用（#278，12-13）。
+  //   只改 created_by，不动归属需求部门（任务归属在 PM 初判时定）。
+  async function projectPerson(q, projectId, value) {
+    const id = readId(value,'created_by','提出人');
+    const row = await q.get(`SELECT u.id FROM users u JOIN sysbuild_projects p ON p.id=?
+        WHERE u.id=? AND u.status='active' AND (p.pm_user_id=u.id OR EXISTS (SELECT 1 FROM sysbuild_members m
+          WHERE m.project_id=p.id AND m.user_id=u.id AND m.joined_at IS NOT NULL AND m.removed_at IS NULL))`,[projectId,id]);
+    if (!row) throw invalid('提出人须为本项目在册成员','created_by');
+    return id;
+  }
+
+  // 提出人在任务进入处理前自行修改标题、描述（#278，12-13 用户定；规则 work_task_creator_edit）。不能改附件。
+  async function creatorEdit(q, { body, task, user }) {
+    const patch = {};
+    if (has(body,'title')) patch.title = readText(body.title,'title','任务标题',TITLE_MAX);
+    if (has(body,'body')) patch.body = optionalReason(body,'body','任务内容',BODY_MAX);
+    const changes = changesOf(task,patch);
     if (!Object.keys(changes).length) throw invalid('没有要修改的内容','title');
-    await flow.applyTransition(q,user,task,patch,'work_task_admin_edited',{ transition:'T33',reason,changes,by_super_admin:true });
+    await flow.applyTransition(q,user,task,patch,'work_task_creator_edited',{ transition:'T36',changes });
   }
 
   async function returnToPm(q, { body, task, user }, action) {
@@ -1000,7 +1050,8 @@ function createWorkRoutes({ db, logger, readonlyIds, writeRoles, attachmentHelpe
     complete: ['work_task_complete', resultFields, complete],
     assign: ['task_assign', ['assignee_user_id'], assign],
     withdraw: ['task_withdraw', ['reason'], withdraw],
-    'admin-edit': ['work_task_admin_edit', ['reason','title','planned_on'], adminEdit],
+    'admin-edit': ['work_task_admin_edit', ['reason','title','planned_on','created_by'], adminEdit],
+    'creator-edit': ['work_task_creator_edit', ['title','body'], creatorEdit],
     return: ['task_return', ['reason','text'], returnToPm],
     recall: ['task_recall', ['reason'], returnToPm],
     reopen: ['task_reopen', ['reason'], returnToPm],
