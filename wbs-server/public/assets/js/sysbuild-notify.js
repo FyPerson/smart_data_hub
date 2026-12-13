@@ -4,9 +4,9 @@
     const A = window.SysBuildUI;
     const purposes = {
         confirm_request: '发起确认', confirm_reissue: '改发确认', decision_objected: '异议 / 不认可告知 PM',
-        schedule_notice: '改期知会', leader_confirmation_notice: '确认发起知悉', task_triage_notice: '任务待定性',
-        task_impact_request: '请填报任务影响', task_impact_ready: '任务影响已填报', task_confirm_request: '请确认任务变化',
-        task_result_notice: '任务结论', work_task_notify: '阶段任务通知', work_task_review_notify: '任务待验收', task_confirm_result_notice: '确认结果', initiation_notice: '立项通知',
+        schedule_notice: '改期知会', leader_confirmation_notice: '确认发起知悉', task_triage_notice: '任务待 PM 处理',
+        task_assess_notice: '待开发评估', task_lead_assess_notice: '待开发负责人评估', task_confirm_request: '请确认任务变化',
+        task_result_notice: '任务结论', work_task_notify: '阶段任务通知', work_task_review_notify: '任务待验收', initiation_notice: '立项通知',
     };
     const statuses = { pending: '待发送', sent: '已发送', failed: '发送失败' };
     function intentLink(detail, row) {

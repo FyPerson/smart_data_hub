@@ -17,6 +17,7 @@ const step4 = require('./sysbuild-browser-step4');
 const step5 = require('./sysbuild-browser-step5');
 const step6 = require('./sysbuild-browser-step6');
 const step7 = require('./sysbuild-browser-step7');
+const taskChain = require('./sysbuild-browser-task-chain');
 const rec = require('./sysbuild-mut-record'); // C1c：机器基线输出，只在 SYSBUILD_MUT_RECORD=1 时给失败记录多带一个 errorName（target() 改写了 message，Playwright 的栈首行也不带类名，从栈里取不到类名）
 // 只标记单个目标断言 / 等待；长场景其他位置失败不能冒作该变异的目标失败。
 // R1–R6：内容包版本页「已提交」提示在原句后追加了引导句（sysbuild-packages.js statusHint），exact 匹配须取整句。
@@ -137,7 +138,6 @@ const FRONT_MUTATIONS = [
     ...traceForms.MUTATIONS,
     ...traceConfirm.MUTATIONS,
     ...step4.MUTATIONS,
-    ...step5.MUTATIONS,
     ...step6.MUTATIONS,
     ...step7.MUTATIONS,
 ];
@@ -699,6 +699,7 @@ async function run(options) {
             const pid = await project('只读成员说明_' + suffix);
             await addMember(pid, people.readonly);
             await visit(page, '#project=' + pid);
+            await page.getByRole('link',{name:'项目记录',exact:true}).click();
             const description = await page.locator('.sbui-identity').innerText();
             await target('readonly-description', async () => {
                 assert.ok(description.includes('当前账号不提供登记与维护权限。'), '[readonly-description] 身份说明必须消费只读能力');
@@ -904,6 +905,7 @@ async function run(options) {
         }],
     ];
     const shared = { people, api, project, addMember, assignParty, fillDemand, pageFor, visit, contains, env, sql, suffix, options, out, token, target, PENDING_HINT, stageAttachment, addBasis, addInitiationDraft, submitInitiation, openStageCard, uploadPairMaterial, preparePairVersion };
+    cases.unshift(...taskChain.defineCases(shared));
     cases.push(...stage8.defineCases(shared));
     for (const module of [traceSetup, traceForms, traceConfirm, step3, step4, step5, step6, step7]) cases.push(...module.defineCases(shared));
     try {

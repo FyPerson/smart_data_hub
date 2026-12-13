@@ -1,185 +1,127 @@
-/* 项目管理事项列表、详情与 PM 定性表单。请求与导航由使用页面传入。 */
+/* 项目任务抽屉：按服务端给出的当前步骤、流转资格和执行依据展示。 */
 (function () {
     'use strict';
     const A = window.SysBuildUI;
-    const states = {unassigned:'待指派',todo:'待办理',returned:'已交回',in_review:'待验收',rework:'退回重改',done:'已完成',closed:'已关闭',na:'无需办理'};
-    const classification = {unclassified:'待定性',classified:'已定性',pending:'待需求部门确认',agreed:'已确认',declined:'未获同意，待重新定性',recorded:'范围确认前记录'};
-    const kinds = {bug:'BUG',feature:'新功能',improvement:'优化',config:'配置变更'};
+    const states = {
+        pm_pending:'待 PM 处理',dev_review:'待开发评估',lead_review:'待开发负责人评估',pm_review:'待 PM 复核',
+        confirming:'待需求方确认',todo:'待办理',in_review:'待验收',rework:'退回重改',done:'已完成',closed:'已关闭',
+    };
+    const kinds = {bug:'缺陷',feature:'新功能',improvement:'优化',config:'配置变更'};
     const impacts = {in_scope:'范围内',increase:'范围增加',decrease:'范围缩减'};
-    const directions = {now:'本期做',next:'留到下一期',no:'不做',answered:'无需开发（已答复）'};
-    const priorities = ['unassigned','returned','rework','in_review','todo','na','done','closed'];
-    const tone = {in_review:'blue',rework:'amber',returned:'amber',done:'green'};
-
-    function shortTime(value, year) {
-        if (!value) return '—';
-        const stamp = String(value).replace('T',' ');
-        return stamp.slice(0,4) === String(year) ? stamp.slice(5,16) : stamp.slice(0,16);
-    }
-    function impactNote(t) {
-        if (t.close_kind === 'withdrawn') return '';
-        if (t.close_kind === 'disposition') return directions[t.disposition] || '';
-        const note = [];
-        if (['pending','declined','recorded','unclassified'].includes(t.classification_state)) note.push(classification[t.classification_state]);
-        if (t.classification_state === 'agreed' && (t.delay_days || t.scope_impact === 'decrease')) note.push(classification.agreed);
-        if (['increase','decrease'].includes(t.scope_impact)) note.push(impacts[t.scope_impact]);
-        if (t.disposition === 'now' && t.scope_impact === 'increase' && t.work_hours == null) note.push('未报工时');
-        if (t.delay_days) note.push('顺延 ' + t.delay_days + ' 天');
-        return note.join(' · ');
-    }
-    function handleLabel(task) {
-        if (task.close_kind === 'withdrawn') return '已撤销';
-        if (task.close_kind === 'scope_removed') return '本期移出范围';
-        return states[task.handle_status] || '—';
-    }
-    function labelButton(label, fn, cls) {
-        const button = A.el('button', cls, label);
-        button.type = 'button';
-        button.addEventListener('click',fn);
-        return button;
-    }
-    function list(tasks, options) {
-        const host = A.el('div','sbui-item-list');
-        const year = options.year || new Date().getFullYear();
-        const table = subset => {
-            const rendered = A.table(['任务','负责人','创建时间','计划完成','办理状态'],subset.map(t => {
-            const title = options.href ? A.el('a','sbui-item-title sbui-task-title',t.title) : labelButton(t.title,()=>options.open(t),'sbui-item-title');
-            if (options.href) title.href='#'+new URLSearchParams(options.href(t)).toString();
-            const note = impactNote(t);
-            const subject = A.append(A.el('div','sbui-item-subject'),[title,note ? A.el('small','sbui-item-note',note) : null]);
-            return [subject,t.assignee_name || '—',A.el('time','sbui-item-time',shortTime(t.created_at, year)),
-                A.el('time','sbui-item-time',t.planned_on || '待排'),A.badge(handleLabel(t),tone[t.handle_status])];
-            }));
-            if (options.href) rendered.querySelectorAll('tbody tr').forEach((row,index) => {
-                row.classList.add('sbui-row-link');
-                row.addEventListener('click', e => {
-                    if (e.target.closest('a,button,input,select,textarea,summary') || String(window.getSelection?.() || '')) return;
-                    options.open(subset[index]);
-                });
-            });
-            return rendered;
-        };
-        if (options.variant === 'grouped' && tasks.length) {
-            for (const status of priorities) {
-                const rows = tasks.filter(t=>t.handle_status===status);
-                if (rows.length) A.append(host,[A.el('h3','sbui-item-group',states[status]+' · '+rows.length),table(rows)]);
-            }
-        } else host.appendChild(table(tasks));
-        return host;
-    }
-    function detail(task, options) {
-        const host = A.el('article','sbui-item-detail');
-        const meta = [task.creator_name || '未知发起人','创建于 '+String(task.created_at || '—').slice(0,16)];
-        const subject = A.append(A.el('header','sbui-item-header'),[
-            A.el('div','sbui-item-note','任务 #'+task.id),A.el('h2','',task.title),A.el('small','sbui-item-note',meta.join(' · '))
-        ]);
-        const next = A.append(A.el('div','sbui-item-next'),[
-            A.el('strong','',options.waiting || states[task.handle_status]),
-            options.mainAction?.element || (options.mainAction ? A.button(options.mainAction.label,options.mainAction.run,'primary') : null),
-        ]);
-        const section = (title,children) => A.append(A.el('section','sbui-item-section'),[A.el('h3','',title),...children]);
-        const handling = section('办理进度',[
-            A.facts([['办理状态',handleLabel(task)],['负责人',task.assignee_name||(task.handle_status==='unassigned'?'待指派':'—')],['计划完成',task.planned_on||'待排']]),
-            task.body ? A.el('p','sbui-item-prose',task.body) : null,
-            task.result_text ? A.el('p','sbui-item-prose',task.result_text) : null,
-            ...(options.handling || []),
-        ]);
-        const withdrawnBeforeClassification=task.close_kind === 'withdrawn' && !task.disposition;
-        const assessment = section('定性与确认',[
-            ...(withdrawnBeforeClassification ? [
-                A.el('p','sbui-item-prose','撤销前未定性'),
-            ] : [
-                A.facts([['去向',directions[task.disposition]||'待定'],['类型',kinds[task.kind]||'待定'],['范围影响',impacts[task.scope_impact]||'待定']]),
-                A.el('p','sbui-item-prose',[
-                    task.close_kind === 'withdrawn' ? '撤销前的定性' : classification[task.classification_state],
-                    task.delay_days ? '顺延 '+task.delay_days+' 天' : null,
-                    task.work_hours != null ? '工时 '+task.work_hours+' 小时' : null,
-                ].filter(Boolean).join(' · ')),
-            ]),
-            ...(options.assessment || []),
-        ]);
-        handling.dataset.section='handling';
-        assessment.dataset.section='assessment';
-        A.append(host,[subject,options.hideNext ? null : next]);
-        // 补充方案 4.1：每一步的引导提示条，照系统迭代 .si-gate-hint
-        if (options.gateHint) host.appendChild(A.el('div','sbui-gate-hint',options.gateHint));
-        if (options.variant === 'tabs') {
-            const bar = A.el('div','sbui-item-switch');
-            const activate = key => {
-                handling.hidden = key !== 'handling';
-                assessment.hidden = key !== 'assessment';
-                for (const b of bar.children) b.setAttribute('aria-pressed', String(b.dataset.section === key));
-            };
-            for (const [key,text] of [['handling','办理进度'],['assessment','定性与确认']]) {
-                const b = labelButton(text,()=>activate(key),'sbui-item-switch-btn');
-                b.dataset.section = key; bar.appendChild(b);
-            }
-            A.append(host,[bar,handling,assessment]);
-            activate(options.section === 'assessment' ? 'assessment' : 'handling');
-        } else A.append(host,[handling,assessment]);
-        // 补充方案 4.1：通知区常驻展开（调用方给的是整段 u-detail-section）
-        if (options.notifications) host.appendChild(options.notifications);
-        if (options.history) host.appendChild(A.disclosure('操作历史',options.history));
-        return host;
-    }
-
-    function classifyForm(task, options) {
-        const form = A.el('form','sbui-item-form');
-        const grid = A.el('div','sbui-item-fields');
-        const makeField = (label, control) => A.append(A.el('label','sbui-item-field'),[A.el('span','sbui-label',label),control]);
-        const select = (name,items,current) => {
-            const field = A.el('select'); field.name=name;
-            for (const [value,label] of Object.entries(items)) field.appendChild(new Option(label,value));
-            field.value=current; return field;
-        };
-        const kind = select('kind',{'':'请选择',...kinds},task.kind||'');
-        const scope = select('scope_impact',{'':'请选择',...impacts},task.scope_impact||'');
-        const direction = select('disposition',directions,task.disposition||'now');
-        const done = task.handle_status === 'done';
-        if (done) {
-            direction.value='now';
-            for (const choice of direction.options) choice.disabled=choice.value!=='now';
-            for (const choice of scope.options) choice.disabled=choice.value==='decrease';
-        }
-        const reason = A.el('textarea'); reason.name='disposition_text'; reason.value=task.disposition_text||'';
-        reason.rows=2; reason.maxLength=500;
-        const reasonField=makeField('去向说明',reason);
-        const choices = A.el('div','sbui-item-choices');
-        function sync() {
-            const answered = direction.value==='answered';
-            kind.required=!answered; scope.required=!answered;
-            reason.required=answered||direction.value==='no';
-            reasonField.firstChild.textContent=answered?'答复内容':direction.value==='no'?'不做原因':'去向说明（选填）';
-            for (const b of choices.children) b.setAttribute('aria-pressed', String(b.dataset.value===direction.value));
-        }
-        kind.addEventListener('change',()=>{
-            if (!options.scopeLocked) scope.value=({bug:'in_scope',config:'in_scope',feature:'increase'})[kind.value]||'';
+    const directions = {now:'本期做',next:'留到下一期',no:'不做',answered:'无需开发（直接答复）'};
+    const choices = {pm:'按 PM 初判做',dev:'按开发评估做',next:'改为下一期',no:'不做'};
+    const reasonLabels = {review_plan:'方案需重看（含顺延）',suggest_no:'建议不做',wrong_assignee:'不该由我办'};
+    const eventLabels = {
+        work_task_created:'提出任务',task_judged:'PM 初判',task_assessed:'开发评估',task_pm_reviewed:'PM 复核',
+        task_arbitrated:'需求方拍板',task_closed:'关闭任务',task_reopened:'重新处理',work_task_recalled:'收回重判',
+        work_task_assigned:'改派开发人员',work_task_returned:'交回 PM',work_task_withdrawn:'撤销任务',
+        task_round_created:'记录调整轮次',task_round_voided:'作废轮次',task_vote_decided:'部门表态',
+        task_round_concluded:'确认结束',work_task_review_submitted:'提交自测',work_task_review_rejected:'退回重改',
+        work_task_review_approved:'验收通过',work_task_resolved:'完成任务',work_task_admin_edited:'管理员更正',
+    };
+    const conclusions = {
+        agree:'同意',object:'不同意',dispute:'不一致或需顺延',return:'交回 PM',escalate:'提请下一环节',
+        adopt:'采纳开发意见',keep:'维持原判',drop:'变更去向',...choices,
+    };
+    const section = (title,children) => A.append(A.el('section','sbui-item-section'),[A.el('h3','',title),...children]);
+    function taskProgress(task) {
+        const positions = {pm_pending:1,dev_review:2,lead_review:2,pm_review:3,confirming:4,todo:5,rework:5,in_review:6,done:7,closed:7};
+        const current = positions[task.handle_status];
+        const names = ['提出','PM 初判','开发评估','PM 复核','需求方','办理','验收',task.handle_status==='closed'?'关闭':'完成'];
+        const list=A.el('ol','sbui-taskProgress');
+        const passed = new Set([0,...task.history.map(row=>positions[row.details.to])]);
+        names.forEach((name,index)=>{
+            const item=A.el('li',index===current?'current':passed.has(index)?'visited':'',name);
+            if (index===current) item.setAttribute('aria-current','step');
+            list.appendChild(item);
         });
-        direction.addEventListener('change',sync);
-        scope.disabled=!!options.scopeLocked;
-        if (options.variant === 'direction') {
-            direction.hidden=true; form.appendChild(direction);
-            for (const [value,label] of Object.entries(directions)) {
-                const b=labelButton(label,()=>{ direction.value=value; sync(); },'sbui-item-choice');
-                b.dataset.value=value; b.disabled=done && value!=='now'; choices.appendChild(b);
-            }
-            A.append(form,[A.el('span','sbui-label','去向'),choices]);
-        } else grid.appendChild(makeField('去向',direction));
-        A.append(grid,[makeField('类型',kind),makeField('范围影响',scope)]);
-        const save = A.el('button','sbui-btn u-btn-primary primary','保存定性'); save.type='submit';
-        const footer = A.append(A.el('div','sbui-item-footer'),[save]);
-        A.append(form,[grid,options.scopeLocked ? A.hint('需求部门已确认，范围影响已锁定。') : null,reasonField,footer]); sync();
-        form.addEventListener('submit',async e=>{
-            e.preventDefault();
-            if (!form.reportValidity() || save.disabled) return;
-            save.disabled=true; form.dataset.submitting='true';
-            try {
-                await options.save({ expected_rev:task.rev,kind:kind.value||null,scope_impact:scope.value||null,
-                    disposition:direction.value,disposition_text:reason.value.trim()||null });
-            } catch (err) {
-                if (options.error) options.error(err); else A.fail(err);
-            } finally { save.disabled=false; delete form.dataset.submitting; }
-        });
-        return form;
+        return list;
     }
-    window.SysBuildItemView = { list, detail, classifyForm, states, classification, kinds, impacts, directions };
+    function planText(plan, nodes) {
+        if (!plan?.kind) return '待确定';
+        const node=nodes.find(row=>row.id===plan.delay_node_id);
+        return [kinds[plan.kind],impacts[plan.scope_impact],plan.delay_days?(node?.name || '阶段')+'顺延 '+plan.delay_days+' 天':'不顺延'].join(' · ');
+    }
+    function comparison(task,nodes) {
+        const round=task.current_round;
+        if (task.handle_status!=='pm_review' && round?.mode!=='arbitration') return null;
+        const assessment=task.assessments[0];
+        const pm=round?.pm_plan || task;
+        const dev=round?.dev_plan || assessment;
+        const summary=task.pm_reviews.find(row=>row.id===round?.pm_review_id);
+        return A.append(A.el('div','sbui-compare-plans'),[
+            A.panel('PM 初判',[planText(pm,nodes),A.hint(summary?.reason || task.disposition_text)]),
+            A.panel('开发评估',[planText(dev,nodes),A.hint(assessment?.reason)]),
+        ]);
+    }
+    function roundView(round,nodes) {
+        const status={pending:'等待处理',agreed:'已同意',declined:'未同意',voided:'已作废',recorded:'已登记',decided:'已拍板'};
+        const name={record:'登记',confirm:'确认',arbitration:'拍板'}[round.mode];
+        const title='第 '+round.round_no+' 轮 · '+name+' · '+status[round.status];
+        const body=[A.text(planText(round,nodes)),A.hint(round.close_reason)];
+        if (round.arbitration_choice) body.push(A.text('需求方拍板：'+choices[round.arbitration_choice]));
+        for (const vote of round.votes) {
+            const state=vote.status==='pending'?(vote.responsible_user_id?'待表态':'本部门尚无现任负责人'):conclusions[vote.status];
+            body.push(A.hint([vote.party_name,state,vote.decided_by_name,vote.by_proxy?'管理员代办':'',vote.decision_text].filter(Boolean).join(' · ')));
+        }
+        const block=A.disclosure(title,body);
+        block.dataset.round=round.id;
+        block.open=round.status==='pending';
+        return block;
+    }
+    function historyOf(task) {
+        const rows=task.history.map(row=>{
+            const d=row.details;
+            let action=eventLabels[row.event_type] || row.event_type;
+            if (d.by_proxy) action+=row.event_type==='work_task_review_submitted'?'（代报）':'（代办）';
+            const reason=reasonLabels[d.reason] || ({scope_changed:'生效范围变更',pm_changed:'更换 PM'})[d.reason] || d.reason;
+            const parts=[d.via==='direct'?'PM 直接完成（未经验收）':'',directions[d.disposition],conclusions[d.decision],
+                reason,d.text || d.result_text || d.disposition_text,d.proxy_reason];
+            if (d.changes) for (const [key,change] of Object.entries(d.changes)) {
+                parts.push((key==='title'?'标题':'计划完成日')+' '+(change.from || '空')+' → '+(change.to || '空'));
+            }
+            return [row.created_at,action,row.operator_name || '—',parts.filter(Boolean).join(' · ') || '—'];
+        });
+        return A.disclosure('操作历史（'+rows.length+'）',A.table(['时间','操作','操作人','说明'],rows));
+    }
+    function detail(task,options) {
+        const {c,nodes,current,secondary,review,environment,notifications}=options;
+        const holder=task.step.holder_names.join('、');
+        const direct=task.handle_status==='done' && task.history.some(e=>e.details.via==='direct');
+        const last=task.confirm_rounds[0];
+        const destination=task.close_kind==='vetoed'?'需求方拍板：'+choices[last?.arbitration_choice]
+            : task.close_kind==='withdrawn'?'已撤销':task.close_kind==='scope_removed'?'已移出范围':directions[task.disposition];
+        const head=A.append(A.el('header','sbui-item-header'),[
+            A.el('small','sbui-item-note','#'+task.id+' · '+task.node_name),
+            A.el('h2','',task.title),
+            A.el('p','sbui-item-note',(task.creator_name || '提出人')+' 提出于 '+task.created_at),
+            A.facts([['开发人员',options.developer],['计划完成',task.planned_on],['归属需求部门',task.demand_party_name]]),
+        ]);
+        const step=A.append(A.el('section','sbui-current-step'),[
+            A.row(A.el('h3','',task.step.label),holder?A.text('等 '+holder):null,
+                ['done','closed'].includes(task.handle_status)?null:A.badge('已等 '+task.step.waiting_days+' 天','neutral')),
+            A.hint(task.step.hint),direct?A.hint('PM 直接完成（未经验收）'):null,
+            task.result_text?A.el('p','sbui-item-prose',task.result_text):null,
+            comparison(task,nodes),current,secondary,
+        ]);
+        step.dataset.section='current';
+        const facts=section('已定信息',[
+            A.facts([['处理去向',destination],['任务类型',kinds[task.kind]],['范围影响',impacts[task.scope_impact]],
+                ['计划顺延',task.delay_days?planText(task,nodes).split(' · ').pop():'—'],
+                ['累计工时',task.work_hours==null?'—':task.work_hours+' 小时'],
+                ['实际顺延',task.actual_delay_days==null?'—':task.actual_delay_days+' 天']]),
+            task.disposition_text && task.disposition_text!==task.result_text?A.hint(task.disposition_text):null,
+            ...task.confirm_rounds.map(r=>roundView(r,nodes)),
+        ]);
+        const proof=task.pm_reviews.filter(r=>r.attachments?.length).map(r=>A.disclosure('PM 复核凭据 · '+r.created_at,A.attachmentList(r.attachments,c)));
+        const submitted=new Set(task.review.history.flatMap(r=>r.attachment_ids));
+        const files=task.attachments.filter(a=>!submitted.has(Number(a.attachment_id || a.id)));
+        return A.append(A.el('article','sbui-item-detail'),[
+            head,taskProgress(task),step,facts,
+            section('说明与附件',[A.el('p','sbui-item-prose',task.body || '暂无补充说明'),
+                files.length?A.attachmentList(files,c):null,...proof,environment]),
+            review,notifications,historyOf(task),
+        ]);
+    }
+    window.SysBuildItemView={detail,states,kinds,impacts,directions,choices,reasonLabels};
 })();

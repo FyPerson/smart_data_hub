@@ -17,19 +17,18 @@ const PURPOSES = Object.freeze({
   SCHEDULE_NOTICE: 'schedule_notice', // 改期知会 → 需求部门现任负责人
   LEADER_CONFIRMATION_NOTICE: 'leader_confirmation_notice',
   TASK_TRIAGE: 'task_triage_notice',
-  TASK_IMPACT_REQUEST: 'task_impact_request',
-  TASK_IMPACT_READY: 'task_impact_ready',
+  TASK_ASSESS: 'task_assess_notice',
+  TASK_LEAD_ASSESS: 'task_lead_assess_notice',
   TASK_CONFIRM_REQUEST: 'task_confirm_request',
   TASK_RESULT: 'task_result_notice',
-  TASK_CONFIRM_RESULT: 'task_confirm_result_notice', // 事项确认轮次出结论（同意 / 否决）→ 现任 PM（补充方案 F8）
   WORK_TASK_NOTIFY: 'work_task_notify',
   WORK_TASK_REVIEW_NOTIFY: 'work_task_review_notify',
   INITIATION_NOTICE: 'initiation_notice',
 });
 const PURPOSE_LIST = Object.freeze(Object.values(PURPOSES));
 const taskNotificationPurposes = [
-  PURPOSES.TASK_TRIAGE, PURPOSES.WORK_TASK_NOTIFY, PURPOSES.TASK_IMPACT_REQUEST, PURPOSES.TASK_IMPACT_READY,
-  PURPOSES.TASK_CONFIRM_REQUEST, PURPOSES.WORK_TASK_REVIEW_NOTIFY, PURPOSES.TASK_RESULT, PURPOSES.TASK_CONFIRM_RESULT,
+  PURPOSES.TASK_TRIAGE, PURPOSES.WORK_TASK_NOTIFY, PURPOSES.TASK_ASSESS, PURPOSES.TASK_LEAD_ASSESS,
+  PURPOSES.TASK_CONFIRM_REQUEST, PURPOSES.WORK_TASK_REVIEW_NOTIFY, PURPOSES.TASK_RESULT,
 ];
 const LEADER_CONFIRMATION_SUBJECTS = Object.freeze({ overall: '范围', batch_accept: '验收' });
 // 发送意图指向的业务对象类型

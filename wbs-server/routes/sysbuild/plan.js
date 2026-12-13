@@ -142,12 +142,17 @@ function closeBlockers(node, facts) {
   const f = facts || {};
   if (node.template_key !== 'p_closing' || node.batch_id !== null) {
     const nodeMissing = (f.missingCardsByNode && f.missingCardsByNode[node.id]) || [];
-    if (!nodeMissing.length) return [];
-    return [{
+    const incomplete = [];
+    if (nodeMissing.length) incomplete.push({
       code: 'REQUIRED_CARDS_INCOMPLETE',
       message: '以下本阶段必做事项尚未完成，不能标为完成：' + nodeMissing.map((card) => card.name).join('、'),
       node_ids: [node.id],
-    }];
+    });
+    const tasks = (f.pendingWork || []).filter(t => t.node_id === node.id);
+    if (tasks.length) incomplete.push({
+      code: 'PENDING_STAGE_WORK', message: pendingWorkMessage(tasks), pending_work: tasks, node_ids: [node.id],
+    });
+    return incomplete;
   }
   const out = [];
   const closingCards = f.closingCards || [];
@@ -344,6 +349,7 @@ function createPlanRoutes(ctx) {
     const facts = { overall: (await effectiveOverallVersionId(q, projectId)) !== null };
     // C6a：整体验收结项的收口前置事实（结项包生效时刻、批次上线情况；与结项包提交前置同一个函数 entries-core.closingFactsOf）
     facts.closing = await entriesCore.closingFactsOf(q, projectId);
+    facts.pendingWork = await pendingClosingWork(q, projectId);
     facts.missingCardsByNode = {};
     // B24（299 L1）：incomplete_required_cards 始终计算（原先全部节点都未开始时不取卡片，新项目的每个阶段都显示「没有未完成必做卡」）。
     {
@@ -358,7 +364,6 @@ function createPlanRoutes(ctx) {
         (node.status === 'in_progress' || node.id === directCompletionNodeId));
       if (closing) {
         facts.closingCards = stageCards.missingCards(allCards, true);
-        facts.pendingWork = await pendingClosingWork(q, projectId);
         facts.completionCandidates = await completion.completionCandidates(q, projectId, { excludeId: closing.id, day: today() }); // B22：按收口日校验实际开始
       }
     }
@@ -427,6 +432,8 @@ function createPlanRoutes(ctx) {
       // B22（299 M3）：收口标志与 close_blockers、写端点 POST …/close 的前置检查同一份事实、同一个函数 closeBlockers——
       //   进行中节点只要有收口前置未满足（缺必做卡 / 结项包未生效 / 批次未上线 / 有未结工作……）标志就为假，「标志为真则执行不会被前置拦下」。
       const blockers = n.status === 'in_progress' ? closeBlockers(n, data.facts) : [];
+      actions.view_close_checklist = rules.canActAsPm(access) && ['active','paused'].includes(project.status)
+        && n.status === 'in_progress' && !n.is_golive_milestone;
       if (blockers.length > 0) actions.close = false;
       return Object.assign({
         id: n.id, batch_id: n.batch_id, template_key: n.template_key, name: n.name, g_stage: n.g_stage, sort_order: n.sort_order,

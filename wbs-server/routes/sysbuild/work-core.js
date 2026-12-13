@@ -1,7 +1,7 @@
 'use strict';
 
 const removals = require('./removals');
-const { closingReasons, projectLedger } = require('./task-facts');
+const { openTasksOf, projectLedger } = require('./task-facts');
 const rules = require('./rules');
 const confirmations = require('./confirm-core');
 const { writeEvent } = require('./events');
@@ -28,33 +28,18 @@ async function developerResponsible(q, projectId, options) {
 async function lastInProgressNode(q, projectId) {
   const row = await q.get(
     `SELECT n.id FROM sysbuild_nodes n LEFT JOIN sysbuild_batches b ON b.id = n.batch_id AND b.project_id = n.project_id
-      WHERE n.project_id = ? AND n.status = 'in_progress' AND (n.batch_id IS NULL OR b.id IS NOT NULL)
+      WHERE n.project_id = ? AND n.status = 'in_progress' AND n.is_golive_milestone = 0 AND (n.batch_id IS NULL OR b.id IS NOT NULL)
       ORDER BY (n.batch_id IS NOT NULL) DESC, b.seq DESC, n.sort_order DESC, n.id DESC LIMIT 1`,
     [projectId]
   );
   return row?.id ?? null;
 }
 
-async function pendingClosingWork(q, projectId) {
-  const tasks = await q.all(
-    `SELECT t.id,t.title,t.node_id,t.handle_status,t.close_kind,t.scope_impact,t.disposition,t.work_hours,
-            EXISTS (SELECT 1 FROM sysbuild_task_confirm_rounds r WHERE r.task_id=t.id AND r.project_id=t.project_id AND r.status='pending') AS awaiting_vote
-       FROM sysbuild_tasks t WHERE t.project_id = ?${removals.notRemovedSql('t','work_task')} ORDER BY t.id`, [projectId]
-  );
-  return tasks.flatMap(task => closingReasons(task).map(kind => ({kind,id:task.id,title:task.title,node_id:task.node_id})));
-}
+const pendingClosingWork = openTasksOf;
 
 function pendingWorkMessage(items) {
-  const reasons={
-    unclassified:'未定性',
-    pending_confirm:'待需求部门确认',
-    unfinished:'本期任务未办完',
-    hours_missing:'新增范围尚未报工时',
-  };
-  return Object.entries(reasons).flatMap(([kind,label])=>{
-    const blocked=items.filter(item=>item.kind===kind);
-    return blocked.length ? label+'：'+blocked.map(item=>'任务 #'+item.id+' '+item.title).join('、') : [];
-  }).join('；');
+  const { LABELS } = require('./task-actors');
+  return '有未完成的任务：' + items.map(item => '#' + item.id + ' ' + item.title + '（' + LABELS[item.handle_status] + '）').join('、');
 }
 
 async function scopeAdjustments(q, projectId) {
@@ -165,7 +150,9 @@ async function isQualifiedReviewer(q, accessOptions, projectId, task, review, us
   if (!rules.canViewProject(access)) return false;
   const identity = await rules.completeIdentity(q, access, user);
   const side = await memberSideOf(q, projectId, identity);
-  return rules.opAllowed('work_task_review', identity, identity.project, reviewTarget(task, side, review));
+  const acceptorId = await require('./task-actors').acceptorOf(q, { ...task, project_id:projectId }, identity.project, accessOptions, review);
+  if (acceptorId !== identity.userId) return false;
+  return rules.opAllowed('work_task_review', identity, identity.project, { ...reviewTarget(task, side, review), acceptorId });
 }
 
 module.exports = {

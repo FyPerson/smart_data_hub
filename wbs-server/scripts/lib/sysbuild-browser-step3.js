@@ -75,9 +75,8 @@ function defineCases(T) {
     }
 
     async function decide(page, pid, vid, text, who) {
-        await openProject(page, '#project=' + pid);
-        // R1「精简导航」：项目页顶部的当前推进焦点横幅直接带到确认页（原「查看本项目待我确认」+「打开确认」两跳合并）。
-        await page.getByRole('link', { name: /^立即查阅确认 \(\d+\)$/ }).click();
+        await openProject(page,'#project='+pid+'&tab=packages&version='+vid);
+        await page.getByRole('link',{name:'去确认（打开全文）→',exact:true}).click();
         await contains(page, text);
         await page.getByLabel(/^本人的决定/).selectOption('confirm');
         await page.locator('[name="acknowledged"]').check();
@@ -107,7 +106,8 @@ function defineCases(T) {
         assert.strictEqual(await keyed.count(), count, title + '：领导知悉意图按次增加');
         const href = await keyed.first().getByRole('link', { name: '打开项目', exact: true }).getAttribute('href');
         await openProject(lead, href);
-        assert.strictEqual(await lead.getByRole('link', { name: /^立即查阅确认/ }).count(), 0, title + '：领导只有知悉');
+        await visit(lead,'#project='+pid+'&tab=packages&version='+vid);
+        assert.equal(await lead.getByRole('link',{name:'去确认（打开全文）→',exact:true}).count(),0,title+'：领导只有知悉');
         await shot(lead, title + '-领导知悉');
     }
 
@@ -212,8 +212,8 @@ function defineCases(T) {
             assert.strictEqual((await api(people.pm, 'GET', '/package-versions/' + ivid)).version.status, 'pending');
             await shot(pm, '立项确认-PM');
             const initiation = ivid;
-            await visit(owner.page, '#project=' + pid);
-            assert.strictEqual(await owner.page.getByRole('link', { name: /^立即查阅确认/ }).count(), 0);
+            await visit(owner.page,'#project='+pid+'&tab=packages&version='+ivid);
+            assert.equal(await owner.page.getByRole('link',{name:'去确认（打开全文）→',exact:true}).count(),0);
             await decide(leader.page, pid, initiation, initiationText, '立项-领导');
             console.log('    四关口：PM 发起立项，领导本人确认，负责人无立项待办');
 
@@ -293,7 +293,11 @@ function defineCases(T) {
             await visit(pm, stage(pid, nodes.p_closing));
             await pm.getByRole('button', { name: '开始阶段', exact: true }).click();
             await pm.getByRole('heading', { name: '结项 · 进行中', exact: true }).waitFor();
-            assert.strictEqual(await pm.getByRole('button', { name: '完成阶段', exact: true }).count(), 0);
+            await pm.getByRole('button',{name:'完成阶段',exact:true}).click();
+            await dialog.getByRole('heading',{name:'完成阶段 · '+nodes.p_closing.name,exact:true}).waitFor();
+            assert.equal(await dialog.getByRole('button',{name:'确认完成',exact:true}).isDisabled(),true);
+            await dialog.getByRole('button',{name:'关闭',exact:true}).click();
+            await dialog.waitFor({state:'hidden'});
             const closingText = '结项确认的交接与交付记录';
             const closing = await submit(pm, pid, nodes.p_closing, '结项确认', closingText, []);
             await decide(leader.page, pid, closing, closingText, '结项-领导');

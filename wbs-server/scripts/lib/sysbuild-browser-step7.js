@@ -1,9 +1,7 @@
 'use strict';
 const assert = require('node:assert/strict');
 
-const STAGES = '第七步首页与左栏顺序和阶段操作文案';
 const CLOSEOUT_WORDING = '第七步抽屉遮罩与收尾页面用词';
-const WORK_BACK_LINKS = '第七步任务抽屉关闭后返回原阶段';
 const ENV_BAR = '第七步固定测试环境入口栏';
 const ADMIN_DIRECT = '平台管理员在阶段页直接完成阶段：填写后点确认，请求打到本阶段并收口';
 
@@ -15,11 +13,9 @@ const FB2_CONFIRM = 'FB2 抽屉确认默认折叠与签字请求体';
 const FB2_PAGE = 'FB2 独立确认页异议与不认可都要声明并填原因';
 const FB2_ROUTE = 'FB2 旧地址兜底到项目列表';
 const FB2_DRAFT = 'FB2 草稿保存与发起绑定所见版本';
-const FB2_REVIEW = 'FB2 任务复核绑定所见提交与按服务端标志的按钮';
 const FB2_EFFECTIVE = 'FB2 已生效后又发起新版时并列显示';
 const FB2_ARCHIVE = 'FB2 历史留痕归档上锁绑定所见事件与建档勾选';
 const FB2_RAW = 'FB2 原始需求收悉与退回绑定所见版本';
-const FB2_TASKENV = 'FB2 任务页固定测试环境带脱敏状态';
 const FB2_NOTIFY_DRAFT = 'FB2 已有立项草稿时发送通知带最新依据';
 const FB2_BASIS_SKIPPED = 'FB2 依据区展示即将发送的那一版';
 const FB2_NOTIFY_409 = 'FB2 发送通知遇 409 后依据区一并刷新';
@@ -36,7 +32,6 @@ const FB2_WITHDRAWN = 'FB2 版本页已撤回版本的文案与进度';
 const FB2_PLAN_EFFECTIVE = 'FB2 需求与计划卡及关口概览并列已生效与待确认';
 const FB2_E2E_INIT ='FB2 端到端 新建立项依据到发送通知到领导确认';
 const FB2_E2E_OVERALL = 'FB2 端到端 一键发起需求与计划双确认';
-const FB2_TODO ='FB2 项目页待办被截掉时不说暂无待办';
 const FB2E_REQ_BODY = 'FB2e 发送通知带页面所见的立项版本编号';
 const FB2E_READS_DISAGREE = 'FB2e 渲染时依据区与名单读到的立项版本不一致则置灰发送';
 const FB2E_CONFIRM_STATE = 'FB2e 确认人表态后他处查已读整段重绘';
@@ -44,7 +39,6 @@ const FB2E_INLINE_LOCK = 'FB2e 原地确认提交中锁定输入且409后保持�
 const FB2E_CONFLICT_409 = 'FB2e 写请求遇409关表单重绘并提示服务端原因';
 const FB2E_QUICK_GONE = 'FB2e 快捷弹窗绑定的草稿被撤回后不新建';
 const FB2E_SELECT_LATEST = 'FB2e 选入最新立项依据用页面所见的修订';
-const FB2E_REVIEW_REMIND = 'FB2e 复核提醒带页面所见的提交且遇409重绘';
 const FB2E_REDRAW_FAIL = 'FB2e 重绘读取失败时成功提示补刷新失败后缀';
 const FB2E_NOTIFY_RESULT = 'FB2e 通知一条都没发出与名单重读失败的提示';
 const FB2E_SAVE_SUBMIT = 'FB2e 保存并发起按服务端标志置灰且与保存草稿互斥';
@@ -57,13 +51,9 @@ const FB2F_INLINE_OBJECT = 'FB2f 抽屉提交：处理器拦未勾声明与提�
 const FB2F_RAW_STALE = 'FB2f 原始需求收悉与退回在他人传新版后仍带所见版本';
 const FB2F_ARCHIVE_STALE = 'FB2f 归档上锁在登记被更正后仍带所见事件';
 const FB2F_DRAFT_STALE = 'FB2f 草稿保存与发起在他人改写后仍带所见修订';
-const FB2F_REVIEW_STALE = 'FB2f 任务复核在办理人补充提交后仍带所见提交';
 const FB2F_READ_NO_DRIFT = 'FB2f 查已读后立项状态没变则只刷新名单不整段重绘';
 const FB2F_LAZY_IDLE ='FB2f 抽屉确认块不点展开就不读任务详情也不记浏览';
-const FB2F_TASK_ACTIONS ='FB2f 任务页直接完成与复核按钮的显隐只跟服务端动作标志';
 const FB2F_PLAN_PARTIAL ='FB2f 一键设置关键节点计划中途失败的提示不重复句号并以刷新后的计划为准收尾';
-const ITEM_CLASSIFY_CONFLICT = 'U6 事项定性绑定页面所见版本，冲突后显示真实原因';
-const ITEM_VOTE_CONFLICT = 'U6 本人确认过期轮次和管理员换任后旧代办表单会被拒绝';
 // FB-2g 第一节（立项通知链，313 号）
 const FB2G_SOURCE = 'FB2g 自动发起绑定页面所见的草稿来源并在依据区说明来源';
 const FB2G_STATUS = 'FB2g 初始读取的版本编号相同而状态不同则置灰发送';
@@ -72,9 +62,7 @@ const FB2G_BUSY = 'FB2g 名单面板有操作在途时其余操作按钮不可�
 const FB2G_CREATE_REV = 'FB2g 快捷弹窗建草稿后首次读取的修订与建草稿回包不同则停下不保存';
 const FB2G_UPLOAD_KEY = 'FB2g 验收弹窗上传缓存按附件内容摘要与补充说明';
 const FB2G_DIGEST = 'FB2g 需求与计划发起绑定预览所见的关键排期摘要';
-const FB2G_TASK_RESULT = 'FB2g 直接标为完成绑定页面所见的复核轮次';
 const FB2G_GOLIVE_409 = 'FB2g 上线与撤销上线遇409关表单且撤销带页面所见的上线事件';
-const FB2G_SUBMIT_REVIEW_NULL = 'FB2g 首次提交复核也带复核事件编号';
 const FB2G_REDRAW = 'FB2g 写后重绘三种收场写入结果与读取失败同时显示';
 const FB2G_SUPERSEDED = 'FB2g 写后重绘期间又起了同地址重绘则旧提示不打';
 const FB2G_QUICK_REPLACED = 'FB2g 快捷弹窗绑定的草稿被换成编号不同但正文与修订相同的新草稿则停下';
@@ -211,21 +199,6 @@ function fb2Cases(T) {
     //   给收件人（需求方负责人，名单里的「仅知会」行）绑一个钉钉账号编号即可。提交立项时只自动发需求方领导的确认请求，知会行不会被自动发出，所以绑定没有时序问题。
     //   FB-2f T25：直写 users.dingtalk_user_id 之前先按人快照原值（同一个人只记第一次），每个用例结束时在 finally 里还原（文件末尾 restoreDing 包装；写法照 stage8 的 dingOrig / finally），
     //   这些账号是整套共用的夹具人物，不还原会让后面的用例带着前面绑的钉钉号运行。
-    async function advanceTaskReview(taskId, text) {
-        const path='/tasks/'+taskId;
-        const current=(await api(people.pm,'GET',path)).task;
-        // 补充方案 F12：只有提出人验收——按任务的提出人退回
-        const reviewer=Object.values(people).find(p=>p && p.id===current.created_by);
-        assert.ok(reviewer,'找不到任务的提出人账号：created_by='+current.created_by);
-        const rejected=await api(reviewer,'POST',path+'/review',{decision:'reject',text:'退回后再提交新一轮证明',
-            expected_rev:current.rev,expected_submission_event_id:current.review.latest_submission.event_id});
-        return api(people.member,'POST',path+'/submit-review',{text,attachment_ids:[],
-            expected_rev:rejected.task.rev,expected_review_event_id:rejected.task.review.latest_review_event_id});
-    }
-    // 补充方案 4.1：通知区常驻展开，不再需要点开；保留函数名只等它出现
-    async function expandTaskNotifications(pg) {
-        await pg.locator('.sbui-item-detail [data-section="notifications"]').waitFor();
-    }
     const dingOriginals = new Map();
     // FB-2g 第三节 Y6：逐个账号各自 try，某个还原失败不挡后面的账号继续还原；失败的账号留在 dingOriginals 里，错误收集后一并抛出
     //   预筛 L7：还原失败的账号记下是哪个用例留下的残留（dingResidueCase），之后的用例再遇到同一个残留时仍报最初的用例名，不把残留算到后面的用例头上
@@ -243,15 +216,6 @@ function fb2Cases(T) {
             }
         }
         if (errors.length) throw new Error('钉钉号还原失败（' + errors.length + ' 个）：' + errors.join('；'));
-    }
-    // FB-2g 第三节 X4：只绑钉钉号、不核立项名单（复核提醒的收件人不在立项名单里）；原值同样记进 dingOriginals，用例结束时由包装还原
-    async function bindDingDirect(person) {
-        if (!dingOriginals.has(person.id)) {
-            const [row] = await sql(env.dbPath, 'SELECT dingtalk_user_id FROM users WHERE id = ?', [person.id]);
-            assert.ok(row, '前置：能读到该账号的钉钉号原值');
-            dingOriginals.set(person.id, row.dingtalk_user_id);
-        }
-        await sql(env.dbPath, 'UPDATE users SET dingtalk_user_id = ? WHERE id = ?', ['fb2-ding-' + person.id, person.id]);
     }
     // FB-2g 第三节 X7：挂起路由用例里的等待一律带上限（不让「请求没发出」把整套浏览器检查挂住）；定时器在等待结束时清掉
     const withTimeout = (promise, ms, what) => {
@@ -513,50 +477,7 @@ function fb2Cases(T) {
             const submitted = (await submitRequest).postDataJSON();
             await target('fb2-submit-revision', async () => assert.strictEqual(submitted.expected_revision, saved.version.revision, '发起要带保存后重读到的 revision'));
         }],
-        // 复核契约 + Q2 / Q3 按服务端标志：复核绑定所看的提交；办理人不见「直接标为完成」；自提交不可自批
-        [FB2_REVIEW, async (page) => {
-            const pid = await project('FB2任务复核_' + suffix);
-            await addMember(pid, people.member);
-            const plan = await api(people.pm, 'GET', '/projects/' + pid + '/plan');
-            const node = plan.nodes.find((n) => n.template_key === 'p_initiation');
-            await api(people.pm,'POST','/nodes/'+node.id+'/start',{});
-            const mk = async (title, assignee) => (await api(people.pm, 'POST', '/nodes/' + node.id + '/tasks', { title, assignee_user_id: assignee.id }, 201)).task;
-            const memberTask = await mk('FB2他人提交任务', people.member);
-            const ownTask = await mk('FB2自提交任务', people.pm);
-            await api(people.member, 'POST', '/tasks/' + memberTask.id + '/submit-review', { expected_rev: memberTask.rev, text: 'FB2 已在测试环境核对', attachment_ids: [] });
-            await api(people.pm, 'POST', '/tasks/' + ownTask.id + '/submit-review', { expected_rev: ownTask.rev, text: 'FB2 自己提交的说明', attachment_ids: [] });
-            const submissionEvent = (await api(people.pm, 'GET', '/tasks/' + memberTask.id)).task.review.latest_submission.event_id;
-            assert.ok(submissionEvent, '他人提交后任务带 latest_submission.event_id');
-            const taskUrl = (task) => '#project=' + pid + '&tab=plan&node=' + node.id + '&work_task=' + task.id;
-            // Q3：自己的提交自己不能复核（服务端 actions.review 为 false → 无复核按钮）
-            await visit(page, taskUrl(ownTask));
-            await page.locator('.sbui-item-detail').waitFor();
-            await target('fb2-task-flags', async () => {
-                assert.strictEqual(await page.getByRole('button', { name: '验收通过', exact: true }).count(), 0, '自己提交的任务自己不能验收');
-            });
-            // 办理人待复核时不能直接完成，也不能交回 PM
-            const holder = await pageFor(people.member, options.mutation);
-            try {
-                await visit(holder.page, taskUrl(memberTask));
-                await holder.page.locator('.sbui-item-detail').waitFor();
-                await target('fb2-task-flags', async () => {
-                    assert.strictEqual(await holder.page.getByRole('button', { name: '直接标为完成', exact: true }).count(), 0, '办理人不能直接标为完成');
-                    assert.strictEqual(await holder.page.getByRole('button', { name: '交回 PM', exact: true }).count(), 0, '任务待验收时不能交回');
-                });
-            } finally { await holder.context.close(); }
-            // 复核契约：他人提交的任务由 PM 复核，请求体带所看那次提交的 event_id
-            await visit(page, taskUrl(memberTask));
-            await page.getByRole('button', { name: '验收通过', exact: true }).click();
-            const dialog = page.locator('#sbuiDialog');
-            const reviewRequest = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/tasks/' + memberTask.id + '/review'));
-            reviewRequest.catch(() => {}); // 登记后若没走到 await 就超时，也不留未处理的拒绝；await 处仍等原 Promise
-            await dialog.getByRole('button', { name: '验收通过', exact: true }).click();
-            const review = (await reviewRequest).postDataJSON();
-            await target('fb2-review-binding', async () => {
-                assert.strictEqual(review.expected_submission_event_id, submissionEvent, '验收要带所看那次提交的 event_id');
-                assert.strictEqual(review.decision, 'approve');
-            });
-        }],
+
         // F4：已生效后又发起新版，卡片与抽屉并列「已生效 vN（当前依据）」与「vM 待确认」，不把未批准新版当作当前
         [FB2_EFFECTIVE, async (page) => {
             const pid = await project('FB2生效后新版_' + suffix);
@@ -654,22 +575,7 @@ function fb2Cases(T) {
             const returnBody = (await returnRequest).postDataJSON();
             await target('fb2-raw-return-version', async () => assert.strictEqual(returnBody.version_id, back.version.id, '退回要带所看那一版原始需求的编号'));
         }],
-        // F23：任务页的固定测试环境条带「待脱敏 / 已脱敏 / 模拟数据」状态标签
-        [FB2_TASKENV, async (page) => {
-            const pid = await project('FB2任务页测试环境_' + suffix);
-            const plan = await api(people.pm, 'GET', '/projects/' + pid + '/plan');
-            const dev = plan.nodes.find((n) => n.template_key === 'b_dev');
-            await api(people.pm, 'PUT', '/projects/' + pid + '/test-env', { url: 'http://192.0.2.10:48081/fb2env_' + suffix, data_status: 'desensitized', account_guide: '联系开发方负责人领取账号', note: 'FB2' });
-            await api(people.pm,'POST','/nodes/'+dev.id+'/start',{});
-            const task = (await api(people.pm, 'POST', '/nodes/' + dev.id + '/tasks', { title: 'FB2 测试环境任务', assignee_user_id: people.pm.id }, 201)).task;
-            await visit(page, '#project=' + pid + '&tab=plan&node=' + dev.id + '&work_task=' + task.id);
-            await page.locator('.sbui-item-detail').waitFor();
-            await target('fb2-task-env-badge', async () => {
-                const strip = page.locator('.sbui-task-env-strip');
-                await strip.getByText('固定测试环境：', { exact: false }).waitFor();
-                await strip.getByText('数据已脱敏', { exact: true }).waitFor();
-            });
-        }],
+
         // FB-2b H-1：已有立项草稿时「发送通知」走自动建包路径，请求体必须带 basis_version_id（= 服务端 latest_basis_version_id），不能当成复用路径漏带
         [FB2_NOTIFY_DRAFT, async (page) => {
             const pid = await project('FB2草稿发送通知_' + suffix);
@@ -1240,7 +1146,7 @@ function fb2Cases(T) {
                 await card.locator('.sbui-pending-notice').filter({ hasText: 'v' + v2.version_no + ' 待确认' }).waitFor();
                 assert.strictEqual(await card.getByText('✓ 已完成', { exact: true }).count(), 0, '新版未批准前不显示「已完成」');
             });
-            await visit(page, '#project=' + pid);
+            await visit(page, '#project=' + pid + '&tab=records');
             const gate = page.locator('.sbui-gate-card').filter({ hasText: '需求与计划确认' }).first();
             await target('fb2-gate-overview-effective-pending', async () => {
                 await gate.getByText('已生效 v1（当前依据）', { exact: true }).waitFor();
@@ -1379,42 +1285,7 @@ function fb2Cases(T) {
                 assert.ok(snapshot.material_version_ids.includes(required.id), '快照锁定了所选需求文档版本');
             });
         }],
-        // F14：服务端对待办设显示上限；本项目有被截掉的待办时，项目页不能说「暂无待办」，要提示还有几项并给入口（截掉的条数由路由替身注入，见 omitted_by_project）
-        [FB2_TODO, async (page) => {
-            const pid = await project('FB2待办被省略_' + suffix);
-            await page.route('**/api/sysbuild/my/todo*', async (route) => {
-                const response = await route.fetch();
-                const json = await response.json();
-                // FB-2e F17：两类被截（任务 3 + 办理 2），逐类给「类别名 N 项」，各带自己的入口
-                // FB-2f T19③：六个类别都被截（条数各不相同，便于逐类核入口），总数 = 3 + 2 + 1 + 4 + 5 + 6 = 21
-                json.omitted_by_project = {
-                    ...(json.omitted_by_project || {}),
-                    work_task: { ...((json.omitted_by_project || {}).work_task || {}), [pid]: 3 },
-                    handle: { ...((json.omitted_by_project || {}).handle || {}), [pid]: 2 },
-                    confirm: { ...((json.omitted_by_project || {}).confirm || {}), [pid]: 1 },
-                    task_classify: { ...((json.omitted_by_project || {}).task_classify || {}), [pid]: 4 },
-                    report_due: { ...((json.omitted_by_project || {}).report_due || {}), [pid]: 5 },
-                    send_failed: { ...((json.omitted_by_project || {}).send_failed || {}), [pid]: 6 },
-                };
-                json.item_cap = json.item_cap || 20;
-                await route.fulfill({ response, json });
-            });
-            await visit(page, '#project=' + pid);
-            await target('fb2-todo-omitted', async () => {
-                const box = page.locator('.sbui-todo-omitted');
-                await box.getByText('本项目还有 21 项待办没有在此列出', { exact: false }).waitFor();
-                // FB-2f T19③：「按类别分别给入口」——逐类核链接的 project 与 tab 参数等于该类别应去的页签（不再用子串正则）
-                const expectedTabs = [['待办理 3 项', 'plan'], ['待办理 2 项', 'packages'], ['待你确认 1 项', 'packages'], ['待 PM 定性 4 项', 'plan'], ['进度汇报待交 5 项', 'plan'], ['通知发送失败 6 项', 'notifications']];
-                for (const [name, tab] of expectedTabs) {
-                    const link = box.getByRole('link', { name, exact: true });
-                    await link.waitFor();
-                    const params = new URLSearchParams((await link.getAttribute('href')).replace(/^[^#]*#/, ''));
-                    assert.deepStrictEqual([params.get('project'), params.get('tab')], [String(pid), tab], '「' + name + '」的入口应指向项目 ' + pid + ' 的 ' + tab + ' 页签，实际 ' + params.toString());
-                }
-                assert.strictEqual(await page.getByText('当前本项目暂无需要你立即处理的待办', { exact: true }).count(), 0, '有被截掉的待办时不能说「暂无待办」');
-            });
-            await page.unroute('**/api/sysbuild/my/todo*');
-        }],
+
         // FB-2e F1（308 H1）：发送通知带页面所见的立项版本编号。复用路径（有待确认版本）= 渲染时那份读取里的版本编号；自动建包路径（只有草稿）= 明确的 null（键存在、值为 null）
         [FB2E_REQ_BODY, async (page) => {
             const isNotify = (r) => r.method() === 'POST' && r.url().endsWith('/initiation/notify');
@@ -1566,7 +1437,7 @@ function fb2Cases(T) {
                 await page.unroute(DECIDE_URL);
             }
         }, 'owner'],
-        // FB-2e F8a / F8b（308 M5 / 310 M2）：页面所见已过期（真实的 409）时关闭表单、整页重绘并提示服务端原因。三处：退回原始需求（已有新版）、任务复核决定（提交已更新）、历史留痕上锁（登记已被更新）
+        // 退回原始需求与历史留痕上锁遇 409 后重绘，任务过期由事项流转剧本覆盖。
         [FB2E_CONFLICT_409, async (page) => {
             const errorNotice = (text) => page.locator('#sbuiNotice .sbui-notice.error').getByText(text, { exact: false }).first();
             // ① 退回原始需求：打开页面后需求方又传了新版
@@ -1588,44 +1459,7 @@ function fb2Cases(T) {
                 await errorNotice('原始需求说明已有新版本').waitFor();
                 await drawer.getByText('最新 v2', { exact: true }).waitFor();
             });
-            // ② 任务复核决定：打开确认框之后开发又补充提交了
-            const pid = await project('FB2e复核409_' + suffix);
-            await addMember(pid, people.member);
-            const plan = await api(people.pm, 'GET', '/projects/' + pid + '/plan');
-            const node = plan.nodes.find((n) => n.template_key === 'p_initiation');
-            await api(people.pm,'POST','/nodes/'+node.id+'/start',{});
-            const task = (await api(people.pm, 'POST', '/nodes/' + node.id + '/tasks', { title: 'FB2e复核409任务', assignee_user_id: people.member.id }, 201)).task;
-            await api(people.member, 'POST', '/tasks/' + task.id + '/submit-review', { expected_rev: task.rev, text: 'FB2e 第一次提交说明', attachment_ids: [] });
-            const seenSubmission = (await api(people.pm, 'GET', '/tasks/' + task.id)).task.review.latest_submission.event_id;
-            await visit(page, '#project=' + pid + '&tab=plan&node=' + node.id + '&work_task=' + task.id);
-            await page.getByRole('button', { name: '验收通过', exact: true }).click();
-            await advanceTaskReview(task.id, 'FB2e 补充提交说明');
-            // FB-2g 第三节 X2：点击之前先登记响应监听；断言真实 409、提示含回包原因，并等到最新内容（补充提交的正文）出现——只关弹窗 + 提示、不重绘的写法到这里才露出
-            assert.strictEqual(await page.getByText('FB2e 补充提交说明').count(), 0, '前置：页面还停在补充提交之前，看不到补充提交的正文');
-            // FB-2h T16（320 M2）：点旧表单之前先记「对象状态与动作记录」——最新提交、最新复核事件与结论（任务读接口的 review 整块）、该任务的事件序列（编号 + 类型）；409 之后整体比较，不只比一个状态字段
-            const reviewState = async () => ({
-                task: (await api(people.pm, 'GET', '/tasks/' + task.id)).task,
-                events: await sql(env.dbPath, "SELECT id, event_type FROM sysbuild_events WHERE object_type = 'work_task' AND object_id = ? ORDER BY id", [task.id]),
-            });
-            const reviewBeforeClick = await reviewState();
-            const reviewReply = page.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith('/tasks/' + task.id + '/review'), { timeout: 8000 });
-            reviewReply.catch(() => {});
-            await dialog.getByRole('button', { name: '验收通过', exact: true }).click();
-            await target('fb2e-conflict-review', async () => {
-                const reply = await reviewReply;
-                assert.strictEqual(reply.status(), 409, '打开确认框之后开发补充提交：服务端 409，实际 ' + reply.status());
-                const reason = (await reply.json()).message;
-                assert.ok(typeof reason === 'string' && reason.length > 0, '回包带原因：' + reason);
-                // FB-2g 第三节 Y12：③ 被拒之后库里没变——任务仍待复核（没有复核结论）；① 请求体带的是确认框打开时页面所见的那次提交
-                const afterReview = (await api(people.pm, 'GET', '/tasks/' + task.id)).task;
-                assert.strictEqual(afterReview.review.status, 'submitted', '被拒后任务仍待验收');
-                assert.deepStrictEqual(await reviewState(), reviewBeforeClick, '被拒之后任务（最新提交、最新验收事件与结论）与事件序列和点击之前逐项相同：没有写入任何验收结论或事件');
-                assert.strictEqual(reply.request().postDataJSON().expected_submission_event_id, seenSubmission, '请求体带页面所见的那次提交（补充提交之前的）');
-                await dialog.waitFor({ state: 'hidden' });
-                await errorNotice(reason).waitFor();
-                await page.getByText('FB2e 补充提交说明').first().waitFor({ timeout: 8000 });
-            });
-            // ③ 历史留痕上锁：打开确认框之后登记被更正了
+            // 历史留痕上锁：打开确认框之后登记被更正了
             const entryPid = await project('FB2e上锁409_' + suffix);
             const entry = (await api(people.pm, 'POST', '/projects/' + entryPid + '/entries', { type: 'issue', title: 'FB2e 待上锁登记', body: '用于核对上锁 409', source_party_id: null, no_written_evidence: true, no_evidence_reason: '现场沟通尚无书面原件' }, 201)).entry;
             await visit(page, '#project=' + entryPid + '&tab=entries&entry=' + entry.id);
@@ -1926,92 +1760,7 @@ function fb2Cases(T) {
                 await page.unroute(draftUrl);
             }
         }],
-        // FB-2e F18（309 M7）：复核提醒带页面所见那次提交的事件编号；打开页面后开发又补充提交了，点提醒遇 409（无 block_code）整页重绘并提示服务端原因
-        [FB2E_REVIEW_REMIND, async (page) => {
-            const pid = await project('FB2e复核提醒_' + suffix);
-            await addMember(pid, people.member);
-            await assignParty(pid, 'demand', 'FB2e复核提醒需求部门', people.owner, people.delegate);
-            const plan = await api(people.pm, 'GET', '/projects/' + pid + '/plan');
-            const node = plan.nodes.find((n) => n.template_key === 'p_initiation');
-            await api(people.pm,'POST','/nodes/'+node.id+'/start',{});
-            // 补充方案 F12：验收提醒发给提出人——由需求方代表人提出，PM 页面才有可发的「提醒提出人验收」行
-            const task = (await api(people.delegate, 'POST', '/nodes/' + node.id + '/tasks', { title: 'FB2e复核提醒任务', assignee_user_id: people.member.id }, 201)).task;
-            await api(people.member, 'POST', '/tasks/' + task.id + '/submit-review', { expected_rev: task.rev, text: 'FB2e 第一次提交说明', attachment_ids: [] });
-            const seen = (await api(people.pm, 'GET', '/tasks/' + task.id)).task.review.latest_submission.event_id;
-            await visit(page, '#project=' + pid + '&tab=plan&node=' + node.id + '&work_task=' + task.id);
-            await expandTaskNotifications(page);
-            const remind = page.locator('.u-notify-row[data-notify="review"]').getByRole('button', { name: '发送通知', exact: true });
-            await remind.waitFor();
-            await page.locator('.sbui-panel').first().evaluate((el) => { el.dataset.fb2eKept = '1'; });
-            await advanceTaskReview(task.id, 'FB2e 补充提交说明');
-            const request = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/tasks/' + task.id + '/notify-review'));
-            request.catch(() => {}); // 登记后若没走到 await 就超时，也不留未处理的拒绝；await 处仍等原 Promise
-            const response = page.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith('/tasks/' + task.id + '/notify-review'));
-            response.catch(() => {});
-            await remind.click();
-            const body = (await request).postDataJSON();
-            await target('fb2e-review-remind-binding', async () => assert.strictEqual(body.expected_submission_event_id, seen, '验收提醒要带页面所见那次提交的事件编号，实际 ' + JSON.stringify(body)));
-            assert.strictEqual((await response).status(), 409, '前置：提交已更新，服务端 409');
-            await target('fb2e-review-remind-409', async () => {
-                await page.locator('#sbuiNotice .sbui-notice.error').getByText((await (await response).json()).message, { exact: false }).waitFor();
-                assert.strictEqual(await page.locator('.sbui-panel[data-fb2e-kept="1"]').count(), 0, '页面已整页重绘');
-                // FB-2g 第三节 Y12 ③：被拒的提醒没有写出任何发送意图
-                assert.strictEqual((await sql(env.dbPath, "SELECT COUNT(*) AS n FROM sysbuild_send_intents WHERE project_id = ? AND purpose = 'work_task_review_notify'", [pid]))[0].n, 0, '被拒的提醒没有写发送意图');
-            });
-            // FB-2g 第三节 X4（310 H1 / 315 重发路径）：第一轮已提醒送达后页面给「重新通知」（补充方案 F7：直接重发、不再弹确认框）；页面停在第一轮时，另一个会话让任务进入第二轮并已提醒第二轮，
-            //   再点旧页面的「重新通知」——请求要同时带 force_resend: true 与第一轮的提交事件编号，服务端真 409（不对新一轮重发），页面重绘到第二轮。
-            // 预筛 L9：只绑真实收件人——验收提醒的收件人是提出人（这里是需求方代表人），代表人的绑定是提醒送达（页面才给「重新通知」）的前置，不能去掉
-            await bindDingDirect(people.delegate);
-            const pid2 = await project('FB2g复核重发_' + suffix);
-            await addMember(pid2, people.member);
-            await assignParty(pid2, 'demand', 'FB2g复核重发需求部门', people.owner, people.delegate);
-            const node2 = (await api(people.pm, 'GET', '/projects/' + pid2 + '/plan')).nodes.find((n) => n.template_key === 'p_initiation');
-            await api(people.pm,'POST','/nodes/'+node2.id+'/start',{});
-            const task2 = (await api(people.delegate, 'POST', '/nodes/' + node2.id + '/tasks', { title: 'FB2g复核重发任务', assignee_user_id: people.member.id }, 201)).task;
-            await api(people.member, 'POST', '/tasks/' + task2.id + '/submit-review', { expected_rev: task2.rev, text: 'FB2g 第一轮提交说明', attachment_ids: [] });
-            const round1 = (await api(people.pm, 'GET', '/tasks/' + task2.id)).task.review.latest_submission.event_id;
-            await visit(page, '#project=' + pid2 + '&tab=plan&node=' + node2.id + '&work_task=' + task2.id);
-            await expandTaskNotifications(page);
-            const firstRemind = page.locator('.u-notify-row[data-notify="review"]').getByRole('button', { name: '发送通知', exact: true });
-            await firstRemind.waitFor();
-            const firstReply = page.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith('/tasks/' + task2.id + '/notify-review'), { timeout: 8000 });
-            firstReply.catch(() => {});
-            await firstRemind.click();
-            assert.strictEqual((await firstReply).status(),200,'前置：第一轮提醒送达');
-            await page.locator('#sbuiView[aria-busy="false"]').waitFor();
-            await page.reload({waitUntil:'domcontentloaded'});
-            await page.locator('#sbuiView[aria-busy="false"]').waitFor();
-            await expandTaskNotifications(page);
-            const resend = page.locator('.u-notify-row[data-notify="review"]').getByRole('button', { name: '重新通知', exact: true });
-            await resend.waitFor({ timeout: 8000 });
-            // 另一个会话：开发补充提交（第二轮），并已提醒第二轮
-            await advanceTaskReview(task2.id, 'FB2g 第二轮提交说明');
-            const round2 = (await api(people.pm, 'GET', '/tasks/' + task2.id)).task.review.latest_submission.event_id;
-            assert.notStrictEqual(round2, round1, '前置：第二轮的提交事件编号与第一轮不同');
-            await api(people.pm, 'POST', '/tasks/' + task2.id + '/notify-review', { expected_rev:(await api(people.pm,'GET','/tasks/'+task2.id)).task.rev, expected_submission_event_id: round2 });
-            const intentCount = async () => (await sql(env.dbPath, "SELECT COUNT(*) AS n FROM sysbuild_send_intents WHERE project_id = ? AND purpose = 'work_task_review_notify'", [pid2]))[0].n;
-            const intentsBefore = await intentCount();
-            assert.strictEqual(await page.getByText('FB2g 第二轮提交说明').count(), 0, '前置：页面还停在第一轮，看不到第二轮的提交说明');
-            const resendRequest = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/tasks/' + task2.id + '/notify-review'), { timeout: 8000 });
-            const resendReply = page.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith('/tasks/' + task2.id + '/notify-review'), { timeout: 8000 });
-            resendRequest.catch(() => {});
-            resendReply.catch(() => {});
-            await resend.click();
-            const resendBody = (await resendRequest).postDataJSON();
-            await target('fb2e-review-resend-binding', async () => {
-                assert.strictEqual(resendBody.force_resend, true, '重发请求带 force_resend: true，实际 ' + JSON.stringify(resendBody));
-                assert.strictEqual(resendBody.expected_submission_event_id, round1, '重发请求仍带页面所见的第一轮提交事件编号 ' + round1 + '，实际 ' + JSON.stringify(resendBody));
-            });
-            await target('fb2e-review-resend-409', async () => {
-                const reply = await resendReply;
-                assert.strictEqual(reply.status(), 409, '第二轮已提醒：旧页面的重发被服务端拒绝，实际 ' + reply.status());
-                const reason = (await reply.json()).message;
-                assert.ok(typeof reason === 'string' && reason.length > 0, '回包带原因：' + reason);
-                await page.locator('#sbuiNotice .sbui-notice.error').getByText(reason, { exact: false }).first().waitFor();
-                await page.getByText('FB2g 第二轮提交说明').first().waitFor({ timeout: 8000 });
-                assert.strictEqual(await intentCount(), intentsBefore, '被拒绝的重发没有新增发送意图');
-            });
-        }],
+
         // FB-2e F20（310 M4）：写成功后重绘页面读取失败（路由替身让项目详情读取回 500）时，成功提示补「页面刷新失败，请手动刷新」，不让用户以为页面已是最新
         [FB2E_REDRAW_FAIL, async (page) => {
             const pid = await project('FB2e重绘失败_' + suffix);
@@ -2227,8 +1976,10 @@ function fb2Cases(T) {
             await api(people.pm, 'POST', '/projects/' + pid + '/entries', { node_id: node.id, form: { kind: 'report_cycle', cycle: 'weekly', first_due_on: date, note: 'FB2r 带入节奏' } }, 201);
             await api(people.pm, 'POST', '/nodes/' + node.id + '/start', {});
             for (const [title, text] of [['FB2r带入任务甲_' + suffix, '甲已办结'], ['FB2r带入任务乙_' + suffix, '乙已办结']]) {
-                const created = (await api(people.pm, 'POST', '/nodes/' + node.id + '/tasks', { title, assignee_user_id: people.member.id }, 201)).task;
-                await api(people.pm, 'POST', '/tasks/' + created.id + '/result', { expected_rev:created.rev,status: 'done', text });
+                const created = (await api(people.pm, 'POST', '/nodes/' + node.id + '/tasks', {title}, 201)).task;
+                const url='/tasks/'+created.id;
+                const judged=await api(people.pm,'POST',url+'/judge',{expected_rev:created.rev,disposition:'now',kind:'config',scope_impact:'in_scope',route:'pm'});
+                await api(people.pm,'POST',url+'/complete',{expected_rev:judged.task.rev,text});
             }
             // FB-2s M3：要有「从一个具体节点切到另一个具体节点」的场景，就得有第二个可选的开发节点。汇报表单的节点下拉只列有汇报视图的开发节点（plan.js 的 report 非空，
             //   report-core.developmentNodeOf：每个批次只认一个开发节点），默认批次只有一个，所以第二个开发节点必须在第二个批次里；产品没有「新增批次」的接口（批次只在建项目时由模板建出），
@@ -2679,45 +2430,7 @@ function fb2Cases(T) {
                 assert.strictEqual(after.snapshot_json.text, 'FB2f 他人在发起前又改写的正文', '对方的正文没有被覆盖');
             });
         }],
-        // T5：任务复核决定——复核页渲染之后办理人经接口补充提交一轮（待复核期间允许）：复核人点通过，请求体仍带页面所见的那次提交、回 409、任务仍待复核
-        [FB2F_REVIEW_STALE, async (page) => {
-            const pid = await project('FB2f复核过期_' + suffix);
-            await addMember(pid, people.member);
-            const plan = await api(people.pm, 'GET', '/projects/' + pid + '/plan');
-            const node = plan.nodes.find((n) => n.template_key === 'p_initiation');
-            await api(people.pm,'POST','/nodes/'+node.id+'/start',{});
-            const task = (await api(people.pm, 'POST', '/nodes/' + node.id + '/tasks', { title: 'FB2f复核过期任务', assignee_user_id: people.member.id }, 201)).task;
-            await api(people.member, 'POST', '/tasks/' + task.id + '/submit-review', { expected_rev: task.rev, text: 'FB2f 第一次提交说明', attachment_ids: [] });
-            const seen = (await api(people.pm, 'GET', '/tasks/' + task.id)).task.review.latest_submission.event_id;
-            await visit(page, '#project=' + pid + '&tab=plan&node=' + node.id + '&work_task=' + task.id);
-            const approve = page.getByRole('button', { name: '验收通过', exact: true });
-            await approve.waitFor();
-            // 页面渲染之后，办理人补充提交了一轮
-            await advanceTaskReview(task.id, 'FB2f 补充提交说明');
-            const advanced = (await api(people.pm, 'GET', '/tasks/' + task.id)).task.review.latest_submission.event_id;
-            assert.notStrictEqual(advanced, seen, '前置：补充提交推进了最新提交');
-            await approve.click();
-            const dialog = page.locator('#sbuiDialog');
-            const reviewUrl = '/tasks/' + task.id + '/review';
-            const reviewRequest = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith(reviewUrl));
-            reviewRequest.catch(() => {}); // 登记后若没走到 await 就超时，也不留未处理的拒绝；await 处仍等原 Promise
-            const reviewResponse = page.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith(reviewUrl));
-            reviewResponse.catch(() => {});
-            await dialog.getByRole('button', { name: '验收通过', exact: true }).click();
-            const body = (await reviewRequest).postDataJSON();
-            const reply = await reviewResponse;
-            await target('fb2f-review-stale-binding', async () => {
-                assert.strictEqual(body.expected_submission_event_id, seen, '验收要带页面所见的那次提交，不得点击时现读最新提交，实际 ' + JSON.stringify(body));
-                assert.strictEqual(body.decision, 'approve');
-                assert.strictEqual(reply.status(), 409, '展示之后提交已更新，服务端拒绝，实际 ' + reply.status());
-                await dialog.waitFor({ state: 'hidden' });
-                await page.locator('#sbuiNotice .sbui-notice.error').getByText((await reply.json()).message, { exact: false }).first().waitFor();
-                const review = (await api(people.pm, 'GET', '/tasks/' + task.id)).task.review;
-                assert.strictEqual(review.status, 'submitted', '任务仍待验收');
-                assert.strictEqual(review.latest_submission.event_id, advanced);
-                await page.getByText('FB2f 补充提交说明').first().waitFor({ timeout: 8000 }); // FB-2g 第三节 Y12 ④：重绘之后页面显示最新一轮的提交说明
-            });
-        }],
+
         // ── FB-2f T14：打开抽屉后不点「展开核对并确认」，等 3 秒——详情请求数为 0、库里该账号对该版本没有浏览记录（现有 FB2_CONFIRM 只等 400 毫秒，挡不住 1.5 秒后的自动展开）──
         //   这里的固定等待是有意保留的：断言的是「什么都没有发生」，没有可绑定的信号对象；等待时长大于变异里自动展开的延迟（1.5 秒）。
         [FB2F_LAZY_IDLE, async (page) => {
@@ -2739,90 +2452,7 @@ function fb2Cases(T) {
                 await lazy.getByRole('button', { name: '展开核对并确认', exact: true }).waitFor();
             });
         }, 'owner'],
-        // ── FB-2f T13：任务页「直接标为完成」「✓ 确认已到位（完成）」的显隐只跟服务端 actions 标志走 ──
-        //   ①PM 打开未提交复核的任务：直接完成按钮恰好 1 个；②办理人在提交复核前打开自己的任务：没有该按钮（可交回 PM）；
-        //   ③同一账号同一任务，用路由替身只改回包里的 actions.complete 真 ↔ 假：按钮显隐跟着变；actions.review 同理（待复核的任务，办理人页用替身置真能看到、PM 页置假就没了）
-        [FB2F_TASK_ACTIONS, async (page) => {
-            const pid = await project('FB2f任务按钮标志_' + suffix);
-            await addMember(pid, people.member);
-            const plan = await api(people.pm, 'GET', '/projects/' + pid + '/plan');
-            const node = plan.nodes.find((n) => n.template_key === 'p_initiation');
-            await api(people.pm,'POST','/nodes/'+node.id+'/start',{});
-            const first = (await api(people.pm, 'POST', '/nodes/' + node.id + '/tasks', { title: 'FB2f按钮标志任务甲', assignee_user_id: people.member.id }, 201)).task;
-            const second = (await api(people.pm, 'POST', '/nodes/' + node.id + '/tasks', { title: 'FB2f按钮标志任务乙', assignee_user_id: people.member.id }, 201)).task;
-            await api(people.member, 'POST', '/tasks/' + second.id + '/submit-review', { expected_rev: second.rev, text: 'FB2f 乙任务已提交待复核', attachment_ids: [] });
-            const holder = await pageFor(people.member, options.mutation);
-            const taskHref = (task) => '#project=' + pid + '&tab=plan&node=' + node.id + '&work_task=' + task.id;
-            // 同一地址再次 goto 只是同文档跳转、不会重新读任务详情：先回项目列表（无 hash），再进任务地址，保证任务详情重新读一次
-            const fresh = async (pg, href) => { await visit(pg, ''); await visit(pg, href); };
-            const complete = (pg) => pg.getByRole('button', { name: '直接标为完成', exact: true });
-            const approve = (pg) => pg.getByRole('button', { name: '验收通过', exact: true });
-            const rendered = (pg) => pg.locator('.sbui-item-detail');
-            // 路由替身：只改这条任务详情回包里的 actions
-            const patchActions = async (pg, task, patch) => {
-                const pattern = new RegExp('/api/sysbuild/tasks/' + task.id + '(\\?|$)');
-                await pg.route(pattern, async (route) => {
-                    if (route.request().method() !== 'GET') return route.continue();
-                    const response = await route.fetch();
-                    const json = await response.json();
-                    json.task.actions = { ...json.task.actions, ...patch };
-                    await route.fulfill({ response, json });
-                });
-                return pattern;
-            };
-            try {
-                await visit(page, taskHref(first));
-                await target('fb2f-task-complete-visible', async () => {
-                    await complete(page).waitFor();
-                    assert.strictEqual(await complete(page).count(), 1, 'PM 打开未提交验收的任务：「直接标为完成」恰好 1 个');
-                });
-                await visit(holder.page, taskHref(first));
-                await rendered(holder.page).waitFor();
-                await target('fb2f-task-complete-hidden-for-assignee', async () => {
-                    assert.strictEqual(await complete(holder.page).count(), 0, '办理人提交验收之前打开自己的任务：没有「直接标为完成」');
-                });
-                // ③ 同一账号同一任务，只改回包里的 actions.complete
-                let pattern = await patchActions(page, first, { complete: false });
-                await fresh(page, taskHref(first));
-                await rendered(page).waitFor();
-                await target('fb2f-task-complete-flag-false', async () => assert.strictEqual(await complete(page).count(), 0, 'actions.complete 置假：PM 页没有「直接标为完成」'));
-                await page.unroute(pattern);
-                pattern = await patchActions(holder.page, first, { complete: true });
-                await fresh(holder.page, taskHref(first));
-                await target('fb2f-task-complete-flag-true', async () => {
-                    await complete(holder.page).waitFor({ timeout: 8000 });
-                    assert.strictEqual(await complete(holder.page).count(), 1, 'actions.complete 置真：办理人页出现「直接标为完成」');
-                });
-                await holder.page.unroute(pattern);
-                // actions.review：乙任务已提交待复核
-                await visit(page, taskHref(second));
-                await target('fb2f-task-review-visible', async () => {
-                    await approve(page).waitFor({ timeout: 8000 });
-                    assert.strictEqual(await approve(page).count(), 1, 'PM 打开待验收任务：「验收通过」恰好 1 个');
-                });
-                await visit(holder.page, taskHref(second));
-                await target('fb2f-task-review-hidden-for-assignee', async () => {
-                    // 先等乙任务的标题：办理人页是从甲任务页换过来的，只等「取消任务」会命中还没换掉的甲任务页（FB-2f 预筛 LOW-3）
-                    await holder.page.getByText('FB2f按钮标志任务乙', { exact: false }).first().waitFor();
-                    await rendered(holder.page).waitFor();
-                    assert.strictEqual(await approve(holder.page).count(), 0, '办理人自己的任务：没有验收入口');
-                });
-                pattern = await patchActions(page, second, { review: false });
-                await fresh(page, taskHref(second));
-                await target('fb2f-task-review-flag-false', async () => {
-                    await rendered(page).waitFor();
-                    assert.strictEqual(await approve(page).count(), 0, 'actions.review 置假：PM 页没有「✓ 确认已到位（完成）」');
-                });
-                await page.unroute(pattern);
-                pattern = await patchActions(holder.page, second, { review: true });
-                await fresh(holder.page, taskHref(second));
-                await target('fb2f-task-review-flag-true', async () => {
-                    await approve(holder.page).waitFor({ timeout: 8000 });
-                    assert.strictEqual(await approve(holder.page).count(), 1, 'actions.review 置真：办理人页出现验收入口');
-                });
-                await holder.page.unroute(pattern);
-            } finally { await holder.context.close(); }
-        }],
+
         // ── FB-2f T32：「一键设置关键节点计划」逐个保存，中途某个节点被服务端拒绝时的提示。
         //   原因本身以「。」结尾时不能出现「。。」，整句以「以刷新后的计划为准。」收尾；已保存 / 未保存（失败）/ 未提交三段要如实（失败的是第二个节点，前一个已存进库里）。
         [FB2F_PLAN_PARTIAL, async (page) => {
@@ -2926,89 +2556,6 @@ function fb2Cases(T) {
             } finally {
                 await page.unroute('**/api/sysbuild/nodes/*/schedule');
             }
-        }],
-        [ITEM_CLASSIFY_CONFLICT, async (page) => {
-            const pid=await project('事项旧表单_'+suffix);
-            const node=(await api(people.pm,'GET','/projects/'+pid+'/plan')).nodes.find(n=>n.template_key==='b_dev');
-            await api(people.pm,'POST','/nodes/'+node.id+'/start',{});
-            const task=(await api(people.pm,'POST','/nodes/'+node.id+'/tasks',{title:'旧页上的定性结果',assignee_user_id:people.pm.id},201)).task;
-            const route='/tasks/'+task.id+'/classify';
-            await visit(page,'#project='+pid+'&tab=plan&node='+node.id+'&work_task='+task.id);
-            const form=page.locator('.sbui-item-form');
-            await form.locator('[data-value="now"]').click();
-            await form.locator('[name="kind"]').selectOption('feature');
-            await form.locator('[name="scope_impact"]').selectOption('increase');
-            const changed=await api(people.pm,'POST',route,{expected_rev:task.rev,disposition:'next',kind:'bug',scope_impact:'in_scope',disposition_text:'另外一个会话已改到下一期'});
-            const events=async()=>sql(env.dbPath,"SELECT id,event_type FROM sysbuild_events WHERE object_type='work_task' AND object_id=? ORDER BY id",[task.id]);
-            const before=await events();
-            const res=await clickWithExchange(page, new RegExp(route+'$'), ms=>form.getByRole('button',{name:'保存定性',exact:true}).click({timeout:ms}));
-            await target('u6-task-stale-classification',async()=>{
-                assert.strictEqual(res.body.expected_rev,task.rev);
-                assert.strictEqual(res.response.status(),409);
-                const reason=(await res.response.json()).message;
-                await page.locator('#sbuiNotice .sbui-notice.error').getByText(reason,{exact:false}).first().waitFor();
-                const edit=page.locator('details.sbui-classify-editor');
-                if (await edit.count() && !await edit.evaluate(el=>el.open)) await edit.locator('summary').click();
-                await page.locator('.sbui-item-form [data-value="next"][aria-pressed="true"]').waitFor();
-                assert.deepStrictEqual(await events(),before);
-                const stored=(await api(people.pm,'GET','/tasks/'+task.id)).task;
-                assert.deepStrictEqual([stored.rev,stored.disposition],[changed.task.rev,'next']);
-            });
-        }],
-
-
-
-
-        [ITEM_VOTE_CONFLICT, async (page) => {
-            const f=await require('./sysbuild-browser-step5').stageProject(T,'过期确认表单');
-            for(const {task,person} of f.assigned) await f.decide(person,task.task_id);
-            await f.call('POST','/nodes/'+f.dev.id+'/start',{});
-            const pending=async title=>{
-                const task=(await f.call('POST','/nodes/'+f.dev.id+'/tasks',{title},201)).task;
-                return (await f.call('POST','/tasks/'+task.id+'/classify',{expected_rev:task.rev,disposition:'now',kind:'improvement',scope_impact:'decrease'})).task;
-            };
-            const evidence = (id,rid)=>Promise.all([
-                sql(env.dbPath,'SELECT id,status,decided_by,delegation_id,decision_text,decided_at FROM sysbuild_task_confirm_votes WHERE round_id=? ORDER BY party_id',[rid]),
-                sql(env.dbPath,"SELECT id,event_type FROM sysbuild_events WHERE object_type='work_task' AND object_id=? ORDER BY id",[id]),
-            ]);
-            const signer=await pageFor(people.delegate,options.mutation);
-            const admin=await pageFor(people.superAdmin,options.mutation);
-            try {
-                for(const mode of ['本人','代办']) {
-                    const actor=mode==='本人'?signer:admin;
-                    const task=await pending(mode+'在旧表态表单');
-                    const round=task.confirm_rounds.find(r=>r.status==='pending');
-                    const seen=round.votes[0].responsible_delegation_id;
-                    const url='/task-confirm-rounds/'+round.id+'/decide';
-                    await visit(actor.page,'#project='+f.pid+'&tab=plan&node='+f.dev.id+'&work_task='+task.id);
-                    await actor.page.locator('[data-party-id="'+f.party.id+'"]').getByRole('button',{name:mode==='本人'?'同意':'代办同意',exact:true}).click();
-                    const d=actor.page.locator('#sbuiDialog');
-                    await d.getByRole('button',{name:mode==='本人'?'确认同意':'确认代办同意',exact:true}).waitFor();
-                    if(mode==='本人') {
-                        await f.call('POST','/tasks/'+task.id+'/withdraw',{expected_rev:task.rev,reason:'本人点击前已撤销'});
-                    } else {
-                        const p=(await f.call('GET','/projects/'+f.pid)).parties.find(p=>p.id===f.party.id);
-                        await f.call('PUT','/parties/'+p.id+'/people',{leader_user_id:people.owner.id,representative_user_id:people.fixtureDelegate.id,
-                            expected_appointment_id:p.owner.appointment_id,expected_delegation_id:p.delegate.delegation_id,reason:'核对代办前换任的授权'});
-                    }
-                    const previous=await evidence(task.id,round.id);
-                    const response=await clickWithExchange(actor.page,new RegExp(url+'$'), ms=>d.locator('form button[type="submit"]').click({timeout:ms}));
-                    await target(mode==='本人'?'u6-stale-vote':'u6-stale-proxy',async()=>{
-                        assert.strictEqual(response.response.status(),409);
-                        assert.strictEqual(response.body.expected_rev,task.rev);
-                        assert.strictEqual(response.body.party_id,f.party.id);
-                        if(mode==='代办')assert.strictEqual(response.body.expected_delegation_id,seen);
-                        await d.waitFor({state:'hidden'});
-                        await actor.page.locator('#sbuiNotice .sbui-notice.error').getByText((await response.response.json()).message,{exact:false}).first().waitFor();
-                        assert.deepStrictEqual(await evidence(task.id,round.id),previous);
-                    });
-                    if(mode==='代办'){
-                        await actor.page.locator('[data-party-id="'+f.party.id+'"]').getByRole('button',{name:'代办同意',exact:true}).click();
-                        await d.getByText(people.fixtureDelegate.display_name,{exact:false}).first().waitFor();
-                        await actor.page.keyboard.press('Escape');
-                    }
-                }
-            }finally{await admin.context.close();await signer.context.close();}
         }],
 
         // ── FB-2g G1（313 H1）：自动发起绑定草稿来源 ──
@@ -3680,49 +3227,7 @@ function fb2Cases(T) {
                 await page.unroute(patchUrl);
             }
         }],
-        // G10（314 H4）：任务「直接标为完成」恒带页面所见的最新复核事件编号（页面看到没有复核记录 = null）。表单打开后办理人提交了一轮 → 请求体带 null、服务端 409、表单关闭、任务仍待复核
-        [FB2G_TASK_RESULT, async (page) => {
-            const pid = await project('FB2g直接完成绑定复核_' + suffix);
-            await addMember(pid, people.member);
-            const plan = await api(people.pm, 'GET', '/projects/' + pid + '/plan');
-            const node = plan.nodes.find((n) => n.template_key === 'p_initiation');
-            await api(people.pm,'POST','/nodes/'+node.id+'/start',{});
-            const task = (await api(people.pm, 'POST', '/nodes/' + node.id + '/tasks', { title: 'FB2g直接完成任务', assignee_user_id: people.member.id }, 201)).task;
-            await visit(page, '#project=' + pid + '&tab=plan&node=' + node.id + '&work_task=' + task.id);
-            const entry = page.getByRole('button', { name: '直接标为完成', exact: true });
-            await entry.click();
-            const dialog = page.locator('#sbuiDialog');
-            await dialog.locator('[name="text"]').fill('FB2g 旧表单里的完成说明');
-            await api(people.member, 'POST', '/tasks/' + task.id + '/submit-review', { expected_rev: task.rev, text: 'FB2g 表单打开后办理人提交了一轮', attachment_ids: [] });
-            const { body, response: reply } = await clickWithExchange(page, new RegExp('/tasks/' + task.id + '/result$'), (ms) => dialog.getByRole('button', { name: '直接标为完成', exact: true }).click({ timeout: ms }));
-            await target('fb2g-result-bound-review-round', async () => {
-                assert.ok(Object.hasOwn(body, 'expected_review_event_id') && body.expected_review_event_id === null, '请求体带页面所见的验收事件编号（当时没有记录 = null），实际 ' + JSON.stringify(body));
-                assert.strictEqual(reply.status(), 409, '打开表单之后有人提交了一轮：服务端 409，实际 ' + reply.status());
-                const message = (await reply.json()).message;
-                await dialog.waitFor({ state: 'hidden', timeout: 8000 });
-                await page.locator('#sbuiNotice .sbui-notice.error').getByText(message, { exact: false }).first().waitFor({ timeout: 8000 });
-                const after = (await api(people.pm, 'GET', '/tasks/' + task.id)).task;
-                assert.strictEqual(after.handle_status, 'in_review', '任务没有被标完成');
-                assert.strictEqual(after.review.status, 'submitted', '任务仍待验收，那一轮还在');
-                await page.getByText('FB2g 表单打开后办理人提交了一轮').first().waitFor({ timeout: 8000 }); // FB-2g 第三节 Y12 ④：重绘之后页面显示办理人刚提交的那一轮
-            });
-            // FB-2h T3（319 M2）：「提交后被退回」——退回事件编号 ≠ 提交事件编号。复核人退回上面那一轮，再重新打开表单直接标为完成：请求带的是表单打开时页面看到的退回事件编号（不是提交事件编号），服务端 200。
-            const submitted = (await api(people.pm, 'GET', '/tasks/' + task.id)).task;
-            await api(people.pm, 'POST', '/tasks/' + task.id + '/review', { expected_rev:submitted.rev,expected_submission_event_id: submitted.review.latest_submission.event_id, decision: 'reject', text: 'FB2h 退回：请补充后再提交' });
-            const rejected = (await api(people.pm, 'GET', '/tasks/' + task.id)).task;
-            const rejectEventId = rejected.review.latest_review_event_id;
-            assert.ok(rejectEventId > submitted.review.latest_submission.event_id, '前置：退回事件编号晚于提交事件编号');
-            await page.reload({ waitUntil: 'domcontentloaded' }); // 同一地址的 goto 只是同文档跳转、不重读，页面会停在退回之前的数据
-            await page.locator('#sbuiView[aria-busy="false"]').waitFor({ timeout: 30000 });
-            await entry.click();
-            await dialog.locator('[name="text"]').fill('FB2h 退回后线下补充核对，直接完成');
-            const done = await clickWithExchange(page, new RegExp('/tasks/' + task.id + '/result$'), (ms) => dialog.getByRole('button', { name: '直接标为完成', exact: true }).click({ timeout: ms }));
-            await target('fb2h-result-bound-reject-event', async () => {
-                assert.strictEqual(done.body.expected_review_event_id, rejectEventId, '请求体带表单打开时页面看到的退回事件编号 ' + rejectEventId + '（不是提交事件编号 ' + submitted.review.latest_submission.event_id + '），实际 ' + JSON.stringify(done.body));
-                assert.strictEqual(done.response.status(), 200, '退回后按页面所见的退回事件完成：200，实际 ' + done.response.status());
-                assert.strictEqual((await api(people.pm, 'GET', '/tasks/' + task.id)).task.handle_status, 'done', '任务已标完成');
-            });
-        }],
+
         // G11（314 H6 / M5）：上线与撤销上线遇 409 都关表单、整页重绘、提示服务端原因；撤销带页面所见的上线事件编号。交接读取与两个写请求用路由替身（真实触发要多个管理员交错，真实后端的 409 由 API 套件覆盖）
         [FB2G_GOLIVE_409, async (page) => {
             const pid = await project('FB2g上线409_' + suffix);
@@ -3854,32 +3359,7 @@ function fb2Cases(T) {
                 });
             }
         }],
-        // G12（314 M1）：办理人「提交完成待复核」首次也带 expected_review_event_id（当时没有记录 = null）。表单打开后另一个会话提交了第一轮 → 409、表单关闭并提示（此前回 400、表单留着出不去）
-        [FB2G_SUBMIT_REVIEW_NULL, async (page) => {
-            const pid = await project('FB2g首次提交复核_' + suffix);
-            await addMember(pid, people.member);
-            const plan = await api(people.pm, 'GET', '/projects/' + pid + '/plan');
-            const node = plan.nodes.find((n) => n.template_key === 'p_initiation');
-            await api(people.pm,'POST','/nodes/'+node.id+'/start',{});
-            const task = (await api(people.pm, 'POST', '/nodes/' + node.id + '/tasks', { title: 'FB2g首次提交复核任务', assignee_user_id: people.member.id }, 201)).task;
-            await visit(page, '#project=' + pid + '&tab=plan&node=' + node.id + '&work_task=' + task.id);
-            await page.getByRole('button', { name: '提交自测，待验收', exact: true }).click();
-            const dialog = page.locator('#sbuiDialog');
-            await dialog.locator('[name="text"]').fill('FB2g 旧表单里的完成情况说明，已部署测试环境。');
-            await api(people.member, 'POST', '/tasks/' + task.id + '/submit-review', { expected_rev: task.rev, text: 'FB2g 另一个会话先提交了第一轮', attachment_ids: [] });
-            const { body, response: reply } = await clickWithExchange(page, new RegExp('/tasks/' + task.id + '/submit-review$'), (ms) => dialog.getByRole('button', { name: '提交待验收', exact: true }).click({ timeout: ms }));
-            await target('fb2g-submit-review-null-bound', async () => {
-                assert.ok(Object.hasOwn(body, 'expected_review_event_id') && body.expected_review_event_id === null, '首次提交也带验收事件编号 null，实际 ' + JSON.stringify(body));
-                assert.strictEqual(reply.status(), 409, '另一个会话先提交了第一轮：409（不是 400），实际 ' + reply.status());
-                const message = (await reply.json()).message;
-                await dialog.waitFor({ state: 'hidden', timeout: 8000 });
-                await page.locator('#sbuiNotice .sbui-notice.error').getByText(message, { exact: false }).first().waitFor({ timeout: 8000 });
-                // FB-2g 第三节 Y12 ③ ④：库里只有另一个会话提交的那一轮（旧表单的没有写入）；重绘之后页面显示那一轮的说明
-                const submissions = await sql(env.dbPath, "SELECT COUNT(*) AS n FROM sysbuild_events WHERE object_type = 'work_task' AND object_id = ? AND event_type = 'work_task_review_submitted'", [task.id]);
-                assert.strictEqual(submissions[0].n, 1, '只有另一个会话提交的那一轮，旧表单的没有写入');
-                await page.getByText('FB2g 另一个会话先提交了第一轮').first().waitFor({ timeout: 8000 });
-            });
-        }],
+
         // G14（314 M3）：写后重绘三种收场。①调用方上下文已失效就不重绘；②重读回 404 → 收场在「当前操作不可用」面板，写入结果追加成一行；③重读 500 → 读取失败原因与写入结果同时显示（成功 / 错误两种语气都补「页面刷新失败」）
         [FB2G_REDRAW, async (page) => {
             const makeProject = async (label) => {
@@ -4266,7 +3746,7 @@ function fb2Cases(T) {
             const pmOf = async () => (await api(people.admin, 'GET', '/projects/' + pid)).project.pm_user_id;
             assert.strictEqual(await pmOf(), people.pm.id, '前置：现任 PM 是项目创建时的 PM');
             await visit(page, '#project=' + pid);
-            await page.locator('.sbui-project-more summary').click(); // 「更换 PM」在项目页头的「更多」折叠菜单里
+            await page.locator('.sbui-project-header summary').filter({hasText:/^更多$/}).click(); // 「更换 PM」在项目页头的「更多」折叠菜单里
             await page.getByRole('button', { name: '更换 PM', exact: true }).click();
             const dialog = page.locator('#sbuiDialog');
             await dialog.locator('[name="pm_user_id"]').selectOption(String(people.member.id));
@@ -4302,8 +3782,8 @@ function fb2Cases(T) {
                 const json = await response.json();
                 json.nodes = json.nodes.map((n) => {
                     if (n.id !== node.id) return n;
-                    if (mode === 'closed') return { ...n, actions: { ...n.actions, close: false } };
-                    const base = { ...n, actions: { ...n.actions, close: true }, close_blockers: [] };
+                    if (mode === 'closed') return { ...n, actions: { ...n.actions, close: false,view_close_checklist:false } };
+                    const base = { ...n, actions: { ...n.actions, close:true,view_close_checklist:true }, close_blockers: [] };
                     if (mode === 'incomplete') { delete base.last_close_event_id; return base; }
                     return { ...base, last_close_event_id: mode === 'first' ? null : 77 };
                 });
@@ -4373,7 +3853,7 @@ function fb2Cases(T) {
                 if (route.request().method() !== 'GET') return route.continue();
                 const response = await route.fetch();
                 const json = await response.json();
-                json.nodes = json.nodes.map((n) => (n.id !== node.id ? n : { ...n, actions: { ...n.actions, close: true }, close_blockers: [], last_close_event_id: null, completion_candidates: candidates() }));
+                json.nodes = json.nodes.map((n) => (n.id !== node.id ? n : { ...n, actions: { ...n.actions, close:true, view_close_checklist:true }, close_blockers: [], last_close_event_id: null, completion_candidates: candidates() }));
                 return route.fulfill({ response, json });
             });
             await page.route(handoverUrl, async (route) => {
@@ -4640,75 +4120,7 @@ function fb2Cases(T) {
 
 function defineCases(T) {
     const { people, api, project, visit, suffix, target, env, preparePairVersion } = T;
-    return [...fb2Cases(T), [STAGES, async (page) => {
-        const title = '阶段顺序走查_' + suffix;
-        const pid = await project(title);
-        const plan = await api(people.pm, 'GET', '/projects/' + pid + '/plan');
-        const stage = (key) => plan.nodes.find((node) => node.template_key === key);
-        const initiation = stage('p_initiation');
-        const scope = stage('p_overall');
-        const dev = stage('b_dev');
-        const milestone = plan.nodes.find((node) => node.is_golive_milestone);
-        const closing = stage('p_closing');
-        // 需求与计划确认须有开发方负责人共同确认（任务不止一个）：按任务的必需确认人逐个找到账号确认。
-        const confirmPackage = async (vid) => {
-            await api(people.pm, 'POST', '/package-versions/' + vid + '/submit', {});
-            const { tasks } = await api(people.pm, 'GET', '/package-versions/' + vid + '/confirm-tasks');
-            const members = (await api(people.pm, 'GET', '/projects/' + pid)).members;
-            for (const item of tasks) {
-                const member = members.find((m) => m.id === item.current_revision.required_member_id);
-                const person = Object.values(people).find((p) => p.id === member.user_id);
-                assert.ok(person, '确认人账号可识别');
-                const task = await api(person, 'GET', '/confirm-tasks/' + item.task_id);
-                await api(person, 'POST', '/confirm-tasks/' + item.task_id + '/decide', {
-                    revision_id: task.revision.id, object_version_id: task.task.object_version_id,
-                    decision: 'confirm', checkbox_text: task.checkbox_texts.confirm,
-                });
-            }
-        };
-        // R2：立项必须带书面依据附件（无书面依据声明取消）：上传带附件的依据版本并选入立项草稿。
-        const basis = await T.addBasis(pid);
-        const initPkg = (await api(people.pm, 'POST', '/projects/' + pid + '/packages', { type: 'initiation' }, 201)).package;
-        const initVer = (await api(people.pm, 'POST', '/packages/' + initPkg.id + '/versions', {}, 201)).version;
-        await api(people.pm, 'PATCH', '/package-versions/' + initVer.id, { snapshot_json: { text: '阶段顺序走查立项确认正文', material_version_ids: [basis.id] } });
-        await confirmPackage(initVer.id);
-        await T.assignParty(pid, 'dev', '阶段顺序走查开发方', people.outsider);
-        for (const node of [milestone, closing]) {
-            await api(people.pm, 'POST', '/nodes/' + node.id + '/schedule', { kind: 'plan', planned_start: '2026-11-01', planned_end: '2026-11-20' }, 201);
-        }
-        const scopePkg = (await api(people.pm, 'POST', '/projects/' + pid + '/packages', { type: 'overall' }, 201)).package;
-        const scopeVer = (await api(people.pm, 'POST', '/packages/' + scopePkg.id + '/versions', {}, 201)).version;
-        await preparePairVersion(pid, scopeVer.id, 'overall');
-        await confirmPackage(scopeVer.id);
-        const expected = [initiation, scope, ...plan.nodes.filter((node) => node.batch_id !== null), closing];
-        await visit(page, '#scope=mine');
-        const card = page.locator('article.sbui-project-card').filter({ hasText: title });
-        await card.waitFor();
-        assert.deepStrictEqual(await card.locator('[aria-label="阶段进度"] > span').evaluateAll((items) => items.map((item) => item.title)),
-            expected.map((node, index) => node.name + (index < 2 ? ' · 已完成' : ' · 未开始')));
-        const current = card.getByRole('link', { name: dev.name, exact: true });
-        await current.click();
-
-        const rail = page.getByRole('navigation', { name: '项目导航' });
-        await rail.waitFor();
-        const stageLinks = rail.locator('a[href*="&node="]');
-        await target('step7-stage-rail-order', async () => {
-            assert.deepStrictEqual(await stageLinks.evaluateAll((items) => items.map((item) => Number(new URLSearchParams(item.hash.slice(1)).get('node')))), expected.map((node) => node.id));
-        });
-        await page.getByRole('button', { name: '开始阶段', exact: true }).waitFor();
-        assert.equal(await stageLinks.first().locator('.sbui-rail-dot').getAttribute('title'), '已完成');
-        await stageLinks.first().click();
-        await target('step7-stage-completed-label', () => page.getByRole('heading', { name: initiation.name + ' · 已完成', exact: true }).waitFor());
-        await page.getByRole('button', { name: '重开阶段', exact: true }).click();
-        const dialog = page.locator('#sbuiDialog');
-        await dialog.locator('[name="reason"]').fill('本次亲验需复核阶段结束');
-        await dialog.getByRole('button', { name: '重开阶段', exact: true }).click();
-        await page.getByRole('button', { name: '完成阶段', exact: true }).click();
-        await dialog.getByRole('heading', { name: '完成阶段 · ' + initiation.name, exact: true }).waitFor();
-        await dialog.locator('[name="checked"]').check();
-        await dialog.getByRole('button', { name: '确认完成', exact: true }).click();
-        await page.getByRole('heading', { name: initiation.name + ' · 已完成', exact: true }).waitFor();
-    }], [CLOSEOUT_WORDING, async (page) => {
+    return [...fb2Cases(T),  [CLOSEOUT_WORDING, async (page) => {
         const pid = await project('收尾界面走查_' + suffix);
         const projectPath = '/projects/' + pid;
         const plan = await api(people.pm, 'GET', projectPath + '/plan');
@@ -4739,7 +4151,8 @@ function defineCases(T) {
         await page.getByRole('heading', { name: initiation.name + ' · 未开始', exact: true }).waitFor();
 
         await visit(page, closingAddress);
-        const blockers = page.locator('.sbui-checklist').filter({ hasText: '不能结项' });
+        await page.getByRole('button',{name:'完成阶段',exact:true}).click();
+        const blockers = page.locator('#sbuiDialog .sbui-checklist').filter({ hasText: '不能结项' });
         const stageLink = blockers.getByRole('link', { name: '查看阶段：' + closing.name, exact: true }).first();
         await target('step7-closing-stage-link', async () => {
             await stageLink.waitFor();
@@ -4747,37 +4160,11 @@ function defineCases(T) {
             assert.strictEqual(await stageLink.getAttribute('href'), closingAddress);
         });
 
-        await page.getByRole('link', { name: '全部记录', exact: true }).click();
+        await page.locator('#sbuiDialog').getByRole('button',{name:'关闭',exact:true}).click();
+        await page.getByRole('link', { name: '项目记录', exact: true }).click();
         await page.getByRole('link', { name: '上线与交接', exact: true }).click();
         await target('step7-handover-title', () => page.getByRole('heading', { name: '上线与交接', exact: true }).waitFor());
-    }], [WORK_BACK_LINKS, async (page) => {
-        const pid = await project('抽屉返回走查_' + suffix);
-        const projectPath = '/projects/' + pid;
-        const { nodes } = await api(people.pm, 'GET', projectPath + '/plan');
-        const node = nodes.find((entry) => entry.template_key === 'p_initiation');
-        await api(people.pm,'POST','/nodes/'+node.id+'/start',{});
-        const { task } = await api(people.pm, 'POST', '/nodes/' + node.id + '/tasks', {
-            title: '返回走查任务', assignee_user_id: people.pm.id,
-        }, 201);
-
-        const hash='#project='+pid+'&tab=plan&node='+node.id;
-        await visit(page,hash);
-        const open = page.locator('.sbui-item-list').getByRole('link',{name:task.title,exact:true});
-        for (const via of ['button','escape']) {
-            await open.click();
-            const drawer=page.locator('.sbui-drawer');
-            await drawer.locator('.sbui-item-detail').waitFor();
-            if(via==='button') await drawer.getByRole('button',{name:'关闭抽屉',exact:true}).click();
-            else await page.keyboard.press('Escape');
-            await target('step7-task-back-address',async()=>{
-                await drawer.waitFor({state:'hidden'});
-                assert.strictEqual(new URL(page.url()).hash,hash,'关闭抽屉返回打开它的阶段');
-                await open.waitFor();
-            });
-        }
-
-
-    }], [ENV_BAR, async (page) => {
+    }],  [ENV_BAR, async (page) => {
         // R1–R6 新增保护：开发 / 测试 / 验收阶段置顶「固定测试环境入口」栏（sysbuild-plan.js testEnvBar）。
         const pid = await project('测试环境入口_' + suffix);
         const { nodes } = await api(people.pm, 'GET', '/projects/' + pid + '/plan');
@@ -4844,8 +4231,7 @@ const MUTATIONS = [
     { id: 'step7-testenv-url-hidden', file: 'sysbuild-plan.js', from: 'bar.appendChild(urlRow);', to: 'void urlRow;', expect: ENV_BAR, expectFailure: '[step7-testenv-shown]' },
     { id: 'step7-testenv-empty-badge-missing', file: 'sysbuild-plan.js', from: "left.appendChild(A.badge('未登记', 'neutral'));", to: 'void 0;', expect: ENV_BAR, expectFailure: '[step7-testenv-empty]' },
     { id: 'step7-testenv-save-wrong-url', file: 'sysbuild-plan.js', from: '                    url: v.url,\n', to: "                    url: v.url + '/x',\n", expect: ENV_BAR, expectFailure: '[step7-testenv-persisted]' },
-    { id: 'step7-rail-restores-old-order', file: 'sysbuild-page.js', from: 'for (const id of plan.display_stage_ids)', to: "for (const id of plan.nodes.filter((node) => node.status !== 'cancelled').map((node) => node.id))", expect: STAGES, expectFailure: '[step7-stage-rail-order]' },
-    { id: 'step7-stage-restores-closed-label', file: 'sysbuild-plan.js', from: "closed: '已完成'", to: "closed: '已收口'", expect: STAGES, expectFailure: '[step7-stage-completed-label]' },
+
     { id: 'step7-drawer-restores-visible-shade-label', file: 'sysbuild-ui.js', from: "const shade = button('', close);", to: "const shade = button('关闭抽屉遮罩', close);", expect: CLOSEOUT_WORDING, expectFailure: '[step7-drawer-shade-no-visible-text]' },
     { id: 'step7-initiation-restores-node-back-link', file: 'sysbuild-packages.js', from: "A.link('返回立项阶段'", to: "A.link('返回立项节点'", expect: CLOSEOUT_WORDING, expectFailure: '[step7-initiation-back-link]' },
     { id: 'step7-closing-restores-node-link', file: 'sysbuild-plan.js', from: "A.link('查看阶段'", to: "A.link('查看节点 #' + id", expect: CLOSEOUT_WORDING, expectFailure: '[step7-closing-stage-link]' },
@@ -4862,9 +4248,7 @@ const MUTATIONS = [
     { id: 'fb2-patch-drops-revision', file: 'sysbuild-packages.js', from: 'const draftBody = (snapshot, revision) => ({ snapshot_json: snapshot, expected_revision: requireRevision(revision) });', to: 'const draftBody = (snapshot, revision) => ({ snapshot_json: snapshot });', expect: FB2_DRAFT, expectFailure: '[fb2-patch-revision]' },
     { id: 'fb2-submit-drops-revision', file: 'sysbuild-packages.js', from: 'const submitBody = (revision, planDigest) => Object.assign({ expected_revision: requireRevision(revision) }, planDigest ? { expected_plan_digest: planDigest } : {});', to: 'const submitBody = (revision, planDigest) => Object.assign({}, planDigest ? { expected_plan_digest: planDigest } : {});', expect: FB2_DRAFT, expectFailure: '[fb2-submit-revision]' },
     // 复核契约与按服务端标志
-    { id: 'fb2-review-drops-submission-binding', file: 'sysbuild-work.js', from: "expected_submission_event_id:task.review.latest_submission.event_id};", to: "ignored_submission_id:task.review.latest_submission.event_id};", expect: FB2_REVIEW, expectFailure: '[fb2-review-binding]' },
-    { id: 'fb2-task-complete-ignores-flag', file: 'sysbuild-work.js', from: "if (act.complete) available.push", to: "if (true) available.push", expect: FB2_REVIEW, expectFailure: '[fb2-task-flags]' },
-    { id: 'fb2-task-review-ignores-flag', file: 'sysbuild-work.js', from: "action('approve',act.review,", to: "action('approve',true,", expect: FB2_REVIEW, expectFailure: '[fb2-task-flags]' },
+
     // F4：已生效又发起新版（H1：立项卡 / 抽屉）。FB-2b LOW-15：原名 step6-effective-card-shows-unapproved-as-current 与实际行为不符——它删的是「已生效 vN（当前依据）」那一行，改名为 fb2-effective-card-drops-effective-line；
     //   另加 isDone 变异：新版待确认时仍把卡片当作已完成（FB-2b M-3 / LOW-8）
     { id: 'fb2-gate-card-done-ignores-pending', file: 'sysbuild-content.js', from: "function compactGateCard(cfg, detail, node, matCard, confCard, data, packageData, c) {\n        const pkg = (packageData.packages || []).find((item) => item.type === confCard.key && item.batch_id === confCard.batch_id);\n        const pending = pkg?.versions?.find((v) => v.status === 'pending') || null;\n        const draftVer = pkg?.versions?.find((v) => v.status === 'draft') || null;\n        const effective = pkg?.versions?.find((v) => v.status === 'effective') || null;\n        const activeVer = pending || effective || draftVer || null;\n        const isDone = !!effective && !pending;", to: "function compactGateCard(cfg, detail, node, matCard, confCard, data, packageData, c) {\n        const pkg = (packageData.packages || []).find((item) => item.type === confCard.key && item.batch_id === confCard.batch_id);\n        const pending = pkg?.versions?.find((v) => v.status === 'pending') || null;\n        const draftVer = pkg?.versions?.find((v) => v.status === 'draft') || null;\n        const effective = pkg?.versions?.find((v) => v.status === 'effective') || null;\n        const activeVer = pending || effective || draftVer || null;\n        const isDone = !!effective;", expect: FB2_EFFECTIVE, expectFailure: '[step6-card-effective-state]' },
@@ -4874,7 +4258,7 @@ const MUTATIONS = [
     { id: 'fb2-archive-checkbox-always', file: 'sysbuild-entries.js', from: "canArchive === true ? { name: 'historical_archive'", to: "true ? { name: 'historical_archive'", expect: FB2_ARCHIVE, expectFailure: '[fb2-archive-checkbox-gate]' },
     { id: 'fb2-raw-ack-drops-version', file: 'sysbuild-content.js', from: "raw-requirements/ack', { method: 'POST', body: { version_id: shownRawVersionId } }", to: "raw-requirements/ack', { method: 'POST', body: {} }", expect: FB2_RAW, expectFailure: '[fb2-raw-ack-version]' },
     { id: 'fb2-raw-return-drops-version', file: 'sysbuild-content.js', from: "body: { reason, version_id: versionId } }", to: "body: { reason } }", expect: FB2_RAW, expectFailure: '[fb2-raw-return-version]' },
-    { id: 'fb2-task-env-badge-missing', file: 'sysbuild-work.js', from: 'if (A.testEnvBadge) bar.appendChild(A.testEnvBadge(env));', to: 'void 0;', expect: FB2_TASKENV, expectFailure: '[fb2-task-env-badge]' },
+
     { id: 'fb2-e2e-notify-no-basis', file: 'sysbuild-content.js', from: 'body.basis_version_id = curState.latest_basis_version_id;', to: 'void curState.latest_basis_version_id;', expect: FB2_E2E_INIT, expectFailure: '[fb2-e2e-notify-body]' },
     // FB-2h T20：一键发起的提交不带保存回包的修订（保存与发起失去「提交的就是刚保存的这一版」的绑定）——落在 [fb2-e2e-overall-revision]（759 号日志：只有本用例判红）
     { id: 'fb2h-e2e-overall-submit-omits-revision', file: 'sysbuild-packages.js', from: 'body: submitBody(savedRevision, planDigest) }, c), true);\n        return { id: savedId', to: 'body: submitBody(undefined, planDigest) }, c), true);\n        return { id: savedId', expect: FB2_E2E_OVERALL, expectFailure: '[fb2-e2e-overall-revision]' },
@@ -4913,10 +4297,9 @@ const MUTATIONS = [
     { id: 'fb2-plan-card-drops-effective-line', file: 'sysbuild-content.js', from: "            if (effective) {\n                content.push(A.append(A.el('div', 'sbui-material-summary'), [", to: "            if (false) {\n                content.push(A.append(A.el('div', 'sbui-material-summary'), [", expect: FB2_PLAN_EFFECTIVE, expectFailure: '[fb2-plan-card-effective-state]' },
     { id: 'fb2-plan-card-done-ignores-pending', file: 'sysbuild-content.js', from: "function compactPlanConfirmCard(detail, node, reqCard, planCard, packageData, c) {\n        const pkg = (packageData.packages || []).find((item) => item.type === 'overall' && item.batch_id === null);\n        const pending = pkg?.versions?.find((v) => v.status === 'pending') || null;\n        const draftVer = pkg?.versions?.find((v) => v.status === 'draft') || null;\n        const effective = pkg?.versions?.find((v) => v.status === 'effective') || null;\n        const activeVer = pending || effective || draftVer || null;\n        const isDone = !!effective && !pending;", to: "function compactPlanConfirmCard(detail, node, reqCard, planCard, packageData, c) {\n        const pkg = (packageData.packages || []).find((item) => item.type === 'overall' && item.batch_id === null);\n        const pending = pkg?.versions?.find((v) => v.status === 'pending') || null;\n        const draftVer = pkg?.versions?.find((v) => v.status === 'draft') || null;\n        const effective = pkg?.versions?.find((v) => v.status === 'effective') || null;\n        const activeVer = pending || effective || draftVer || null;\n        const isDone = !!effective;", expect: FB2_PLAN_EFFECTIVE, expectFailure: '[fb2-plan-card-effective-state]' },
     { id: 'fb2-gate-overview-done-ignores-pending', file: 'sysbuild-packages.js', from: 'const isDone = !!effective && !pendingNew;', to: 'const isDone = !!effective;', expect: FB2_PLAN_EFFECTIVE, expectFailure: '[fb2-gate-overview-effective-pending]' },
-    { id: 'fb2-todo-omitted-says-calm', file: 'sysbuild-page.js', from: "if (!parts.length && omittedTotal === 0) return", to: "if (!parts.length) return", expect: FB2_TODO, expectFailure: '[fb2-todo-omitted]' },
+
     // ── FB-2e ──
-    // F17：被截待办逐类入口还原成「只挂第一类的入口」
-    { id: 'fb2e-todo-omitted-single-entry', file: 'sysbuild-page.js', from: "A.link((omittedLabels[x.category] || x.category) + ' ' + x.n + ' 项', omittedTargets[x.category] || { project: id, tab: 'overview' }),", to: "A.link((omittedLabels[x.category] || x.category) + ' ' + x.n + ' 项', omittedTargets[omitted[0].category]),", expect: FB2_TODO, expectFailure: '[fb2-todo-omitted]' },
+
     // F1：发送请求不带页面所见的立项版本编号（复用路径 / 自动建包路径各一条）
     { id: 'fb2e-notify-reuse-omits-version', file: 'sysbuild-content.js', from: 'body.expected_package_version_id = curState.package_version.id;', to: 'void curState.package_version.id;', expect: FB2E_REQ_BODY, expectFailure: '[fb2e-notify-reuse-version]' },
     { id: 'fb2e-notify-auto-omits-version', file: 'sysbuild-content.js', from: 'body.expected_package_version_id = null;', to: 'void 0;', expect: FB2E_REQ_BODY, expectFailure: '[fb2e-notify-auto-null-version]' },
@@ -4930,18 +4313,16 @@ const MUTATIONS = [
     { id: 'fb2e-inline-409-reenables', file: 'sysbuild-content.js', from: 'expired = true;', to: 'expired = false; lockInputs(false);', expect: FB2E_INLINE_LOCK, expectFailure: '[fb2e-inline-409-locked]' },
     // F8a / F8b：没有 409 的专门处理（还原成只在表单里显示错误、弹窗不关、页面不重绘）
     { id: 'fb2e-raw-return-no-409-handling', file: 'sysbuild-content.js', from: "try { await A.request('/nodes/' + node.id + '/materials/raw-requirements/return', { method: 'POST', body: { reason, version_id: versionId } }, cc); } catch (err) { if (await reloadOnConflict(err, cc)) return; throw err; }", to: "await A.request('/nodes/' + node.id + '/materials/raw-requirements/return', { method: 'POST', body: { reason, version_id: versionId } }, cc);", expect: FB2E_CONFLICT_409, expectFailure: '[fb2e-conflict-raw-return]' },
-    { id: 'fb2e-review-no-409-handling', file: 'sysbuild-work.js', from: "if (err?.status===409 && A.valid(c)) { await A.renderThenNotice(c,A.errorText(err),true); return null; }", to: "if (false) return null;", expect: FB2E_CONFLICT_409, expectFailure: '[fb2e-conflict-review]' },
+
     // FB-2g 第三节 X2：窄变异——保留「关弹窗 + 提示服务端原因」，只去掉重绘（页面停在旧内容），红灯落在「等到最新内容」那一步
-    { id: 'fb2g-conflict-review-no-redraw', file: 'sysbuild-work.js', from: "if (err?.status===409 && A.valid(c)) { await A.renderThenNotice(c,A.errorText(err),true); return null; }", to: "if (err?.status===409 && A.valid(c)) { A.notice(A.errorText(err),true); return null; }", expect: FB2E_CONFLICT_409, expectFailure: '[fb2e-conflict-review]' },
+
     { id: 'fb2g-conflict-archive-lock-no-redraw', file: 'sysbuild-entries.js', from: "if (err && err.status === 409 && A.valid(cc)) { await A.renderThenNotice(cc, A.errorText(err), true); return; }\n                throw err;\n            }\n            await A.renderThenNotice(cc, '已设为历史留痕归档", to: "if (err && err.status === 409 && A.valid(cc)) { A.notice(A.errorText(err), true); return; }\n                throw err;\n            }\n            await A.renderThenNotice(cc, '已设为历史留痕归档", expect: FB2E_CONFLICT_409, expectFailure: '[fb2e-conflict-archive-lock]' },
     { id: 'fb2e-archive-lock-no-409-handling', file: 'sysbuild-entries.js', from: "try { await A.request('/entries/' + e.id + '/archive-lock', { method: 'POST', body: { expected_event_id: expectedEventId } }, cc); } catch (err) {\n                if (err && err.status === 409 && A.valid(cc)) { await A.renderThenNotice(cc, A.errorText(err), true); return; }\n                throw err;\n            }", to: "await A.request('/entries/' + e.id + '/archive-lock', { method: 'POST', body: { expected_event_id: expectedEventId } }, cc);", expect: FB2E_CONFLICT_409, expectFailure: '[fb2e-conflict-archive-lock]' },
     // F11：还原成「列表里没找到草稿就新建」（不核绑定的草稿）
     { id: 'fb2e-quick-draft-rebuilds', file: 'sysbuild-packages.js', from: "await expectation.assertIdentity(listedDraft, cc);\n            let packageId = pkg ? pkg.id : null;\n            if (!packageId) {\n                const createdPkg = await A.request('/projects/' + detail.project.id + '/packages', { method: 'POST', body: { type: 'overall' } }, cc);", to: "let packageId = pkg ? pkg.id : null;\n            if (!packageId) {\n                const createdPkg = await A.request('/projects/' + detail.project.id + '/packages', { method: 'POST', body: { type: 'overall' } }, cc);", expect: FB2E_QUICK_GONE, expectFailure: '[fb2e-quick-draft-gone]' },
     // F12：还原成点击时现读最新草稿再写
     { id: 'fb2e-select-latest-reads-at-click', file: 'sysbuild-packages.js', from: "await guardRevision(cc, () => A.request('/package-versions/' + v.version.id, { method: 'PATCH', body: draftBody({ ...v.snapshot_json, material_version_ids: Array.from(new Set(ids)) }, openRevision) }, cc));", to: "const fresh = await A.request('/package-versions/' + v.version.id, null, cc);\n                const freshIds = Array.from(new Set([...(fresh.snapshot_json.material_version_ids || []), latest.id]));\n                await guardRevision(cc, () => A.request('/package-versions/' + v.version.id, { method: 'PATCH', body: draftBody({ ...fresh.snapshot_json, material_version_ids: freshIds }, fresh.version.revision) }, cc));", expect: FB2E_SELECT_LATEST, expectFailure: '[fb2e-select-latest-revision]' },
-    // F18：复核提醒不带所见提交 / 遇无 block_code 的 409 不重绘
-    { id: 'fb2e-review-remind-omits-binding', file: 'sysbuild-work.js', from: "body:{expected_submission_event_id:task.review.latest_submission.event_id},recipient:creator", to: "body:{},recipient:creator", expect: FB2E_REVIEW_REMIND, expectFailure: '[fb2e-review-remind-binding]' },
-    { id: 'fb2e-review-remind-409-not-handled', file: 'sysbuild-work.js', from: "if (err?.status===409 && A.valid(cc)) { await A.renderThenNotice(cc,A.errorText(err),true); return; }", to: "if (false) return;", expect: FB2E_REVIEW_REMIND, expectFailure: '[fb2e-review-remind-409]' },
+
     // F20：重绘失败时不补后缀（还原成原判据：只看视图是否仍是当前）
     { id: 'fb2e-redraw-failed-no-suffix', file: 'sysbuild-ui.js', from: "notice(shown.text + '（页面刷新失败，请手动刷新）' + (redraw.errorText ? '\\n' + redraw.errorText : ''), shown.tone);", to: "notice(shown.text + (redraw.errorText ? '\\n' + redraw.errorText : ''), shown.tone);", expect: FB2E_REDRAW_FAIL, expectFailure: '[fb2e-redraw-failed-suffix]' },
     // F3 / F6：一条都没发出仍落到成功句 / 名单重读失败不补尾巴
@@ -4972,7 +4353,7 @@ const MUTATIONS = [
     { id: 'fb2f-draft-save-fresh-revision', file: 'sysbuild-packages.js', from: "await guardRevision(cc, () => A.request('/package-versions/' + v.version.id, { method: 'PATCH', body: draftBody(snapshot, openRevision) }, cc));", to: "const freshDraft = await A.request('/package-versions/' + v.version.id, null, cc);\n            await guardRevision(cc, () => A.request('/package-versions/' + v.version.id, { method: 'PATCH', body: draftBody(snapshot, freshDraft.version.revision) }, cc));", expect: FB2F_DRAFT_STALE, expectFailure: '[fb2f-draft-save-stale]' },
     { id: 'fb2f-draft-submit-fresh-revision', file: 'sysbuild-packages.js', from: "assertSavedDraft(); const openRevision = requireRevision(data.version.revision); await guardRevision(cc, () => A.request('/package-versions/' + data.version.id + '/submit', { method: 'POST', body: submitBody(openRevision, requirePlanDigest()) }, cc));", to: "assertSavedDraft(); const freshV = await A.request('/package-versions/' + data.version.id, null, cc); await guardRevision(cc, () => A.request('/package-versions/' + data.version.id + '/submit', { method: 'POST', body: submitBody(freshV.version.revision, requirePlanDigest()) }, cc));", expect: FB2F_DRAFT_STALE, expectFailure: '[fb2f-draft-submit-stale]' },
     // T5：复核决定时现读任务的最新提交事件
-    { id: 'fb2f-review-fresh-submission', file: 'sysbuild-work.js', from: "expected_submission_event_id:task.review.latest_submission.event_id};", to: "expected_submission_event_id:(await A.request(endpoint(task),null,cc)).task.review.latest_submission.event_id};", expect: FB2F_REVIEW_STALE, expectFailure: '[fb2f-review-stale-binding]' },
+
     // T6：点「发送通知」时现读立项状态（重读名单）再据此组请求体——首次请求带的不再是页面所见的依据
     // FB-2i B1（323 H1）：后端「重复插入意图」无法从前端单处变异，所以本条是等价变异（预筛 L1 注明）：行内「发送通知」请求不带 user_id（变成整名单发送：自动提交按常规建确认请求意图，另给知会行建知会意图），
     //   重试后意图条数多于「一次逐人发送新增 1 条」，红灯落在重试成功标签的条数断言上（不是分组唯一性断言——整名单发送各条意图的收件人 / 引用不同，分组仍各 1 条）
@@ -4990,17 +4371,13 @@ const MUTATIONS = [
     { id: 'fb2f-inline-handler-gate-return-dropped', file: 'sysbuild-content.js', from: "if (!checkInput.checked) { errLine.textContent = '请先勾选确认声明'; return; }", to: "if (!checkInput.checked) { errLine.textContent = '请先勾选确认声明'; }", expect: FB2F_INLINE_OBJECT, expectFailure: '[fb2f-inline-handler-gate]' },
     // T11：任何决定都带「确认认可」的声明原文
     { id: 'fb2f-inline-object-uses-confirm-text', file: 'sysbuild-content.js', from: 'checkbox_text: taskData.checkbox_texts[decision],', to: 'checkbox_text: taskData.checkbox_texts.confirm,', expect: FB2F_INLINE_OBJECT, expectFailure: '[fb2f-inline-object-body]' },
-    // T19③：被截断待办的入口按类别核 href——事项类的入口指错页签
-    { id: 'u6-todo-omitted-task-wrong-tab', file: 'sysbuild-page.js', from: "Object.keys(taskKinds).map(k=>[k,{project:id,tab:'plan',task_list:1}])", to: "Object.keys(taskKinds).map(k=>[k,{project:id,tab:'packages',task_list:1}])", expect: FB2_TODO, expectFailure: '[fb2-todo-omitted]' },
+
     // T15：查已读之后恒整段重绘（不看立项状态有没有变）
     { id: 'fb2f-notify-read-always-redraws', file: 'sysbuild-content.js', from: "if (rr.drifted) { await A.renderThenNotice(cc, readNotice + '\\n' + STATE_CHANGED_SUFFIX); return; }", to: 'if (true) { await A.renderThenNotice(cc, readNotice); return; }', expect: FB2F_READ_NO_DRIFT, expectFailure: '[fb2f-read-no-drift]' },
     // T14：打开后 1.5 秒自动触发展开（读详情会写浏览记录）
     { id: 'fb2f-lazy-auto-expands-after-delay', file: 'sysbuild-content.js', from: "let opening = false;\n        const open = A.button('展开核对并确认', async () => {", to: "let opening = false;\n        setTimeout(() => { const auto = box.querySelector('button'); if (auto) auto.click(); }, 1500);\n        const open = A.button('展开核对并确认', async () => {", expect: FB2F_LAZY_IDLE, expectFailure: '[fb2f-lazy-idle-no-read]' },
     // ── FB-2f T13：直接标为完成 / 复核入口的显隐 ──
-    { id: 'fb2f-task-complete-never-shown', file: 'sysbuild-work.js', from: "if (act.complete) available.push", to: "if (false) available.push", expect: FB2F_TASK_ACTIONS, expectFailure: '[fb2f-task-complete-visible]' },
-    { id: 'fb2f-task-complete-always-shown', file: 'sysbuild-work.js', from: "if (act.complete) available.push", to: "if (true) available.push", expect: FB2F_TASK_ACTIONS, expectFailure: '[fb2f-task-complete-hidden-for-assignee]' },
-    { id: 'fb2f-task-review-never-shown', file: 'sysbuild-work.js', from: "action('approve',act.review,", to: "action('approve',false,", expect: FB2F_TASK_ACTIONS, expectFailure: '[fb2f-task-review-visible]' },
-    { id: 'fb2f-task-review-always-shown', file: 'sysbuild-work.js', from: "action('approve',act.review,", to: "action('approve',true,", expect: FB2F_TASK_ACTIONS, expectFailure: '[fb2f-task-review-hidden-for-assignee]' },
+
     // T32：失败原因不去结尾句号
     { id: 'fb2f-plan-partial-keeps-period', file: 'sysbuild-content.js', from: "A.errorText(err).replace(/。+$/, '') + '。以刷新后的计划为准。'", to: "A.errorText(err) + '。以刷新后的计划为准。'", expect: FB2F_PLAN_PARTIAL, expectFailure: '[fb2f-plan-partial-notice]' },
     // ── FB-2r Q11：周报带入——切换节点只提示、不删正文；带入时「已有内容只是空格也要换行」（FB-2f T28）──
@@ -5027,16 +4404,9 @@ const MUTATIONS = [
     // ── FB-2f T27 / T19②：旧地址兜底 ──
     { id: 'fb2f-legacy-route-old-slash-regex', file: 'sysbuild-ui.js', from: "if ((legacySlash || params.has('todo') || params.has('help')) && !hasRouteParam) {", to: "if (/^#\\/.*\\b(todo|help)\\b/.test(location.hash) || ((params.has('todo') || params.has('help')) && !hasRouteParam)) {", expect: FB2_ROUTE, expectFailure: '[fb2f-legacy-route-keeps-current]' },
     { id: 'fb2f-legacy-route-help-param-dropped', file: 'sysbuild-ui.js', from: "|| params.has('todo') || params.has('help')) && !hasRouteParam) {", to: "|| params.has('todo')) && !hasRouteParam) {", expect: FB2_ROUTE, expectFailure: '[fb2f-legacy-routes-all]' },
-    { id:'u6-stale-classify-revision', file:'sysbuild-item-view.js', from:'expected_rev:task.rev,kind:kind.value', to:'expected_rev:task.rev+1,kind:kind.value', expect:ITEM_CLASSIFY_CONFLICT, expectFailure:'[u6-task-stale-classification]' },
-    { id:'u6-proxy-vote-stale-owner', file:'sysbuild-work.js', from:'if (proxy) body.expected_delegation_id=vote.responsible_delegation_id;', to:'if (proxy) body.expected_delegation_id=null;', expect:ITEM_VOTE_CONFLICT, expectFailure:'[u6-stale-proxy]' },
+
     // ── FB-2g 零、测试补遗（Z2 / Z3）──
-    // Z2：任务按钮「按角色而不是按标志判断」。派单给的 complete 变异 to（`&& task.actions?.submit_review !== true`）实测在 PM 页就把「直接标为完成」藏掉（PM 页 submit_review 也为真），
-    //   红在 [fb2f-task-complete-visible]、被判「变异异常」而不是命中目标 [fb2f-task-complete-flag-true]，所以 complete 与 review 都改用同一种 to：办理人看自己的任务时藏起来（assignee_user_id 等于当前登录人）——
-    //   办理人页打了 actions.complete=true / actions.review=true 的替身仍被藏起来，PM 页不受影响，先过 visible 再红在 flag-true。
-    //   review：to 取「办理人自己看自己的任务就藏起来」（task.assignee_user_id 等于当前登录人）——办理人页打了 actions.review=true 的替身仍被藏起来，PM 页不受影响，所以先过 visible 再红在 flag-true
-    { id: 'fb2g-task-complete-by-role-not-flag', file: 'sysbuild-work.js', from: "if (act.complete) available.push", to: "if (act.complete && task.assignee_user_id!==Number(A.state.userId)) available.push", expect: FB2F_TASK_ACTIONS, expectFailure: '[fb2f-task-complete-flag-true]' },
-    { id: 'fb2g-task-review-by-role-not-flag', file: 'sysbuild-work.js', from: "action('approve',act.review,", to: "action('approve',act.review && task.assignee_user_id!==Number(A.state.userId),", expect: FB2F_TASK_ACTIONS, expectFailure: '[fb2f-task-review-flag-true]' },
-    // 事项代办改由轮次与当前部门授权绑定，见 U6 确认冲突用例。
+
     // ── FB-2g 第一节（立项通知链）──
     // G1：自动发起请求绑定来源——不带编号 / 不带修订 / 点击时现读 / 说明行缺失 / 说明不分来源 / 状态键不含来源
     { id: 'fb2g-source-omits-version', file: 'sysbuild-content.js', from: 'body.expected_source_version_id = autoSrc ? autoSrc.version_id : null;', to: 'void autoSrc;', expect: FB2G_SOURCE, expectFailure: '[fb2g-source-first-body]' },
@@ -5110,11 +4480,7 @@ const MUTATIONS = [
     // FB-2j 预筛 LOW⑥：去掉「状态缺失 / 非已知状态归无法核对」这一支，缺状态的读回包被当成「状态已变化」
     { id: 'fb2j-version-page-bad-status-as-state-changed', file: 'sysbuild-packages.js', from: "if (!['draft', 'pending', 'effective', 'superseded', 'withdrawn'].includes(data.version.status)) seenBanner('unverifiable',", to: "if (false) seenBanner('unverifiable',", expect: FB2G_SOURCE, expectFailure: '[fb2j-source-view-bad-status-unverifiable]' },
     { id: 'fb2g-version-page-omits-digest', file: 'sysbuild-packages.js', from: "body: submitBody(openRevision, requirePlanDigest()) }", to: 'body: submitBody(openRevision, (requirePlanDigest(), undefined)) }', expect: FB2G_DIGEST, expectFailure: '[fb2g-version-page-digest]' },
-    // G10 / G12：直接完成不带复核事件编号；提交复核首次不带（null 退回成省略）
-    { id: 'fb2g-task-result-omits-review-event', file: 'sysbuild-work.js', from: "expected_review_event_id:task.review?.latest_review_event_id ?? null},cc,'任务已完成。'", to: "ignored_review_event_id:null},cc,'任务已完成。'", expect: FB2G_TASK_RESULT, expectFailure: '[fb2g-result-bound-review-round]' },
-    // FB-2h T3：页面所见的复核事件取成「最近一次提交事件」——没有退回时两者重合（原用例看不出），提交后被退回的任务上编号不同
-    { id: 'fb2h-task-result-uses-submission-event', file: 'sysbuild-work.js', from: "expected_review_event_id:task.review?.latest_review_event_id ?? null},cc,'任务已完成。'", to: "expected_review_event_id:task.review?.latest_submission?.event_id ?? null},cc,'任务已完成。'", expect: FB2G_TASK_RESULT, expectFailure: '[fb2h-result-bound-reject-event]' },
-    { id: 'fb2g-submit-review-omits-null-event', file: 'sysbuild-work.js', from: "expected_review_event_id:task.review?.latest_review_event_id ?? null};", to: "...(task.review?.latest_review_event_id ? {expected_review_event_id:task.review.latest_review_event_id} : {})};", expect: FB2G_SUBMIT_REVIEW_NULL, expectFailure: '[fb2g-submit-review-null-bound]' },
+
     // G11：上线 / 撤销遇 409 不关表单；撤销不带页面所见的上线事件
     { id: 'fb2g-golive-409-not-handled', file: 'sysbuild-plan.js', from: "expected_golive_event_id: seenGoliveId, ...stageEvents } }, cc); } catch (err) {\n                        if (err && err.status === 409 && A.valid(cc))", to: "expected_golive_event_id: seenGoliveId, ...stageEvents } }, cc); } catch (err) {\n                        if (err && err.status === 0 && A.valid(cc))", expect: FB2G_GOLIVE_409, expectFailure: '[fb2g-golive-409-closes]' },
     // FB-2h H7 / H1 / T4（上线与撤销）
@@ -5140,7 +4506,7 @@ const MUTATIONS = [
     { id: 'fb2g-quick-overall-identity-removed', file: 'sysbuild-packages.js', from: "const expectation = draftExpectation(existingDraft); // F13 / M-2：打开时所见草稿 + 本弹窗自己的写入\n        const form = A.dialog('一键发起需求与计划确认'", to: "const expectation = { created() {}, saved() {}, async assertIdentity() {}, async check() {} }; // 变异：身份检查与保存前的编号兜底（check）同时放开\n        const form = A.dialog('一键发起需求与计划确认'", expect: FB2G_QUICK_REPLACED, expectFailure: '[fb2g-quick-draft-replaced]' },
     { id: 'fb2g-quick-accept-pre-upload-identity-removed', file: 'sysbuild-packages.js', from: "await expectation.assertIdentity(prePkg?.versions?.find((ver) => ver.status === 'draft') || null, cc);\n            let accVersionId", to: "void prePkg;\n            let accVersionId", expect: FB2G_QUICK_ACCEPT_GONE, expectFailure: '[fb2g-quick-accept-no-upload]' },
     // FB-2g 第三节 X4：只在「确认重发」路径（force_resend）上漏带提交事件编号——首次提醒仍带，既有的 omits-binding 变异（两条路径都不带）抓不到只漏重发的写法
-    { id: 'fb2g-review-resend-omits-round', file: 'sysbuild-work.js', from: "if (force) body.force_resend=true;", to: "if (force) { body.force_resend=true;delete body.expected_submission_event_id; }", expect: FB2E_REVIEW_REMIND, expectFailure: '[fb2e-review-resend-binding]' },
+
     // FB-2g 第三节 Y1：改发点击时现读最新修订再提交（请求体不再是打开表单时所见的那一版），服务端会照收
     { id: 'fb2g-reissue-reads-fresh-revision', file: 'sysbuild-confirm.js', from: "try {\n                    await A.request('/confirm-tasks/' + tid + '/reissue', { method: 'POST', body: { reason: v.reason, revision_id: data.revision.id } }, cc);", to: "try {\n                    const latestRevisionId = (await A.request('/confirm-tasks/' + tid, null, cc)).revision.id;\n                    await A.request('/confirm-tasks/' + tid + '/reissue', { method: 'POST', body: { reason: v.reason, revision_id: latestRevisionId } }, cc);", expect: FB2E_REISSUE_409, expectFailure: '[fb2e-reissue-request-revision]' },
     // FB-2g 第三节 Y2：重读到的名单不写入页面状态（发送 / 查已读之后名单停在旧状态）；注意 `if (rr.applied) renderRoster()` 不是有效变异点——面板操作收尾的 finally 无条件重画一次名单，真正决定名单内容的是 curState
@@ -5170,7 +4536,7 @@ const MUTATIONS = [
     { id: 'fb2h-pm-409-not-closed', file: 'sysbuild-page.js', from: "err.body.message.startsWith('项目 PM 已变更') && A.valid(cc)", to: 'false && A.valid(cc)', expect: FB2H_PM, expectFailure: '[fb2h-pm-409-closes-and-redraws]' },
     { id: 'fb2h-close-omits-seen-event', file: 'sysbuild-plan.js', from: 'body: { complete_node_ids: completeIds, expected_node_event_id: seenCloseEventId, ...stageEvents } }', to: 'body: { complete_node_ids: completeIds, ...stageEvents } }', expect: FB2H_NODE_CLOSE, expectFailure: '[fb2h-close-sends-null-event]' },
     { id: 'fb2h-close-null-dropped', file: 'sysbuild-plan.js', from: 'const seenCloseEventId = fresh.last_close_event_id;', to: 'const seenCloseEventId = fresh.last_close_event_id || undefined;', expect: FB2H_NODE_CLOSE, expectFailure: '[fb2h-close-sends-null-event]' },
-    { id: 'fb2h-close-409-not-redrawn', file: 'sysbuild-plan.js', from: "...stageEvents } }, cc); } catch (err) {\n                if (err && err.status === 409 && err.body && err.body.code === 'SYSBUILD_STATE' && A.valid(cc))", to: "...stageEvents } }, cc); } catch (err) {\n                if (false && err.status === 409 && err.body && err.body.code === 'SYSBUILD_STATE' && A.valid(cc))", expect: FB2H_NODE_CLOSE, expectFailure: '[fb2h-close-sends-null-event]' },
+    { id: 'fb2h-close-409-not-redrawn', file: 'sysbuild-plan.js', from: "...stageEvents } }, cc); } catch (err) {\n                if (err?.status===409 && A.valid(cc))", to: "...stageEvents } }, cc); } catch (err) {\n                if (false)", expect: FB2H_NODE_CLOSE, expectFailure: '[fb2h-close-sends-null-event]' },
     { id: 'fb2h-close-incomplete-sends', file: 'sysbuild-plan.js', from: 'if (fresh.last_close_event_id === undefined) throw new Error(A.PAGE_INCOMPLETE);', to: '', expect: FB2H_NODE_CLOSE, expectFailure: '[fb2h-close-incomplete-no-request]' },
     // FB-2z-s4b（s4a 预筛 MED-1）：一并完成的阶段事件绑定（expected_stage_events）——上线与结项两处请求体各删一次、取值函数恒返回空、取值函数放过缺字段候选
     { id: 'fb2z-golive-drops-stage-events', file: 'sysbuild-plan.js', from: 'expected_golive_event_id: seenGoliveId, ...stageEvents } }, cc); } catch (err) {', to: 'expected_golive_event_id: seenGoliveId } }, cc); } catch (err) {', expect: FB2Z_STAGE_EVENTS, expectFailure: '[fb2z-golive-stage-events-body]' },

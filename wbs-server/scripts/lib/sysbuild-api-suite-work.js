@@ -2,9 +2,10 @@
 
 const assert = require('node:assert/strict');
 
+const { beginTask } = require('./sysbuild-api-suite-task-chain');
 const PROPOSE = 'U2 项目成员新增事项的阶段归属、项目可见性与附件绑定';
-const PROXY = 'U2 事项影响由开发负责人登记，PM 代填须绑定真实截图';
-const DISPOSE = 'U2 定性并发与当前范围账不改已确认版本';
+const PROXY = 'U2 自测由开发人员提交，PM 代报须绑定真实截图';
+const DISPOSE = 'U2 初判并发与当前范围账不改已确认版本';
 const CUT = 'U3 范围缩减轮次按原名单、现任负责人及所见版本表态';
 const CLOSE = 'B5.2 结项两处未结事项与并发';
 const NOTICES = 'U4 事项待办与确认手动通知的归属';
@@ -108,178 +109,76 @@ function defineWorkCases({ test, U, api, upload, sqlAll, sqlGet, sqlRun, addPart
     const pid = await H.newProject();
     await seedDev(pid);
     await startDev(pid);
-    const created = await create(U.pm, pid);
-    assert.strictEqual(created.status, 201, created.text);
-    const task = created.body.task;
-    const impact = (uid, rev, extra) => post(uid, detailPath(task.id) + '/impact', { expected_rev: rev, work_hours: 2.5, ...extra });
-    const current = () => sqlGet('SELECT rev,work_hours,impact_by FROM sysbuild_tasks WHERE id=?', [task.id]);
-    const before = await current();
-    expectErr(await impact(U.x1, 1), 403, 'SYSBUILD_FORBIDDEN');
-    expectErr(await impact(U.pm, 1), 400, 'SYSBUILD_EVIDENCE_REQUIRED');
-    const textAtt = await H.stageAtt(pid, U.pm, 'a');
-    expectErr(await impact(U.pm, 1, { attachment_ids: [textAtt] }), 400, 'SYSBUILD_EVIDENCE_REQUIRED');
-    assert.strictEqual(await sqlGet('SELECT id FROM sysbuild_attachment_bindings WHERE attachment_id=?', [textAtt]), undefined);
-    const other = await stageImage(await H.newProject());
-    expectErr(await impact(U.pm, 1, { attachment_ids: [other] }), 400, 'SYSBUILD_INVALID_INPUT');
-    assert.deepStrictEqual(await current(), before);
-    const att = await stageImage(pid);
-    const recorded = await impact(U.pm, 1, { attachment_ids: [att] });
-    assert.strictEqual(recorded.status, 200, recorded.text);
-    assert.strictEqual(recorded.body.task.work_hours, 2.5);
-    const binding = await sqlGet('SELECT owner_type,owner_id FROM sysbuild_attachment_bindings WHERE attachment_id=?', [att]);
-    assert.deepStrictEqual([binding.owner_type, binding.owner_id], ['task_impact', task.id]);
-    assert.strictEqual((await get(U.pm, '/attachments/' + att)).body.attachment.actions.delete, false);
-    const deniedDelete = await post(U.pm, '/attachments/' + att + '/delete');
-    expectErr(deniedDelete, 409, 'SYSBUILD_STATE');
-    assert.match(deniedDelete.body.message, /事项影响评估/);
-    const parallel = await Promise.all([impact(U.x2, 2, { work_hours: 0 }), impact(U.x2, 2, { work_hours: 0 })]);
-    assert.deepStrictEqual(parallel.map(r => r.status).sort(), [200,409]);
-    const latest = await current();
-    assert.deepStrictEqual([latest.rev, latest.work_hours, latest.impact_by], [3,0,U.x2]);
-    const events = await sqlAll("SELECT payload_json FROM sysbuild_events WHERE object_id=? AND object_type='work_task' AND event_type='task_impact_reported' ORDER BY id", [task.id]);
-    assert.deepStrictEqual(events.map(r => JSON.parse(r.payload_json).by_proxy), [true,false]);
-
-    const alone = await H.newProject();
-    await startDev(alone);
-    const empty = (await create(U.pm, alone)).body.task;
-    const screenshot = await stageImage(alone);
-    const proxy = await post(U.pm, detailPath(empty.id) + '/impact', { expected_rev: 1, work_hours: 4, attachment_ids: [screenshot] });
-    assert.strictEqual(proxy.status, 200, proxy.text);
-    assert.strictEqual(proxy.body.task.impact_by, U.pm);
+    const t = await beginTask(post,U,U.pm,listPath(pid),'代报凭据',U.x2);
+    const send = (uid,proof) => post(uid,detailPath(t.id)+'/submit-review',{
+      text:'已复查开发方自测结果',expected_rev:t.rev,proxy_attachment_ids:proof,
+    });
+    const textFile=await H.stageAtt(pid,U.pm,'c');
+    expectErr(await send(U.x1,[]),403,'SYSBUILD_FORBIDDEN');
+    expectErr(await send(U.pm,[textFile]),400,'SYSBUILD_EVIDENCE_REQUIRED');
+    const image=await stageImage(pid);
+    const posted=await send(U.pm,[image]);
+    assert.equal(posted.status,200,posted.text);
+    assert.equal(posted.body.task.review.latest_submission.by_proxy,true);
+    const binding=await sqlGet('SELECT owner_type,owner_id FROM sysbuild_attachment_bindings WHERE attachment_id=?',[image]);
+    assert.deepEqual(binding,{owner_type:'task_impact',owner_id:t.id});
   });
 
   test(DISPOSE, async () => {
-    const pid = await H.newProject();
-    await seedDev(pid);
-    const { pv } = await H.produceEffectiveOverall(pid);
+    const pid=await H.newProject();
+    const {pv}=await H.produceEffectiveOverall(pid);
     await startDev(pid);
-    const rangePath = '/package-versions/' + pv;
-    const original = await get(U.pm, rangePath);
-    const sheet = await get(U.pm, rangePath + '/confirmation-sheet');
-    assert.strictEqual(sheet.status, 200, sheet.text);
-    const task = (await create(U.pm, pid, { assignee_user_id: U.x2 })).body.task;
-    const input = { expected_rev: 1, disposition: 'now', kind: 'feature', scope_impact: 'increase' };
-    const classify = uid => post(uid, detailPath(task.id) + '/classify', input);
-    expectErr(await classify(U.x2), 403, 'SYSBUILD_FORBIDDEN');
-    const competing = await Promise.all([classify(U.pm), classify(U.pm)]);
-    assert.deepStrictEqual(competing.map(r => r.status).sort(), [200,409]);
-    const scope = (await get(U.pm, rangePath)).body;
-    assert.deepStrictEqual(scope.snapshot_json, original.body.snapshot_json);
-    assert.deepStrictEqual(scope.materials, original.body.materials);
-    assert.deepStrictEqual(scope.scope_adjustments.map(r => r.task_id), [task.id]);
-    assert.strictEqual((await get(U.pm, rangePath + '/confirmation-sheet')).text, sheet.text);
-    expectErr(await post(U.x2, detailPath(task.id) + '/result', { expected_rev: 2, status: 'done' }), 403, 'SYSBUILD_FORBIDDEN');
-    const stored = await sqlGet('SELECT handle_status,rev FROM sysbuild_tasks WHERE id=?', [task.id]);
-    assert.deepStrictEqual([stored.handle_status,stored.rev], ['todo',2]);
-    const close = await post(U.pm, detailPath(task.id) + '/classify', { expected_rev: 2, disposition: 'next', kind: 'feature', scope_impact: 'increase' });
-    assert.strictEqual(close.status, 200, close.text);
-    assert.deepStrictEqual((await get(U.pm, rangePath)).body.scope_adjustments, []);
+    const t=(await create(U.pm,pid)).body.task;
+    const judge=reason=>post(U.pm,detailPath(t.id)+'/judge',{expected_rev:1,disposition:'no',disposition_text:reason});
+    const results=await Promise.all([judge('重复项'),judge('不在计划内')]);
+    assert.deepEqual(results.map(r=>r.status).sort(),[200,409]);
+    assert.equal((await sqlGet('SELECT status FROM sysbuild_package_versions WHERE id=?',[pv])).status,'effective');
+    assert.equal((await sqlGet("SELECT count(*) AS n FROM sysbuild_events WHERE object_type='work_task' AND object_id=? AND event_type='task_judged'",[t.id])).n,1);
   });
 
   test(CUT, async () => {
-    const pid = await H.newProject();
-    await seedDev(pid);
-    const firstDept = await H.seedParty(pid, '原需求部门甲', U.own, U.del);
-    const secondDept = await H.seedParty(pid, '原需求部门乙', U.m1, U.m2);
-    await startDev(pid);
-    const classify = (id, rev = 1) => post(U.pm, detailPath(id) + '/classify', {
-      expected_rev: rev, disposition: 'now', kind: 'improvement', scope_impact: 'decrease',
-    });
-    const proposeCut = async () => {
-      const opened = await create(U.x1, pid);
-      assert.strictEqual(opened.status, 201, opened.text);
-      const response = await classify(opened.body.task.id);
-      assert.strictEqual(response.status, 200, response.text);
-      return response.body.task;
-    };
-    const newest = task => task.confirm_rounds.reduce((a, b) => a.round_no > b.round_no ? a : b);
-    const decide = (uid, task, party, decision = 'agree', extra = {}) => {
-      const rid = newest(task).id;
-      return post(uid, '/task-confirm-rounds/' + rid + '/decide', {
-        expected_rev: task.rev, party_id: party, decision, ...extra,
-      });
-    };
-
-    const recorded = await proposeCut();
-    assert.strictEqual(recorded.close_kind, 'scope_removed');
-    assert.strictEqual(newest(recorded).status, 'recorded');
+    const pid=await H.newProject();
+    const first=await H.seedParty(pid,'甲',U.own,U.del);
+    const second=await H.seedParty(pid,'乙',U.x1,U.x2);
     const { pv } = await H.produceEffectiveOverall(pid);
-    const laterDept = await H.seedParty(pid, '范围后新增部门', U.cand, U.cand2);
-    const pending = await proposeCut();
-    const round = newest(pending);
-    assert.strictEqual(round.status, 'pending');
-    assert.strictEqual(round.scope_version_id, pv);
-    assert.deepStrictEqual(round.votes.map(v => v.party_id).sort((a,b) => a-b), [firstDept.party,secondDept.party].sort((a,b) => a-b));
-    expectErr(await decide(U.pm, pending, firstDept.party), 403, 'SYSBUILD_FORBIDDEN');
-    expectErr(await decide(U.own, pending, firstDept.party), 403, 'SYSBUILD_FORBIDDEN');
-    expectErr(await decide(U.del, pending, secondDept.party), 403, 'SYSBUILD_FORBIDDEN');
-    // 新增部门既不在本轮名单，也不能替原部门表态。
-    assert.ok(!round.votes.some(v => v.party_id === laterDept.party));
-    expectErr(await decide(U.cand2, pending, firstDept.party), 403, 'SYSBUILD_FORBIDDEN');
-
-    const firstVote = await decide(U.del, pending, firstDept.party);
-    assert.strictEqual(firstVote.status, 200, firstVote.text);
-    const waiting = firstVote.body.task;
-    assert.strictEqual(newest(waiting).status, 'pending', '只收到一份同意时不能结束轮次');
-    expectErr(await decide(U.m2, pending, secondDept.party), 409, 'SYSBUILD_STATE');
-    const replaced = await api(U.pm, 'PUT', '/sysbuild/parties/' + secondDept.party + '/people', {
-      leader_user_id: U.m1, representative_user_id: U.x3, expected_appointment_id: secondDept.apt,
-      expected_delegation_id: secondDept.dlg, reason: '更换第二部门的当前负责人',
+    await startDev(pid);
+    const t=(await create(U.pm,pid)).body.task;
+    const res=await post(U.pm,detailPath(t.id)+'/judge',{expected_rev:1,disposition:'now',kind:'feature',scope_impact:'decrease',demand_party_id:first.party});
+    assert.equal(res.status,200,res.text);
+    const next=res.body.task;
+    assert.deepEqual(next.current_round.votes.map(v=>v.party_id),[first.party,second.party]);
+    const vote=(uid,party,rev)=>post(uid,'/task-confirm-rounds/'+next.current_round.id+'/decide',{expected_rev:rev,party_id:party,decision:'agree'});
+    const votes = () => sqlAll('SELECT * FROM sysbuild_task_confirm_votes WHERE project_id=? AND round_id=? ORDER BY id',
+      [pid,next.current_round.id]);
+    const rejectedVote = async (uid, rev, status, code) => {
+      const before = await votes();
+      assert.equal(before.length, 2);
+      expectErr(await vote(uid,second.party,rev), status, code);
+      assert.deepEqual(await votes(), before, '表态被拒绝后本轮全部表态行应保持不变');
+    };
+    expectErr(await vote(U.pm,first.party,2),403,'SYSBUILD_FORBIDDEN');
+    await rejectedVote(U.del, 2, 403, 'SYSBUILD_FORBIDDEN');
+    const partial=await vote(U.del,first.party,2);
+    assert.equal(partial.status,200,partial.text);
+    assert.equal(partial.body.task.handle_status,'confirming');
+    expectErr(await vote(U.x2,second.party,2),409,'SYSBUILD_STATE');
+    const replaced = await api(U.pm, 'PUT', '/sysbuild/parties/' + second.party + '/people', {
+      leader_user_id: U.x1, representative_user_id: U.cand, expected_appointment_id: second.apt,
+      expected_delegation_id: second.dlg, reason: '更换乙部门负责人',
     });
-    assert.strictEqual(replaced.status, 200, replaced.text);
-    const updated = (await get(U.pm, detailPath(pending.id))).body.task;
-    const remaining = newest(updated).votes.find(v => v.party_id === secondDept.party);
-    assert.strictEqual(remaining.responsible_user_id, U.x3);
-    expectErr(await decide(U.m2, updated, secondDept.party), 403, 'SYSBUILD_FORBIDDEN');
-    expectErr(await decide(U.superAdmin, updated, secondDept.party, 'agree', { expected_delegation_id: secondDept.dlg }), 409, 'SYSBUILD_STATE');
-    const finalVote = await decide(U.superAdmin, updated, secondDept.party, 'agree', { expected_delegation_id: remaining.responsible_delegation_id });
-    assert.strictEqual(finalVote.status, 200, finalVote.text);
-    const finished = finalVote.body.task;
-    assert.strictEqual(finished.close_kind, 'scope_removed');
-    assert.strictEqual(newest(finished).status, 'agreed');
-    const storedVotes = await sqlAll('SELECT party_id, decided_by, delegation_id FROM sysbuild_task_confirm_votes WHERE round_id=? ORDER BY party_id', [round.id]);
-    assert.deepStrictEqual(storedVotes.map(v => [v.party_id,v.decided_by,v.delegation_id]), [
-      [firstDept.party,U.del,firstDept.dlg], [secondDept.party,U.superAdmin,remaining.responsible_delegation_id],
-    ]);
-    assert.deepStrictEqual((await get(U.pm, '/package-versions/' + pv)).body.scope_adjustments.map(r => r.task_id), [pending.id]);
-
-    const opposed = await proposeCut();
-    const objection = await decide(U.x3, opposed, secondDept.party, 'object', { text:'保留原范围' });
-    assert.strictEqual(objection.status, 200, objection.text);
-    assert.strictEqual(objection.body.task.disposition, null);
-    assert.strictEqual(newest(objection.body.task).status, 'declined');
-    const stale = await proposeCut();
-    const first = await decide(U.del, stale, firstDept.party);
-    assert.strictEqual(first.status, 200, first.text);
-    await sqlRun("UPDATE sysbuild_package_versions SET status='superseded' WHERE id=?", [pv]);
-    const superseded = await get(U.pm, '/package-versions/' + pv);
-    assert.ok(!superseded.body.scope_adjustments?.length, '已被替代的版本不挂当前范围账');
-    expectErr(await decide(U.x3, first.body.task, secondDept.party), 409, 'SYSBUILD_STATE');
-    const staleVotes = await sqlAll('SELECT status FROM sysbuild_task_confirm_votes WHERE round_id=? ORDER BY party_id', [newest(stale).id]);
-    assert.deepStrictEqual(staleVotes.map(v => v.status), ['agree','pending']);
-    await sqlRun("UPDATE sysbuild_package_versions SET status='effective' WHERE id=?", [pv]);
-    const withdrawn = await post(U.pm, detailPath(stale.id) + '/withdraw', { expected_rev: first.body.task.rev, reason:'名单核对后撤销' });
-    assert.strictEqual(withdrawn.status, 200, withdrawn.text);
-    assert.strictEqual(newest(withdrawn.body.task).status, 'voided');
-
-    const loseRoster = (await create(U.x1, pid)).body.task;
-    await sqlRun('DELETE FROM sysbuild_confirm_tasks WHERE project_id=? AND object_version_id=?', [pid,pv]);
-    expectErr(await classify(loseRoster.id), 409, 'SYSBUILD_STATE');
-    const untouched = await sqlGet('SELECT rev,disposition FROM sysbuild_tasks WHERE id=?', [loseRoster.id]);
-    assert.deepStrictEqual([untouched.rev,untouched.disposition], [1,null]);
-    assert.deepStrictEqual(await sqlAll('SELECT id FROM sysbuild_task_confirm_rounds WHERE task_id=?', [loseRoster.id]), []);
-
-    const readonlyPid = await H.newProject();
-    const readonlyDept = await H.seedParty(readonlyPid, '只读的现任负责人', U.own, U.ro);
-    await H.produceEffectiveOverall(readonlyPid);
-    await startDev(readonlyPid);
-    const item = (await create(U.pm, readonlyPid)).body.task;
-    const pendingReadonly = await classify(item.id);
-    assert.strictEqual(pendingReadonly.status, 200, pendingReadonly.text);
-    expectErr(await create(U.ro, readonlyPid), 403, 'SYSBUILD_FORBIDDEN');
-    const signed = await decide(U.ro, pendingReadonly.body.task, readonlyDept.party);
-    assert.strictEqual(signed.status, 200, signed.text);
-    assert.strictEqual(signed.body.task.close_kind, 'scope_removed');
+    assert.equal(replaced.status, 200, replaced.text);
+    await rejectedVote(U.x2, 3, 403, 'SYSBUILD_FORBIDDEN');
+    assert.equal(next.current_round.scope_version_id, pv);
+    try {
+      await sqlRun("UPDATE sysbuild_package_versions SET status='superseded' WHERE id=?", [pv]);
+      await rejectedVote(U.cand, 3, 409, 'SYSBUILD_STATE');
+    } finally {
+      await sqlRun("UPDATE sysbuild_package_versions SET status='effective' WHERE id=?", [pv]);
+    }
+    const final=await vote(U.cand,second.party,3);
+    assert.equal(final.status,200,final.text);
+    assert.equal(final.body.task.close_kind,'scope_removed');
+    assert.equal(final.body.task.basis_round_id,next.current_round.id);
   });
 
   test(CLOSE, async () => {
@@ -299,15 +198,17 @@ function defineWorkCases({ test, U, api, upload, sqlAll, sqlGet, sqlRun, addPart
     const close = (nid) => post(U.pm, '/nodes/' + nid + '/close');
     assert.strictEqual((await start(phase)).status, 200);
     assert.strictEqual((await start(ordinary)).status, 200);
-    const task = (await post(U.pm, '/nodes/' + ordinary + '/tasks', { title: '阶段结束后仍要回复的任务', assignee_user_id: U.pm })).body.task;
-    assert.strictEqual((await close(ordinary)).status, 200, '普通阶段允许 PM 手动收口，项目结项仍检查未结事项');
+    const task = (await post(U.pm, '/nodes/' + ordinary + '/tasks', { title:'待回复的任务' })).body.task;
+    const ordinaryBlock = await close(ordinary);
+    expectErr(ordinaryBlock,409,'SYSBUILD_CLOSE_BLOCKED');
+    assert.equal(ordinaryBlock.body.blockers.find(b=>b.code==='PENDING_STAGE_WORK').pending_work[0].id,task.id);
     const pv = await H.mkPreparedVersion(await H.mkPackage(pid, 'closing'));
     const versionPath = '/package-versions/' + pv;
     const submit = () => post(U.pm, versionPath + '/submit');
     const denied = await submit();
     expectErr(denied, 409, 'SYSBUILD_STATE');
     const items = [
-      { kind: 'unclassified', id: task.id, title: task.title, node_id: ordinary },
+      { kind:'unfinished',id:task.id,title:task.title,node_id:ordinary,handle_status:'pm_pending' },
     ];
     assert.deepStrictEqual(denied.body.pending_work, items);
     const read = await get(U.pm, versionPath);
@@ -319,9 +220,10 @@ function defineWorkCases({ test, U, api, upload, sqlAll, sqlGet, sqlRun, addPart
     const visible = (await plan()).nodes.find((n) => n.id === phase);
     assert.strictEqual(visible.actions.close, false);
     assert.deepStrictEqual(visible.close_blockers, direct.body.blockers);
-    const classified = await post(U.pm, detailPath(task.id) + '/classify', { expected_rev: 1, disposition: 'now', kind: 'bug', scope_impact: 'in_scope' });
+    const classified = await post(U.pm, detailPath(task.id) + '/judge', { expected_rev:1,disposition:'now',route:'pm',kind:'bug',scope_impact:'in_scope' });
     assert.strictEqual(classified.status, 200, classified.text);
-    assert.strictEqual((await post(U.pm, '/tasks/' + task.id + '/result', { status: 'done', expected_rev: 2 })).status, 200);
+    assert.strictEqual((await post(U.pm, '/tasks/' + task.id + '/complete', {expected_rev:2})).status, 200);
+    assert.equal((await close(ordinary)).status,200);
     const submitted = await submit();
     assert.strictEqual(submitted.status, 200, submitted.text);
     await H.confirmAll(pv);
@@ -338,7 +240,7 @@ function defineWorkCases({ test, U, api, upload, sqlAll, sqlGet, sqlRun, addPart
     }
     assert.strictEqual((await plan()).project.status, 'closed');
     expectErr(await create(U.pm, pid), 409, 'SYSBUILD_PROJECT_READONLY');
-    expectErr(await post(U.pm, '/nodes/' + ordinary + '/tasks', { title: '归档后试加任务', assignee_user_id: U.pm }), 409, 'SYSBUILD_PROJECT_READONLY');
+    expectErr(await post(U.pm, '/nodes/' + ordinary + '/tasks', { title:'归档后试加任务' }), 409, 'SYSBUILD_PROJECT_READONLY');
     assert.deepStrictEqual(await sqlAll("SELECT id FROM sysbuild_tasks WHERE project_id=? AND handle_status NOT IN ('closed','done')", [pid]), []);
   });
 
@@ -350,40 +252,40 @@ function defineWorkCases({ test, U, api, upload, sqlAll, sqlGet, sqlRun, addPart
   }
 
   test(NOTICES, async () => {
-    await seedDingIds();
-    const pid = await H.newProject();
+    const pid=await H.newProject();
     await seedDev(pid);
-    const demand = await H.seedParty(pid, '需求方', U.own, U.del);
-    await addMember(pid, U.m1, { party: demand.party });
+    const demand=await H.seedParty(pid,'需求方',U.own,U.del);
     await H.produceEffectiveOverall(pid);
+    await seedDingIds();
     await startDev(pid);
-    const before = await intents(pid);
-    const opened = await create(U.m1, pid, { assignee_user_id: U.x2 });
-    assert.strictEqual(opened.status, 201, opened.text);
-    const task = opened.body.task;
-    assert.ok(await todoContains(U.pm, 'task_classify', task.id));
-    assert.ok(await todoContains(U.x2, 'work_task', task.id));
-    assert.strictEqual(await todoContains(U.own, 'work_task', task.id), false);
-    const classify = await post(U.pm, detailPath(task.id) + '/classify', { expected_rev: task.rev, kind: 'feature', scope_impact: 'decrease', disposition: 'now' });
-    assert.strictEqual(classify.status, 200, classify.text);
-    const cut = classify.body.task;
-    const round = cut.confirm_rounds.find(r => r.status === 'pending');
-    assert.ok(round);
-    assert.strictEqual(await todoContains(U.x2, 'work_task', task.id), false);
-    assert.ok(await todoContains(U.del, 'task_confirm', task.id));
-    assert.strictEqual(await todoContains(U.own, 'task_confirm', task.id), false);
-    assert.ok(await todoContains(U.pm, 'task_confirm_unnotified', task.id));
-    assert.deepStrictEqual(await intents(pid), before, '建任务、定性与建立待确认轮次都不自动写发送意图');
-    const notify = await post(U.pm, '/task-confirm-rounds/' + round.id + '/notify', { expected_rev: cut.rev });
-    assert.strictEqual(notify.status, 200, notify.text);
-    const newIntents = (await intents(pid)).slice(before.length);
-    assert.deepStrictEqual(newIntents.map(r => [r.purpose,r.ref_type,r.ref_id,r.recipient_user_id]), [['task_confirm_request','task_confirm_round',round.id,U.del]]);
-    const current = (await get(U.del, detailPath(task.id))).body.task;
-    const object = await post(U.del, '/task-confirm-rounds/' + round.id + '/decide', { expected_rev: current.rev, party_id: demand.party, decision: 'object', text:'继续原范围' });
-    assert.strictEqual(object.status, 200, object.text);
-    assert.strictEqual(await todoContains(U.del, 'task_confirm', task.id), false);
-    assert.ok(await todoContains(U.pm, 'task_classify', task.id));
-    assert.deepStrictEqual((await intents(pid)).map(i => i.id), [...before,...newIntents].map(i => i.id), '确认表态不生成新的发送意图');
+    const t=(await create(U.del,pid)).body.task;
+    assert.equal(await todoContains(U.pm,'task_classify',t.id),true);
+    const judge=await itemAction(U.pm,t.id,'/judge',{disposition:'now',kind:'bug',scope_impact:'in_scope',route:'dev',assignee_user_id:U.x1});
+    assert.equal(judge.status,200,judge.text);
+    assert.equal(await todoContains(U.pm,'task_classify',t.id),false);
+    assert.equal(await todoContains(U.x1,'work_task',t.id),true);
+    const lead=await itemAction(U.x1,t.id,'/assess',{decision:'escalate',reason:'请负责人评估'});
+    assert.equal(lead.body.next_notify[0].kind,'lead_assess');
+    assert.equal(await todoContains(U.x2,'work_task',t.id),true);
+    const notice=await itemAction(U.x1,t.id,'/notify-lead-assess');
+    assert.equal(notice.body.summary.sent,1);
+    const dispute=await itemAction(U.x2,t.id,'/assess',{decision:'dispute',reason:'需增加',kind:'feature',scope_impact:'increase'});
+    assert.equal(dispute.body.next_notify[0].kind,'triage');
+    const decide=await itemAction(U.pm,t.id,'/pm-review',{decision:'escalate',reason:'请裁定'});
+    const pending=decide.body.task;
+    assert.equal(await todoContains(U.del,'task_confirm',t.id),true);
+    assert.equal(await todoContains(U.pm,'task_confirm_unnotified',t.id),false);
+    const summary=(await get(U.pm,'/projects/'+pid+'/task-summary')).body;
+    assert.equal(summary.pending_rounds[0].departments[0].party_id,demand.party);
+    const round='/task-confirm-rounds/'+pending.current_round.id;
+    const notified=await post(U.pm,round+'/notify',{expected_rev:pending.rev});
+    assert.equal(notified.body.summary.sent,1);
+    const approved=await post(U.del,round+'/arbitrate',{expected_rev:pending.rev,decision:'dev'});
+    assert.equal(approved.body.next_notify[0].kind,'assignee');
+    assert.equal((await itemAction(U.del,t.id,'/notify')).status,200);
+    const ledger=(await get(U.pm,'/projects/'+pid+'/task-summary')).body;
+    assert.equal(ledger.scope[0].task_id,t.id);
+    assert.equal(ledger.counts.increase,1);
   });
 
   test(RETRY, async () => {
@@ -393,7 +295,7 @@ function defineWorkCases({ test, U, api, upload, sqlAll, sqlGet, sqlRun, addPart
     const pid = await H.newProject();
     await seedDev(pid);
     await startDev(pid);
-    const task = (await create(U.pm, pid, { assignee_user_id: U.x2 })).body.task;
+    const task=await beginTask(post,U,U.pm,listPath(pid),'重发任务提醒',U.x2);
     const notice = async () => {
       const current = (await get(U.pm, detailPath(task.id))).body.task;
       return post(U.pm, detailPath(task.id) + '/notify', { expected_rev: current.rev, force_resend: true });
@@ -446,11 +348,10 @@ function defineWorkCases({ test, U, api, upload, sqlAll, sqlGet, sqlRun, addPart
     assert.strictEqual((await post(U.pm, '/nodes/' + designNode.id + '/start')).status, 200);
 
     // ① 业务方成员可在设计阶段 / 开发阶段直接建任务；只读 403、项目外 404；建任务绝不自动发钉钉
-    expectErr(await post(U.ro, '/nodes/' + designNode.id + '/tasks', { title: '只读试建任务', assignee_user_id: U.x2 }), 403, 'SYSBUILD_FORBIDDEN');
-    expectErr(await post(U.out, '/nodes/' + designNode.id + '/tasks', { title: '外部试建任务', assignee_user_id: U.x2 }), 404, 'SYSBUILD_NOT_FOUND');
-    const bizTaskRes = await post(U.m1, '/nodes/' + designNode.id + '/tasks', { title: '原型弹窗补充抄送人字段', assignee_user_id: U.x2, planned_on: '2026-12-10' });
-    assert.strictEqual(bizTaskRes.status, 201, bizTaskRes.text);
-    const bizTask = bizTaskRes.body.task;
+    expectErr(await post(U.ro,'/nodes/'+designNode.id+'/tasks',{title:'只读试建任务'}),403,'SYSBUILD_FORBIDDEN');
+    expectErr(await post(U.out,'/nodes/'+designNode.id+'/tasks',{title:'外部试建任务'}),404,'SYSBUILD_NOT_FOUND');
+    const ready=await beginTask(post,U,U.m1,'/nodes/'+designNode.id+'/tasks','原型弹窗补充抄送人字段',U.x2,{planned_on:'2026-12-10'});
+    const bizTask=(await get(U.m1,detailPath(ready.id))).body.task;
     assert.strictEqual(bizTask.created_by, U.m1, '创建人为业务成员');
     assert.strictEqual(bizTask.creator_name, await personName(U.m1), '创建人姓名');
     assert.strictEqual(bizTask.actions.notify, true, '创建人具备手动发通知标志');
@@ -483,7 +384,7 @@ function defineWorkCases({ test, U, api, upload, sqlAll, sqlGet, sqlRun, addPart
     assert.strictEqual(secondSend.body.task.notify_summary.sent_count, 2);
 
     // ④ 开发阶段建任务：停用收件人导致失败，恢复后无需 force_resend 直接重试成功，且 send-intents 带 ref_node_id
-    const devTask = (await post(U.m1, '/nodes/' + devNode.id + '/tasks', { title: '补充联调样例数据', assignee_user_id: U.x2 })).body.task;
+    const devTask=await beginTask(post,U,U.m1,'/nodes/'+devNode.id+'/tasks','补充联调样例数据',U.x2);
     try {
       await sqlRun("UPDATE users SET status='disabled' WHERE id=?", [U.x2]);
       const failSend = await itemAction(U.m1, devTask.id, '/notify');
@@ -509,12 +410,13 @@ function defineWorkCases({ test, U, api, upload, sqlAll, sqlGet, sqlRun, addPart
     const taskIntentItem = intentList.find((row) => row.purpose === 'work_task_notify' && row.ref_id === devTask.id);
     assert.ok(taskIntentItem && taskIntentItem.ref_node_id === devNode.id, '通知处理列表带任务所属阶段 ref_node_id');
 
-    // ⑤ 任务完成后禁止再发送，只读保留历史通知次数
-    assert.strictEqual((await itemAction(U.pm, bizTask.id, '/result', { status: 'done', text: '原型已调整完成' })).status, 200);
+    // 把前一环节的送达时刻移到明确的过去，避免多步操作落在同一秒。
+    await sqlRun("UPDATE sysbuild_send_intents SET updated_at=datetime('now','localtime','-2 minutes') WHERE project_id=? AND ref_id=? AND purpose='work_task_notify'",[pid,bizTask.id]);
+    assert.equal((await itemAction(U.pm,bizTask.id,'/complete',{text:'原型已调整完成'})).status,200);
     expectErr(await itemAction(U.m1, bizTask.id, '/notify', { force_resend: true }), 409, 'SYSBUILD_STATE');
     const doneTask = (await get(U.m1, '/tasks/' + bizTask.id)).body.task;
     assert.strictEqual(doneTask.actions.notify, false);
-    assert.strictEqual(doneTask.notify_summary.sent_count, 2);
+    assert.equal(doneTask.notify_summary.sent_count,0,'完成后按新环节划界');
 
     const before = (await intents(pid)).length;
     const newItem = (await create(U.m1, pid, { title: '批量导出列配置' })).body.task;
@@ -528,7 +430,7 @@ function defineWorkCases({ test, U, api, upload, sqlAll, sqlGet, sqlRun, addPart
     assert.strictEqual((await itemAction(U.m1, newItem.id, '/notify-pm', { kind:'triage',force_resend:true })).status, 200);
     const pmTask = (await create(U.pm, pid)).body.task;
     expectErr(await itemAction(U.pm, pmTask.id, '/notify-pm', { kind:'triage' }), 409, 'SYSBUILD_STATE');
-    const classified = await itemAction(U.pm, newItem.id, '/classify', { disposition:'no',kind:'feature',scope_impact:'increase',disposition_text:'已有导出列配置入口' });
+    const classified=await itemAction(U.pm,newItem.id,'/judge',{disposition:'no',disposition_text:'已有导出列配置入口'});
     assert.strictEqual(classified.status, 200, classified.text);
     expectErr(await itemAction(U.m1, newItem.id, '/notify-pm', { kind:'triage',force_resend:true }), 409, 'SYSBUILD_STATE');
   });
@@ -576,9 +478,9 @@ function defineWorkCases({ test, U, api, upload, sqlAll, sqlGet, sqlRun, addPart
     assert.strictEqual((await post(U.pm, '/nodes/' + devNode.id + '/start')).status, 200);
 
     // ② 任务提交复核 → 待复核 → 不可自批 → 手动提醒复核 → 退回重改 → 二轮提交 → 确认到位关闭
-    const task = (await post(U.m1, '/nodes/' + devNode.id + '/tasks', { title: '修正工资导出表头为中文名称', assignee_user_id: U.x2 })).body.task;
+    const task = await beginTask(post,U,U.m1,'/nodes/'+devNode.id+'/tasks','修正工资导出表头为中文名称',U.x2);
     assert.strictEqual(task.review.status, 'none');
-    assert.strictEqual(task.actions.submit_review, false, '发起人非办理人/PM，不能代提交完成');
+    assert.strictEqual((await get(U.m1,detailPath(task.id))).body.task.actions.submit_review,false,'提出人不能代开发人员提交');
     const devView0 = (await get(U.x2, '/tasks/' + task.id)).body.task;
     assert.strictEqual(devView0.actions.submit_review, true);
     assert.strictEqual(devView0.actions.review, false);
@@ -605,7 +507,7 @@ function defineWorkCases({ test, U, api, upload, sqlAll, sqlGet, sqlRun, addPart
     assert.strictEqual(sub1.body.task.actions.notify_review, true);
     assert.strictEqual(sub1.body.task.actions.review, false, '办理人本人不能复核自己提交的结果');
     const sid1 = sub1.body.task.review.latest_submission.event_id;
-    const review = (user, taskId, body, sid) => itemAction(user, taskId, '/review', { expected_submission_event_id: sid, ...body });
+    const review = (user,taskId,body,sid) => post(user,'/tasks/'+taskId+'/review',{...body,expected_rev:sid === sid1 ? sub1.body.task.rev : sub2.body.task.rev});
     expectErr(await review(U.x2, task.id, { decision: 'approve' }, sid1), 403, 'SYSBUILD_FORBIDDEN');
     expectErr(await review(U.x1, task.id, { decision: 'approve' }, sid1), 403, 'SYSBUILD_FORBIDDEN');
     expectErr(await review(U.ro, task.id, { decision: 'approve' }, sid1), 403, 'SYSBUILD_FORBIDDEN');
@@ -634,8 +536,7 @@ function defineWorkCases({ test, U, api, upload, sqlAll, sqlGet, sqlRun, addPart
     assert.strictEqual(rej1.body.task.review.history.length, 2);
     expectErr(await review(U.m1, task.id, { decision: 'approve' }, sid1), 409, 'SYSBUILD_STATE');
 
-    // 开发二轮提交 + 需求方确认到位关闭任务（二轮提交带最新复核状态事件编号——退回事件，H2；复核决定仍带具体的提交事件编号 B2）
-    const sub2 = await post(U.x2, '/tasks/' + task.id + '/submit-review', { expected_rev: rej1.body.task.rev, text: '已补齐部门名称列并重新部署至测试环境，请再次核对。', expected_review_event_id: rej1.body.task.review.latest_review_event_id });
+    const sub2 = await post(U.x2, '/tasks/' + task.id + '/submit-review', { expected_rev: rej1.body.task.rev, text: '已补齐部门名称列并重新部署至测试环境，请再次核对。' });
     assert.strictEqual(sub2.status, 200, sub2.text);
     assert.strictEqual(sub2.body.task.review.rounds, 2);
     assert.strictEqual(sub2.body.task.review.status, 'submitted');
@@ -728,17 +629,14 @@ const workMutations = [
   { id: 'U2 事项误挂最先开始的阶段', expect: [PROPOSE], edits: [
     { file: 'work-core.js', from: 'ORDER BY (n.batch_id IS NOT NULL) DESC', to: 'ORDER BY (n.batch_id IS NOT NULL) ASC' },
   ] },
-  { id: 'U2 把开发领导误认作事项影响填报人', expect: [PROXY], edits: [
-    { file: 'work-core.js', from: 'await confirmations.currentDelegate(q, partyId, options)', to: 'await confirmations.currentOwner(q, partyId, options)' },
-  ] },
   { id: 'U2 代填影响未校验真实截图', expect: [PROXY], edits: [
-    { file: 'work.js', from: 'await verifyScreenshot(q,ids);', to: '' },
+    { file: 'work.js', from: 'await verifyScreenshot(q,evidence);', to: '' },
   ] },
   { id: 'U3 任何一份同意即结束轮次', expect: [CUT], edits: [
-    { file: 'task-confirm-api.js', from: `else if (!await q.get("SELECT id FROM sysbuild_task_confirm_votes WHERE round_id=? AND status<>'agree' LIMIT 1",[id])) status = 'agreed';`, to: "else status = 'agreed';" },
+    { file: 'task-confirm-api.js', from: `else if (!await q.get("SELECT id FROM sysbuild_task_confirm_votes WHERE round_id=? AND status<>'agree' LIMIT 1",[id])) {`, to: 'else {' },
   ] },
   { id: 'U3 PM 可以代替本部门负责人表态', expect: [CUT], edits: [
-    { file: 'rules.js', from: 'can: (identity, project, t) => t.ownVote === true || canProxyAsSuperAdmin(identity),', to: 'can: (identity, project, t) => identity.isPm || t.ownVote === true || canProxyAsSuperAdmin(identity),' },
+    { file: 'rules.js', from: 'task_confirm_decide: Object.freeze({\n    can: (identity, project, t) => t.ownVote === true || canProxyAsSuperAdmin(identity),', to: 'task_confirm_decide: Object.freeze({\n    can: (identity, project, t) => identity.isPm || t.ownVote === true || canProxyAsSuperAdmin(identity),' },
   ] },
   { id: 'B5.2 结项提交绕过待办', expect: [CLOSE], edits: [
     { file: 'rules.js', from: "if (t.packageType === 'closing' && t.pendingWork) return b('CLOSING_PENDING_WORK', t.pendingWork);", to: '' },

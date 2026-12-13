@@ -1264,6 +1264,10 @@ test('rules：loadProjectIdentity 返回成员行、所属参与方、领导与�
 
 // C4a（#113 段 4）：「生产路径生效」共用助手（交接 ②：plan / packages 套件里能经生产路径到达的 effective 改走提交 + 全部确认）与确认相关用例在 sysbuild-api-suite-confirm.js。
 const confirmHelpers = require('./sysbuild-api-suite-confirm').makeConfirmHelpers({ U, api, sqlRun, sqlGet, sqlAll, addMember, addParty, addAppointment, addDelegation, createEmptyProjectFixture });
+  require('./sysbuild-api-suite-task-chain').defineTaskChainCases({
+    test, U, api, sqlGet, sqlRun, addMember, confirm: confirmHelpers,
+    upload: (uid, tail, formData) => H.call(uid, 'POST', tail, { formData }),
+  });
 require('./sysbuild-api-suite-membership').defineMembershipCases({
   test, U, api, sqlRun, sqlGet, sqlAll, expectErr, confirm: confirmHelpers,
 });
@@ -1355,7 +1359,7 @@ require('./sysbuild-api-suite-fb1').defineFb1Cases({
 require('./sysbuild-api-suite-cards').defineCardCases({ test, U, api, apiUnbound, upload: (uid, tail, formData) => H.call(uid, 'POST', tail, { formData }), sqlGet, sqlAll, sqlRun, expectErr, getModuleDir: () => MODULE_DIR, getKit: () => (H && H.notifyKit) || null, confirm: confirmHelpers });
 require('./sysbuild-api-suite-step4').defineStep4Cases({ test, U, api, sqlGet, sqlAll, sqlRun, expectErr, addParty, confirm: confirmHelpers });
 require('./sysbuild-api-suite-items').defineItemCases({ test, U, api, sqlGet, sqlRun, confirm: confirmHelpers, getModuleDir: () => MODULE_DIR });
-require('./sysbuild-api-suite-task-rounds').defineTaskRoundCases({test,U,api,sqlGet,confirm:confirmHelpers});
+require('./sysbuild-api-suite-task-rounds').defineTaskRoundCases({test,U,api,sqlGet,sqlRun,confirm:confirmHelpers});
 require('./sysbuild-api-suite-manual-notify').defineManualNotifyCases({test,U,api,sqlGet,sqlAll,sqlRun,confirm:confirmHelpers,getKit:()=>H?.notifyKit || null});
 require('./sysbuild-api-suite-work').defineWorkCases({
   test, U, api, upload: (uid, tail, formData) => H.call(uid, 'POST', tail, { formData }),
@@ -1488,6 +1492,7 @@ const MUTATIONS = [
   ...require('./sysbuild-api-suite-task-rounds').mutations,
   ...require('./sysbuild-api-suite-dashboard').dashboardMutations,
   ...require('./sysbuild-api-suite-superadmin').SUPER_ADMIN_MUTATIONS,
+  ...require('./sysbuild-api-suite-task-chain').mutations,
 ];
 
 // 变异 id 全局唯一（codex 20 号 M-1）：阶段补检改按 id 名单选择（--mutation-ids），id 必须能唯一定位一条变异。加载时校验，有重复就列出重复的 id 并让进程以退出码 1 结束
@@ -1541,7 +1546,7 @@ function runChild(args) {
   });
 }
 // 变异副本复制的模块文件清单（#212 C1b 把原来内联在 copyModuleDir 里的数组原样提成常量，供 sysbuild-step1/mutation-check.js 核「每个 edit 的 file 都在清单内」；清单内容与顺序未变）。
-const COPIED_MODULE_FILES = ['db.js', 'schema.js', 'rules.js', 'events.js', 'membership.js', 'membership-people.js', 'membership-visibility.js', 'projects.js', 'templates.js', 'plan.js', 'packages.js', 'materials.js', 'materials-core.js', 'confirm-core.js', 'confirm.js', 'confirmation-sheet.js', 'entries-core.js', 'entries.js', 'entry-forms.js', 'submission-scope.js', 'scope-plans.js', 'stage-cards.js', 'report-core.js', 'report-recipients.js', 'golive-core.js', 'golive.js', 'node-completion.js', 'notify-core.js', 'notify-schedule.js', 'notify.js', 'initiation-notify.js', 'attachments.js', 'work-core.js', 'task-facts.js', 'task-rounds.js', 'task-confirm-api.js', 'task-summary.js', 'manual-notify.js', 'item-notify.js', 'work.js', 'work-notify.js', 'dashboard.js', 'removals.js', 'record-admin.js', 'intent-skip.js'];
+const COPIED_MODULE_FILES = ['db.js', 'schema.js', 'rules.js', 'events.js', 'membership.js', 'membership-people.js', 'membership-visibility.js', 'projects.js', 'templates.js', 'plan.js', 'packages.js', 'materials.js', 'materials-core.js', 'confirm-core.js', 'confirm.js', 'confirmation-sheet.js', 'entries-core.js', 'entries.js', 'entry-forms.js', 'submission-scope.js', 'scope-plans.js', 'stage-cards.js', 'report-core.js', 'report-recipients.js', 'golive-core.js', 'golive.js', 'node-completion.js', 'notify-core.js', 'notify-schedule.js', 'notify.js', 'initiation-notify.js', 'attachments.js', 'work-core.js', 'task-facts.js', 'task-actors.js', 'task-transitions.js', 'task-decisions.js', 'task-rounds.js', 'task-confirm-api.js', 'task-summary.js', 'manual-notify.js', 'item-notify.js', 'work.js', 'work-notify.js', 'dashboard.js', 'removals.js', 'record-admin.js', 'intent-skip.js'];
 function copyModuleDir(dstDir, transform) {
   const requires = {
     "require('sqlite3')": `require(${JSON.stringify(require.resolve('sqlite3'))})`,

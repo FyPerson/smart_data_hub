@@ -394,6 +394,8 @@ async function applyPackageEffect(q, user, projectId, pkg, ver, day) {
   );
   if (up.changes === 0) throw stateError('内容包版本状态已变化，请刷新后重试');
   await emit(q, user, projectId, 'package_version', ver.id, 'package_version_effective', { package_id: pkg.id, version_no: ver.version_no, replaced: olds.map((x) => x.id) });
+  // 延迟加载以避开 packages 对确认模块的初始化依赖。
+  if (pkg.type === 'overall') await require('./task-transitions').onScopeChanged(q, user, projectId);
   const baselineNodes = pkg.type === 'overall' ? await formBaselines(q, user, projectId, ver.id) : [];
   const advancedBatches = pkg.type === 'overall' && ver.form === 'overall_batch_req' ? await advancePlanningBatches(q, user, projectId, ver.id) : [];
   const autoClosedNodes = await autoCloseGateNode(q, user, projectId, pkg, ver, day);

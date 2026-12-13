@@ -3,17 +3,17 @@
 const removals = require('./removals');
 const rules = require('./rules');
 const work = require('./work-core');
+const { holdersOf } = require('./task-actors');
 const itemNotify = require('./item-notify');
 const { PURPOSES, REF_TYPES, ROUTES } = require('./notify-core');
 const { effectiveOverallVersionId } = require('./packages');
 const { WORK_TASK_NOTIFY, WORK_TASK_REVIEW_NOTIFY } = PURPOSES;
 const TITLES = Object.freeze({
-  [PURPOSES.TASK_TRIAGE]: '任务待定性',
-  [PURPOSES.TASK_IMPACT_REQUEST]: '任务工时与日期影响待填写',
-  [PURPOSES.TASK_IMPACT_READY]: '任务影响已报',
+  [PURPOSES.TASK_TRIAGE]: '任务待 PM 处理',
+  [PURPOSES.TASK_ASSESS]: '任务待开发评估',
+  [PURPOSES.TASK_LEAD_ASSESS]: '任务待开发负责人评估',
   [PURPOSES.TASK_CONFIRM_REQUEST]: '任务范围或工期待确认',
   [PURPOSES.TASK_RESULT]: '任务处理结果',
-  [PURPOSES.TASK_CONFIRM_RESULT]: '任务确认结果',
   [WORK_TASK_NOTIFY]: '阶段任务通知',
   [WORK_TASK_REVIEW_NOTIFY]: '任务自测完成待验收',
 });
@@ -28,7 +28,7 @@ async function describe(q, intent, user, readonlyIds) {
     const project = await q.get('SELECT id, pm_user_id, status FROM sysbuild_projects WHERE id = ?', [pid]);
     if (!project || !['active', 'paused'].includes(project.status)) return skip('项目当前状态不再需要任务通知');
     const task = await q.get(
-      `SELECT t.id, t.node_id, t.title, t.assignee_user_id, t.planned_on, t.handle_status,
+      `SELECT t.id, t.node_id, t.title, t.assignee_user_id, t.planned_on, t.handle_status, t.status_since,
               n.name AS node_name, COALESCE(u.display_name, u.username) AS creator_name
          FROM sysbuild_tasks t
          LEFT JOIN sysbuild_nodes n ON n.id = t.node_id AND n.project_id = t.project_id
@@ -39,7 +39,9 @@ async function describe(q, intent, user, readonlyIds) {
     if (!task) return skip('任务已不存在或已被平台管理员移除');
     const route = ROUTES.task(pid, task.node_id, task.id);
     if (!['todo', 'rework'].includes(task.handle_status)) return skip('任务当前不需要办理提醒', route);
-    if (Number(task.assignee_user_id) !== Number(user.id)) return skip('收件人已不是该任务负责人', route);
+
+    const { holders } = await holdersOf(q,task,project,{readonlyIds,writeRoles:[]});
+    if (!holders.some(h=>h.user_id === Number(user.id))) return skip('收件人已不是该任务负责人', route);
     const identity = await rules.loadProjectAccess(q, pid, user, { readonlyIds, writeRoles: [] });
     if (!rules.canViewProject(identity) || !identity.isMember || identity.isReadonly) {
       return skip('收件人已无该任务办理资格', route);
@@ -95,15 +97,15 @@ async function describe(q, intent, user, readonlyIds) {
       if (row && row.is_image === 1) images += 1; else if (row) others += 1;
     }
     const evidence = ['自测说明', ...(images > 0 ? ['截图'] : []), ...(others > 0 ? ['附件'] : [])].join('与');
-    // FB-1c M4（304）：提交人按本轮提交事件的操作人写；操作人不是任务办理人（例如 PM 代办理人提交）时同时标出办理人，不固定写「开发方」。
-    const assigneeName = task.assignee_name || '任务办理人';
+    // FB-1c M4（304）：提交人按本轮提交事件的操作人写；操作人不是开发人员（例如 PM 代开发人员提交）时同时标出办理人，不固定写「开发方」。
+    const assigneeName = task.assignee_name || '开发人员';
     const submitterName = review.latest_submission.operator_name || '提交人';
     const byProxy = Number(review.latest_submission.operator_id) !== Number(task.assignee_user_id);
     const lines = [
       `阶段：${task.node_name || '项目阶段'}`,
       `任务：${task.title}`,
-      `提交人：${byProxy ? `${submitterName}（代办理人${assigneeName}提交）` : submitterName}`,
-      `${submitterName}已${byProxy ? `代办理人${assigneeName}` : ''}提交${evidence}，请前往测试环境验收，并在平台点「验收通过」或「验收不通过，退回」。`,
+      `提交人：${byProxy ? `${submitterName}（代开发人员${assigneeName}提交）` : submitterName}`,
+      `${submitterName}已${byProxy ? `代开发人员${assigneeName}` : ''}提交${evidence}，请前往测试环境验收，并在平台点「验收通过」或「验收不通过，退回」。`,
     ];
     return { route, summary: lines.join('\n'), skip: '' };
   }
@@ -122,8 +124,8 @@ async function describe(q, intent, user, readonlyIds) {
     ? ROUTES.confirmRound(pid, task.node_id, task.id, round.id)
     : ROUTES.task(pid, task.node_id, task.id, itemNotify.notices[kind].section);
   if (!project || !['active','paused'].includes(project.status)) return skip('项目当前状态不再需要任务通知', route);
-  if (kind === 'confirm' && (round.status !== 'pending' || round.scope_version_id !== await effectiveOverallVersionId(q,pid))) return skip('事项确认轮次已经变化', route);
-  if (kind === 'confirm_result' && (await itemNotify.lastRound(q, task))?.id !== round.id) return skip('该任务已发起新一轮确认', route);
+
+  if (kind === 'confirm' && (round.status !== 'pending' || (round.mode === 'confirm' && round.scope_version_id !== await effectiveOverallVersionId(q,pid)))) return skip('事项确认轮次已经变化', route);
   const recipients = await itemNotify.recipientsFor(q,kind,project,task,round,{ readonlyIds, writeRoles: [] });
   if (!recipients.some(r => r.user_id === user.id)) {
     if (kind !== 'confirm') return skip('事项状态或当前收件人已变化', route);
@@ -132,12 +134,13 @@ async function describe(q, intent, user, readonlyIds) {
   }
   const outcome = { next:'留到下一期', no:'不做', answered:'已答复' };
   const summary = {
-    triage:task.handle_status === 'returned' ? '办理人已交回此任务，请打开平台处理（改派、改定性或关闭）。' : '请打开平台，核对任务并决定其去向。',
-    impact_request:'请填报任务的工时与计划日期影响。',
-    impact_ready:'任务工时或日期影响已报，请查看。',
-    confirm:'请打开本轮确认，核对范围或顺延影响并代表本部门表态。',
-    confirm_result:round?.status === 'agreed' ? '需求部门已全部同意本轮范围或工期确认。' : '需求部门未同意本轮确认，任务已回到未定性，请重新定性。',
+    triage:task.handle_status === 'pm_review' ? '开发评估与初判存在分歧，请复核。' : '请核对任务并决定处理去向。',
+    assess:'请评估 PM 初判的任务方案。',
+    lead_assess:'请核对开发人员转来的任务方案。',
+    confirm:round?.mode === 'arbitration' ? '请核对两份方案并拍板。' : '请核对范围或顺延影响并代表本部门表态。',
     result:task.handle_status === 'done' ? ['任务已办理完成', task.result_text].filter(Boolean).join(' · ')
+      : task.close_kind === 'vetoed' ? '需求方拍板：' + outcome[round?.arbitration_choice]
+      : task.close_kind === 'scope_removed' ? '范围缩减，任务已关闭'
       : task.close_kind === 'disposition' ? [outcome[task.disposition],task.result_text].filter(Boolean).join(' · ')
       : ({agreed:'需求方确认同意', declined:'需求方未同意', recorded:'已记为范围确认前记录'}[round?.status] || '请查看任务处理结果。'),
   };
@@ -178,7 +181,7 @@ async function projectConfirmationTodos(q, project, uid, tasks, isPm, out) {
 function todoRow(project,task,label,section,roundId) {
   return {
     project_id: project.id, system_name: project.system_name, object_type:'work_task', object_id:task.id,
-    work_task_id:task.id, node_id:task.node_id, title:task.title, message:label + ' · ' + task.title, created_at:task.updated_at,
+    work_task_id:task.id, handle_status:task.handle_status, node_id:task.node_id, title:task.title, message:label + ' · ' + task.title, created_at:task.updated_at,
     ...(section ? {section} : {}), ...(roundId ? {round_id:roundId} : {}),
   };
 }
@@ -187,37 +190,25 @@ async function myWork(q,user,accessOptions) {
   const uid = Number(user.id);
   const out = {task_classify:[], task_confirm:[], task_confirm_unnotified:[], work_task:[], task_review:[]};
   const projects = await q.all(
-    `SELECT p.id,p.system_name FROM sysbuild_projects p WHERE p.status IN ('active','paused') AND
-       (p.pm_user_id = ? OR EXISTS (SELECT 1 FROM sysbuild_members m WHERE m.project_id = p.id AND m.user_id = ? AND ${rules.MEMBER_ACTIVE_SQL})) ORDER BY p.id DESC`,
-    [uid,uid]
+    `SELECT p.id,p.system_name,p.pm_user_id,p.status FROM sysbuild_projects p WHERE p.status IN ('active','paused') AND
+       (? = 1 OR p.pm_user_id = ? OR EXISTS (SELECT 1 FROM sysbuild_members m WHERE m.project_id = p.id AND m.user_id = ? AND ${rules.MEMBER_ACTIVE_SQL})) ORDER BY p.id DESC`,
+    [user.role === 'admin' ? 1 : 0,uid,uid]
   );
   for (const project of projects) {
     const access = await rules.loadProjectAccess(q, project.id, user, accessOptions);
     if (!rules.canViewProject(access)) continue;
-    const identity = await rules.completeIdentity(q,access,user);
-    // 待办归当前项目角色；平台管理员可代办的事项不计入本人待办。
-    const own = {...identity,isSuper:false};
-    const canClassify = rules.canActAsPm(own);
-    const side = await work.memberSideOf(q, project.id, own);
     const tasks = await q.all(
-      `SELECT t.id,t.node_id,t.title,t.handle_status,t.close_kind,t.disposition,t.assignee_user_id,t.updated_at,t.created_by
-         FROM sysbuild_tasks t WHERE t.project_id=?${removals.notRemovedSql('t','work_task')} ORDER BY t.id DESC`, [project.id]
+      `SELECT t.* FROM sysbuild_tasks t WHERE t.project_id=? AND t.handle_status NOT IN ('done','closed')
+         ${removals.notRemovedSql('t','work_task')} ORDER BY t.id DESC`, [project.id]
     );
-    const byId = Object.create(null);
     for (const task of tasks) {
-      byId[task.id] = task;
-      if (canClassify && (task.disposition === null || task.handle_status === 'returned') && !['withdrawn','scope_removed'].includes(task.close_kind)) {
-        out.task_classify.push(todoRow(project,task,task.handle_status === 'returned' ? '已交回，待处理' : '待定性','classify'));
-      }
-      if (task.assignee_user_id === uid && rules.opAllowed('work_task_result',own,own.project,{taskStatus:task.handle_status,assigneeUserId:uid})) {
-        out.work_task.push(todoRow(project,task,'待办理'));
-      }
-      if (task.handle_status === 'in_review') {
-        const review = await work.latestReviewState(q,project.id,task);
-        if (rules.opAllowed('work_task_review',own,own.project,work.reviewTarget(task,side,review))) out.task_review.push(todoRow(project,task,'待验收','review'));
-      }
+      if (access.isReadonly && task.handle_status !== 'confirming') continue;
+      const { holders, step, current } = await holdersOf(q,task,project,accessOptions);
+      if (!holders.some(h=>h.user_id === uid)) continue;
+      const kind = { pm_pending:'task_classify', pm_review:'task_classify', confirming:'task_confirm', in_review:'task_review' }[task.handle_status] || 'work_task';
+      const section = { task_classify:'classify',task_confirm:'confirm',task_review:'review' }[kind];
+      out[kind].push(todoRow(project,task,step.label,section,current?.id));
     }
-    await projectConfirmationTodos(q,project,uid,byId,canClassify,out);
   }
   return out;
 }

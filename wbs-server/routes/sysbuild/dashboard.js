@@ -101,7 +101,7 @@ async function cardFor(q, project, today, roles, waiting) {
     estimated_completion: projectCompletion(project.status, closingSchedule, today),
     range_unconfirmed_started: nodes.some((node) => rangeUnconfirmedStarted(node, perNode[node.id] || [], overall)),
     required: { done: required.filter((card) => card.complete).length, total: required.length },
-    unclassified: pending.filter(item => item.kind === 'unclassified').length,
+    pm_pending_and_review: pending.filter(item => ['pm_pending','pm_review'].includes(item.handle_status)).length,
     waiting: waiting || { count: 0, send_failed: false, top_action: null },
   };
 }

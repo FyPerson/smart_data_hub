@@ -37,7 +37,9 @@ function homeAndDrawerCases({ people, api, project, pageFor, visit, env, sql, su
             assert.strictEqual(await card.locator('.sbui-action-strip').count(), 0);
             const plan = await api(people.pm, 'GET', '/projects/' + pid + '/plan');
             await api(people.pm, 'POST', '/nodes/' + plan.nodes[0].id + '/start', {});
-            await api(people.pm, 'POST', '/nodes/' + plan.nodes[0].id + '/tasks', { title: '本人待处理实测', assignee_user_id: reader.id }, 201);
+            const ticket=await api(people.pm,'POST','/nodes/'+plan.nodes[0].id+'/tasks',{title:'本人待处理实测'},201);
+            await api(people.pm,'POST','/tasks/'+ticket.task.id+'/judge',{expected_rev:ticket.task.rev,disposition:'now',
+                kind:'bug',scope_impact:'in_scope',route:'dev',assignee_user_id:reader.id});
             await target('step6-default-view', async () => {
                 await visit(holder.page, '');
                 await holder.page.getByRole('heading', { name: '我的项目', exact: true }).waitFor();
@@ -369,8 +371,8 @@ function handoffCases({ people, api, project, assignParty, pageFor, visit, suffi
         await target('step6-legacy-drawers', async () => {
             await visit(page, '?project=' + pid + '&tab=overview&version=' + version);
             await drawer(page).getByText(packageText, { exact: true }).waitFor();
-            // R1 左侧栏重排：确认内容版本的旧链接现在高亮「对方确认」（左侧栏新增该入口；原断言期望高亮「全部记录」）。
-            assert.strictEqual(await rail(page).locator('[aria-current="page"]').innerText(), '对方确认');
+            assert.strictEqual(await rail(page).locator('[aria-current="page"]').innerText(),'项目记录');
+            assert.strictEqual(await page.locator('.sbui-record-tabs [aria-current="page"]').innerText(),'对方确认');
             await drawer(page).getByRole('button', { name: '关闭抽屉', exact: true }).click();
             await page.getByRole('heading', { name: '对方确认', exact: true }).waitFor();
             await visit(page, projectHref(pid, 'tab=other&material_version=' + material.id));
@@ -425,7 +427,7 @@ function handoffCases({ people, api, project, assignParty, pageFor, visit, suffi
         const otherPlan = await pmCall('GET', '/projects/' + other + '/plan');
         const activeNode = plan.nodes.find(n=>n.template_key==='p_closing');
         await pmCall('POST', '/nodes/' + activeNode.id + '/start', {});
-        const task = (await pmCall('POST', '/nodes/' + node.id + '/tasks', { title: '地址测试项目内任务', assignee_user_id: people.pm.id }, 201)).task;
+        const task = (await pmCall('POST', '/nodes/' + node.id + '/tasks', {title:'地址测试项目内任务'},201)).task;
         await rejectedAddress(page, projectHref(pid, 'tab=plan&node=' + otherPlan.nodes[0].id + '&card=initiation-basis'), '该节点不属于当前项目');
         await rejectedAddress(page, projectHref(pid, 'tab=plan&node=' + dev.id + '&card=initiation-basis'), '该卡片不属于当前阶段');
         await rejectedAddress(page, projectHref(other, 'tab=plan&work_task=' + task.id), '这条任务不属于当前项目阶段');
@@ -484,7 +486,7 @@ function handoffCases({ people, api, project, assignParty, pageFor, visit, suffi
         const pendingTitle = '请负责人核对库存短信调整';
         const pendingItem = (await api(people.outsider,'POST','/nodes/'+development.id+'/tasks',{title:pendingTitle,body:'保留站内提醒，短信配套按后续范围决定。'},201)).task;
         const pending = pendingItem.id;
-        const classified=await pmCall('POST','/tasks/'+pending+'/classify',{expected_rev:pendingItem.rev,kind:'improvement',scope_impact:'decrease',disposition:'now'});
+        const classified=await pmCall('POST','/tasks/'+pending+'/judge',{expected_rev:pendingItem.rev,kind:'improvement',scope_impact:'decrease',disposition:'now'});
         assert.ok(classified.task.confirm_rounds.some(r=>r.status==='pending'));
         const pausedPlan = await pmCall('GET', '/projects/' + paused + '/plan');
         await pmCall('POST', '/nodes/' + pausedPlan.nodes.find((n) => n.template_key === 'b_dev').id + '/start', {});
@@ -538,13 +540,13 @@ function handoffCases({ people, api, project, assignParty, pageFor, visit, suffi
                 await developer.page.getByRole('button', { name: '提交进度汇报', exact: true }).waitFor();
                 const head = await findBox(developer.page.locator('.sbui-project-header'), width);
                 assert.ok(head.height < 140, '项目双层头部高度应保持紧凑');
-                await developer.page.locator('.sbui-head-estimate .sbui-countdown.warning').waitFor();
+                await developer.page.getByText('流转规则',{exact:true}).waitFor();
                 await snap(developer.page, width, '阶段-开发负责人');
 
                 await visit(responsible.page,projectHref(active,'tab=plan&node='+development.id));
-                const row=responsible.page.locator('.sbui-item-list').getByRole('row').filter({hasText:pendingTitle});
+                const row=responsible.page.locator('.sbui-task-results').getByRole('row').filter({hasText:pendingTitle});
                 await row.locator('.sbui-item-title').waitFor();
-                await row.getByText(/待需求部门确认/).waitFor();
+                await row.getByText(/待需求方确认/).waitFor();
                 assert.strictEqual(await rail(responsible.page).locator('a[href*="tab=opinions"]').count(),0);
                 await snap(responsible.page,width,'任务-需求负责人');
 
@@ -557,13 +559,13 @@ function handoffCases({ people, api, project, assignParty, pageFor, visit, suffi
                 assert.ok(Math.abs(box.width - 680) <= 1 && Math.abs(box.y - 64) <= 1, JSON.stringify(box));
                 await snap(page, width, '立项依据抽屉-PM');
             }
-            await responsible.page.locator('.sbui-item-list').getByRole('link',{name:pendingTitle,exact:true}).click();
-            await drawer(responsible.page).locator('[data-party-id]').getByRole('button',{name:'同意',exact:true}).waitFor();
+            await responsible.page.locator('.sbui-task-results').getByRole('link',{name:pendingTitle,exact:true}).click();
+            await drawer(responsible.page).locator('[data-party-id] select[name="decision"]').waitFor();
             await drawer(responsible.page).getByRole('button',{name:'关闭抽屉',exact:true}).click();
-            await responsible.page.locator('.sbui-item-list').getByRole('link',{name:pendingTitle,exact:true}).waitFor();
+            await responsible.page.locator('.sbui-task-results').getByRole('link',{name:pendingTitle,exact:true}).waitFor();
             await visit(leader.page,projectHref(active,'tab=plan&node='+development.id+'&work_task='+pending));
             await drawer(leader.page).locator('.sbui-item-detail').waitFor();
-            assert.strictEqual(await drawer(leader.page).getByRole('button',{name:'同意',exact:true}).count(),0);
+            assert.strictEqual(await drawer(leader.page).locator('[data-party-id] select[name="decision"]').count(),0);
             assert.strictEqual(await rail(leader.page).locator('a[href*="tab=notifications"]').count(),0);
             await snap(leader.page,1024,'任务抽屉-需求领导');
         } finally {

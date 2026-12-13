@@ -95,7 +95,8 @@ const EXPECTED_TABLES = ['sysbuild_projects', 'sysbuild_parties', 'sysbuild_memb
   'sysbuild_confirm_task_revisions', 'sysbuild_confirmations', 'sysbuild_views', 'sysbuild_golive_events',
   'sysbuild_notices', 'sysbuild_notice_attempts', 'sysbuild_attachments', 'sysbuild_attachment_bindings',
   'sysbuild_attachment_refs', 'sysbuild_frozen_attachments', 'sysbuild_send_intents', 'sysbuild_card_instances',
-  'sysbuild_guide_state', 'sysbuild_events', 'sysbuild_tasks', 'sysbuild_task_confirm_rounds', 'sysbuild_task_confirm_votes'];
+  'sysbuild_guide_state', 'sysbuild_events', 'sysbuild_tasks', 'sysbuild_task_confirm_rounds',
+  'sysbuild_task_assessments', 'sysbuild_task_pm_reviews', 'sysbuild_task_confirm_votes'];
 const EXPECTED_INDEXES = ['idx_sysbuild_projects_pm', 'idx_sysbuild_parties_project', 'uq_sysbuild_parties_one_dev', 'idx_sysbuild_members_project',
   'idx_sysbuild_members_user', 'uq_sysbuild_members_active_user', 'idx_sysbuild_appointments_party', 'uq_sysbuild_appointments_active',
   'idx_sysbuild_delegations_party', 'uq_sysbuild_delegations_active', 'uq_sysbuild_batches_seq',
@@ -110,9 +111,10 @@ const EXPECTED_INDEXES = ['idx_sysbuild_projects_pm', 'idx_sysbuild_parties_proj
   'uq_sysbuild_frozen', 'idx_sysbuild_frozen_attachment', 'idx_sysbuild_send_intents_status', 'idx_sysbuild_card_instances_revision',
   'idx_sysbuild_events_project', 'idx_sysbuild_events_object',
   'idx_sysbuild_tasks_project_status', 'idx_sysbuild_tasks_node', 'idx_sysbuild_tasks_disposition',
+  'idx_sysbuild_task_assessments_task', 'idx_sysbuild_task_pm_reviews_task',
   'uq_sysbuild_task_round_no', 'uq_sysbuild_task_pending_round', 'uq_sysbuild_task_vote_party'];
 
-test('真实工厂初始化：表名与索引名与手写清单全等（32 表 / 55 索引）；上传子目录已预建；单飞', async () => {
+test('真实工厂初始化：表名与索引名与手写清单全等（34 表 / 57 索引）；上传子目录已预建；单飞', async () => {
   const root = newRoot();
   const m = makeModule(root);
   const p1 = m.initSchema();
@@ -123,8 +125,8 @@ test('真实工厂初始化：表名与索引名与手写清单全等（32 表 /
   const rows = await all(c, "SELECT type, name FROM sqlite_master WHERE name LIKE 'sysbuild\\_%' ESCAPE '\\' OR name LIKE 'idx\\_sysbuild\\_%' ESCAPE '\\' OR name LIKE 'uq\\_sysbuild\\_%' ESCAPE '\\'");
   assert.deepStrictEqual(rows.filter((r) => r.type === 'table').map((r) => r.name).sort(), [...EXPECTED_TABLES].sort(), '表名');
   assert.deepStrictEqual(rows.filter((r) => r.type === 'index').map((r) => r.name).sort(), [...EXPECTED_INDEXES].sort(), '索引名');
-  assert.strictEqual(EXPECTED_TABLES.length, 32);
-  assert.strictEqual(EXPECTED_INDEXES.length, 55);
+  assert.strictEqual(EXPECTED_TABLES.length, 34);
+  assert.strictEqual(EXPECTED_INDEXES.length, 57);
   assert.ok(fs.statSync(path.join(root, 'uploads', 'sysbuild')).isDirectory());
 });
 
@@ -358,19 +360,19 @@ test('C3b 结构：内容包类型与批次、每项目 / 每批唯一索引、�
 });
 
 // M5-B：可更新列与枚举用手写期望表全等对拍（不复用被测常量；被测改了必须同步改这里）
-test('V10 事项、确认轮次与部门表态约束', async () => {
+test('V11 事项、确认轮次与部门表态约束', async () => {
   const { c } = await sharedDb();
   await inSavepoint(c, async () => {
-    const task = "INSERT INTO sysbuild_tasks(project_id,node_id,title,created_by,handle_status) VALUES (8,20,'阶段任务',1,'unassigned')";
-    await expectOk(c, task, [], '允许未指派、未定性的任务');
+    const task = "INSERT INTO sysbuild_tasks(project_id,node_id,title,created_by,handle_status) VALUES (8,20,'阶段任务',1,'pm_pending')";
+    await expectOk(c, task, [], '初始待 PM 处理');
     for (const [change, label] of [
       ["rev=0", '修订号为正'],
       ["work_hours=-1", '工时非负'],
       ["delay_days=2", '顺延须有阶段'],
       ["handle_status='todo'", '办理中须有负责人'],
-      ["assignee_user_id=3", '待指派不可有负责人'],
-      ["handle_status='na'", '不适用只用于缩减'],
-      ["scope_impact='decrease'", '缩减不能待指派'],
+      ["assignee_user_id=3", '待 PM 不可有开发人员'],
+      ["handle_status='na'", '拒绝已退出的 na 状态'],
+      ["scope_impact='decrease',route='pm'", '缩减不能有办理方式'],
       ["handle_status='closed'", '关闭须注明原因'],
       ["handle_status='done'", '完成须记录办理结果'],
       ["resolved_at='2026-12-09'", '不能只填结束时刻'],
@@ -383,12 +385,13 @@ test('V10 事项、确认轮次与部门表态约束', async () => {
       ["handle_status='done',resolved_by=1,resolved_at='2026-12-09',disposition='next',kind='bug',scope_impact='in_scope',classified_by=1,classified_at='2026-12-09'", '已完成不能排下期']
     ]) await expectConstraint(c, 'UPDATE sysbuild_tasks SET '+change, [], label);
     await expectOk(c, 'UPDATE sysbuild_tasks SET work_hours=0,delay_node_id=20,delay_days=2', [], '零工时与有阶段的顺延可存');
-    const round = "INSERT INTO sysbuild_task_confirm_rounds(project_id,task_id,round_no,mode,status,scope_impact,scope_version_id,created_by) VALUES(8,8,?,'confirm','pending','increase',4,1)";
+    const round = "INSERT INTO sysbuild_task_confirm_rounds(project_id,task_id,round_no,mode,status,kind,scope_impact,scope_version_id,created_by) VALUES(8,8,?,'confirm','pending','feature','increase',4,1)";
     await expectOk(c, round, [1], '首轮待确认');
     await expectConstraint(c, round, [2], '同一事项仅一轮待确认');
-    for (const change of ["mode='record'", 'scope_version_id=NULL', 'delay_days=1', "closed_at='2026-12-09'"]) {
+    for (const change of ["mode='record'", 'delay_days=1', "closed_at='2026-12-09'"]) {
       await expectConstraint(c, 'UPDATE sysbuild_task_confirm_rounds SET '+change, [], '确认轮次约束 '+change);
     }
+    await expectOk(c, 'UPDATE sysbuild_task_confirm_rounds SET scope_version_id=NULL,delay_node_id=20,delay_days=1', [], '无基线也可确认顺延');
     await expectOk(c, "UPDATE sysbuild_task_confirm_rounds SET status='agreed',closed_at='2026-12-09'", [], '结束轮次');
     await expectConstraint(c, round, [1], '已结束的轮次编号也不能复用');
     await expectOk(c, round, [2], '允许再开下一轮');
@@ -412,8 +415,8 @@ const EXPECTED_UPDATABLE = {
   sysbuild_attachments: ['deleted_at', 'deleted_by', 'masked_at', 'masked_by', 'mask_reason'],
   sysbuild_send_intents: ['status', 'attempts', 'last_error', 'updated_at'],
   sysbuild_card_instances: ['status'],
-  sysbuild_tasks: ['title', 'body', 'rev', 'updated_at', 'handle_status', 'assignee_user_id', 'prior_assignee_user_id', 'planned_on', 'close_kind', 'result_text', 'resolved_by', 'resolved_at', 'kind', 'scope_impact', 'disposition', 'disposition_text', 'classified_by', 'classified_at', 'work_hours', 'delay_node_id', 'delay_days', 'impact_by', 'impact_at'],
-  sysbuild_task_confirm_rounds: ['status','closed_at','close_reason'],
+  sysbuild_tasks: ['title', 'body', 'rev', 'updated_at', 'handle_status', 'assignee_user_id', 'prior_assignee_user_id', 'planned_on', 'close_kind', 'result_text', 'resolved_by', 'resolved_at', 'kind', 'scope_impact', 'disposition', 'disposition_text', 'classified_by', 'classified_at', 'work_hours', 'delay_node_id', 'delay_days', 'demand_party_id', 'route', 'basis_round_id', 'actual_delay_days', 'status_since'],
+  sysbuild_task_confirm_rounds: ['status','closed_at','close_reason','kind','scope_impact','delay_node_id','delay_days','scope_version_id','arbitration_choice','arbitrated_by','arbitration_delegation_id','arbitration_by_proxy'],
   sysbuild_task_confirm_votes: ['status','decided_by','delegation_id','decision_text','decided_at'],
 };
 // 10 号 M-5：枚举按值集合全等（同数量替换也能检出）
@@ -442,17 +445,17 @@ const EXPECTED_ENUMS = {
   noticeKind: ['schedule_change'],
   noticeChannel: ['dingtalk', 'platform'],
   noticeResult: ['sent', 'failed'],
-  bindingOwnerType: ['entry','material_version','golive_event','schedule_record','package_version','task_impact','work_task'],
+  bindingOwnerType: ['entry','material_version','golive_event','schedule_record','package_version','task_impact','task_pm_review','work_task'],
   frozenObjectType: ['package_version', 'entry', 'material_version'],
   sendIntentStatus: ['pending', 'sent', 'failed'],
   cardStatus: ['sent', 'updated', 'expired'],
-  taskHandleStatus: ['unassigned','todo','returned','in_review','rework','done','closed','na'],
-  taskCloseKind: ['disposition','withdrawn','scope_removed'],
+  taskHandleStatus: ['pm_pending','dev_review','lead_review','pm_review','confirming','todo','in_review','rework','done','closed'],
+  taskCloseKind: ['disposition','withdrawn','scope_removed','vetoed'],
   taskKind: ['bug','feature','improvement','config'],
   taskScopeImpact: ['in_scope','increase','decrease'],
   taskDisposition: ['now','next','no','answered'],
-  confirmRoundMode: ['confirm','record'],
-  confirmRoundStatus: ['pending','agreed','declined','voided','recorded'],
+  confirmRoundMode: ['confirm','record','arbitration'],
+  confirmRoundStatus: ['pending','agreed','declined','voided','recorded','decided'],
   confirmVoteStatus: ['pending','agree','object'],
 };
 const EXPECTED_CONDITIONAL = {
@@ -569,9 +572,9 @@ function removeTree(p) {
 
 // 每个变异登记 expect = 期望变红的用例名前缀；只有该用例确实变红才算检出（C1b 预筛 M5）。
 const MUTATIONS = [
-  { id: 'V10 待确认轮次可重复', expect: 'V10 事项、确认轮次', from: "sysbuild_task_confirm_rounds(task_id) WHERE status = 'pending'\", true]", to: "sysbuild_task_confirm_rounds(task_id) WHERE status = 'pending'\"]" },
-  { id: 'V10 结构允许负工时', expect: 'V10 事项、确认轮次', from: 'work_hours BETWEEN 0 AND 100000', to: 'work_hours BETWEEN -1 AND 100000' },
-  { id: 'V10 表态缺失本人信息', expect: 'V10 事项、确认轮次', from: "(status <> 'pending' AND decided_by IS NOT NULL AND delegation_id IS NOT NULL AND decided_at IS NOT NULL)", to: "(status <> 'pending')" },
+  { id: 'V10 待确认轮次可重复', expect: 'V11 事项、确认轮次', from: "sysbuild_task_confirm_rounds(task_id) WHERE status = 'pending'\", true]", to: "sysbuild_task_confirm_rounds(task_id) WHERE status = 'pending'\"]" },
+  { id: 'V10 结构允许负工时', expect: 'V11 事项、确认轮次', from: 'work_hours BETWEEN 0 AND 100000', to: 'work_hours BETWEEN -1 AND 100000' },
+  { id: 'V10 表态缺失本人信息', expect: 'V11 事项、确认轮次', from: "(status <> 'pending' AND decided_by IS NOT NULL AND delegation_id IS NOT NULL AND decided_at IS NOT NULL)", to: "(status <> 'pending')" },
   { id: 'C8 成员账号误退回可空', expect: '行级约束：成员身份', from: 'user_id INTEGER NOT NULL,\n    joined_at', to: 'user_id INTEGER,\n    joined_at' },
   { id: '日期 CHECK 去掉 date() 非空', expect: '日期 CHECK', from: " AND date(${col},'+0 days') IS NOT NULL", to: '' },
   { id: '日期 CHECK 去掉范围', expect: '日期 CHECK', from: " AND ${col} BETWEEN '2000-01-01' AND '2099-12-31'", to: '' },

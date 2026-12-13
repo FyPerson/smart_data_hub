@@ -3,7 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const VERSION = 10;
+const VERSION = 11;
 const LEDGER = 'sysbuild_schema_migrations';
 const KNOWN = Object.freeze([
     { version: 1, commit: '204bb3e6', digest: 'f38f94bc8bb9c6b82105b5b2fe87b64580c4a1c22df9bc287b8fe53ee681b598' },
@@ -18,10 +18,11 @@ const KNOWN = Object.freeze([
     { version: 8, commit: 'sysbuild-v8', schemaBlobSha1: '333824024e6f4f85b484d4ca420bca71ed3bfd37', digest: 'c1476cedae71fbc20188afb705bed4d5412fc4b903897a86b3190c9720d09acd' },
     { version: 9, commit: 'sysbuild-v9', schemaBlobSha1: '068a026de2b589c65aece4241465a5b4334d64ef', digest: '91f6f61bf27fcac6734939a1d28912306b7dcf35f8981d525d5a34121f4c5fcf' },
     { version: 10, commit: 'sysbuild-v10', schemaBlobSha1: 'b486900d1e8f5d7807bbee04d7f1cd3ecb50b727', digest: 'b12e602a52f7d2f7ec142a75ef28b57c429ff055bf79615482d0fddb340ceb9d' },
+    { version: 11, commit: 'sysbuild-v11', schemaBlobSha1: '724b215e604529736faa6d5746c1d85edd8ebe5b', digest: 'b6c6f98c4505d85ac2976d6911cd90f44eb3ada89940ef72401bdaacc29bad1c' },
 ]);
-const { LEDGER_SQL, LEDGER_SQL_V1, LEDGER_SQL_V2, LEDGER_SQL_V3, LEDGER_SQL_V4 } = require(path.resolve(__dirname, '../../wbs-server/routes/sysbuild/migration-schema.js'));
-const LEDGER_DEFINITIONS = Object.freeze([null, LEDGER_SQL_V1, LEDGER_SQL_V2, LEDGER_SQL_V3, LEDGER_SQL_V4, LEDGER_SQL]);
-const LEDGER_DEFINITION_BY_SCHEMA = Object.freeze([null, 1, 1, 1, 1, 1, 1, 2, 3, 4, 5]);
+const { LEDGER_SQL, LEDGER_SQL_V1, LEDGER_SQL_V2, LEDGER_SQL_V3, LEDGER_SQL_V4, LEDGER_SQL_V5 } = require(path.resolve(__dirname, '../../wbs-server/routes/sysbuild/migration-schema.js'));
+const LEDGER_DEFINITIONS = Object.freeze([null, LEDGER_SQL_V1, LEDGER_SQL_V2, LEDGER_SQL_V3, LEDGER_SQL_V4, LEDGER_SQL_V5, LEDGER_SQL]);
+const LEDGER_DEFINITION_BY_SCHEMA = Object.freeze([null, 1, 1, 1, 1, 1, 1, 2, 3, 4, 5, 6]);
 function countsDigest(counts) {
     const lines = Object.keys(counts).sort().map(name => name + '=' + counts[name]);
     return crypto.createHash('sha256').update(lines.join('\n'), 'utf8').digest('hex');
@@ -103,7 +104,7 @@ function createMigrator({ sqlite3, schemaObjects, normalizeSql, materialReader }
             blocked.push('LEDGER_DEFINITION_VERSION_MISMATCH');
         }
         const totalRows = Object.values(counts).reduce((sum, n) => sum + n, 0);
-        const discard = VERSION === 10 && known?.version === 9 && totalRows > 0;
+        const discard = VERSION === 11 && known?.version === 10 && totalRows > 0;
         if (known && known.version > 0 && known.version < VERSION && totalRows > 0 && !discard) blocked.push('NONEMPTY_LEGACY_REQUIRES_MAPPING');
         const records = ledger ? await all(db, 'SELECT id, from_version, to_version, contract_sha256, backup_sha256, applied_at FROM sysbuild_schema_migrations ORDER BY id') : [];
         const sequence = ledger ? (await all(db, 'SELECT seq FROM sqlite_sequence WHERE name = ?', [LEDGER]))[0] : null;

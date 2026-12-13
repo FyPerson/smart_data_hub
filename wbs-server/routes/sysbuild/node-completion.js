@@ -4,6 +4,7 @@ const { makeError } = require('./db');
 const { writeEvent } = require('./events');
 const { ACTIVE_BATCH_STATUSES } = require('./templates');
 const stageCards = require('./stage-cards');
+const { openTasksOf } = require('./task-facts');
 const ineligibleSelection = () => Object.assign(makeError(409, 'SYSBUILD_STATE', '有阶段已不能一并完成，请刷新后重新选择'), { field: 'complete_node_ids' });
 
 function readCompletionIds(value) {
@@ -75,6 +76,7 @@ async function completionCandidates(q, projectId, { batchId, excludeId, day } = 
   if (!project) return rows;
   const allCards = await stageCards.loadProjectCards(q, project);
   const incompleteNodeIds = new Set(allCards.filter((card) => card.required && !card.complete).map((card) => card.node_id));
+  for (const task of await openTasksOf(q, projectId)) incompleteNodeIds.add(task.node_id);
   const out = [];
   for (const node of rows) {
     if (incompleteNodeIds.has(node.id)) continue;

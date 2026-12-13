@@ -124,12 +124,12 @@ if ($PushTimeoutSec -notmatch '^[0-9]{1,5}$' -or [int]$PushTimeoutSec -lt 60 -or
 $script:PushTimeoutSec = [int]$PushTimeoutSec
 $script:SysbuildMigrationRequested = $PSBoundParameters.ContainsKey('SysbuildMigrationFromVersion')
 if ($PSBoundParameters.ContainsKey('SysbuildDiscardCountsSha256') -and
-    (-not $script:SysbuildMigrationRequested -or $SysbuildMigrationFromVersion -ne '9' -or $SysbuildDiscardCountsSha256 -cnotmatch '\A[0-9a-f]{64}\z')) {
-    Write-Host '[REFUSED] Discard requires reviewed source version 9 and a 64-character lowercase SHA256 digest.' -ForegroundColor Red
+    (-not $script:SysbuildMigrationRequested -or $SysbuildMigrationFromVersion -ne '10' -or $SysbuildDiscardCountsSha256 -cnotmatch '\A[0-9a-f]{64}\z')) {
+    Write-Host '[REFUSED] Discard requires reviewed source version 10 and a 64-character lowercase SHA256 digest.' -ForegroundColor Red
     exit 2
 }
-if ($script:SysbuildMigrationRequested -and $SysbuildMigrationFromVersion -notmatch '\A(?:[0-9]|10)\z') {
-    Write-Host '[REFUSED] -SysbuildMigrationFromVersion requires the reviewed source schema version 0-10.' -ForegroundColor Red
+if ($script:SysbuildMigrationRequested -and $SysbuildMigrationFromVersion -notmatch '\A(?:[0-9]|1[01])\z') {
+    Write-Host '[REFUSED] -SysbuildMigrationFromVersion requires the reviewed source schema version 0-11.' -ForegroundColor Red
     exit 2
 }
 if ($DryRunFailAt.StartsWith('sysbuild_migration_') -and -not $script:SysbuildMigrationRequested) {
@@ -417,17 +417,17 @@ function Resolve-SysbuildMigrationOutcome {
         $property = $j.PSObject.Properties[$name]
         if ($null -eq $property -or ($property.Value -isnot [int] -and $property.Value -isnot [long])) { return $unknown }
     }
-    if ($j.fromVersion -ne $ExpectedFromVersion -or $j.toVersion -ne 10 -or $j.report -isnot [string] -or -not [string]::Equals($j.report, $ExpectedReport, [StringComparison]::OrdinalIgnoreCase)) { return $unknown }
+    if ($j.fromVersion -ne $ExpectedFromVersion -or $j.toVersion -ne 11 -or $j.report -isnot [string] -or -not [string]::Equals($j.report, $ExpectedReport, [StringComparison]::OrdinalIgnoreCase)) { return $unknown }
     if ($p.Kind -eq 'SYSBUILD_MIGRATION_UNKNOWN' -or $null -eq $j.PSObject.Properties['applied'] -or $j.applied -isnot [bool]) { return $unknown }
     if ($p.Kind -eq 'SYSBUILD_MIGRATION_FAIL') {
         if ($Res.ExitCode -eq 0 -or @('not_started', 'rolled_back', 'committed', 'noop') -notcontains $j.outcome) { return $unknown }
         return [pscustomobject]@{ Outcome = 'FAIL'; Json = $j; Why = 'Migration reported a failure; do not start services.' }
     }
     if (-not (Test-Ok $Res)) { return $unknown }
-    if (($j.applied -and $j.outcome -ne 'committed') -or (-not $j.applied -and ($j.outcome -ne 'noop' -or $ExpectedFromVersion -ne 10))) { return $unknown }
+    if (($j.applied -and $j.outcome -ne 'committed') -or (-not $j.applied -and ($j.outcome -ne 'noop' -or $ExpectedFromVersion -ne 11))) { return $unknown }
     $issueProperty = $j.PSObject.Properties['compatibilityIssues']
     if ($null -eq $issueProperty -or ($issueProperty.Value -isnot [int] -and $issueProperty.Value -isnot [long]) -or $j.compatibilityIssues -ne 0) { return $unknown }
-    if ($j.contractSha256 -ne 'b12e602a52f7d2f7ec142a75ef28b57c429ff055bf79615482d0fddb340ceb9d' -or $j.reportSha256 -isnot [string] -or $j.reportSha256 -cnotmatch '^[a-f0-9]{64}$') { return $unknown }
+    if ($j.contractSha256 -ne 'b6c6f98c4505d85ac2976d6911cd90f44eb3ada89940ef72401bdaacc29bad1c' -or $j.reportSha256 -isnot [string] -or $j.reportSha256 -cnotmatch '^[a-f0-9]{64}$') { return $unknown }
     if ($j.applied -and ($null -eq $j.backup -or $j.backup.verified -isnot [bool] -or -not $j.backup.verified -or $j.backup.path -isnot [string] -or $j.backup.path -eq '' -or $j.backup.sha256 -cnotmatch '^[a-f0-9]{64}$')) { return $unknown }
     if ($ExpectedArchive) {
         $ap = $j.PSObject.Properties['attachmentArchive']
@@ -1167,7 +1167,7 @@ Write-Host ""
 if ($script:SysbuildMigrationRequested) {
     $migrationTool = Invoke-Git -ArgList @('cat-file', '-e', "$($script:NewCommit):scripts/sysbuild-predeploy/deploy-prestart.cjs") -TimeoutSec 30
     if (-not (Test-Ok $migrationTool)) { Stop-BeforeStop 'New commit does not contain the reviewed sysbuild migration step.' 'NO_SYSBUILD_MIGRATION_TOOL' }
-    Write-Info "[PLAN] Explicit sysbuild migration $SysbuildMigrationFromVersion -> 10 after code checkout and before service start. Real-sample dry-run approval is required."
+    Write-Info "[PLAN] Explicit sysbuild migration $SysbuildMigrationFromVersion -> 11 after code checkout and before service start. Real-sample dry-run approval is required."
 }
 
 # 首发硬门：只读探测成功且账本不存在时，必须明确指定经过真实样本核对的迁移来源。
@@ -1442,17 +1442,17 @@ Write-Host ""
 
 # ================================================================ STEP 6b explicit sysbuild migration (opt-in only)
 if ($script:SysbuildMigrationRequested) {
-    Write-Step '6b/9' "Sysbuild schema migration $SysbuildMigrationFromVersion -> 10 (explicit opt-in)"
+    Write-Step '6b/9' "Sysbuild schema migration $SysbuildMigrationFromVersion -> 11 (explicit opt-in)"
     $migrationReport = "$RemoteTmpDir\sysbuild_migration_$($script:Id).json"
-    $migrationCmd = "cd /d `"$RemoteRepo`" && node scripts\sysbuild-predeploy\deploy-prestart.cjs --db `"$RemoteDb`" --backup-dir `"$RemoteTmpDir`" --from-version $SysbuildMigrationFromVersion --to-version 10 --report `"$migrationReport`" --maintenance-confirmed"
+    $migrationCmd = "cd /d `"$RemoteRepo`" && node scripts\sysbuild-predeploy\deploy-prestart.cjs --db `"$RemoteDb`" --backup-dir `"$RemoteTmpDir`" --from-version $SysbuildMigrationFromVersion --to-version 11 --report `"$migrationReport`" --maintenance-confirmed"
     $attachmentArchive = ''
     if ($SysbuildDiscardCountsSha256) {
-        $attachmentArchive = "$RemoteTmpDir\sysbuild_reset_$($script:Id)"
+        $attachmentArchive = "$RemoteTmpDir\sysbuild_reset_v10_$($script:Id)"
         $migrationCmd += " --uploads-root `"$RemoteRepo\wbs-server\uploads`" --archive-dir `"$attachmentArchive`" --discard-counts-sha256 $SysbuildDiscardCountsSha256"
     }
     $migrationRes = Invoke-RemoteWrite -Command $migrationCmd -TimeoutSec 600
     if ($migrationRes.DryRun) {
-        $fakeMigration = @{ fromVersion = [int]$SysbuildMigrationFromVersion; toVersion = 10; applied = $true; outcome = 'committed'; contractSha256 = 'b12e602a52f7d2f7ec142a75ef28b57c429ff055bf79615482d0fddb340ceb9d'; compatibilityIssues = 0; report = $migrationReport; reportSha256 = ('b' * 64); backup = @{ verified = $true; path = 'E:\Task_Pool_deploy_tmp\sysbuild-migrate-dryrun\before.sqlite'; sha256 = ('a' * 64) } }
+        $fakeMigration = @{ fromVersion = [int]$SysbuildMigrationFromVersion; toVersion = 11; applied = $true; outcome = 'committed'; contractSha256 = 'b6c6f98c4505d85ac2976d6911cd90f44eb3ada89940ef72401bdaacc29bad1c'; compatibilityIssues = 0; report = $migrationReport; reportSha256 = ('b' * 64); backup = @{ verified = $true; path = 'E:\Task_Pool_deploy_tmp\sysbuild-migrate-dryrun\before.sqlite'; sha256 = ('a' * 64) } }
         if ($attachmentArchive) {
             $fakeMigration.attachmentArchive = @{ verified=$true; archive=$attachmentArchive; before=@{files=0;bytes=0}; archived=@{files=0;bytes=0}; empty=@{files=0;bytes=0} }
         }

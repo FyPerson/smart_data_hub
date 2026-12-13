@@ -396,7 +396,7 @@ function defineCardCases(T) {
     const start = await post(`/sysbuild/nodes/${node.id}/start`);
     assert.strictEqual(start.status, 200, start.text);
     const created = await post(`/sysbuild/projects/${pid}/tasks`, {
-      title: '核对阶段交付内容', assignee_user_id: U.pm,
+      title:'核对阶段交付内容',
     });
     assert.strictEqual(created.status, 201, created.text);
     assert.strictEqual(created.body.task.node_id, node.id, '项目入口将事项挂在刚开始的阶段');
@@ -419,15 +419,19 @@ function defineCardCases(T) {
     const node = nodes.p_initiation;
     const task = await startGateStageWithTask(pid, node);
     const taskUrl = `/sysbuild/tasks/${task.id}`;
-    const returned = await post(taskUrl + '/return', { reason: 'needs_classification', expected_rev: task.rev });
-    assert.strictEqual(returned.status, 200, returned.text);
-    assert.strictEqual(returned.body.task.handle_status, 'returned');
-    assert.strictEqual(returned.body.task.disposition, null);
+    const judge = rev => post(taskUrl+'/judge',{expected_rev:rev,disposition:'now',route:'pm',kind:'bug',scope_impact:'in_scope'});
+    const initial = await judge(task.rev);
+    assert.equal(initial.status,200,initial.text);
+    const returned = await post(taskUrl+'/return',{reason:'review_plan',text:'等待补充',expected_rev:initial.body.task.rev});
+    assert.equal(returned.status,200,returned.text);
+    assert.equal(returned.body.task.handle_status,'pm_pending');
 
     // 办理人交回 PM，立项确认照常生效，但该阶段还有待接手的工作。
     await H.produceEffectiveInitiation(pid);
     await checkGateNode(node.id, 'in_progress');
-    const done = await post(taskUrl + '/result', { status: 'done', expected_rev: returned.body.task.rev });
+    const next = await judge(returned.body.task.rev);
+    assert.equal(next.status,200,next.text);
+    const done = await post(taskUrl+'/complete',{expected_rev:next.body.task.rev});
     assert.strictEqual(done.status, 200, done.text);
     assert.strictEqual(done.body.task.handle_status, 'done');
     await checkGateNode(node.id, 'in_progress');
@@ -440,9 +444,7 @@ function defineCardCases(T) {
     const node = nodes.p_contract;
     const task = await startGateStageWithTask(pid, node);
     const taskUrl = `/sysbuild/tasks/${task.id}`;
-    const classified = await post(taskUrl + '/classify', {
-      expected_rev: task.rev, disposition: 'now', kind: 'config', scope_impact: 'in_scope',
-    });
+    const classified = await post(taskUrl+'/judge',{expected_rev:task.rev,disposition:'now',route:'pm',kind:'config',scope_impact:'in_scope'});
     assert.strictEqual(classified.status, 200, classified.text);
     const submitted = await post(taskUrl + '/submit-review', {
       text: '合同核对事项已提交复核', expected_rev: classified.body.task.rev,
@@ -457,10 +459,7 @@ function defineCardCases(T) {
     const restored = await post(end(node, 'contract-order') + '/restore-applicable', { reason: '重新核对合同是否需要' });
     assert.strictEqual(restored.status, 201, restored.text);
     // F12：PM 自建自提的任务无人可验收，由 PM 直接标为完成
-    const reviewed = await post(taskUrl + '/result', {
-      status: 'done', text: '合同核对已完成', expected_rev: submitted.body.task.rev,
-      expected_review_event_id: submitted.body.task.review.latest_review_event_id,
-    });
+    const reviewed = await post(taskUrl+'/complete',{text:'合同核对已完成',expected_rev:submitted.body.task.rev});
     assert.strictEqual(reviewed.status, 200, reviewed.text);
     assert.strictEqual(reviewed.body.task.handle_status, 'done');
     await checkGateNode(node.id, 'in_progress');

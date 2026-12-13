@@ -949,3 +949,64 @@ body:has(#sysbuildApp) {
     .sbui-party-row > .sbui-btn { justify-self: start; padding-inline: 14px; }
     .sbui-app .sbui-toolbar input[type="search"] { width: 100%; flex: 1 1 100%; }
 }
+
+/* #268 · 项目栏和导航 */
+.sbui-chain-header {
+    align-items: center;
+    flex-flow: row wrap;
+    justify-content: space-between;
+    gap: 10px 16px;
+    padding: 12px 16px;
+}
+.sbui-chain-header .sbui-hero-title-group { flex: 1 1 300px; }
+.sbui-chain-header .sbui-project-name {
+    flex: 1 1 120px;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.sbui-chain-people { display: flex; gap: 12px; min-width: 0; flex-wrap: wrap; }
+.sbui-chain-people .sbui-head-person {
+    max-width: 16ch;
+    text-overflow: ellipsis;
+    overflow: hidden;
+    white-space: nowrap;
+}
+.sbui-chain-header .sbui-chain-env > summary { color: #167048; background: #effaf3; border-color: #abdabe; }
+.sbui-chain-header .sbui-chain-env .sbui-project-menu { width: min(440px, 80vw); max-width: none; }
+.sbui-chain-header .sbui-flow-help { width: 310px; max-width: 78vw; padding: 16px; font-size: 13px; line-height: 1.7; }
+.sbui-flow-help p { margin: 0; }
+.sbui-rail-totals { display: inline-flex; gap: 4px; margin-inline-start: auto; flex-shrink: 0; }
+.sbui-project-rail > .sbui-rail-link { width: 100%; margin-bottom: 8px; }
+.sbui-project-rail .sbui-rail-link { min-width: 0; white-space: normal; }
+.sbui-project-rail .sbui-rail-count.alert { background: #ffe5d7; color: #a73711; }
+.sbui-record-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
+.sbui-record-tabs .sbui-btn[aria-current="page"] { background: var(--sbui-ink); border-color: var(--sbui-ink); color: white; }
+@media (max-width: 880px) {
+    .sbui-chain-header > .sbui-row { position: relative; width: 100%; justify-content: flex-end; }
+    .sbui-chain-header > .sbui-row > .sbui-project-more { position: static; }
+    .sbui-chain-header .sbui-project-menu { max-inline-size: 100%; }
+    .sbui-project-rail .sbui-rail-items { grid-template-columns: repeat(auto-fit,minmax(min(160px,100%),1fr)); }
+}
+
+.sbui-task-workspace { display: grid; gap: 12px; min-width: 0; margin-block: 14px; }
+.sbui-chain-stats { display: grid; grid-template-columns: repeat(6, minmax(0,1fr)); gap: 8px; }
+.sbui-chain-stat.sbui-btn { flex-flow: column; align-items: flex-start; gap: 6px; padding: 12px; min-height: 84px; min-width: 0; text-align: left; white-space: normal; }
+.sbui-chain-stat strong { font-size: 24px; font-variant-numeric: tabular-nums; color: var(--sbui-ink); }
+.sbui-chain-stat span { font-size: 12px; color: var(--sbui-secondary); }
+.sbui-chain-stat[aria-pressed="true"] { border-color: var(--sbui-accent); background: var(--sbui-accent-soft); box-shadow: inset 0 -3px var(--sbui-accent); }
+.sbui-chain-stat[data-filter="mine"] strong { color: var(--sbui-accent-deep); }
+.sbui-task-controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.sbui-task-controls select, .sbui-task-controls input { width: auto; min-width: 0; max-width: 100%; min-height: 36px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--sbui-line); background: var(--sbui-paper); }
+.sbui-task-controls input { flex: 1 1 190px; }
+.sbui-task-results { min-width: 0; display: grid; gap: 10px; }
+.sbui-task-results .sbui-table-wrap { background: var(--sbui-paper); border-radius: 10px; }
+.sbui-task-results .sbui-table { font-size: 13px; }
+.sbui-task-results td { vertical-align: middle; }
+.sbui-chain-subject { min-width: 145px; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.sbui-chain-title.sbui-btn { text-align: left; justify-content: flex-start; background: transparent; border: none; color: var(--sbui-blue); padding: 0; white-space: normal; overflow-wrap: anywhere; }
+.sbui-must-fold { margin: 10px 0; background: var(--sbui-paper); padding: 10px 14px; border-radius: 10px; border: 1px solid var(--sbui-line); }
+.sbui-must-fold > summary { font-weight: 650; cursor: pointer; }
+@media (max-width:1150px) { .sbui-chain-stats { grid-template-columns: repeat(3,minmax(0,1fr)); } }
+@media (max-width:520px) { .sbui-chain-stats { grid-template-columns: repeat(2,minmax(0,1fr)); } }

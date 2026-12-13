@@ -1,6 +1,7 @@
 'use strict';
 
 const rules = require('./rules');
+const { holdersOf } = require('./task-actors');
 const work = require('./work-core');
 const notifyCore = require('./notify-core');
 const { effectiveOverallVersionId } = require('./packages');
@@ -9,14 +10,13 @@ const { makeError } = require('./db');
 
 const notices = Object.freeze({
   triage:         { purpose: 'TASK_TRIAGE',          action: 'task_notify_triage',       section: 'classify' },
-  impact_request: { purpose: 'TASK_IMPACT_REQUEST',  action: 'task_notify_impact',       section: 'impact' },
-  impact_ready:   { purpose: 'TASK_IMPACT_READY',    action: 'task_notify_impact_ready', section: 'classify' },
+  assess:         { purpose:'TASK_ASSESS', action:'task_notify_assess', section:'assess' },
+  lead_assess:    { purpose:'TASK_LEAD_ASSESS', action:'task_notify_lead_assess', section:'assess' },
   confirm:        { purpose: 'TASK_CONFIRM_REQUEST', action: 'task_notify_confirm',      section: 'confirm' },
   result:         { purpose: 'TASK_RESULT',          action: 'task_notify_result',       section: 'result' },
-  confirm_result: { purpose: 'TASK_CONFIRM_RESULT',  action: 'task_notify_confirm_result', section: 'confirm' },
 });
 // 引用确认轮次（而不是事项）的两种：⑤ 请需求部门确认、⑨ 告知 PM 确认结果
-const ROUND_KINDS = Object.freeze(['confirm', 'confirm_result']);
+const ROUND_KINDS = Object.freeze(['confirm']);
 const structural = Object.freeze({ ignoreAccountStatus: true });
 const CONFIRM_OWNER_CHANGED = '收件人已不是该轮次未表态部门的现任负责人';
 
@@ -25,36 +25,34 @@ function lastRound(q, task) {
     [task.project_id, task.id]);
 }
 
-// 事项通知的汇总与判重只算环节切换之后的意图（用户 12-10）：这两种通知的引用是任务本身，任务被交回、再完成后上一次环节里发过的通知不能算进当前环节。
-//   triage：任务当前是「已交回」时，界线 = 最近一次交回事件的时刻；result：任务已完成时，界线 = 完成时刻（resolved_at，与完成事件同一时刻写入）。
-//   意图按最近一次动作时刻（updated_at）比：重试沿用旧意图编号时它会刷新，创建时刻会把这次新发送误划到界线之前。其余种类、环节没切换过时为 null（不划界）。
+// 任务引用按进入当前状态的时刻划界，轮次引用按轮次编号划界。
 async function intentFloor(q, kind, task) {
-  if (kind === 'triage' && task.handle_status === 'returned') {
-    const ev = await q.get("SELECT created_at FROM sysbuild_events WHERE project_id = ? AND object_type = 'work_task' AND object_id = ? AND event_type = 'work_task_returned' ORDER BY id DESC LIMIT 1",
-      [task.project_id, task.id]);
-    return ev ? ev.created_at : null;
-  }
-  if (kind === 'result' && task.handle_status === 'done') return task.resolved_at || null;
-  return null;
+  return ROUND_KINDS.includes(kind) ? null : task.status_since;
 }
 
-async function confirmRecipients(q, task, round) {
-  if (!round || round.status !== 'pending' || round.scope_version_id !== await effectiveOverallVersionId(q, task.project_id)) return [];
-  const votes = await q.all("SELECT party_id, party_name FROM sysbuild_task_confirm_votes WHERE project_id = ? AND round_id = ? AND status = 'pending' ORDER BY party_id",
-    [task.project_id, round.id]);
-  const byUser = Object.create(null);
+// 表态尚未收齐或管理员仅更正文字时，原交接人的权限仍然有效。
+async function handoffBy(q, task, userId) {
+  const action = await q.get(
+    `SELECT operator_id FROM sysbuild_events WHERE project_id=? AND object_type='work_task' AND object_id=?
+       AND json_extract(payload_json,'$.transition') NOT IN ('T17','T33','T34')
+       ORDER BY id DESC LIMIT 1`, [task.project_id,task.id]);
+  return action?.operator_id === userId;
+}
+
+async function confirmRecipients(q, task, project, round, options) {
+  if (!round || round.status !== 'pending' || task.handle_status !== 'confirming') return [];
+  if (round.mode === 'confirm' && round.scope_version_id !== await effectiveOverallVersionId(q,task.project_id)) return [];
+  const { holders, current } = await holdersOf(q,task,project,options);
+  if (current.id !== round.id) return [];
   const recipients = [];
-  for (const vote of votes) {
-    const owner = await work.responsibleUser(q, task.project_id, vote.party_id, structural);
-    const uid = owner?.userId;
-    let recipient = uid && byUser[uid];
+  for (const holder of holders) {
+    let recipient = holder.user_id && recipients.find(r=>r.user_id === holder.user_id);
     if (!recipient) {
-      recipient = { user_id: uid || null, party_ids: [], party_names: [] };
-      if (uid) byUser[uid] = recipient;
+      recipient = { user_id:holder.user_id, party_ids:[], party_names:[] };
       recipients.push(recipient);
     }
-    recipient.party_ids.push(vote.party_id);
-    recipient.party_names.push(vote.party_name);
+    recipient.party_ids.push(holder.party_id);
+    recipient.party_names.push(holder.party_name);
   }
   return recipients;
 }
@@ -72,48 +70,17 @@ async function completedVoteOf(q, task, round, userId) {
 // 详情读、手动发送与实际投递共用此处重新判定环节和接收人。账号停用由投递服务判为可重试的失败。
 async function recipientsFor(q, kind, project, task, round, accessOptions) {
   if (!project || !['active', 'paused'].includes(project.status)) return [];
-  if (kind === 'confirm') return confirmRecipients(q, task, round);
-  let uid;
-  switch (kind) {
-    case 'triage':
-      if (['withdrawn', 'scope_removed'].includes(task.close_kind) || (task.disposition !== null && task.handle_status !== 'returned')) return [];
-      uid = project.pm_user_id;
-      break;
-    case 'impact_request':
-      if (['closed', 'done', 'na'].includes(task.handle_status) || task.scope_impact === 'decrease') return [];
-      uid = task.assignee_user_id ?? (await work.developerResponsible(q, task.project_id, structural))?.userId;
-      break;
-    case 'impact_ready':
-      if (['closed', 'na'].includes(task.handle_status) || (task.impact_at === null && task.work_hours === null)) return [];
-      uid = project.pm_user_id;
-      break;
-    case 'result': {
-      // 补充方案 F4：PM「直接标为完成」的也告知提出人；提出人自己验收通过的不再告知。任务已完成时只看这一条，不再走确认轮次的结论条件（经确认轮次同意后再验收通过的也不告知）。
-      if (task.close_kind === 'withdrawn') return [];
-      if (task.handle_status === 'done') {
-        if ((await work.latestReviewState(q, task.project_id, task)).latest_decision?.type === 'approved') return [];
-      } else if (task.close_kind !== 'disposition' && !['agreed', 'declined', 'recorded'].includes(round?.status)) return [];
-      uid = task.created_by;
-      break;
-    }
-    case 'confirm_result':
-      // 补充方案 F8：最近一轮已同意或已否决
-      if (task.close_kind === 'withdrawn' || !['agreed', 'declined'].includes(round?.status)) return [];
-      uid = project.pm_user_id;
-      break;
-    default:
-      throw new Error('未知事项提醒种类');
+  if (kind === 'confirm') return confirmRecipients(q,task,project,round,accessOptions);
+  if (kind === 'result') {
+    if (!['done','closed'].includes(task.handle_status) || task.close_kind === 'withdrawn' || task.resolved_by === task.created_by) return [];
+    return [{ user_id:task.created_by }];
   }
-  if (!uid) return [];
-  const account = await q.get('SELECT id, role FROM users WHERE id = ?', [uid]);
-  if (!account) return [];
-  const access = await rules.loadProjectAccess(q, task.project_id, account, accessOptions);
-  if (!access.isMember && !access.isAdmin) return [];
-  if (kind === 'impact_request' && (access.isReadonly || !access.isMember)) return [];
-  return [{ user_id: uid }];
+  const kinds = { pm_pending:'triage',pm_review:'triage',dev_review:'assess',lead_review:'lead_assess' };
+  if (kinds[task.handle_status] !== kind) return [];
+  const { holders } = await holdersOf(q,task,project,accessOptions);
+  return holders.filter(h=>h.user_id).map(h=>({user_id:h.user_id}));
 }
 
-// 作出该轮结论的那次表态的操作人（task_round_concluded 事件的操作人；平台管理员代办时为管理员）。
 async function roundConcluderOf(q, task, round) {
   if (!round || !['agreed', 'declined'].includes(round.status)) return null;
   const rows = await q.all(`SELECT operator_id, payload_json FROM sysbuild_events WHERE project_id = ? AND object_type = 'work_task' AND object_id = ?
@@ -137,9 +104,8 @@ function registerItemNotify({ router, parseJson, handle, db, notifier, taskConte
     const recipients = await recipientsFor(q, kind, identity.project, task, round, accessOptions);
     const target = {
       creatorUserId: task.created_by, assigneeUserId: task.assignee_user_id, taskStatus: task.handle_status,
-      roundConcluderId: kind === 'confirm_result' ? await roundConcluderOf(q, task, round) : null,
+      handoff:await handoffBy(q,task,identity.userId),
       isDeveloper: context.developer?.userId === identity.userId,
-      reporterUserId: task.scope_impact === 'decrease' ? task.classified_by : task.impact_by,
       notifyEligible: recipients.some(r => r.user_id && r.user_id !== identity.userId),
     };
     return {
@@ -185,7 +151,7 @@ function registerItemNotify({ router, parseJson, handle, db, notifier, taskConte
       if (routeKind === 'pm') fields.push('kind');
       work.onlyFields(body, fields);
       const kind = routeKind === 'pm' ? body.kind : routeKind;
-      if (routeKind === 'pm' && !['triage', 'impact_ready', 'confirm_result'].includes(kind)) throw work.invalid('请选择需提醒 PM 的事项', 'kind');
+      if (routeKind === 'pm' && kind !== 'triage') throw work.invalid('请选择需提醒 PM 的事项', 'kind');
       if (Object.hasOwn(body, 'force_resend') && typeof body.force_resend !== 'boolean') throw work.invalid('force_resend 须为布尔值', 'force_resend');
       const selected = isRound ? readId(body.user_id, 'user_id', '收件人', true) : null;
       const tx = await db.withWriteTxn(async q => {
@@ -193,7 +159,7 @@ function registerItemNotify({ router, parseJson, handle, db, notifier, taskConte
         if (isRound && !requestedRound) throw rules.notFound();
         const { context, task } = await taskContext(q, requestedRound ? requestedRound.task_id : id, req.user);
         if (requestedRound && requestedRound.project_id !== task.project_id) throw rules.notFound();
-        const round = isRound || kind === 'result' || kind === 'confirm_result' ? await lastRound(q, task) : null;
+        const round = isRound || kind === 'result' ? await lastRound(q, task) : null;
         if (isRound && (round?.id !== id || round.status !== 'pending')) throw work.invalidState('该确认轮次已结束，请刷新');
         const p = await plan(q, kind, context, task, round);
         // 打开确认区后负责人可能换任或离任。只在轮次与基线仍有效时允许将该次发送记为「收件人已变更」。
@@ -258,10 +224,11 @@ function registerItemNotify({ router, parseJson, handle, db, notifier, taskConte
     });
   }
   router.post('/sysbuild/tasks/:id/notify-pm', parseJson, handler('pm'));
-  router.post('/sysbuild/tasks/:id/notify-impact', parseJson, handler('impact_request'));
+  router.post('/sysbuild/tasks/:id/notify-assess', parseJson, handler('assess'));
+  router.post('/sysbuild/tasks/:id/notify-lead-assess', parseJson, handler('lead_assess'));
   router.post('/sysbuild/tasks/:id/notify-result', parseJson, handler('result'));
   router.post('/sysbuild/task-confirm-rounds/:id/notify', parseJson, handler('confirm'));
   return state;
 }
 
-module.exports = { registerItemNotify, notices, ROUND_KINDS, recipientsFor, intentFloor, lastRound, completedVoteOf, CONFIRM_OWNER_CHANGED };
+module.exports = { handoffBy, registerItemNotify, notices, ROUND_KINDS, recipientsFor, intentFloor, lastRound, completedVoteOf, CONFIRM_OWNER_CHANGED };

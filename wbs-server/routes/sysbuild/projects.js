@@ -573,6 +573,7 @@ function createProjectRoutes(ctx) {
       const r = await q.run("UPDATE sysbuild_projects SET pm_user_id = ?, updated_at = datetime('now','localtime') WHERE id = ? AND pm_user_id = ?", [newPm, pid, oldPm]);
       if (r.changes === 0) throw stateError('项目负责人已变化，请刷新后重试');
       await ensurePmMemberRow(q, pid, newPm, user, 'pm_change');
+      await require('./task-transitions').onPmChanged(q, user, pid);
       await writeEvent(q, {
         projectId: pid, objectType: 'project', objectId: pid, eventType: 'project_pm_changed',
         payload: { from: oldPm, to: newPm, reason, takeover: newPm === uid }, operatorId: uid, operatorName: operatorNameOf(user),

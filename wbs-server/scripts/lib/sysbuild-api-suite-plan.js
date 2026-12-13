@@ -40,7 +40,7 @@ const MILESTONE_KEY = { outsource: 'b_trial', procurement: 'b_trial', inhouse: '
 const pad2 = (n) => String(n).padStart(2, '0');
 const fmt = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
 // 节点动作的 8 个 actions 标志（C3a 预筛 M3 / D7：更正实际日期按种类拆成两个）。
-const NODE_FLAGS = ['admin_complete', 'cancel', 'close','correct_actual_end', 'correct_actual_start', 'rename', 'reopen', 'schedule_plan', 'start'];
+const NODE_FLAGS = ['admin_complete', 'cancel', 'close','correct_actual_end', 'correct_actual_start', 'rename', 'reopen', 'schedule_plan', 'start', 'view_close_checklist'];
 function addDays(dateStr, n) {
   const [y, m, d] = dateStr.split('-').map(Number);
   return fmt(new Date(y, m - 1, d + n));
@@ -166,9 +166,9 @@ function definePlanCases(T) {
       // C5 S-S1a 登记与办理（同上：随 OBJECT_OPS 同步；类别手写：写登记按时段分 register_process / register_supplement，其余办理 = resolve 行）；#212 C6 起办理动作只剩更正与作废，
       //   办理规则键（结论 / 仅供参考 / 标记 / 交裁定 / 知会异议 / 结论确认 / 拆分 / 归属 / 记单号 / 对已有结论提异议 / 改期知会异议，共 15 个）随 S4 / S7 删除
       entry_create_process: 'register_process', entry_create_supplement: 'register_supplement',
-      task_assign:'maintain', task_classify:'maintain', task_return:'maintain', task_withdraw:'maintain', task_impact:'maintain',
-      task_confirm_decide:'accept', task_confirm_restart:'maintain', task_notify_triage:'maintain', task_notify_impact:'maintain',
-      task_notify_impact_ready:'maintain', task_notify_confirm:'maintain', task_notify_result:'maintain', task_notify_confirm_result:'maintain', task_notify_review:'maintain',
+      task_assign:'maintain', task_judge:'maintain', task_assess:'maintain', task_pm_review:'maintain', task_return:'maintain', task_withdraw:'maintain', task_recall:'maintain', task_reopen:'maintain',
+      task_confirm_decide:'maintain', task_confirm_withdraw:'maintain', task_arbitrate:'maintain', task_notify_triage:'maintain', task_notify_assess:'maintain',
+      task_notify_lead_assess:'maintain', task_notify_confirm:'maintain', task_notify_result:'maintain', task_notify_review:'maintain',
       confirm_manual_notify:'resolve', schedule_manual_notify:'resolve', notify_objection_pm:'accept',
       work_task_create: 'maintain', work_task_notify: 'maintain', work_task_result: 'maintain',
       // FB-1（用户 12-02 Q1–Q5）：直接完成 / 复核 / 固定测试地址维护 = maintain；历史归档登记（Q4）与归档上锁 = resolve（与更正 / 作废同类，四态都按各自 can 判）
@@ -1786,9 +1786,9 @@ const PLAN_MUTATIONS = [
   // 预筛 L8：各端点的键白名单各删一处
   { id: 'C3a start 端点放过多余键（L8）', expect: ['严格键白名单'], edits: [{ file: 'plan.js', from: "onlyKeys(body, ['start_note', 'attachment_ids']);", to: '' }] },
   { id: 'C3a close 端点放过多余键（L8）', expect: ['严格键白名单'], edits: [{ file: 'plan.js', from: "onlyKeys(body, ['complete_node_ids', 'expected_node_event_id', 'expected_stage_events']);", to: '' }] }, // FB-2z-s4a：白名单加了 expected_stage_events，锚点随之改写
-  { id: 'FB2h H7 收口不核对页面所见的最近收口 / 重开事件', expect: [T_H7_CLOSE], edits: [{ file: 'plan.js', from: "throw stateError('阶段的收口 / 重开记录已变化，请刷新后核对再完成');", to: 'void 0;' }] },
-  { id: 'FB2h H7 收口事件编号不校验类型', expect: [T_H7_CLOSE], edits: [{ file: 'plan.js', from: "if (raw !== null && (typeof raw !== 'number' || !Number.isSafeInteger(raw) || raw <= 0)) throw invalid('页面所见的阶段收口事件编号不合法', 'expected_node_event_id');", to: '' }] },
-  { id: 'FB2h H7 收口把 null 当成不核对', expect: [T_H7_CLOSE], edits: [{ file: 'plan.js', from: 'if (expectedNodeEventId !== undefined && (await lastNodeCloseEventId(q, node.project_id, nid)) !== expectedNodeEventId) {', to: 'if (expectedNodeEventId !== undefined && expectedNodeEventId !== null && (await lastNodeCloseEventId(q, node.project_id, nid)) !== expectedNodeEventId) {' }] },
+  { id: 'FB2h H7 收口不核对页面所见的最近收口 / 重开事件', expect: [T_H7_CLOSE], edits: [{ file: 'plan.js', from: "rules.assertOp('node_close', access, access.project, nodeTarget(node, batch, recs, null));\n      if (expectedNodeEventId !== undefined && (await lastNodeCloseEventId(q, node.project_id, nid)) !== expectedNodeEventId) {\n        throw stateError('阶段的收口 / 重开记录已变化，请刷新后核对再完成');", to: "rules.assertOp('node_close', access, access.project, nodeTarget(node, batch, recs, null));\n      if (expectedNodeEventId !== undefined && (await lastNodeCloseEventId(q, node.project_id, nid)) !== expectedNodeEventId) {\n        void 0;" }] },
+  { id: 'FB2h H7 收口事件编号不校验类型', expect: [T_H7_CLOSE], edits: [{ file: 'plan.js', from: "if (raw !== null && (typeof raw !== 'number' || !Number.isSafeInteger(raw) || raw <= 0)) throw invalid('页面所见的阶段收口事件编号不合法', 'expected_node_event_id');\n      expectedNodeEventId = raw;\n    }\n    const user = req.user;\n    const out = await db.withWriteTxn(async (q) => {\n      const { node, batch, recs, access } = await loadNodeCtx(q, nid, user);\n      rules.assertOp('node_close', access, access.project, nodeTarget(node, batch, recs, null));", to: "\n      expectedNodeEventId = raw;\n    }\n    const user = req.user;\n    const out = await db.withWriteTxn(async (q) => {\n      const { node, batch, recs, access } = await loadNodeCtx(q, nid, user);\n      rules.assertOp('node_close', access, access.project, nodeTarget(node, batch, recs, null));" }] },
+  { id: 'FB2h H7 收口把 null 当成不核对', expect: [T_H7_CLOSE], edits: [{ file: 'plan.js', from: "rules.assertOp('node_close', access, access.project, nodeTarget(node, batch, recs, null));\n      if (expectedNodeEventId !== undefined && (await lastNodeCloseEventId(q, node.project_id, nid)) !== expectedNodeEventId) {", to: "rules.assertOp('node_close', access, access.project, nodeTarget(node, batch, recs, null));\n      if (expectedNodeEventId !== undefined && expectedNodeEventId !== null && (await lastNodeCloseEventId(q, node.project_id, nid)) !== expectedNodeEventId) {" }] },
   { id: 'FB2h M3 收口的编号比对挪到权限 / 节点状态判定之前', expect: [T_H7_CLOSE], edits: [{ file: 'plan.js', from: "rules.assertOp('node_close', access, access.project, nodeTarget(node, batch, recs, null));\n      if (expectedNodeEventId !== undefined && (await lastNodeCloseEventId(q, node.project_id, nid)) !== expectedNodeEventId) {\n        throw stateError('阶段的收口 / 重开记录已变化，请刷新后核对再完成');\n      }\n", to: "if (expectedNodeEventId !== undefined && (await lastNodeCloseEventId(q, node.project_id, nid)) !== expectedNodeEventId) {\n        throw stateError('阶段的收口 / 重开记录已变化，请刷新后核对再完成');\n      }\n      rules.assertOp('node_close', access, access.project, nodeTarget(node, batch, recs, null));\n" }] },
   { id: 'FB2h H7 收口比对只取收口事件、漏掉重开事件', expect: [T_H7_CLOSE], edits: [{ file: 'plan.js', from: "event_type IN ${CLOSE_EVENT_TYPES_SQL} ORDER BY id DESC LIMIT 1`, [projectId, nid]", to: "event_type = 'node_closed' ORDER BY id DESC LIMIT 1`, [projectId, nid]" }] },
   { id: 'FB2h H7 读接口节点最近收口 / 重开事件编号恒为空', expect: [T_H7_CLOSE], edits: [{ file: 'plan.js', from: 'last_close_event_id: hasKey(data.lastCloseEvents || {}, n.id) ? data.lastCloseEvents[n.id] : null,', to: 'last_close_event_id: null,' }] },

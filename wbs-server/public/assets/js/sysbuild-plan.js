@@ -149,7 +149,7 @@
         const plan = await A.request('/projects/' + detail.project.id + '/plan', null, lease);
         A.assertCurrent(lease);
         const fresh = plan.nodes.find((n) => n.id === node.id);
-        if (!fresh || fresh.actions.close !== true) throw new Error('该阶段当前不能完成，请刷新后核对');
+        if (!fresh || fresh.actions.view_close_checklist !== true) throw new Error('该阶段当前不能完成，请刷新后核对');
         // FB-2h H7（318 M5）：收口绑定打开表单时所见的最近一次收口 / 重开事件（null = 没有过）；读接口没给这个字段 = 页面数据不完整，不发请求（H1 同一原则）
         if (fresh.last_close_event_id === undefined) throw new Error(A.PAGE_INCOMPLETE);
         const seenCloseEventId = fresh.last_close_event_id;
@@ -157,20 +157,21 @@
             { name: 'checked', label: fresh.template_key === 'p_closing' ? '已核对前置，确认本次同时将项目标为已结项' : '已核对当前前置，确认完成并记录实际结束', type: 'checkbox', required: true, full: true },
             ...completionFields(fresh.completion_candidates),
         ], async (v, cc) => {
+            if (!fresh.actions.close) throw new Error('当前不能完成阶段，请刷新后核对');
             if (!v.checked) throw new Error('请先核对阶段完成条件');
             // 409 = 页面所见的收口 / 重开状态已变：关表单、整页重绘并提示服务端原因（FB-2g G11 同一收场）
             const completeIds = (v.complete_node_ids || []).map(A.id);
             const stageEvents = stageEventsBody(fresh.completion_candidates, completeIds); // FB-2z-s4a（349 H1）：请求之前核对，取不到就停下
             try { await A.request('/nodes/' + fresh.id + '/close', { method: 'POST', body: { complete_node_ids: completeIds, expected_node_event_id: seenCloseEventId, ...stageEvents } }, cc); } catch (err) {
-                if (err && err.status === 409 && err.body && err.body.code === 'SYSBUILD_STATE' && A.valid(cc)) { await A.renderThenNotice(cc, A.errorText(err), true); return; }
+                if (err?.status===409 && A.valid(cc)) { await A.renderThenNotice(cc, A.errorText(err), true); return; }
                 throw err;
             }
             await A.render();
         }, '确认完成', lease);
         form.prepend(A.panel('阶段完成条件', [blockers(fresh.close_blockers, detail.project.id)]));
-        if (fresh.close_blockers.length) {
+        if (!fresh.actions.close || fresh.close_blockers.length) {
             form.querySelector('button[type="submit"]').disabled = true;
-            form.appendChild(A.hint('请先处理以上事项，再重新打开检查清单。'));
+            form.appendChild(A.hint(plan.project.status==='paused' ? '项目已暂停' : '请先处理以上事项，再重新打开检查清单。'));
         }
     }
     // 平台管理员直接完成（补录已过去的阶段）：不看必做事项与确认前置，被跳过的事项由服务端随事件留痕；按打开时所见的收口 / 重开事件绑定。
@@ -324,7 +325,7 @@
         const isInitiationGate = node.batch_id === null && node.template_key === 'p_initiation' && !node.current_plan && !node.baseline;
         const ops = A.el('div', 'sbui-stage-header-ops');
         if (node.actions.start === true) ops.appendChild(A.command('开始阶段', (cc) => startNode(detail, node, cc), '', c));
-        if (node.actions.close === true) ops.appendChild(A.command('完成阶段', () => closeNode(detail, node, c), 'primary', c));
+        if (node.actions.view_close_checklist === true) ops.appendChild(A.command('完成阶段', () => closeNode(detail, node, c), 'primary', c));
         if (node.actions.admin_complete === true) ops.appendChild(A.command('管理员直接完成', () => adminCompleteNode(detail, node, c), node.actions.close === true ? '' : 'primary', c));
         if (node.actions.reopen === true) ops.appendChild(A.button('重开阶段', () => reasonNode(node, 'reopen', c)));
         // F12（303 M3）：排期入口只看服务端 schedule_plan，不再因「立项闸门」前端额外隐藏。
@@ -471,7 +472,7 @@
         try {
             const data = await readTaskSummary(pid, c);
             const count = data?.counts?.before_baseline || 0;
-            return count ? A.hint('范围确认前记录了 ' + count + ' 项顺延或范围缩减，请核对需求文档和计划是否已体现。') : null;
+            return count ? A.hint('范围确认前记录了 ' + count + ' 项范围变化，请核对需求文档和计划是否已体现。') : null;
         } catch (err) {
             A.assertCurrent(c);
             return A.hint('范围确认前的记录数量暂时无法读取，请核对需求文档和计划。');
@@ -496,7 +497,7 @@
         panel.setAttribute('aria-label','任务汇总');
         const body = panel.querySelector('.sbui-panel-body');
         const extra = [
-            ['待定性',n.unclassified + ' 项'], ['待确认',n.pending_confirmation + ' 项'], ['已交回',n.returned + ' 项'],
+            ['待 PM 处理与复核',n.pm_pending_and_review + ' 项'], ['待确认',n.pending_confirmation + ' 项'],
             ['已确认顺延、尚未改期',n.confirmed_delay_not_rescheduled + ' 项'], ['范围确认前记录',n.before_baseline + ' 项'],
         ];
         if (data.counts_only) {
@@ -515,11 +516,11 @@
             A.work.itemLink(pid,item),item.scope_impact === 'increase' ? '增加' : '缩减',item.work_hours == null ? '—' : item.work_hours + ' 小时',
         ])));
         if (n.missing_work_hours) {
-            const missing = tasks.filter(t => t.scope_impact === 'increase' && t.disposition === 'now' && t.work_hours === null && t.close_kind !== 'withdrawn');
+            const missing = tasks.filter(t => t.scope_impact === 'increase' && ['todo','rework'].includes(t.handle_status) && t.work_hours === null);
             stack.appendChild(A.facts([['待补工时任务',A.row(...missing.map(t => A.work.itemLink(pid,t)))]]));
         }
         if (data.before_baseline.length) stack.appendChild(A.table(['范围确认前记录','影响'],data.before_baseline.map(item => [
-            A.work.itemLink(pid,item),item.scope_impact === 'decrease' ? '范围缩减' : (byNode.get(String(item.delay_node_id)) || '阶段') + '顺延 ' + item.delay_days + ' 天',
+            A.work.itemLink(pid,item),item.scope_impact === 'decrease' ? '范围缩减' : '范围增加' + (item.delay_days ? ' · '+byNode.get(String(item.delay_node_id))+' 顺延 '+item.delay_days+' 天' : ''),
         ])));
         const byKind = Object.entries(data.by_kind || {}), byStage = Object.entries(data.by_node || {});
         if (byKind.length) stack.appendChild(A.table(['任务类型','数量'],byKind.map(([kind,count]) => [kindNames[kind] || kind,count + ' 项'])));
@@ -528,25 +529,27 @@
         return panel;
     }
     async function planTab(detail, params, c) {
+        if (params.get('task_list')==='1' && !params.has('node')) {
+            const summary=await taskSummaryPanel(detail,A.state.plan.nodes,A.state.workData.tasks,c);
+            A.assertCurrent(c);
+            const header=A.append(A.el('header','sbui-stage-header-top'),[
+                A.el('h2','','全项目任务'),A.link('排期',{project:detail.project.id,tab:'plan'}),
+            ]);
+            return A.append(A.el('div','sbui-stack'),[
+                header,A.work.taskPanel(detail,null,A.state.workData,c,params),
+                summary ? A.disclosure('范围与工期汇总',summary) : null,
+            ]);
+        }
         const plan = A.state.plan;
         // 未附筛选的 entries 接口返回本项目全部登记及勘误；与角色元数据共用本次读取。
-        let testEnvReadFailed = false;
-        const [entryData, materials, packages, workData, testEnvData] = await Promise.all([
-            A.request('/projects/' + detail.project.id + '/entries', null, c),
-            A.state.materials,
-            A.request('/projects/' + detail.project.id + '/packages', null, c),
-            A.request('/projects/' + detail.project.id + '/tasks', null, c),
-            // F20：测试环境读取失败只降级为「未登记」；视图过期 / 取消（stale / AbortError）不吞，交外层静默丢弃。
-            A.request('/projects/' + detail.project.id + '/test-env', null, c).catch((err) => {
-                if (err && (err.stale || err.name === 'AbortError')) throw err;
-                testEnvReadFailed = true;
-                return { test_env: null, history: [], actions: { update: false } };
-            }),
+        const workData = A.state.workData;
+        const testEnvData = A.state.testEnv?.data;
+        const materials = A.state.materials;
+        const [entryData,packages] = await Promise.all([
+            A.request('/projects/'+detail.project.id+'/entries',null,c),
+            A.request('/projects/'+detail.project.id+'/packages',null,c),
         ]);
-        // FB-2e F21（310 M6）：缓存只写给「仍是当前视图」的渲染（await 之后先核视图令牌，过期的渲染不覆盖新视图的缓存）；
-        //   读取失败的占位值只供本次渲染显示「未登记」，不进缓存——否则任务页会把一次读取失败当成「该项目没有登记测试环境」。
         A.assertCurrent(c);
-        if (!testEnvReadFailed) A.state.testEnv = { projectId: detail.project.id, data: testEnvData }; // F20：带项目编号，clearView 清理，任务页按当前项目取用
         const registration = entryData.registration;
         const sourceEntries = new Map(entryData.entries.map((entry) => [Number(entry.id), entry]));
         const showInitiation = params.get('stage') === 'initiation' && !params.has('node');
@@ -639,17 +642,23 @@
                 const stage = A.append(A.el('section', 'sbui-stage-header is-' + (n.status || 'not_started')), [
                     stageTop,
                     stageMeta,
-                    n.close_blockers.length ? A.append(A.el('div', 'sbui-blocker-box'), [blockers(n.close_blockers, detail.project.id)]) : null,
+                    !selected && n.close_blockers.length ? A.append(A.el('div', 'sbui-blocker-box'), [blockers(n.close_blockers, detail.project.id)]) : null,
                     legacyWarn,
                     devStartHint(n),
                 ]);
                 const cards = A.stageCardView(detail, n, materials, packages, initiationDraft, c);
-                A.append(host, [stage,
-                    selected && isTestEnvStage(n) ? testEnvBar(detail, testEnvData, c) : null,
-                    reportPanel(detail, n, registration, sourceEntries, c),
-                    cards.length ? A.append(A.el('div', 'sbui-stage-cards'), cards) : null,
-                    selected || workData.tasks.some((task) => task.node_id === n.id) ? A.work.taskPanel(detail, n, workData, c) : null,
-                    selected ? stageRecords(detail, n, entryData, materials) : null]);
+                const must = A.append(A.el('div','sbui-stage-cards'),cards);
+                const hasTasks = workData.tasks.some(t=>t.node_id===n.id);
+                const mustFold = A.disclosure('必做事项 · '+stageDoneCards+' / '+stageReqCards.length,must);
+                mustFold.classList.add('sbui-must-fold');
+                mustFold.open = !hasTasks || params.has('card');
+                A.append(host,[stage,
+                    cards.length ? mustFold : null,
+                    selected ? A.work.taskPanel(detail,n,workData,c,params) : null,
+                    selected && isTestEnvStage(n) ? testEnvBar(detail,testEnvData,c) : null,
+                    reportPanel(detail,n,registration,sourceEntries,c),
+                    selected ? stageRecords(detail,n,entryData,materials) : null]);
+
             }
         });
         return host;
@@ -719,6 +728,7 @@
         return A.badge(st.label, st.tone);
     };
     A.beforeBaselineHint = beforeBaselineHint;
+    A.testEnvBar = testEnvBar;
     A.registerTab('plan', '排期与节点', planTab);
     A.registerTab('handover', '上线与交接', handoverTab);
 }());

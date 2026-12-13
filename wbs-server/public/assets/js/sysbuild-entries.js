@@ -116,7 +116,7 @@
                 // 按近期排序（已完成看办结时间，待复核看提交时间），最近的在前
                 const reportable = scoped.filter((t) => t.handle_status === 'done' || t.handle_status === 'in_review')
                     .sort((a, b) => String(taskTime(b)).localeCompare(String(taskTime(a))));
-                const openCount = scoped.filter((t) => ['unassigned','todo','returned','rework'].includes(t.handle_status)).length;
+                const openCount = scoped.filter((t) => !['done','closed','in_review'].includes(t.handle_status)).length;
                 if (!reportable.length) {
                     picker.hidden = true;
                     return;

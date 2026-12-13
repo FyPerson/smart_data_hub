@@ -2237,7 +2237,7 @@ function defineNotifyCases(T) {
     // eslint-disable-next-line global-require, import/no-dynamic-require
     const nc = require(path.join(dir, 'notify-core.js'));
 
-    assert.deepStrictEqual([...nc.PURPOSE_LIST].sort(), ['confirm_reissue','confirm_request','decision_objected','initiation_notice','leader_confirmation_notice','schedule_notice','task_confirm_request','task_confirm_result_notice','task_impact_ready','task_impact_request','task_result_notice','task_triage_notice','work_task_notify','work_task_review_notify']);
+    assert.deepStrictEqual([...nc.PURPOSE_LIST].sort(), ['confirm_reissue','confirm_request','decision_objected','initiation_notice','leader_confirmation_notice','schedule_notice','task_assess_notice','task_confirm_request','task_lead_assess_notice','task_result_notice','task_triage_notice','work_task_notify','work_task_review_notify']);
     assert.deepStrictEqual([...nc.REF_TYPE_LIST].sort(), ['confirm_revision','notice','package_version','task_confirm_round','task_review_submission','work_task']);
 
     assert.strictEqual(nc.ROUTES.initiation(7, 4), '/Sys_Build.html?project=7&tab=plan&node=4&card=initiation-basis');

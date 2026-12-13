@@ -143,7 +143,7 @@ function defineCases(T) {
             assert.strictEqual(versions[0].attachments.length, 1, '第一版带书面附件');
             const latest = versions[1];
             assert.strictEqual(latest.attachments.length, 2, '补充弹窗默认沿用上一版附件，再加本次新传的一份');
-            await page.getByLabel('项目导航').getByRole('link', { name: '成员', exact: true }).click();
+            await page.getByLabel('项目导航').getByRole('link', { name: '成员与授权', exact: true }).click();
             await page.reload({ waitUntil: 'domcontentloaded' });
             await page.getByRole('heading', { name: '项目人员与授权链', exact: true }).waitFor();
             // 补选恢复：草稿里已有别的材料选择与其它快照字段，「选入最新立项依据」补选后必须全部保留，且不另建版本。
@@ -227,7 +227,7 @@ function defineCases(T) {
             await target('l3-card-reason', async () => {
                 await page.locator('.sbui-init-block').filter({ hasText: '暂不能发起立项确认：' }).filter({ hasText: party.name }).first().waitFor();
             });
-            await page.getByLabel('项目导航').getByRole('link', { name: '成员', exact: true }).click();
+            await page.getByLabel('项目导航').getByRole('link', { name: '成员与授权', exact: true }).click();
             await page.getByRole('heading', { name: '项目人员与授权链', exact: true }).waitFor();
         }],
         [READONLY, async (page) => {

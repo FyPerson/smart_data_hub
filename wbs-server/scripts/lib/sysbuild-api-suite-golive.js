@@ -1429,7 +1429,7 @@ const GOLIVE_MUTATIONS = [
   gm('待确认互斥的事实恒为空', [T_EXCL], 'packages.js', 'facts.otherPendingPackage = other ? other.type : null;', 'facts.otherPendingPackage = null;'),
   gm('结项包提交前置的事实恒为满足', [T_CPKG], 'packages.js', 'facts.closingNotReady = cf.notLive.length === 0', 'facts.closingNotReady = true || cf.notLive.length === 0'),
   // ── plan.js / projects.js：整体结项与重开 ──
-  gm('p_closing 收口不结项', [T_CLOSE], 'plan.js', "if (closing) {\n        const pr = await q.run(", "if (false) {\n        const pr = await q.run("),
+  gm('p_closing 收口不结项', [T_CLOSE], 'plan.js', "if (closing) {\n        const pr = await q.run(\"UPDATE sysbuild_projects SET status = 'closed', updated_at = datetime('now','localtime') WHERE id = ? AND status = 'active'\", [node.project_id]);\n        if (pr.changes === 0) throw stateError('项目状态已变化，请刷新后重试');", "if (false) {\n        const pr = await q.run(\"UPDATE sysbuild_projects SET status = 'closed', updated_at = datetime('now','localtime') WHERE id = ? AND status = 'active'\", [node.project_id]);\n        if (pr.changes === 0) throw stateError('项目状态已变化，请刷新后重试');"),
   gm('结项事件缺原因', [T_CLOSE], 'plan.js', "{ from: 'active', to: 'closed', reason: '整体验收结项节点收口' }", "{ from: 'active', to: 'closed' }"),
   gm('p_closing 收口前置：结项包不晚于上线事件也放行', [T_CLOSE], 'plan.js', 'if (cl.goliveNewer.length > 0) {', 'if (false) {'),
   gm('已结项重开不退回 p_closing', [T_CLOSE], 'projects.js', "if (from === 'closed' && to === 'active') {", 'if (false) {'),

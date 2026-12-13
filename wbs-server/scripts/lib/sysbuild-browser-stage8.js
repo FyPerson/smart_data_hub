@@ -82,7 +82,7 @@ function defineCases(T) {
                 await visit(page, '#project=' + pid);
                 const plan = await api(people.pm, 'GET', '/projects/' + pid + '/plan');
                 const node = plan.nodes.find((n) => n.template_key === 'p_overall');
-                await page.getByRole('link', { name: '全部记录', exact: true }).click();
+                await page.getByRole('link', { name: '项目记录', exact: true }).click();
                 await page.getByRole('link', { name: '材料版本', exact: true }).click();
                 await page.getByRole('button', { name: '建立候选材料', exact: true }).click();
                 await dialog.getByLabel(/^所属节点/).selectOption(String(node.id));
@@ -104,7 +104,7 @@ function defineCases(T) {
                 for (const n of plan.nodes) await api(people.pm, 'POST', '/nodes/' + n.id + '/schedule', { kind: 'plan', planned_start: '2026-11-02', planned_end: '2026-11-30' }, 201);
                 await page.getByRole('button', { name: '关闭抽屉', exact: true }).click();
                 // R1：「对方确认」现在是左栏「项目视图」里的直达入口（全部记录页里的同名入口并存，所以限定在左栏）。
-                await page.getByLabel('项目导航').getByRole('link', { name: '对方确认', exact: true }).click();
+                await page.getByLabel('项目记录').getByRole('link', { name: '对方确认', exact: true }).click();
                 // C5：内容包页签没有「建立正式变更」入口（[packages-retired]）
                 await page.getByRole('heading', { name: '对方确认', exact: true }).waitFor();
                 assert.strictEqual(await page.getByRole('button', { name: '建立正式变更', exact: true }).count(), 0, '[packages-retired] 内容包页签不再有建立正式变更入口');
@@ -130,13 +130,12 @@ function defineCases(T) {
                 assert.deepStrictEqual(submitted.snapshot_json, saved.snapshot_json, '发起后保留已保存的正文与材料');
                 const tasks = await api(people.pm, 'GET', '/package-versions/' + versionId + '/confirm-tasks');
                 assert.deepStrictEqual(tasks.tasks.map((task) => task.current_revision.required_member_id), [role.delegateMember, secondParty.delegate.member_id, devParty.delegate.member_id]);
-                // R1「精简导航」：独立的「等我处理」待办页（#todo=…，含八类标题与顶部计数）整页取消（sysbuild-ui.js 路由表已无 todo / help），
-                //   原 [c6-todo-categories-retired] 保护的对象随之取消，该断言删除（没有任何变异指向它）；待我确认的入口改为项目页顶部的「当前推进焦点」横幅。
-                await visit(representative.page, '#project=' + pid);
-                await representative.page.getByText('当前推进焦点：1 项待你确认', { exact: true }).waitFor();
+                // 版本详情仅展示确认摘要，明确点开本人的确认全文才记浏览。
+                await visit(representative.page, '#project='+pid+'&tab=packages&version='+versionId);
+                await representative.page.getByRole('link',{name:'去确认（打开全文）→',exact:true}).waitFor();
                 assert.strictEqual(await representative.page.getByRole('link', { name: '待判定', exact: true }).count(), 0, '项目页不应再有「待判定」入口');
-                assert.strictEqual(await viewed(people.delegate.id, versionId), 0, '横幅不能预读确认任务');
-                await representative.page.getByRole('link', { name: '立即查阅确认 (1)', exact: true }).click();
+                assert.strictEqual(await viewed(people.delegate.id,versionId),0,'展示版本不能预读确认任务');
+                await representative.page.getByRole('link',{name:'去确认（打开全文）→',exact:true}).click();
                 await representative.page.getByRole('heading', { name: '需求与计划确认 · v1', exact: true }).waitFor();
                 assert.strictEqual(await viewed(people.delegate.id, versionId), 1);
                 await contains(representative.page, literal);
@@ -244,7 +243,7 @@ function defineCases(T) {
             await demand(pid, people.readonly);
             await visit(page, '#project=' + pid + '&tab=entries');
             assert.strictEqual(await page.getByRole('button', { name: '追加登记', exact: true }).count(), 0, '[readonly-entry] 只读不得出现登记按钮');
-            await page.getByRole('link', { name: '全部记录', exact: true }).click();
+            await page.getByRole('link', { name: '项目记录', exact: true }).click();
             await page.getByRole('link', { name: '材料版本', exact: true }).click();
             await page.getByRole('heading', { name: '材料版本与采纳依据', exact: true }).waitFor();
             assert.strictEqual(await page.getByRole('button', { name: '建立候选材料', exact: true }).count(), 0);
@@ -533,6 +532,8 @@ function defineCases(T) {
             assert.deepStrictEqual((await sql(env.dbPath, "SELECT id FROM sysbuild_send_intents WHERE project_id = ? AND status = 'failed'", [pid])).map((r) => r.id), [intent.id], '[前提] failed 意图恰为刚改的这一条');
             assert.strictEqual(before.failed_count, 1, '[count] 改成 failed 后失败计数应为 0 + 1');
             await visit(page, '#project=' + pid);
+            await page.getByRole('link',{name:'项目记录',exact:true}).click();
+            await page.getByRole('navigation',{name:'项目记录'}).waitFor();
             assert.strictEqual(await page.getByRole('link', { name: '通知处理', exact: true }).count(), 1, '[前提] PM 页面有「通知处理」入口');
             await page.getByRole('link', { name: '通知处理', exact: true }).click();
             await page.getByRole('heading', { name: '通知发送', exact: true }).waitFor();
@@ -587,6 +588,8 @@ function defineCases(T) {
                 await ro.page.locator('#sbuiView[aria-busy="false"]').waitFor();
                 // 先证明只读用户已加载出该项目（标题可见），再断言入口不存在，否则加载失败也会误绿（codex 102 L1）
                 await ro.page.getByRole('heading', { name: '排期交接_' + suffix, exact: true }).waitFor();
+                await ro.page.getByRole('link',{name:'项目记录',exact:true}).click();
+                await ro.page.getByRole('navigation',{name:'项目记录'}).waitFor();
                 assert.strictEqual(await ro.page.getByRole('link', { name: '通知处理', exact: true }).count(), 0);
             } finally { await ro.context.close(); }
             } finally {

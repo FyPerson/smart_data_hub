@@ -639,23 +639,45 @@ const OBJECT_OPS = Object.freeze({
     can: (identity) => canActAsPm(identity) || !!(!identity.isReadonly && identity.isMember),
     state: (t) => t.hasActiveStage === true ? null : '项目没有进行中的阶段，前期信息请保存在已有文字说明中',
   }),
-  task_assign: Object.freeze({
+  task_judge: Object.freeze({
     can: canActAsPm,
-    state: t => ['unassigned', 'todo', 'returned', 'rework'].includes(t.taskStatus) && t.scopeImpact !== 'decrease'
-      ? null : '当前办理状态不能改派',
+    state: t => t.taskStatus === 'pm_pending' ? null : '任务当前不在待 PM 处理环节',
   }),
-  task_classify: Object.freeze({
+  task_assess: Object.freeze({
+    can: (identity, project, t) => !identity.isReadonly && t.holderId != null &&
+      (identity.userId === t.holderId || canProxyAsSuperAdmin(identity)),
+    state: t => ['dev_review','lead_review'].includes(t.taskStatus) ? null : '任务当前不在开发评估环节',
+  }),
+  task_pm_review: Object.freeze({
     can: canActAsPm,
-    state: t => ['scope_removed','withdrawn'].includes(t.closeKind) ? '已结束的任务不能再定性' : null,
+    state: t => t.taskStatus === 'pm_review' ? null : '任务当前不在 PM 复核环节',
+  }),
+  task_recall: Object.freeze({
+    can: canActAsPm,
+    state: t => ['dev_review','lead_review','todo','rework'].includes(t.taskStatus) ? null : '当前状态不能收回',
+  }),
+  task_reopen: Object.freeze({
+    can: canActAsPm,
+    state: t => t.taskStatus !== 'closed' || t.closeKind !== 'disposition' ? '只有按处理去向关闭的任务可以重开'
+      : !t.canReopenNode ? '所属阶段已结束或为正式上线里程碑，请另建任务' : null,
+  }),
+  task_assign: Object.freeze({
+    can: (identity, project, t) => canActAsPm(identity) || (!identity.isReadonly && t.isDeveloper),
+    state: t => ['dev_review','todo','rework'].includes(t.taskStatus) && t.route === 'dev' ? null : '当前办理状态不能改派',
   }),
   task_confirm_decide: Object.freeze({
     can: (identity, project, t) => t.ownVote === true || canProxyAsSuperAdmin(identity),
-    state: t => t.roundStatus !== 'pending' || t.voteStatus !== 'pending' ? '本轮或本部门已完成表态' :
-      !t.scopeCurrent ? '生效范围已变化，请 PM 重新发起确认' : !t.hasOwner ? '本部门尚无现任负责人' : null,
+    state: t => t.taskStatus !== 'confirming' || t.roundMode !== 'confirm' || t.roundStatus !== 'pending' || t.voteStatus !== 'pending'
+      ? '本轮或本部门已完成表态' : !t.scopeCurrent ? '生效范围已变化，请 PM 重新处理' : !t.hasOwner ? '本部门尚无现任负责人' : null,
   }),
-  task_confirm_restart: Object.freeze({
+  task_arbitrate: Object.freeze({
+    can: (identity, project, t) => t.ownVote === true || canProxyAsSuperAdmin(identity),
+    state: t => t.taskStatus !== 'confirming' || t.roundMode !== 'arbitration' || t.roundStatus !== 'pending'
+      ? '当前没有待拍板的轮次' : !t.hasOwner ? '归属需求部门尚无现任负责人' : null,
+  }),
+  task_confirm_withdraw: Object.freeze({
     can: canActAsPm,
-    state: t => t.roundStatus === 'pending' ? null : '只有待确认轮次可以重新发起',
+    state: t => t.taskStatus === 'confirming' && t.roundStatus === 'pending' ? null : '只有待表态轮次可以撤回',
   }),
   confirm_manual_notify: Object.freeze({ can:canActAsPm, state:t=>t.blocker || null }),
   schedule_manual_notify: Object.freeze({ can:canActAsPm, state:t=>t.blocker || null }),
@@ -664,29 +686,24 @@ const OBJECT_OPS = Object.freeze({
     state:t=>t.blocker || null,
   }),
   task_notify_triage: Object.freeze({
-    // 补充方案 F4：已交回时，交回的原办理人也可提醒 PM
-    can:(identity,project,t)=>!identity.isReadonly && (identity.userId === t.creatorUserId || canProxyAsSuperAdmin(identity)
-      || (t.taskStatus === 'returned' && identity.userId === t.assigneeUserId)),
-    state:t=>t.notifyEligible ? null : '当前无需提醒 PM 定性',
+    can: (id,p,t) => !id.isReadonly && (t.handoff || id.userId === t.creatorUserId || canProxyAsSuperAdmin(id)),
+    state: t => t.notifyEligible ? null : '当前无需提醒 PM',
   }),
-  task_notify_impact: Object.freeze({ can:canActAsPm, state:t=>t.notifyEligible ? null : '当前无需提醒填报影响' }),
-  task_notify_impact_ready: Object.freeze({
-    can:(identity,project,t)=>!identity.isReadonly && (identity.userId === t.assigneeUserId || t.isDeveloper),
-    state:t=>t.notifyEligible ? null : '当前无需提醒 PM 查看影响',
+  task_notify_assess: Object.freeze({
+    can: (id,p,t) => !id.isReadonly && (canActAsPm(id) || t.isDeveloper || t.handoff),
+    state: t => t.notifyEligible ? null : '当前无需提醒开发人员评估',
+  }),
+  task_notify_lead_assess: Object.freeze({
+    can: (id,p,t) => !id.isReadonly && (canActAsPm(id) || t.handoff || id.userId === t.assigneeUserId),
+    state: t => t.notifyEligible ? null : '当前无需提醒开发方负责人评估',
   }),
   task_notify_confirm: Object.freeze({
-    can:(identity,project,t)=>canActAsPm(identity) || (!identity.isReadonly && identity.userId === t.reporterUserId),
-    state:t=>t.notifyEligible ? null : '当前无需提醒需求部门确认',
+    can: (id,p,t) => canActAsPm(id) || t.handoff || (!id.isReadonly && id.userId === t.creatorUserId),
+    state: t => t.notifyEligible ? null : '当前无需提醒需求部门',
   }),
-  task_notify_result: Object.freeze({ can:canActAsPm, state:t=>t.notifyEligible ? null : '当前无需提醒提出人' }),
-  // 补充方案 F8：确认轮次出结论（同意 / 否决）后告知 PM——作出结论那次表态的人（含平台管理员代办）可发
-  task_notify_confirm_result: Object.freeze({
-    can:(identity,project,t)=>!identity.isReadonly && (identity.userId === t.roundConcluderId || canProxyAsSuperAdmin(identity)),
-    state:t=>t.notifyEligible ? null : '当前无需告知 PM 确认结果',
-  }),
-  task_impact: Object.freeze({
-    can: (identity, project, t) => !identity.isReadonly && (canActAsPm(identity) || t.isDeveloper || (identity.isMember && identity.userId === t.assigneeUserId)),
-    state: t => t.scopeImpact === 'decrease' || ['closed','na'].includes(t.taskStatus) ? '当前任务不能填报影响' : null,
+  task_notify_result: Object.freeze({
+    can: (id,p,t) => canActAsPm(id) || t.handoff,
+    state: t => t.notifyEligible ? null : '当前无需提醒提出人',
   }),
   task_return: Object.freeze({
     can: (identity, project, t) => !identity.isReadonly && (identity.isMember || identity.isPm) && identity.userId === t.assigneeUserId,
@@ -694,48 +711,33 @@ const OBJECT_OPS = Object.freeze({
   }),
   task_withdraw: Object.freeze({
     can: (identity, project, t) => canActAsPm(identity) || (!identity.isReadonly && identity.isMember && identity.userId === t.creatorUserId),
-    state: t => ['unassigned', 'todo', 'returned', 'in_review', 'rework', 'na'].includes(t.taskStatus) ||
-      (t.taskStatus === 'closed' && t.closeKind === 'disposition') ? null : '已完成、已撤销或已移出范围的任务不能撤销',
+    state: t => ['done','closed'].includes(t.taskStatus) ? '已结束的任务不能撤销' : null,
   }),
   work_task_notify: Object.freeze({
-    can: (identity, project, t) => canActAsPm(identity) || (canRegisterEntry(identity) && Number(identity.userId) === Number(t.creatorUserId)),
-    state: (t) => ['todo','rework'].includes(t.taskStatus) ? null : '只有待办任务可以发送钉钉通知',
+    can: (identity, project, t) => t.handoff || canActAsPm(identity) || (canRegisterEntry(identity) && Number(identity.userId) === Number(t.creatorUserId)),
+    state: t => ['todo','rework'].includes(t.taskStatus) && !t.selfRecipient ? null : '当前无需提醒办理',
   }),
-  // 办理任务（用户 12-02 Q2）：PM（含平台管理员）或任务办理人（非只读成员）。办理人只能「提交复核」或「取消」，**不能直接标完成**——直接完成见下面的 work_task_complete。
-  //   本动作覆盖：取消（/result 的 status = cancelled）、提交复核、发复核提醒；读接口 actions.write_result / submit_review / notify_review / cancel 都读它。
   work_task_result: Object.freeze({
     can: (identity, project, t) => canActAsPm(identity) || (!identity.isReadonly && identity.isMember && identity.userId === t.assigneeUserId),
     state: (t) => ['todo','rework'].includes(t.taskStatus) ? null : '当前状态不能提交验收',
   }),
   task_notify_review: Object.freeze({
-    can: (identity, project, t) => canActAsPm(identity) || (!identity.isReadonly && identity.isMember && identity.userId === t.assigneeUserId),
+    can: (identity, project, t) => t.handoff || canActAsPm(identity) || (!identity.isReadonly && identity.isMember && identity.userId === t.assigneeUserId),
     state: (t) => t.taskStatus === 'in_review' ? null : '只有待验收的任务可以提醒提出人验收',
   }),
   // 直接标完成（/result 的 status = done，不经复核）：只有 PM（含平台管理员）；办理人（含复核被退回后）调用 403。
   work_task_complete: Object.freeze({
-    can: (identity) => canActAsPm(identity),
-    state: (t) => ['todo','returned','in_review','rework'].includes(t.taskStatus) && (!t.disposition || t.disposition === 'now') ? null : '当前任务无法直接标为完成',
+    can: canActAsPm,
+    state: t => ['todo','in_review','rework'].includes(t.taskStatus) ? null : '当前任务无法直接标为完成',
   }),
-  // 复核任务（补充方案 F12，用户 12-10）：只有提出人（t.creatorUserId）可验收，不要求是项目成员或 PM，提出人是平台管理员时同样可以；其他人（含 PM、需求方其他成员）都不能。
-  //   自批检查放在只读否决之后、其余判定之前：本人是任务办理人，或本人就是本轮提交事件的操作人 → 否（提出人也一样）。
-  //   t.submissionOperatorId：本轮（最新）提交事件的操作人；没有提交时为 null，事实没取到（undefined）一律 fail-closed 拒绝。
-  //   t = { taskStatus, assigneeUserId, creatorUserId, submissionOperatorId, reviewStatus }；读接口 actions.review 与写端点、复核提醒收件人资格同一条。
   work_task_review: Object.freeze({
     can: (identity, project, t) => {
-      if (identity.isReadonly) return false;
-      if (t.submissionOperatorId === undefined) return false;
-      const uid = Number(identity.userId);
-      if (Number(t.assigneeUserId) === uid) return false;
-      if (t.submissionOperatorId !== null && Number(t.submissionOperatorId) === uid) return false;
-      // 补充方案 F12（用户 12-10）：只有提出人验收，提出人是平台管理员时同样可验收；PM、平台管理员与需求方其他成员作为非提出人都不能代验收（PM 仍可「直接标为完成」收尾）。
-      return t.creatorUserId !== undefined && Number(t.creatorUserId) === uid;
+      if (identity.isReadonly || !t.submissionOperatorId) return false;
+      if (identity.userId === t.assigneeUserId || identity.userId === t.submissionOperatorId) return false;
+      return t.acceptorId ? identity.userId === t.acceptorId : canProxyAsSuperAdmin(identity);
     },
-    state: (t) => {
-      if (t.taskStatus !== 'in_review') return '当前没有待验收的任务';
-      return t.reviewStatus === 'submitted' ? null : '当前没有待验收的自测提交，请刷新后查看';
-    },
+    state: t => t.taskStatus === 'in_review' && t.reviewStatus === 'submitted' ? null : '当前没有待验收的自测提交',
   }),
-  // 维护固定测试环境地址（298 M1 / 用户 12-02 Q1）：PM（含平台管理员）或非只读的开发方成员；普通 admin 角色账号不算。t = { memberSide }。
   test_env_update: Object.freeze({
     can: (identity, project, t) => !identity.isReadonly && !!(canActAsPm(identity) || (identity.isMember && t.memberSide === 'dev')),
     state: noStateLimit,
@@ -837,19 +839,22 @@ const OP_KIND = Object.freeze({
   entry_create_supplement: 'register_supplement',
   work_task_create: 'maintain',
   task_assign: 'maintain',
-  task_classify: 'maintain',
-  task_confirm_decide: 'accept',
-  task_confirm_restart: 'maintain',
+  task_judge: 'maintain',
+  task_assess: 'maintain',
+  task_pm_review: 'maintain',
+  task_recall: 'maintain',
+  task_reopen: 'maintain',
+  task_confirm_decide: 'maintain',
+  task_arbitrate: 'maintain',
+  task_confirm_withdraw: 'maintain',
   confirm_manual_notify: 'resolve',
   schedule_manual_notify: 'resolve',
   notify_objection_pm: 'accept',
   task_notify_triage: 'maintain',
-  task_notify_impact: 'maintain',
-  task_notify_impact_ready: 'maintain',
+  task_notify_assess: 'maintain',
+  task_notify_lead_assess: 'maintain',
   task_notify_confirm: 'maintain',
   task_notify_result: 'maintain',
-  task_notify_confirm_result: 'maintain',
-  task_impact: 'maintain',
   task_return: 'maintain',
   task_withdraw: 'maintain',
   work_task_notify: 'maintain',

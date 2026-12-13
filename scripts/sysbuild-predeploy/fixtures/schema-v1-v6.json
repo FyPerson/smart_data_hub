@@ -742,6 +742,56 @@
       "type": "index",
       "name": "uq_sysbuild_cut_approvals_party",
       "sql": "CREATE UNIQUE INDEX IF NOT EXISTS uq_sysbuild_cut_approvals_party ON sysbuild_cut_approvals(opinion_id, party_id)"
+    },
+    {
+      "type": "table",
+      "name": "sysbuild_attachment_bindings",
+      "sql": "CREATE TABLE IF NOT EXISTS sysbuild_attachment_bindings (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    attachment_id INTEGER NOT NULL UNIQUE,\n    owner_type TEXT NOT NULL CHECK (owner_type IN ('entry','material_version','golive_event','schedule_record','package_version','work_task','task_impact')),\n    owner_id INTEGER NOT NULL,\n    bound_by INTEGER NOT NULL,\n    bound_at DATETIME NOT NULL DEFAULT (datetime('now','localtime'))\n  )"
+    },
+    {
+      "type": "table",
+      "name": "sysbuild_attachment_refs",
+      "sql": "CREATE TABLE IF NOT EXISTS sysbuild_attachment_refs (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    project_id INTEGER NOT NULL,\n    attachment_id INTEGER NOT NULL,\n    owner_type TEXT NOT NULL CHECK (owner_type IN ('entry','material_version','golive_event','schedule_record','package_version','work_task','task_impact')),\n    owner_id INTEGER NOT NULL,\n    ref_by INTEGER NOT NULL,\n    created_at DATETIME NOT NULL DEFAULT (datetime('now','localtime'))\n  )"
+    },
+    {
+      "type": "table",
+      "name": "sysbuild_tasks",
+      "sql": "CREATE TABLE IF NOT EXISTS sysbuild_tasks (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    project_id INTEGER NOT NULL,\n    node_id INTEGER NOT NULL,\n    title TEXT NOT NULL CHECK (length(trim(title)) > 0),\n    body TEXT,\n    created_by INTEGER NOT NULL,\n    created_at DATETIME NOT NULL DEFAULT (datetime('now','localtime')),\n    updated_at DATETIME NOT NULL DEFAULT (datetime('now','localtime')),\n    rev INTEGER NOT NULL DEFAULT 1 CHECK (typeof(rev) = 'integer' AND rev >= 1),\n    handle_status TEXT NOT NULL CHECK (handle_status IN ('unassigned','todo','returned','in_review','rework','done','closed','na')),\n    assignee_user_id INTEGER,\n    prior_assignee_user_id INTEGER,\n    planned_on TEXT CHECK (planned_on IS NULL OR (planned_on GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND date(planned_on,'+0 days') IS NOT NULL AND date(planned_on,'+0 days') = planned_on AND planned_on BETWEEN '2000-01-01' AND '2099-12-31')),\n    close_kind TEXT CHECK (close_kind IS NULL OR close_kind IN ('disposition','withdrawn','scope_removed')),\n    result_text TEXT,\n    resolved_by INTEGER,\n    resolved_at DATETIME,\n    kind TEXT CHECK (kind IS NULL OR kind IN ('bug','feature','improvement','config')),\n    scope_impact TEXT CHECK (scope_impact IS NULL OR scope_impact IN ('in_scope','increase','decrease')),\n    disposition TEXT CHECK (disposition IS NULL OR disposition IN ('now','next','no','answered')),\n    disposition_text TEXT,\n    classified_by INTEGER,\n    classified_at DATETIME,\n    work_hours REAL CHECK (work_hours IS NULL OR (typeof(work_hours) = 'real' AND work_hours BETWEEN 0 AND 100000)),\n    delay_node_id INTEGER,\n    delay_days INTEGER CHECK (delay_days IS NULL OR (typeof(delay_days) = 'integer' AND delay_days BETWEEN 1 AND 3650)),\n    impact_by INTEGER,\n    impact_at DATETIME,\n    CHECK ((delay_node_id IS NULL) = (delay_days IS NULL)),\n    CHECK (handle_status NOT IN ('todo','returned','in_review','rework') OR assignee_user_id IS NOT NULL),\n    CHECK (handle_status <> 'unassigned' OR assignee_user_id IS NULL),\n    CHECK (handle_status <> 'na' OR (assignee_user_id IS NULL AND scope_impact IS 'decrease')),\n    CHECK (scope_impact IS NOT 'decrease' OR (delay_node_id IS NULL AND handle_status IN ('na','closed'))),\n    CHECK ((handle_status = 'closed') = (close_kind IS NOT NULL)),\n    CHECK ((handle_status IN ('done','closed')) = (resolved_by IS NOT NULL)),\n    CHECK ((resolved_by IS NULL) = (resolved_at IS NULL)),\n    CHECK (close_kind IS NOT 'disposition' OR (disposition IS NOT NULL AND disposition IN ('next','no','answered'))),\n    CHECK (close_kind IS NOT 'scope_removed' OR scope_impact IS 'decrease'),\n    CHECK ((disposition IS NULL) = (classified_by IS NULL)),\n    CHECK ((classified_by IS NULL) = (classified_at IS NULL)),\n    CHECK (disposition NOT IN ('no','answered') OR length(trim(coalesce(disposition_text,''))) > 0),\n    CHECK (disposition NOT IN ('now','next','no') OR (kind IS NOT NULL AND scope_impact IS NOT NULL)),\n    CHECK (handle_status <> 'done' OR disposition IS NULL OR disposition = 'now')\n  )"
+    },
+    {
+      "type": "table",
+      "name": "sysbuild_task_confirm_rounds",
+      "sql": "CREATE TABLE IF NOT EXISTS sysbuild_task_confirm_rounds (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    project_id INTEGER NOT NULL,\n    task_id INTEGER NOT NULL,\n    round_no INTEGER NOT NULL CHECK (typeof(round_no) = 'integer' AND round_no >= 1),\n    mode TEXT NOT NULL CHECK (mode IN ('confirm','record')),\n    status TEXT NOT NULL CHECK (status IN ('pending','agreed','declined','voided','recorded')),\n    scope_impact TEXT NOT NULL CHECK (scope_impact IN ('in_scope','increase','decrease')),\n    delay_node_id INTEGER,\n    delay_days INTEGER CHECK (delay_days IS NULL OR (typeof(delay_days) = 'integer' AND delay_days BETWEEN 1 AND 3650)),\n    scope_version_id INTEGER,\n    created_by INTEGER NOT NULL,\n    created_at DATETIME NOT NULL DEFAULT (datetime('now','localtime')),\n    closed_at DATETIME,\n    close_reason TEXT,\n    CHECK ((mode = 'record') = (status = 'recorded')),\n    CHECK ((mode = 'record') = (scope_version_id IS NULL)),\n    CHECK ((delay_node_id IS NULL) = (delay_days IS NULL)),\n    CHECK ((status = 'pending') = (closed_at IS NULL))\n  )"
+    },
+    {
+      "type": "table",
+      "name": "sysbuild_task_confirm_votes",
+      "sql": "CREATE TABLE IF NOT EXISTS sysbuild_task_confirm_votes (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    project_id INTEGER NOT NULL,\n    round_id INTEGER NOT NULL,\n    party_id INTEGER NOT NULL,\n    party_name TEXT NOT NULL CHECK (length(trim(party_name)) > 0),\n    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','agree','object')),\n    decided_by INTEGER,\n    delegation_id INTEGER,\n    decision_text TEXT,\n    decided_at DATETIME,\n    created_at DATETIME NOT NULL DEFAULT (datetime('now','localtime')),\n    CHECK ((status = 'pending' AND decided_by IS NULL AND delegation_id IS NULL AND decision_text IS NULL AND decided_at IS NULL)\n      OR (status <> 'pending' AND decided_by IS NOT NULL AND delegation_id IS NOT NULL AND decided_at IS NOT NULL))\n  )"
+    },
+    {
+      "type": "index",
+      "name": "idx_sysbuild_tasks_project_status",
+      "sql": "CREATE INDEX IF NOT EXISTS idx_sysbuild_tasks_project_status ON sysbuild_tasks(project_id, handle_status, id)"
+    },
+    {
+      "type": "index",
+      "name": "idx_sysbuild_tasks_disposition",
+      "sql": "CREATE INDEX IF NOT EXISTS idx_sysbuild_tasks_disposition ON sysbuild_tasks(project_id, disposition, id)"
+    },
+    {
+      "type": "index",
+      "name": "uq_sysbuild_task_round_no",
+      "sql": "CREATE UNIQUE INDEX IF NOT EXISTS uq_sysbuild_task_round_no ON sysbuild_task_confirm_rounds(task_id, round_no)"
+    },
+    {
+      "type": "index",
+      "name": "uq_sysbuild_task_pending_round",
+      "sql": "CREATE UNIQUE INDEX IF NOT EXISTS uq_sysbuild_task_pending_round ON sysbuild_task_confirm_rounds(task_id) WHERE status = 'pending'"
+    },
+    {
+      "type": "index",
+      "name": "uq_sysbuild_task_vote_party",
+      "sql": "CREATE UNIQUE INDEX IF NOT EXISTS uq_sysbuild_task_vote_party ON sysbuild_task_confirm_votes(round_id, party_id)"
     }
   ],
   "versions": [
@@ -1731,6 +1781,105 @@
         145,
         146,
         147
+      ]
+    },
+    {
+      "version": 10,
+      "knownCommit": "sysbuild-v10",
+      "commit": "f88d44b8b4f8b4478b5b2dd6df115d0628599dd5",
+      "schemaBlobSha1": "b486900d1e8f5d7807bbee04d7f1cd3ecb50b727",
+      "schemaSourceSha256": "0336f721a925d7a4d25aaa9aebcf10ed8acd2e60f2fb7d6349b38fb50e6c83b4",
+      "digest": "b12e602a52f7d2f7ec142a75ef28b57c429ff055bf79615482d0fddb340ceb9d",
+      "objectCount": 87,
+      "tableCount": 32,
+      "objectRefs": [
+        117,
+        1,
+        134,
+        135,
+        136,
+        119,
+        7,
+        120,
+        121,
+        99,
+        15,
+        16,
+        122,
+        123,
+        124,
+        22,
+        125,
+        126,
+        127,
+        128,
+        27,
+        30,
+        148,
+        149,
+        131,
+        36,
+        37,
+        38,
+        39,
+        150,
+        151,
+        152,
+        40,
+        41,
+        42,
+        43,
+        44,
+        45,
+        46,
+        47,
+        48,
+        49,
+        51,
+        52,
+        53,
+        54,
+        55,
+        56,
+        60,
+        102,
+        132,
+        61,
+        62,
+        63,
+        104,
+        65,
+        66,
+        67,
+        68,
+        71,
+        73,
+        74,
+        75,
+        76,
+        77,
+        133,
+        78,
+        79,
+        80,
+        81,
+        82,
+        85,
+        86,
+        105,
+        106,
+        87,
+        88,
+        94,
+        95,
+        96,
+        97,
+        153,
+        145,
+        154,
+        155,
+        156,
+        157
       ]
     }
   ]

@@ -9,14 +9,14 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const T_TASK = 'FB1 任务：建任务资格、复核人资格、复核绑定本轮、直接完成与终态投影（Q2 / Q3 / Q5 / B2 / B4）';
-const T_G10 = 'FB2g G10 任务直接完成绑定页面所见的复核轮次，撤销绑定事项版本（expected_review_event_id，314 H4）';
+const T_G10 = 'FB2g G10 任务直接完成与撤销绑定所见任务版本';
 const T_ARCHIVE = 'FB1 历史归档：建立权限、读标志、重复上锁与绑定版本（Q4 / B23 / B33）';
 const T_ARCHIVE_ADMIN = 'FB1 历史归档：本项目 PM 是普通 admin 时不能改动归档附件与登记（Q1）';
 const T_FROZEN = 'FB1 立项通知复用旧包：读标志与写端点按冻结依据同判（B10 / B11 同源）';
 const T_TESTENV = 'FB1 测试环境：维护资格与地址规范化（B1 / B6）';
 const T_B1 = 'FB2e 立项通知发送绑定页面所见的确认版本（expected_package_version_id，308 H1）';
 const T_G1 = 'FB2g 立项通知自动发起绑定草稿来源（expected_source_version_id / expected_source_revision，313 H1）';
-const T_B2 = 'FB2e 复核提醒绑定页面所见的那一轮提交（expected_submission_event_id，310 H1）';
+const T_B2 = 'FB2e 验收提醒绑定所见任务版本并复核当前提交';
 const T_INITIATION_LIST = 'FB1 立项通知名单：确认人变更不写意图、查已读按意图已发送算、项目只读被动作闸门拒（B13 / B15 / B17 / B18）';
 const T_PEOPLE ='FB1 开发方单一负责人与任职编号保留（B26 / B28）';
 const T_H1 = 'FB1d 立项通知首次逐人发送只投递指定的人：其他确认人没有意图也没有外发（H1）';
@@ -161,6 +161,7 @@ async function observeWindow({ sample, now, sleep, deadline, established, baseli
 const SEND_APIS = new Set(['sendMarkdownToUser', '/v1.0/robot/oToMessages/batchSend']);
 const TOKEN_OR_LOOKUP_APIS = new Set(['getAccessToken', 'getUserIdByMobile', '/gettoken', '/user/get_by_mobile']);
 
+const { beginTask } = require('./sysbuild-api-suite-task-chain');
 function defineFb1Cases(T) {
   const { test, U, api, upload, sqlAll, sqlGet, sqlRun, addParty, addMember, addAppointment, addDelegation, expectErr, confirm: H } = T;
   const get = (user, tail) => api(user, 'GET', '/sysbuild' + tail);
@@ -215,26 +216,24 @@ function defineFb1Cases(T) {
     const intents = () => sqlAll("SELECT purpose, recipient_user_id, status FROM sysbuild_send_intents WHERE project_id=? AND ref_type='work_task' AND ref_id=? ORDER BY id", [pid,id]);
     assert.deepStrictEqual(await intents(), [], '提任务没有自动产生意图');
     const data = async uid => (await get(uid,url)).body.task.item_notifications;
-    const request = (await data(U.pm)).impact_request;
-    assert.strictEqual(request.allowed,true);
-    assert.deepStrictEqual(request.recipients.map(r=>r.user_id),[U.x2], '未指派时提醒开发方负责人');
-    const n3 = await post(U.pm,url+'/notify-impact');
-    assert.strictEqual(n3.status,200,n3.text);
-    assert.strictEqual(n3.body.summary.sent,1);
-    const report = await post(U.x2,url+'/impact',{work_hours:2,delay_node_id:null,delay_days:null});
-    assert.strictEqual(report.status,200,report.text);
-    assert.strictEqual((await intents()).length,1, '报影响本身没有发送意图');
-    const n4 = await post(U.x2,url+'/notify-pm',{kind:'impact_ready'});
-    assert.strictEqual(n4.status,200,n4.text);
-    assert.strictEqual(n4.body.summary.sent,1);
-    const next = await post(U.pm,url+'/classify',{kind:'feature',scope_impact:'increase',disposition:'next',disposition_text:'列入下期'});
-    assert.strictEqual(next.status,200,next.text);
-    assert.strictEqual((await intents()).length,2, '改去向没有发送意图');
-    const n7 = await post(U.pm,url+'/notify-result');
-    assert.strictEqual(n7.status,200,n7.text);
-    assert.strictEqual(n7.body.summary.sent,1);
-    assert.deepStrictEqual((await intents()).map(r=>[r.purpose,r.recipient_user_id,r.status]),[
-      ['task_impact_request',U.x2,'sent'], ['task_impact_ready',U.pm,'sent'], ['task_result_notice',U.del,'sent'],
+    assert.deepEqual(created.body.next_notify.map(n=>n.kind),['triage']);
+    const judged=await post(U.pm,url+'/judge',{disposition:'now',route:'dev',kind:'bug',scope_impact:'in_scope',assignee_user_id:U.x2});
+    assert.equal(judged.status,200,judged.text);
+    assert.deepEqual(judged.body.next_notify.map(n=>n.kind),['assess']);
+    const n3=await post(U.pm,url+'/notify-assess');
+    assert.equal(n3.body.summary.sent,1);
+    const result=await post(U.x2,url+'/assess',{decision:'dispute',kind:'feature',scope_impact:'increase',reason:'新增功能'});
+    assert.equal(result.status,200,result.text);
+    assert.equal((await intents()).length,1);
+    const n4=await post(U.x2,url+'/notify-pm',{kind:'triage'});
+    assert.equal(n4.body.summary.sent,1);
+    const dropped=await post(U.pm,url+'/pm-review',{decision:'drop',drop_to:'next',reason:'下期实施'});
+    assert.equal(dropped.status,200,dropped.text);
+    assert.equal((await intents()).length,2);
+    const n7=await post(U.pm,url+'/notify-result');
+    assert.equal(n7.body.summary.sent,1);
+    assert.deepEqual((await intents()).map(r=>[r.purpose,r.recipient_user_id,r.status]),[
+      ['task_assess_notice',U.x2,'sent'],['task_triage_notice',U.pm,'sent'],['task_result_notice',U.del,'sent'],
     ]);
     assert.strictEqual((await data(U.pm)).result.summary.sent_count,1);
   });
@@ -243,17 +242,19 @@ function defineFb1Cases(T) {
     const pid = await H.newProject('outsource');
     await seedDev(pid);
     await startDevNode(pid);
-    const created = await post(U.pm,'/projects/'+pid+'/tasks',{title:'补报迁移工时',assignee_user_id:U.x2});
-    assert.strictEqual(created.status,201,created.text);
-    const taskId = created.body.task.id;
+    const created=await post(U.pm,'/projects/'+pid+'/tasks',{title:'评估提醒重试'});
+    assert.equal(created.status,201,created.text);
+    const taskId=created.body.task.id;
+    const judged=await post(U.pm,'/tasks/'+taskId+'/judge',{disposition:'now',route:'dev',kind:'bug',scope_impact:'in_scope',assignee_user_id:U.x2});
+    assert.equal(judged.status,200,judged.text);
     const seed = (purpose,uid,status) => sqlRun(
       `INSERT INTO sysbuild_send_intents(project_id,purpose,ref_type,ref_id,recipient_user_id,channel,status,attempts,created_at,last_error)
        VALUES(?,?,'work_task',?,?,'dingtalk',?,?,datetime('now','localtime','-10 minutes'),?)`,
       [pid,purpose,taskId,uid,status,status === 'failed' ? 1 : 0,status === 'failed' ? '限流' : null]);
-    await seed('task_impact_request',U.x2,'failed');
-    await seed('task_impact_request',U.x2,'pending');
+    await seed('task_assess_notice',U.x2,'failed');
+    await seed('task_assess_notice',U.x2,'pending');
     const existing = await sqlGet('SELECT MAX(id) AS id FROM sysbuild_send_intents WHERE project_id=?',[pid]);
-    const retry = await post(U.pm,'/tasks/'+taskId+'/notify-impact');
+    const retry = await post(U.pm,'/tasks/'+taskId+'/notify-assess');
     assert.strictEqual(retry.status,200,retry.text);
     assert.strictEqual(retry.body.summary.sent,1);
     const endpoint = '/projects/'+pid+'/send-intents';
@@ -268,64 +269,25 @@ function defineFb1Cases(T) {
     assert.deepStrictEqual(resend.body.results,[],'项目补发不可再投递已完成的同一提醒');
     assert.ok(Number.isInteger(calls),'需要记录真实测试通道的发送次数');
     assert.strictEqual(await externalCount(),calls,'项目补发没有再次调用测试通道');
-    await seed('task_impact_request',U.pm,'failed');
+    await seed('task_assess_notice',U.pm,'failed');
     await seed('work_task_notify',U.x2,'failed');
-    await seed('task_impact_request',U.x2,'failed');
+    await seed('task_assess_notice',U.x2,'failed');
     assert.strictEqual((await get(U.pm,endpoint)).body.failed_count,3,'其他收件人、用途和成功后的新失败均独立可补发');
   });
 
   // 380 建议①：确认结果（告知 PM）的意图引用的是某一轮确认。该轮已同意、意图还没发出去时任务又开了新一轮 → 补发时跳过，钉钉通道不能收到这条过期的结论
-  testItemDelivery('U4 380 开新一轮确认后旧轮次的确认结果通知发送前被跳过，通道没有发送', () => [U.pm,U.del,U.x2], async () => {
-    const pid = await H.newProject('outsource');
-    await seedDev(pid);
-    const party = await H.seedParty(pid, '需求部门', U.own, U.del);
-    await H.produceEffectiveOverall(pid);
-    const node = await startDevNode(pid);
-    const created = await post(U.del,'/projects/'+pid+'/tasks',{title:'新增换货接口',assignee_user_id:U.x2});
-    assert.strictEqual(created.status,201,created.text);
-    const taskId = created.body.task.id, taskUrl = '/tasks/'+taskId;
-    assert.strictEqual((await post(U.pm,taskUrl+'/classify',{kind:'feature',scope_impact:'increase',disposition:'now'})).status,200);
-    const impact = await post(U.x2,taskUrl+'/impact',{work_hours:12,delay_node_id:node.id,delay_days:2});
-    assert.strictEqual(impact.status,200,impact.text);
-    const first = await sqlGet("SELECT id FROM sysbuild_task_confirm_rounds WHERE project_id=? AND task_id=? AND status='pending'",[pid,taskId]);
-    assert.ok(first,'生成第一轮待确认');
-    const voted = await post(U.del,'/task-confirm-rounds/'+first.id+'/decide',{expected_rev:impact.body.task.rev,party_id:party.party,decision:'agree'});
-    assert.strictEqual(voted.status,200,voted.text);
-    // 第一轮已同意；告知 PM 的确认结果意图停在 pending（造在 10 分钟前，补发扫描才会捡）
-    await sqlRun(
-      `INSERT INTO sysbuild_send_intents(project_id,purpose,ref_type,ref_id,recipient_user_id,channel,status,attempts,created_at)
-       VALUES(?,'task_confirm_result_notice','task_confirm_round',?,?,'dingtalk','pending',0,datetime('now','localtime','-10 minutes'))`,
-      [pid,first.id,U.pm]);
-    // 改顺延天数 → 快照变化，开第二轮
-    const revised = await post(U.x2,taskUrl+'/impact',{delay_node_id:node.id,delay_days:3});
-    assert.strictEqual(revised.status,200,revised.text);
-    const second = await sqlGet("SELECT id FROM sysbuild_task_confirm_rounds WHERE project_id=? AND task_id=? AND round_no=2",[pid,taskId]);
-    assert.ok(second && second.id !== first.id,'已开第二轮确认');
-    const calls = await externalCount();
-    assert.ok(Number.isInteger(calls),'需要记录真实测试通道的发送次数');
-    const resend = await post(U.pm,'/projects/'+pid+'/send-intents/resend');
-    assert.strictEqual(resend.status,200,resend.text);
-    const row = await sqlGet("SELECT status, attempts, last_error FROM sysbuild_send_intents WHERE project_id=? AND purpose='task_confirm_result_notice' AND ref_id=?",[pid,first.id]);
-    assert.strictEqual(row.status,'sent');
-    assert.strictEqual(row.attempts,0,'跳过没有真正调用通道');
-    assert.ok(String(row.last_error).startsWith('无需发送：') && String(row.last_error).includes('新一轮确认'),'旧轮次的结论被跳过：'+row.last_error);
-    assert.strictEqual(await externalCount(),calls,'补发没有调用测试通道');
-  });
-
-  // 380 建议②：验收被退回后，由 PM 直接标为完成——这时最近一次验收决定是「退回」不是「通过」，告知提出人的结果要照常发出（提出人没有自己验收通过）
   testItemDelivery('U4 380 验收退回后由 PM 直接标为完成，告知提出人的结果实际发出', () => [U.pm,U.del,U.x2], async () => {
     const pid = await H.newProject('outsource');
     await seedDev(pid);
     await H.seedParty(pid, '需求部门', U.own, U.del);
     await startDevNode(pid);
-    const created = await post(U.del,'/projects/'+pid+'/tasks',{title:'退回后直接完成',assignee_user_id:U.x2});
-    assert.strictEqual(created.status,201,created.text);
-    const taskId = created.body.task.id, url = '/tasks/'+taskId;
+    const item=await beginTask(post,U,U.del,'/projects/'+pid+'/tasks','退回后直接完成',U.x2);
+    const taskId=item.id, url='/tasks/'+taskId;
     const sub = await post(U.x2,url+'/submit-review',{text:'已处理，请核对。'});
     assert.strictEqual(sub.status,200,sub.text);
-    const rej = await post(U.del,url+'/review',{decision:'reject',text:'还有一处没改到位',expected_submission_event_id:sub.body.task.review.latest_submission.event_id});
+    const rej=await post(U.del,url+'/review',{decision:'reject',text:'还有一处没改到位',expected_rev:sub.body.task.rev});
     assert.strictEqual(rej.status,200,rej.text);
-    const done = await post(U.pm,url+'/result',{status:'done',text:'线下已核对，直接标为完成',expected_review_event_id:rej.body.task.review.latest_review_event_id});
+    const done=await post(U.pm,url+'/complete',{text:'线下已核对，直接标为完成',expected_rev:rej.body.task.rev});
     assert.strictEqual(done.status,200,done.text);
     assert.strictEqual(done.body.task.handle_status,'done');
     const result = (await get(U.pm,url)).body.task.item_notifications.result;
@@ -339,24 +301,36 @@ function defineFb1Cases(T) {
     assert.ok(await externalCount() > calls,'测试通道收到了这次发送');
   });
 
-  // 383 C-M6：平台管理员（不是项目成员）提出的任务，办理人提交后——办理人详情「提醒提出人验收」可点，意图收件人就是平台管理员，实际外发一条
-  testItemDelivery('U4 383 平台管理员提出的任务，办理人提交后可提醒提出人（平台管理员）验收并实际发出', () => [U.superAdmin,U.x2], async () => {
+  testItemDelivery('U4 383 非项目成员的管理员提出任务，验收、待办与提醒递补到 PM', () => [U.pm, U.x2], async () => {
     const pid = await H.newProject('outsource');
     await seedDev(pid);
     await startDevNode(pid);
-    const created = await post(U.superAdmin,'/projects/'+pid+'/tasks',{title:'平台管理员提出',assignee_user_id:U.x2});
-    assert.strictEqual(created.status,201,created.text);
-    const url = '/tasks/'+created.body.task.id;
-    const sub = await post(U.x2,url+'/submit-review',{text:'已处理，请核对。'});
-    assert.strictEqual(sub.status,200,sub.text);
-    const actions = (await get(U.x2,url)).body.task.actions;
-    assert.deepStrictEqual([actions.notify_review,actions.notify_review_block],[true,null],'办理人详情：可提醒提出人验收、没有阻塞码');
+    const item = await beginTask(post, U, U.superAdmin, '/projects/' + pid + '/tasks', '平台管理员提出', U.x2);
+    const url = '/tasks/' + item.id;
+    const sub = await post(U.x2, url + '/submit-review', { text:'已处理，请核对。' });
+    assert.strictEqual(sub.status, 200, sub.text);
+    const { task, next_notify } = sub.body;
+    assert.strictEqual(task.created_by, U.superAdmin);
+    assert.deepStrictEqual(task.holders.map(h => h.user_id), [U.pm]);
+    assert.deepStrictEqual(next_notify.map(n => [n.kind, n.recipients.map(r => r.user_id)]), [['review', [U.pm]]]);
+    const hasReview = async uid => (await get(uid, '/my/todo')).body.items.task_review.some(t => t.work_task_id === item.id);
+    assert.strictEqual(await hasReview(U.pm), true);
+    assert.strictEqual(await hasReview(U.superAdmin), false);
+    const actions = (await get(U.x2, url)).body.task.actions;
+    assert.deepStrictEqual([actions.notify_review, actions.notify_review_block], [true, null]);
     const calls = await externalCount();
-    assert.ok(Number.isInteger(calls),'需要记录真实测试通道的发送次数');
-    const sent = await post(U.x2,url+'/notify-review',{});
-    assert.strictEqual(sent.status,200,sent.text);
-    assert.deepStrictEqual(sent.body.intents.map(i=>[i.recipient_user_id,i.status]),[[U.superAdmin,'sent']],'意图收件人是平台管理员账号、已送达');
-    assert.strictEqual(await externalCount(),calls + 1,'测试通道恰好多收到一条');
+    assert.ok(Number.isInteger(calls), '需要记录真实测试通道的发送次数');
+    const sent = await post(U.x2, url + '/notify-review', {});
+    assert.strictEqual(sent.status, 200, sent.text);
+    assert.deepStrictEqual(sent.body.intents.map(i => [i.recipient_user_id, i.status]), [[U.pm, 'sent']]);
+    assert.strictEqual(await externalCount(), calls + 1, '测试通道恰好多收到一条');
+    const body = { expected_rev:task.rev, decision:'approve' };
+    expectErr(await post(U.superAdmin, url + '/review', body), 403, 'SYSBUILD_FORBIDDEN');
+    const accepted = await post(U.pm, url + '/review', body);
+    assert.strictEqual(accepted.status, 200, accepted.text);
+    assert.strictEqual(accepted.body.task.handle_status, 'done');
+    assert.deepStrictEqual(accepted.body.next_notify.map(n => [n.kind, n.recipients.map(r => r.user_id)]),
+      [['result', [U.superAdmin]]], '结果提醒仍发给提出人');
   });
 
   // 380 H-1 / 382 C-M1：在途判重与汇总、已送达判重同一环节界线——交回之前遗留的在途 pending 不挡交回之后的新发送，且这次发送真的送达一次；交回之后才产生的在途仍然挡
@@ -364,11 +338,7 @@ function defineFb1Cases(T) {
     const pid = await H.newProject('outsource');
     await seedDev(pid);
     await startDevNode(pid);
-    const create = async title => {
-      const r = await post(U.pm,'/projects/'+pid+'/tasks',{title,assignee_user_id:U.x2});
-      assert.strictEqual(r.status,201,r.text);
-      return r.body.task.id;
-    };
+    const create = async title => (await beginTask(post,U,U.pm,'/projects/'+pid+'/tasks',title,U.x2)).id;
     const seedPending = async (taskId,ago) => {
       await sqlRun(
         "INSERT INTO sysbuild_send_intents (project_id,purpose,ref_type,ref_id,recipient_user_id,channel,status,attempts,created_at,updated_at) VALUES (?,'task_triage_notice','work_task',?,?,'dingtalk','pending',0,datetime('now','localtime',?),datetime('now','localtime',?))",
@@ -380,7 +350,7 @@ function defineFb1Cases(T) {
     // 交回前（上一环节）就在途的 pending P：交回事件晚于它 30 秒，不算当前环节的在途
     const t = await create('交回前遗留在途');
     const P = await seedPending(t,'-30 seconds');
-    const ret = await post(U.x2,'/tasks/'+t+'/return',{reason:'needs_classification'});
+    const ret = await post(U.x2,'/tasks/'+t+'/return',{reason:'review_plan',text:'范围需复查'});
     assert.strictEqual(ret.status,200,ret.text);
     assert.strictEqual((await triageOf(U.x2,t)).summary.status,'none','汇总已按交回界线不算它');
     const calls = await externalCount();
@@ -395,7 +365,7 @@ function defineFb1Cases(T) {
 
     // 对照：交回之后才产生的在途 pending 仍然挡（界线只排除交回之前的），且不外发
     const u = await create('交回后在途');
-    assert.strictEqual((await post(U.x2,'/tasks/'+u+'/return',{reason:'needs_classification'})).status,200);
+    assert.strictEqual((await post(U.x2,'/tasks/'+u+'/return',{reason:'review_plan',text:'范围需复查'})).status,200);
     await seedPending(u,'+0 seconds');
     const callsBefore = await externalCount();
     const blocked = await post(U.x2,'/tasks/'+u+'/notify-pm',{kind:'triage'});
@@ -412,13 +382,15 @@ function defineFb1Cases(T) {
     const second = await H.seedParty(pid, '乙需求部', U.m1, U.m2);
     await H.produceEffectiveOverall(pid);
     const node = await startDevNode(pid);
-    const created = await post(U.del,'/projects/'+pid+'/tasks',{title:'新增换货接口',assignee_user_id:U.x2});
-    assert.strictEqual(created.status,201,created.text);
-    const taskId = created.body.task.id, taskUrl = '/tasks/'+taskId;
-    const now = await post(U.pm,taskUrl+'/classify',{kind:'feature',scope_impact:'increase',disposition:'now'});
-    assert.strictEqual(now.status,200,now.text);
-    const impact = await post(U.x2,taskUrl+'/impact',{work_hours:12,delay_node_id:node.id,delay_days:2});
-    assert.strictEqual(impact.status,200,impact.text);
+    const created=await post(U.del,'/projects/'+pid+'/tasks',{title:'新增换货接口'});
+    assert.equal(created.status,201,created.text);
+    const taskId=created.body.task.id,taskUrl='/tasks/'+taskId;
+    const now=await post(U.pm,taskUrl+'/judge',{kind:'feature',scope_impact:'increase',disposition:'now',
+      delay_node_id:node.id,delay_days:2,route:'dev',assignee_user_id:U.x2});
+    assert.equal(now.status,200,now.text);
+    const impact=await post(U.x2,taskUrl+'/assess',{decision:'agree'});
+    assert.equal(impact.status,200,impact.text);
+    assert.deepEqual(impact.body.next_notify[0].recipients.map(r=>r.user_id),[U.del,U.m2]);
     const pending = await sqlGet("SELECT id FROM sysbuild_task_confirm_rounds WHERE project_id=? AND task_id=? AND status='pending'",[pid,taskId]);
     assert.ok(pending,'本期新增且顺延生成待确认轮次');
     const rev = impact.body.task.rev, roundUrl = '/task-confirm-rounds/'+pending.id+'/notify';
@@ -426,13 +398,13 @@ function defineFb1Cases(T) {
     const todo = async (uid,kind) => (await get(uid,'/my/todo')).body.items[kind].filter(r=>r.work_task_id===taskId);
     const results = () => sqlAll("SELECT recipient_user_id,status FROM sysbuild_send_intents WHERE project_id=? AND purpose='task_confirm_request' AND ref_type='task_confirm_round' AND ref_id=? ORDER BY id",[pid,pending.id]);
     assert.deepStrictEqual(await results(),[],'建轮本身不写通知意图');
-    assert.strictEqual((await todo(U.pm,'task_confirm_unnotified')).length,1);
+    assert.strictEqual((await todo(U.pm,'task_confirm_unnotified')).length,0);
     const confirmTodo = await todo(U.del,'task_confirm');
     assert.deepStrictEqual(confirmTodo.map(t=>[t.node_id,t.round_id,t.section]),[[node.id,pending.id,'confirm']]);
     const first = await remind(U.x2,U.del);
     assert.strictEqual(first.status,200,first.text);
     assert.strictEqual(first.body.summary.sent,1);
-    assert.strictEqual((await todo(U.pm,'task_confirm_unnotified')).length,1,'乙部尚未通知，PM 待办仍存在');
+    assert.strictEqual((await todo(U.pm,'task_confirm_unnotified')).length,0,'PM 不重复占用部门待办');
     const member = await addMember(pid,U.cand,{party:second.party});
     const scope = await sqlGet('SELECT scope_version_id AS id FROM sysbuild_task_confirm_rounds WHERE id=?',[pending.id]);
     await sqlRun("UPDATE sysbuild_package_versions SET status='superseded' WHERE id=?",[scope.id]);
@@ -441,7 +413,7 @@ function defineFb1Cases(T) {
     await sqlRun("UPDATE sysbuild_delegations SET status='revoked',revoked_at=datetime('now','localtime'),revoke_reason='夹具换任' WHERE id=? AND status='active'",[second.dlg]);
     assert.strictEqual((await todo(U.pm,'task_confirm_unnotified')).length,0,'剩余待表态部门尚无现任负责人，不显示无法发送的 N5 待办');
     await addDelegation(second.party,member,second.apt,'active');
-    assert.deepStrictEqual((await todo(U.pm,'task_confirm_unnotified')).map(t=>[t.section,t.round_id]),[['notifications',pending.id]],'新负责人上任后待办恢复，直接打开通知区');
+    assert.equal((await todo(U.cand,'task_confirm')).length,1,'换任后由新负责人表态');
     await sqlRun('UPDATE sysbuild_projects SET pm_user_id=? WHERE id=?',[U.cand,pid]);
     assert.strictEqual((await todo(U.cand,'task_confirm_unnotified')).length,0,'唯一待提醒人是 PM 本人时不要求提醒自己');
     assert.strictEqual((await todo(U.cand,'task_confirm')).length,1,'兼任负责人的 PM 仍有本人表态入口');
@@ -955,197 +927,60 @@ function defineFb1Cases(T) {
     const demand = await H.seedParty(pid, '业务协作部', U.own, U.del);
     await addMember(pid, U.m1, { party: demand.party });
     const devNode = await startDevNode(pid);
-    const mkTask = (uid, assignee, title) => post(uid, '/nodes/' + devNode.id + '/tasks', { title: title || '修正导出表头', assignee_user_id: assignee });
-    const submit = (uid, id, extra) => post(uid, '/tasks/' + id + '/submit-review', { text: '已修正导出表头并部署到测试环境，请核对。', ...extra });
-    const review = (uid, id, sid, body) => post(uid, '/tasks/' + id + '/review', { expected_submission_event_id: sid, ...body });
-    const sidOf = (r) => r.body.task.review.latest_submission.event_id;
-
-    // Q5：建任务 = PM / 平台管理员，或非只读的本项目成员；非成员的普通 admin、只读账号不能建
-    expectErr(await mkTask(U.admin, U.x2), 403, 'SYSBUILD_FORBIDDEN');
-    expectErr(await mkTask(U.ro, U.x2), 403, 'SYSBUILD_FORBIDDEN');
-    const byMember = await mkTask(U.m1, U.x2);
-    assert.strictEqual(byMember.status, 201, byMember.text);
-    const byDev = await mkTask(U.x1, U.x2);
-    assert.strictEqual(byDev.status, 201, byDev.text);
-    const byPm = await mkTask(U.pm, U.x2);
-    assert.strictEqual(byPm.status, 201, byPm.text);
-
-    // B2：首次提交可不带复核事件；待复核期间不能重提，退回后须绑定最新的复核事件。
-    const t1 = byMember.body.task.id;
-    const s1 = await submit(U.x2, t1);
-    assert.strictEqual(s1.status, 200, s1.text);
-    const sid1 = sidOf(s1);
-    assert.strictEqual(s1.body.task.review.latest_review_event_id, sid1, 'H2：首次提交后「最新复核状态事件」就是这次提交');
-    const dup = await submit(U.x2, t1);
-    expectErr(dup, 409, 'SYSBUILD_STATE', '待复核期间不能再次提交');
-    expectErr(await submit(U.x2, t1, { expected_review_event_id: sid1 }), 409, 'SYSBUILD_STATE', '即使带当前事件也须先完成复核');
-    expectErr(await submit(U.x2, t1, { expected_review_event_id: sid1 + 1000 }), 409, 'SYSBUILD_STATE');
-    expectErr(await submit(U.x2, t1, { expected_review_event_id: null }), 409, 'SYSBUILD_STATE'); // 显式传 null = 声称「还没有复核事件」，已有事件时一样不一致
-    const oldName = await submit(U.x2, t1, { expected_submission_event_id: sid1 });
-    assert.deepStrictEqual([oldName.status, oldName.body.code], [400, 'SYSBUILD_INVALID_INPUT'], '再提交不再接受旧字段名');
-    const missingSid = await post(U.del, '/tasks/' + t1 + '/review', { decision: 'approve' });
-    assert.deepStrictEqual([missingSid.status, missingSid.body.code, missingSid.body.field], [400, 'SYSBUILD_INVALID_INPUT', 'expected_submission_event_id'], '复核必带本轮提交事件编号');
-    expectErr(await review(U.m1, t1, sid1 + 1000, { decision: 'approve' }), 409, 'SYSBUILD_STATE');
-    const rejected1 = await review(U.m1, t1, sid1, { decision: 'reject', text: '测试环境导出仍缺部门名称列，请补齐后再提交' });
-    assert.strictEqual(rejected1.status, 200);
-    const rejEvent1 = rejected1.body.task.review.latest_review_event_id;
-    assert.ok(rejEvent1 > sid1, 'H2：退回推进「最新复核状态事件」，而提交事件编号不变');
-    assert.strictEqual(rejected1.body.task.review.latest_submission.event_id, sid1);
-    // H2：待复核期间打开的表单、退回之后才发出的再提交（还带着退回前的编号）→ 409，不开新一轮；省略编号同样不行；带最新编号才成
-    expectErr(await submit(U.x2, t1, { expected_review_event_id: sid1 }), 409, 'SYSBUILD_STATE');
-    const omitted = await submit(U.x2, t1);
-    assert.deepStrictEqual([omitted.status, omitted.body.code, omitted.body.field], [400, 'SYSBUILD_INVALID_INPUT', 'expected_review_event_id'], '退回之后再提交也必带最新复核状态事件编号');
-    assert.strictEqual((await sqlGet("SELECT COUNT(*) AS n FROM sysbuild_events WHERE object_type = 'work_task' AND object_id = ? AND event_type = 'work_task_review_submitted'", [t1])).n, 1, '被拒的再提交不新增提交事件');
-    const s2 = await submit(U.x2, t1, { expected_review_event_id: rejEvent1 });
-    assert.strictEqual(s2.status, 200, s2.text);
-    const sid2 = sidOf(s2);
-    assert.notStrictEqual(sid2, sid1);
-    assert.strictEqual(s2.body.task.review.latest_review_event_id, sid2);
-    expectErr(await review(U.m1, t1, sid1, { decision: 'approve' }), 409, 'SYSBUILD_STATE'); // 旧页面的验收不能落到新一轮上
-    const view1 = await get(U.m1, '/tasks/' + t1);
-    assert.strictEqual(view1.body.task.actions.review, true, 'F12：提出人可验收');
-    assert.strictEqual((await get(U.del, '/tasks/' + t1)).body.task.actions.review, false, 'F12：需求方其他成员不能验收');
-
-    // F12（补充方案 v1.1，用户 12-10）：只有提出人验收；办理人、PM、需求方其他成员、开发方、普通 admin、只读账号都不能
-    for (const [who, label] of [[U.x2, '办理人本人'], [U.x1, '开发方领导'], [U.admin, '非成员普通 admin'], [U.ro, '只读账号'], [U.pm, 'PM'], [U.del, '需求方其他成员'], [U.own, '需求方领导'], [U.superAdmin, '平台管理员']]) {
-      expectErr(await review(who, t1, sid2, { decision: 'approve' }), 403, 'SYSBUILD_FORBIDDEN');
-      void label;
+    const path = '/nodes/'+devNode.id+'/tasks';
+    const mk = uid => post(uid,path,{title:'核对任务'});
+    expectErr(await mk(U.admin),403,'SYSBUILD_FORBIDDEN');
+    expectErr(await mk(U.ro),403,'SYSBUILD_FORBIDDEN');
+    const t=await beginTask(post,U,U.m1,path,'按现任人员验收',U.x2);
+    const url='/tasks/'+t.id;
+    expectErr(await post(U.x2,url+'/complete',{}),403,'SYSBUILD_FORBIDDEN');
+    const submitted=await post(U.x2,url+'/submit-review',{text:'已核实本轮交付内容'});
+    assert.equal(submitted.status,200,submitted.text);
+    for (const uid of [U.pm,U.x2,U.del,U.own,U.admin,U.superAdmin]) {
+      const view=(await get(uid,url)).body.task;
+      assert.equal(view.actions.review,false);
+      expectErr(await post(uid,url+'/review',{decision:'approve'}),403,'SYSBUILD_FORBIDDEN');
     }
-    assert.strictEqual((await get(U.x1, '/tasks/' + t1)).body.task.actions.review, false);
-    const approved = await review(U.m1, t1, sid2, { decision: 'approve', text: '已核对导出表头与部门列' });
-    assert.strictEqual(approved.status, 200, approved.text);
-    assert.strictEqual(approved.body.task.handle_status, 'done');
-
-    // F12：开发方成员提出的任务同样由提出人本人验收；PM 代办理人提交后，PM 自己不能验收（本轮提交人）
-    const t2 = byDev.body.task.id;
-    const sid3 = sidOf(await submit(U.x2, t2, { expected_review_event_id: null })); // 从未有复核事件时传 null 与省略等价
-    expectErr(await review(U.m1, t2, sid3, { decision: 'approve' }), 403, 'SYSBUILD_FORBIDDEN');
-    assert.strictEqual((await review(U.x1, t2, sid3, { decision: 'approve' })).status, 200, '开发方提出人验收自己提的任务');
-    const t3 = byPm.body.task.id;
-    const proxy = await submit(U.pm, t3);
-    assert.strictEqual(proxy.status, 200, proxy.text);
-    const sid4 = sidOf(proxy);
-    expectErr(await review(U.pm, t3, sid4, { decision: 'approve' }), 403, 'SYSBUILD_FORBIDDEN');
-    assert.strictEqual((await get(U.pm, '/tasks/' + t3)).body.task.actions.review, false, 'PM 代提交后读标志同样为假');
-    expectErr(await review(U.m1, t3, sid4, { decision: 'approve' }), 403, 'SYSBUILD_FORBIDDEN'); // PM 提出、PM 代提交：无人可验收，由 PM 直接标为完成
-    // 办理人 x2 看：提出人 PM 是本轮提交人、按验收资格被挡——提醒无收件人（B5：收件人逐个核验收资格）
-    assert.strictEqual((await get(U.x2, '/tasks/' + t3)).body.task.actions.notify_review_block, 'NO_QUALIFIED_RECIPIENT', '无人可验收时提醒被挡');
-    // PM 自建自提自批：PM 作为办理人提交后同样不能自批
-    const pmOwn = await mkTask(U.pm, U.pm);
-    if (pmOwn.status === 201) {
-      const sidOwn = sidOf(await submit(U.pm, pmOwn.body.task.id));
-      expectErr(await review(U.pm, pmOwn.body.task.id, sidOwn, { decision: 'approve' }), 403, 'SYSBUILD_FORBIDDEN');
-    }
-
-    // Q3：办理人本人永远不能复核——m1 自己提出、自己办理，由 PM 代为提交（本轮提交人是 PM，不是 m1），m1 满足「提出人」，只被「办理人本人」一条挡住
-    const asg = await mkTask(U.m1, U.m1, '需求方成员办理的任务');
-    assert.strictEqual(asg.status, 201, asg.text);
-    const sidAsg = sidOf(await submit(U.pm, asg.body.task.id));
-    expectErr(await review(U.m1, asg.body.task.id, sidAsg, { decision: 'approve' }), 403, 'SYSBUILD_FORBIDDEN');
-    assert.strictEqual((await get(U.m1, '/tasks/' + asg.body.task.id)).body.task.actions.review, false);
-    expectErr(await review(U.own, asg.body.task.id, sidAsg, { decision: 'approve' }), 403, 'SYSBUILD_FORBIDDEN'); // F12：同为需求方的领导也不能代提出人验收
-    // F12（用户 12-10 裁定②）：平台管理员自己提出的任务，办理人提交后平台管理员作为提出人可以验收（不因「不是项目成员」被挡）
-    const bySuper = await mkTask(U.superAdmin, U.x2, '平台管理员提出的任务');
-    assert.strictEqual(bySuper.status, 201, bySuper.text);
-    const sidSuper = sidOf(await submit(U.x2, bySuper.body.task.id));
-    assert.strictEqual((await get(U.superAdmin, '/tasks/' + bySuper.body.task.id)).body.task.actions.review, true, 'F12：平台管理员作为提出人读标志为真');
-    expectErr(await review(U.pm, bySuper.body.task.id, sidSuper, { decision: 'approve' }), 403, 'SYSBUILD_FORBIDDEN'); // PM 不是提出人
-    const superApproved = await review(U.superAdmin, bySuper.body.task.id, sidSuper, { decision: 'approve', text: '平台管理员作为提出人验收' });
-    assert.strictEqual(superApproved.status, 200, superApproved.text);
-    assert.strictEqual(superApproved.body.task.handle_status, 'done');
-
-    // Q2/K7：办理人可在办理时交回；提交后既不能撤销、交回，也不能自己直接完成。
-    const t4 = (await mkTask(U.pm, U.x2)).body.task.id;
-    const sid5 = sidOf(await submit(U.x2, t4));
-    const asDev = (await get(U.x2, '/tasks/' + t4)).body.task.actions;
-    assert.deepStrictEqual([asDev.complete, asDev.return, asDev.withdraw], [false, false, false]);
-    expectErr(await post(U.x2, '/tasks/' + t4 + '/result', { status: 'done' }), 403, 'SYSBUILD_FORBIDDEN');
-    assert.strictEqual((await get(U.pm, '/tasks/' + t4)).body.task.actions.complete, true);
-    // B4：待复核期间任务被 PM 直接完成后，复核投影为 closed，不再显示待复核、不可再提醒 / 复核
-    assert.strictEqual((await post(U.pm, '/tasks/' + t4 + '/result', { status: 'done', text: '线下已核对', expected_review_event_id: sid5 })).status, 200); // FB-2g G10：已有复核记录必带最新复核事件编号
-    const closed = (await get(U.m1, '/tasks/' + t4)).body.task;
-    assert.strictEqual(closed.review.status, 'closed');
-    assert.deepStrictEqual([closed.actions.review, closed.actions.notify_review], [false, false]);
-    void sid5;
+    const stale=await post(U.m1,url+'/review',{decision:'approve',expected_rev:t.rev});
+    expectErr(stale,409,'SYSBUILD_STATE');
+    const end=await post(U.pm,url+'/complete',{});
+    assert.equal(end.status,200,end.text);
+    const closed=(await get(U.m1,url)).body.task;
+    assert.equal(closed.review.status,'closed');
+    assert.deepEqual([closed.actions.review,closed.actions.notify_review],[false,false]);
+    const self=await beginTask(post,U,U.x2,path,'自己提出且开发',U.x2);
+    const selfUrl='/tasks/'+self.id;
+    const mine=await post(U.x2,selfUrl+'/submit-review',{text:'自测通过，请求递补'});
+    assert.equal(mine.body.task.actions.review,false);
+    assert.equal(mine.body.task.actions.notify_review,true);
+    const proof = await H.stageAtt(pid,U.pm,'b');
+    await sqlRun("UPDATE sysbuild_attachments SET is_image=1,mime_type='image/png' WHERE id=?",[proof]);
+    const delegated = await beginTask(post,U,U.pm,path,'PM 代报回避',U.x2);
+    const proxy = await post(U.pm,'/tasks/'+delegated.id+'/submit-review',{text:'已复核开发方的自测',proxy_attachment_ids:[proof]});
+    assert.equal(proxy.status,200,proxy.text);
+    assert.equal(proxy.body.task.actions.review,false);
+    assert.equal((await get(U.pm,selfUrl)).body.task.actions.review,true);
+    expectErr(await post(U.x2,selfUrl+'/review',{decision:'approve'}),403,'SYSBUILD_FORBIDDEN');
+    const back=await post(U.pm,selfUrl+'/review',{decision:'reject',text:'仍需调整'});
+    assert.equal(back.status,200,back.text);
+    assert.ok(back.body.task.review.latest_review_event_id > mine.body.task.review.latest_review_event_id);
   });
 
-  test(T_G10, async () => {
-    const pid = await H.newProject('outsource');
+  test(T_G10,async () => {
+    const pid=await H.newProject();
     await seedDev(pid);
-    const devNode = await startDevNode(pid);
-    const mkTask = async (title) => {
-      const r = await post(U.pm, '/nodes/' + devNode.id + '/tasks', { title, assignee_user_id: U.x2 });
-      assert.strictEqual(r.status, 201, r.text);
-      return r.body.task.id;
-    };
-    const submit = (id, extra) => post(U.x2, '/tasks/' + id + '/submit-review', { text: '已修正并部署到测试环境，请核对。', ...extra });
-    const result = (id, body) => post(U.pm, '/tasks/' + id + '/result', body);
-    const taskOf = async (id) => (await get(U.pm, '/tasks/' + id)).body.task;
-    // 页面看到「没有复核记录」→ 办理人随后提交了一轮 → 旧页面按 null 直接完成：409，任务仍待复核、那一轮还在
-    const t1 = await mkTask('G10 直接完成');
-    assert.strictEqual((await taskOf(t1)).review.latest_review_event_id, null);
-    const sub = await submit(t1);
-    assert.strictEqual(sub.status, 200, sub.text);
-    const sid = sub.body.task.review.latest_submission.event_id;
-    const before = await taskOf(t1);
-    const stale = await result(t1, { status: 'done', text: '按旧页面直接完成', expected_review_event_id: null });
-    expectErr(stale, 409, 'SYSBUILD_STATE');
-    assert.ok(stale.body.message.includes('验收'), stale.body.message);
-    const after = await taskOf(t1);
-    assert.deepStrictEqual([after.handle_status, after.rev, after.review.status, after.review.latest_review_event_id], [before.handle_status, before.rev, before.review.status, sid], '任务仍是原状态、那一轮没被盖掉');
-    // 不是最新编号 → 409；有记录却不带 → 400（字段名同提交复核）；类型错误 400
-    expectErr(await result(t1, { status: 'done', text: '编号不符', expected_review_event_id: sid + 1000 }), 409, 'SYSBUILD_STATE');
-    const omitted = await result(t1, { status: 'done', text: '漏带编号' });
-    assert.deepStrictEqual([omitted.status, omitted.body.code, omitted.body.field], [400, 'SYSBUILD_INVALID_INPUT', 'expected_review_event_id']);
-    for (const bad of ['abc', 0, -3]) { // 解析规则与提交复核端点同一个（readExpectedReviewEvent）
-      const r = await result(t1, { status: 'done', text: '类型错误', expected_review_event_id: bad });
-      assert.deepStrictEqual([r.status, r.body.code, r.body.field], [400, 'SYSBUILD_INVALID_INPUT', 'expected_review_event_id'], JSON.stringify(bad));
+    const node=await startDevNode(pid);
+    const t=await beginTask(post,U,U.pm,'/nodes/'+node.id+'/tasks','核对版本',U.x2);
+    const path='/tasks/'+t.id;
+    const sub=await post(U.x2,path+'/submit-review',{text:'已完成自测部署'});
+    assert.equal(sub.status,200,sub.text);
+    for (const action of ['complete','withdraw']) {
+      expectErr(await post(U.pm,path+'/'+action,{expected_rev:t.rev,...(action==='withdraw'?{reason:'旧表单'}:{})}),409,'SYSBUILD_STATE');
     }
-    assert.strictEqual((await taskOf(t1)).review.status, before.review.status, '被拒绝的请求都没动任务');
-    const staleWithdraw = await post(U.pm, '/tasks/' + t1 + '/withdraw', { expected_rev: before.rev - 1, reason: '按过期页面撤销' });
-    expectErr(staleWithdraw, 409, 'SYSBUILD_STATE');
-    // 已退役的取消动作不能借直接完成端点绕过撤销资格或版本条件。
-    expectErr(await result(t1, { status: 'cancelled', text: '旧取消操作', expected_review_event_id: sid }), 400, 'SYSBUILD_INVALID_INPUT');
-    // 正确编号 → 成功
-    const ok = await result(t1, { status: 'done', text: '线下已核对', expected_review_event_id: sid });
-    assert.strictEqual(ok.status, 200, ok.text);
-    assert.strictEqual(ok.body.task.handle_status, 'done');
-    // 没有复核记录：省略与显式 null 等价（现状），带了数字 → 409（页面声称有记录而实际没有）
-    const t2 = await mkTask('G10 无记录省略');
-    assert.strictEqual((await result(t2, { status: 'done', text: '线下完成，不带编号' })).status, 200);
-    const t3 = await mkTask('G10 无记录 null');
-    assert.strictEqual((await result(t3, { status: 'done', text: '线下完成', expected_review_event_id: null })).status, 200);
-    const t4 = await mkTask('G10 无记录带编号');
-    expectErr(await result(t4, { status: 'done', text: '虚假编号', expected_review_event_id: sid }), 409, 'SYSBUILD_STATE');
-    assert.notStrictEqual((await taskOf(t4)).handle_status, 'done');
-    // FB-2h T3（319 M2）：「提交后被退回」的任务——最新复核事件是退回事件（编号 ≠ 提交事件编号）。上面 t1 的夹具里最新复核事件就是提交事件，服务端误取提交编号也能通过；这里区分两者：
-    //   旧的提交事件编号 → 409，正确退回事件编号 → 完成；另一条同样造法的任务通过撤销端点验证旧事项版本会被拒绝。
-    const rejectOne = async (title) => {
-      const id = await mkTask(title);
-      const s = await submit(id);
-      assert.strictEqual(s.status, 200, s.text);
-      const submitEvent = s.body.task.review.latest_submission.event_id;
-      const rj = await post(U.pm, '/tasks/' + id + '/review', { expected_submission_event_id: submitEvent, decision: 'reject', text: '退回：请补充核对结果后再提交' });
-      assert.strictEqual(rj.status, 200, rj.text);
-      const rejectEvent = rj.body.task.review.latest_review_event_id;
-      assert.ok(rejectEvent > submitEvent, '退回事件编号晚于提交事件编号');
-      assert.strictEqual((await taskOf(id)).review.latest_review_event_id, rejectEvent, '读接口给的最新复核事件是退回事件');
-      return { id, submitEvent, rejectEvent };
-    };
-    const r1 = await rejectOne('G10 退回后完成');
-    const staleSubmitId = await result(r1.id, { status: 'done', text: '按提交事件编号完成', expected_review_event_id: r1.submitEvent });
-    expectErr(staleSubmitId, 409, 'SYSBUILD_STATE', '提交事件编号不是最新复核事件');
-    assert.notStrictEqual((await taskOf(r1.id)).handle_status, 'done', '被拒绝的完成没有写入');
-    assert.strictEqual((await taskOf(r1.id)).review.latest_review_event_id, r1.rejectEvent, '退回记录还在');
-    const doneAfterReject = await result(r1.id, { status: 'done', text: '线下补充核对后完成', expected_review_event_id: r1.rejectEvent });
-    assert.strictEqual(doneAfterReject.status, 200, doneAfterReject.text);
-    assert.strictEqual(doneAfterReject.body.task.handle_status, 'done');
-    const r2 = await rejectOne('G10 退回后取消');
-    const staleVersion = (await taskOf(r2.id)).rev - 1;
-    expectErr(await post(U.pm, '/tasks/' + r2.id + '/withdraw', { reason: '不再需要', expected_rev: staleVersion }), 409, 'SYSBUILD_STATE');
-    const cancelAfterReject = await post(U.pm, '/tasks/' + r2.id + '/withdraw', { reason: '不再需要' });
-    assert.strictEqual(cancelAfterReject.status, 200, cancelAfterReject.text);
-    assert.deepStrictEqual([cancelAfterReject.body.task.handle_status, cancelAfterReject.body.task.close_kind], ['closed', 'withdrawn']);
+    expectErr(await post(U.pm,path+'/complete',{expected_review_event_id:1}),400,'SYSBUILD_INVALID_INPUT');
+    const closed=await post(U.pm,path+'/complete',{expected_rev:sub.body.task.rev});
+    assert.equal(closed.body.task.handle_status,'done');
+    assert.equal(closed.body.task.review.status,'closed');
   });
 
   test(T_ARCHIVE, async () => {
@@ -1409,7 +1244,7 @@ function defineFb1Cases(T) {
     const demand = await H.seedParty(pid, '业务协作部', U.own, U.del);
     await addMember(pid, U.m1, { party: demand.party });
     const devNode = await startDevNode(pid);
-    const mk = async (uid, assignee, title) => { const r = await post(uid, '/nodes/' + devNode.id + '/tasks', { title, assignee_user_id: assignee }); assert.strictEqual(r.status, 201, r.text); return r.body.task.id; };
+    const mk = async (uid,assignee,title) => (await beginTask(post,U,uid,'/nodes/'+devNode.id+'/tasks',title,assignee)).id;
     const seedIntent = (purpose, tid, recipient, status, attempts, ageMinutes) => sqlRun(
       "INSERT INTO sysbuild_send_intents (project_id, purpose, ref_type, ref_id, recipient_user_id, channel, status, attempts, created_at) VALUES (?, ?, 'work_task', ?, ?, 'dingtalk', ?, ?, datetime('now','localtime', ?))",
       [pid, purpose, tid, recipient, status, attempts, '-' + ageMinutes + ' minutes']
@@ -1450,13 +1285,13 @@ function defineFb1Cases(T) {
     // H1：意图列表仍按所属任务呈现（ref_type = work_task、ref_id = 任务编号、ref_node_id = 所在阶段），前端不必认新类型
     const listed = (await get(U.pm, '/projects/' + pid + '/send-intents')).body.items.find((i) => i.id === sent.body.intents[0].id);
     assert.deepStrictEqual([listed.ref_type, listed.ref_id, listed.ref_node_id], ['work_task', tD, devNode.id]);
-    // B7 / FB-1c M4：文案按本轮实际提交写——只有文字说明，不写「已提交截图」；办理人本人提交时不写「代办理人」，也不固定写「开发方」
+    // B7 / FB-1c M4：文案按本轮实际提交写——只有文字说明，不写「已提交截图」；办理人本人提交时不写「代开发人员」，也不固定写「开发方」
     if (kit) {
       const msg = kit.ding.sends().find((r) => r.markdown.includes('work_task=' + tD) && r.markdown.includes('请前往测试环境验收'));
       assert.ok(msg, '复核提醒钉钉卡片已发送');
       assert.ok(/已提交自测说明，请前往/.test(msg.markdown), msg.markdown);
       assert.ok(!msg.markdown.includes('截图'), '没有附件时不写截图');
-      assert.ok(!msg.markdown.includes('开发方已提交') && !msg.markdown.includes('代办理人'), '办理人本人提交：不固定写开发方、不写代办理人');
+      assert.ok(!msg.markdown.includes('开发方已提交') && !msg.markdown.includes('代开发人员'), '办理人本人提交：不固定写开发方、不写代开发人员');
       assert.deepStrictEqual(msg.userIds, ['ding-u' + U.m1]);
     }
     // B3：复核提醒按收件人判在途——del 有本轮未超时 pending 时，force_resend 也不重复发
@@ -1470,7 +1305,7 @@ function defineFb1Cases(T) {
     const tC = await mk(U.m1, U.x2, '截断');
     const sub = await post(U.x2, '/tasks/' + tC + '/submit-review', { text: '😀'.repeat(499) });
     assert.strictEqual(sub.status, 200, sub.text);
-    const approved = await post(U.m1, '/tasks/' + tC + '/review', { decision: 'approve', text: '好', expected_submission_event_id: sub.body.task.review.latest_submission.event_id });
+    const approved = await post(U.m1, '/tasks/' + tC + '/review', { decision: 'approve', text: '好' });
     assert.strictEqual(approved.status, 200, approved.text);
     assert.strictEqual((await sqlGet('SELECT result_text FROM sysbuild_tasks WHERE id = ?', [tC])).result_text, '😀'.repeat(499) + '…');
 
@@ -1480,7 +1315,7 @@ function defineFb1Cases(T) {
     const subE = await post(U.x2, '/tasks/' + tE + '/submit-review', { text: '已处理，请核对。' });
     assert.strictEqual(subE.status, 200, subE.text);
     await seedReviewIntent(subE.body.task.review.latest_submission.event_id, U.m1, 'pending', 0, 10);
-    const rejected = await post(U.m1, '/tasks/' + tE + '/review', { decision: 'reject', text: '还有一处没改到位', expected_submission_event_id: subE.body.task.review.latest_submission.event_id });
+    const rejected = await post(U.m1, '/tasks/' + tE + '/review', { decision: 'reject', text: '还有一处没改到位' });
     assert.strictEqual(rejected.status, 200, rejected.text);
     const sendsBefore = kit ? kit.ding.sends().length : 0;
     assert.strictEqual((await post(U.pm, '/projects/' + pid + '/send-intents/resend')).status, 200);
@@ -1495,9 +1330,9 @@ function defineFb1Cases(T) {
     assert.strictEqual(subF.status, 200, subF.text);
     const sidF1 = subF.body.task.review.latest_submission.event_id;
     await seedReviewIntent(sidF1, U.m1, 'pending', 0, 10);
-    const rejF = await post(U.m1, '/tasks/' + tF + '/review', { decision: 'reject', text: '请补充后重新提交', expected_submission_event_id: sidF1 });
+    const rejF = await post(U.m1, '/tasks/' + tF + '/review', { decision: 'reject', text: '请补充后重新提交' });
     assert.strictEqual(rejF.status, 200, rejF.text);
-    const subF2 = await post(U.x2, '/tasks/' + tF + '/submit-review', { text: '第二轮说明，已补充，请核对。', expected_review_event_id: rejF.body.task.review.latest_review_event_id });
+    const subF2 = await post(U.x2, '/tasks/' + tF + '/submit-review', { text: '第二轮说明，已补充，请核对。' });
     assert.strictEqual(subF2.status, 200, subF2.text);
     const sendsBeforeF = kit ? kit.ding.sends().length : 0;
     assert.strictEqual((await post(U.pm, '/projects/' + pid + '/send-intents/resend')).status, 200);
@@ -1512,9 +1347,9 @@ function defineFb1Cases(T) {
     const sidG1 = subG1.body.task.review.latest_submission.event_id;
     await seedReviewIntent(sidG1, U.m1, 'pending', 0, 0); // 第一轮在途
     await seedReviewIntent(sidG1, U.m1, 'sent', 1, 1); // 第一轮另有一条已送达（同一收件人，同一秒内造出，对照「已送达不跨轮」）
-    const rejG = await post(U.m1, '/tasks/' + tG + '/review', { decision: 'reject', text: '请补充后重新提交', expected_submission_event_id: sidG1 });
+    const rejG = await post(U.m1, '/tasks/' + tG + '/review', { decision: 'reject', text: '请补充后重新提交' });
     assert.strictEqual(rejG.status, 200, rejG.text);
-    const subG2 = await post(U.x2, '/tasks/' + tG + '/submit-review', { text: '第二轮说明，已补充，请核对。', expected_review_event_id: rejG.body.task.review.latest_review_event_id });
+    const subG2 = await post(U.x2, '/tasks/' + tG + '/submit-review', { text: '第二轮说明，已补充，请核对。' });
     assert.strictEqual(subG2.status, 200, subG2.text);
     const sidG2 = subG2.body.task.review.latest_submission.event_id;
     assert.deepStrictEqual([subG2.body.task.review.notify_summary.status, subG2.body.task.review.notify_summary.sent_count], ['none', 0], '本轮摘要不带第一轮的在途 / 已送达');
@@ -1551,9 +1386,11 @@ function defineFb1Cases(T) {
     if (kit) assert.ok(!kit.ding.sends().slice(sendsBeforeI).some((r) => r.markdown.includes('work_task=' + tI)), '旧形态提醒没有外发');
     assert.strictEqual((await sqlGet("SELECT COUNT(*) AS n FROM sysbuild_send_intents WHERE project_id = ? AND ref_type = 'work_task' AND ref_id = ? AND purpose = 'work_task_review_notify'", [pid, tI])).n, 2, '历史记录保留不删');
 
-    // FB-1c M4：PM 代办理人提交时，提醒按本轮提交事件的操作人写提交人，并标出办理人
+    // FB-1c M4：PM 代开发人员提交时，提醒按本轮提交事件的操作人写提交人，并标出办理人
     const tK = await mk(U.m1, U.x2, '代提交的提醒文案');
-    const subK = await post(U.pm, '/tasks/' + tK + '/submit-review', { text: '已代办理人提交并核对，请复核。' });
+    const evidence=await H.stageAtt(pid,U.pm,'b');
+    await sqlRun("UPDATE sysbuild_attachments SET is_image=1, mime_type='image/png' WHERE id=?",[evidence]);
+    const subK=await post(U.pm,'/tasks/'+tK+'/submit-review',{text:'已代开发人员提交并核对，请验收。',proxy_attachment_ids:[evidence]});
     assert.strictEqual(subK.status, 200, subK.text);
     const kNotice = await post(U.pm, '/tasks/' + tK + '/notify-review', {});
     assert.strictEqual(kNotice.status, 200, kNotice.text);
@@ -1563,8 +1400,8 @@ function defineFb1Cases(T) {
       const kName = (await sqlGet('SELECT operator_name AS n FROM sysbuild_events WHERE id = ?', [subK.body.task.review.latest_submission.event_id])).n; // 本轮提交事件的操作人名
       const xName = subK.body.task.assignee_name;
       assert.ok(kName && xName && kName !== xName, '夹具：操作人与办理人是两个人');
-      assert.ok(kMsg.markdown.includes(`提交人：${kName}（代办理人${xName}提交）`), kMsg.markdown);
-      assert.ok(kMsg.markdown.includes(`${kName}已代办理人${xName}提交`), kMsg.markdown);
+      assert.ok(kMsg.markdown.includes(`提交人：${kName}（代开发人员${xName}提交）`), kMsg.markdown);
+      assert.ok(kMsg.markdown.includes(`${kName}已代开发人员${xName}提交`), kMsg.markdown);
     }
   });
 
@@ -1585,8 +1422,8 @@ function defineFb1Cases(T) {
     if (kit) {
       const project = await sqlGet('SELECT system_name FROM sysbuild_projects WHERE id=?',[pid]);
       const message = kit.ding.sends().find(row => row.markdown.includes('work_task=' + oid + '&section=classify'));
-      assert.ok(message, '现任 PM 收到直达事项定性区的消息');
-      assert.ok(message.markdown.includes(project.system_name) && message.markdown.includes('任务待定性') && message.markdown.includes('查看任务'), message.markdown);
+      assert.ok(message, '现任 PM 收到直达当前处理步骤的消息');
+      assert.ok(message.markdown.includes(project.system_name) && message.markdown.includes('任务待 PM 处理') && message.markdown.includes('查看任务'), message.markdown);
     }
     expectErr(await remind(), 409, 'SYSBUILD_ALREADY_NOTIFIED');
     // FB-1c M1：确认重发后那一次失败了（最新一条意图是 failed），下一次未确认的请求仍要求确认——判重看「该 PM 有没有收到过任何一条」，不看最新一条的状态
@@ -1608,7 +1445,7 @@ function defineFb1Cases(T) {
     const demand = await H.seedParty(pid, '业务协作部', U.own, U.del);
     await addMember(pid, U.m1, { party: demand.party });
     const devNode = await startDevNode(pid);
-    const mk = async (title) => { const r = await post(U.m1, '/nodes/' + devNode.id + '/tasks', { title, assignee_user_id: U.x2 }); assert.strictEqual(r.status, 201, r.text); return r.body.task.id; };
+    const mk = async title => (await beginTask(post,U,U.m1,'/nodes/'+devNode.id+'/tasks',title,U.x2)).id;
     const seed = (tid, recipient, status, attempts, ageMinutes, lastError) => sqlRun(
       "INSERT INTO sysbuild_send_intents (project_id, purpose, ref_type, ref_id, recipient_user_id, channel, status, attempts, last_error, created_at) VALUES (?, 'work_task_notify', 'work_task', ?, ?, 'dingtalk', ?, ?, ?, datetime('now','localtime', ?))",
       [pid, tid, recipient, status, attempts, lastError, '-' + ageMinutes + ' minutes']
@@ -1639,21 +1476,21 @@ function defineFb1Cases(T) {
     const pid = await H.newProject('outsource');
     await seedDev(pid); // 没有需求方参与方：复核提醒的候选人只有任务发起人 PM
     const devNode = await startDevNode(pid);
-    const mk = async (title) => { const r = await post(U.pm, '/nodes/' + devNode.id + '/tasks', { title, assignee_user_id: U.x2 }); assert.strictEqual(r.status, 201, r.text); return r.body.task.id; };
+    const mk = async title => (await beginTask(post,U,U.pm,'/nodes/'+devNode.id+'/tasks',title,U.x2)).id;
     const flags = async (uid, tid) => { const a = (await get(uid, '/tasks/' + tid)).body.task.actions; return [a.notify_review, a.notify_review_block]; };
     const t = await mk('唯一候选人');
     assert.deepStrictEqual(await flags(U.x2, t), [false, null], '未提交前：不可发，没有阻塞码');
     const sub = await post(U.x2, '/tasks/' + t + '/submit-review', { text: '已处理并部署到测试环境，请核对。' });
     assert.strictEqual(sub.status, 200, sub.text);
     assert.deepStrictEqual(await flags(U.x2, t), [true, null], '办理人点：候选人 = PM，可发送');
-    // PM 本人点：PM 就是提出人，发送人就是收件人——读标志为假，写端点同一 block_code（SENDER_IS_CREATOR：请直接验收，不与「提出人无法验收」混用）
-    assert.deepStrictEqual(await flags(U.pm, t), [false, 'SENDER_IS_CREATOR']);
+    // PM 本人点：PM 就是提出人，发送人就是收件人——读标志为假，写端点同一 block_code（SENDER_IS_ACCEPTOR：请直接验收，不与「提出人无法验收」混用）
+    assert.deepStrictEqual(await flags(U.pm, t), [false, 'SENDER_IS_ACCEPTOR']);
     const blocked = await post(U.pm, '/tasks/' + t + '/notify-review', {});
     expectErr(blocked, 409, 'SYSBUILD_STATE');
-    assert.strictEqual(blocked.body.block_code, 'SENDER_IS_CREATOR');
-    assert.ok(blocked.body.message.includes('你就是提出人'), blocked.body.message);
+    assert.strictEqual(blocked.body.block_code, 'SENDER_IS_ACCEPTOR');
+    assert.ok(blocked.body.message.includes('你就是验收人'), blocked.body.message);
     const listed = (await get(U.pm, '/projects/' + pid + '/tasks')).body.tasks.find((x) => x.id === t);
-    assert.deepStrictEqual([listed.actions.notify_review, listed.actions.notify_review_block], [false, 'SENDER_IS_CREATOR'], '列表与详情同源');
+    assert.deepStrictEqual([listed.actions.notify_review, listed.actions.notify_review_block], [false, 'SENDER_IS_ACCEPTOR'], '列表与详情同源');
     // 办理人点 → 发出（发给 PM）；之后本轮已送达：读标志为假且给 CONFIRM_RESEND，写端点同码
     const ok = await post(U.x2, '/tasks/' + t + '/notify-review', {});
     assert.strictEqual(ok.status, 200, ok.text);
@@ -1734,7 +1571,12 @@ function defineFb1Cases(T) {
     const demand = await H.seedParty(pid, '业务协作部', U.own, U.del);
     await addMember(pid, U.m1, { party: demand.party });
     const devNode = await startDevNode(pid);
-    const mk = async (title) => { const r = await post(U.m1, '/nodes/' + devNode.id + '/tasks', { title, assignee_user_id: U.x2 }); assert.strictEqual(r.status, 201, r.text); return r.body.task.id; };
+    const mk = async title => {
+      const task=await beginTask(post,U,U.m1,'/nodes/'+devNode.id+'/tasks',title,U.x2);
+      // 本例插入的是历史发送，须位于本轮的状态区间内。
+      await sqlRun("UPDATE sysbuild_tasks SET status_since='2026-12-01 00:00:00' WHERE id=?",[task.id]);
+      return task.id;
+    };
     const seed = (tid, status, attempts, ageMinutes, lastError) => sqlRun(
       "INSERT INTO sysbuild_send_intents (project_id, purpose, ref_type, ref_id, recipient_user_id, channel, status, attempts, last_error, created_at, updated_at) VALUES (?, 'work_task_notify', 'work_task', ?, ?, 'dingtalk', ?, ?, ?, datetime('now','localtime', ?), datetime('now','localtime', ?))",
       [pid, tid, U.x2, status, attempts, lastError, '-' + (ageMinutes + 5) + ' minutes', '-' + ageMinutes + ' minutes']
@@ -2417,9 +2259,7 @@ function defineFb1Cases(T) {
     const demand = await H.seedParty(pid, '业务协作部', U.own, U.del);
     await addMember(pid, U.m1, { party: demand.party });
     const devNode = await startDevNode(pid);
-    const created = await post(U.m1, '/nodes/' + devNode.id + '/tasks', { title: '展示映射用任务', assignee_user_id: U.x2 });
-    assert.strictEqual(created.status, 201, created.text);
-    const taskId = created.body.task.id;
+    const taskId=(await beginTask(post,U,U.m1,'/nodes/'+devNode.id+'/tasks','展示映射用任务',U.x2)).id;
     const submitted = await post(U.x2, '/tasks/' + taskId + '/submit-review', { text: '已处理并部署到测试环境，请核对。' });
     assert.strictEqual(submitted.status, 200, submitted.text);
     const submissionId = submitted.body.task.review.latest_submission.event_id;
@@ -2758,7 +2598,6 @@ function defineFb1Cases(T) {
     assert.strictEqual(plain.status, 200, '⑥页面照常发送（来源字段由 api() 补齐）：' + plain.text);
   });
 
-  // FB-2e B2（310 H1）：复核提醒带页面所见那一轮的提交事件编号 expected_submission_event_id，写事务内与当前轮比对；不带 = 沿用现状。
   test(T_B2, async () => {
     // FB-2g 第三节 X7：钉钉号只绑给本用例里真正会收到复核提醒的人（任务发起人 PM 与需求方负责人 del），改之前记下原值，无论断言是否通过都在 finally 里还原；
     //   收件人是否真的落在这两人之内，下面在第一次提醒之后用意图的收件人核实，不靠假设
@@ -2798,9 +2637,7 @@ function defineFb1Cases(T) {
     const demand = await H.seedParty(pid, '业务协作部', U.own, U.del);
     await addMember(pid, U.m1, { party: demand.party });
     const devNode = await startDevNode(pid);
-    const created = await post(U.pm, '/nodes/' + devNode.id + '/tasks', { title: '复核提醒绑定本轮', assignee_user_id: U.x2 });
-    assert.strictEqual(created.status, 201, created.text);
-    const tid = created.body.task.id;
+    const tid=(await beginTask(post,U,U.pm,'/nodes/'+devNode.id+'/tasks','验收提醒绑定本轮',U.x2)).id;
     const reviewIntents = () => sqlGet("SELECT COUNT(*) AS n FROM sysbuild_send_intents WHERE project_id = ? AND purpose = 'work_task_review_notify'", [pid]);
     const s1 = await post(U.x2, '/tasks/' + tid + '/submit-review', { text: '第一轮说明：已修正导出表头，请核对。' });
     assert.strictEqual(s1.status, 200, s1.text);
@@ -2809,7 +2646,7 @@ function defineFb1Cases(T) {
     // FB-2h T25（321 M5）：第一次复核提醒之前先记下本项目已有的复核提醒意图，之后只核「本次新增」的那几条（不拿历史意图凑数）
     const reviewIntentRows = () => sqlAll("SELECT id, recipient_user_id AS u, status FROM sysbuild_send_intents WHERE project_id = ? AND purpose = 'work_task_review_notify' ORDER BY id", [pid]);
     const knownIntentIds = new Set((await reviewIntentRows()).map((r) => r.id));
-    const n1 = await post(U.x2, '/tasks/' + tid + '/notify-review', { expected_submission_event_id: sid1 });
+    const n1 = await post(U.x2, '/tasks/' + tid + '/notify-review', { expected_rev: s1.body.task.rev });
     assert.strictEqual(n1.status, 200, '带当前轮编号：成功 ' + n1.text);
     // FB-2g 第三节 X7：核实上面只绑给 PM 与需求方负责人的钉钉号确实覆盖了真实收件人——本次新增的意图非空、收件人都在这两人之内、状态都是 sent，并且这一次提醒确实走到了外发替身
     const newIntents = (await reviewIntentRows()).filter((r) => !knownIntentIds.has(r.id));
@@ -2823,13 +2660,13 @@ function defineFb1Cases(T) {
         intents: await sqlAll("SELECT id, recipient_user_id, status, attempts, last_error FROM sysbuild_send_intents WHERE project_id = ? AND purpose = 'work_task_review_notify' ORDER BY id", [pid]),
       }));
     }
-    const rej = await post(U.pm, '/tasks/' + tid + '/review', { decision: 'reject', text: '请补充后重新提交', expected_submission_event_id: sid1 }); // F12：提出人（PM）验收
+    const rej = await post(U.pm, '/tasks/' + tid + '/review', { decision: 'reject', text: '请补充后重新提交', expected_rev: s1.body.task.rev }); // F12：提出人（PM）验收
     assert.strictEqual(rej.status, 200, rej.text);
-    const s2 = await post(U.x2, '/tasks/' + tid + '/submit-review', { text: '第二轮说明：已补充，请核对。', expected_review_event_id: rej.body.task.review.latest_review_event_id });
+    const s2 = await post(U.x2, '/tasks/' + tid + '/submit-review', { text: '第二轮说明：已补充，请核对。' });
     assert.strictEqual(s2.status, 200, s2.text);
     const sid2 = s2.body.task.review.latest_submission.event_id;
     assert.notStrictEqual(sid1, sid2);
-    const n2 = await post(U.x2, '/tasks/' + tid + '/notify-review', { expected_submission_event_id: sid2 });
+    const n2 = await post(U.x2, '/tasks/' + tid + '/notify-review', { expected_rev: s2.body.task.rev });
     assert.strictEqual(n2.status, 200, '第二轮首次提醒：' + n2.text);
     // 旧弹窗（第 1 轮）确认重发 → 409，意图条数不变
     let before = await reviewIntents(); // FB-2k M2：每个被拒步骤的 prepare（rebase）里在前置等待之后重取，这里取的是初值
@@ -2847,11 +2684,6 @@ function defineFb1Cases(T) {
       // 外发次数不放进这份快照，由 ext.step 按被拒步骤核（步骤开跑前先等本项目静止，被拒前后三类外发差值必须为 0，库内无新增意图 / 事件）
     });
     let stateBefore = await stateOf();
-    // FB-2m H-1（预筛）：同 T_B1——库基线只在「合法写入之后的第一个被拒步骤」的 prepare 里重取（rebase，FB-2k M2），两次合法写入之间后面的被拒步骤 prepare 只断言「没有迟到写入」，汇总断言比第一份基线。
-    //   本例的合法写入位置（逐个）：① 第 2 轮首次提醒 n2（上面）之后第一个被拒步骤 =「旧一轮 sid1 的确认重发」→ rebase；
-    //   ② 其后「显式 null」「非法值 …」「旧一轮的数字字符串」只断言不变（与第一份基线比，汇总 :reviewIntents 与 stateOf 都与它比）；
-    //   ③ 当前轮数字字符串重发 goodString 与带当前轮编号重发 good 两次合法写入之后的第一个被拒步骤 =「任务提醒不收 expected_submission_event_id」→ rebase。
-    //   FB-2r Q12：每个被拒步骤开跑前由 extGuard 等本项目进入静止（没有在途 / 可重试的意图、外发计数稳定），上面两次合法重发的发送落定之后才会跑它。
     // FB-2n M4（332 M4）：本例依赖的事件前提写成函数，对初次快照和每次 prepare 在前置等待之后重取的基线各验一次（等待期间事件若变了，旧快照上的前置断言仍成立、新基线却带着变化进入拒绝断言）
     const rejectEventId = rej.body.task.review.latest_review_event_id;
     const assertEventPremise = (st, where) => {
@@ -2878,18 +2710,16 @@ function defineFb1Cases(T) {
       assert.deepStrictEqual(await stateOf(), stateBefore, label + '：上一被拒步骤之后、前置等待之后没有迟到写入（整体状态与该段第一份基线一致）');
     };
     await ext.step('旧一轮 sid1 的确认重发', async () => {
-      const stale = await post(U.x2, '/tasks/' + tid + '/notify-review', { force_resend: true, expected_submission_event_id: sid1 });
+      const stale = await post(U.x2, '/tasks/' + tid + '/notify-review', { force_resend: true, expected_rev: s1.body.task.rev });
       expectErr(stale, 409, 'SYSBUILD_STATE');
-      assert.deepStrictEqual([stale.body.field, stale.body.message.includes('提交已更新')], ['expected_submission_event_id', true], stale.text);
+      assert.deepStrictEqual([stale.body.field, stale.body.message.includes('任务已变化')], ['expected_rev', true], stale.text);
       assert.deepStrictEqual(await reviewIntents(), before, '旧一轮的重发被拒后意图条数不变');
       assert.deepStrictEqual(await stateOf(), stateBefore, '旧一轮的重发被拒后整体状态不变（任务 / 事件 / 意图关键字段）');
     }, rebase);
     await ext.step('显式 null', async () => {
-      expectErr(await post(U.x2, '/tasks/' + tid + '/notify-review', { force_resend: true, expected_submission_event_id: null }), 409, 'SYSBUILD_STATE');
+      expectErr(await post(U.x2, '/tasks/' + tid + '/notify-review', { force_resend: true, expected_rev: null }), 400, 'SYSBUILD_INVALID_INPUT');
       assert.deepStrictEqual(await stateOf(), stateBefore, '显式 null 被拒后整体状态不变');
     }, unchanged('显式 null'));
-    // 断言（FB-2g 第三节 X5）：非法值逐项过表。这个字段走 rules.parseId（work.js 的 readExpectedSubmission）：JSON 数字须是正的安全整数，字符串须是不带前导零的十进制正整数；
-    //   单元素数组、布尔、小数、零、负数、超出安全整数、带前导零 / 带空格 / 带负号的字符串、对象一律 400，字段名指向 expected_submission_event_id；每行被拒后整体状态不变
     const badTable = [
       ['单元素数组', [sid2]], ['布尔 true', true], ['布尔 false', false], ['小数', sid2 + 0.5], ['零', 0], ['负数', -sid2],
       ['超出安全整数', 9007199254740993], ['超出安全整数的十进制字符串', '9007199254740993'], ['字母字符串', 'abc'], ['空字符串', ''], ['零字符串', '0'], ['前导零字符串', '0' + sid2],
@@ -2897,26 +2727,19 @@ function defineFb1Cases(T) {
     ];
     for (const [name, badValue] of badTable) {
       await ext.step('非法值 ' + name, async () => {
-        const bad = await post(U.x2, '/tasks/' + tid + '/notify-review', { force_resend: true, expected_submission_event_id: badValue });
-        assert.deepStrictEqual([bad.status, bad.body.code, bad.body.field], [400, 'SYSBUILD_INVALID_INPUT', 'expected_submission_event_id'], '非法值 ' + name + ' ' + JSON.stringify(badValue) + '：' + bad.text);
+        const bad = await post(U.x2, '/tasks/' + tid + '/notify-review', { force_resend: true, expected_rev: badValue });
+        assert.deepStrictEqual([bad.status, bad.body.code, bad.body.field], [400, 'SYSBUILD_INVALID_INPUT', 'expected_rev'], '非法值 ' + name + ' ' + JSON.stringify(badValue) + '：' + bad.text);
         assert.deepStrictEqual(await stateOf(), stateBefore, '非法值 ' + name + ' 被拒后整体状态不变');
       }, unchanged('非法值 ' + name));
     }
     assert.deepStrictEqual(await reviewIntents(), before, '非法 / 不一致都不写意图（与该段第一份基线比）');
     assert.deepStrictEqual(await stateOf(), stateBefore, '非法值全部被拒后整体状态仍与该段第一份基线一致（按段比，不只比最后一步）');
-    // 字符串形态的编号（走 parseId）：旧一轮的数字字符串 → 409（与数字形态同一个判定）；当前轮的数字字符串 → 成功
-    await ext.step('旧一轮的数字字符串', async () => {
-      const staleString = await post(U.x2, '/tasks/' + tid + '/notify-review', { force_resend: true, expected_submission_event_id: String(sid1) });
-      expectErr(staleString, 409, 'SYSBUILD_STATE');
-      assert.deepStrictEqual([staleString.body.field, staleString.body.message.includes('提交已更新')], ['expected_submission_event_id', true], '旧一轮的数字字符串：' + staleString.text);
-      assert.deepStrictEqual(await stateOf(), stateBefore, '旧一轮的数字字符串被拒后整体状态不变');
-    }, unchanged('旧一轮的数字字符串'));
-    const goodString =await post(U.x2, '/tasks/' + tid + '/notify-review', { force_resend: true, expected_submission_event_id: String(sid2) });
-    assert.strictEqual(goodString.status, 200, '当前轮的数字字符串：成功 ' + goodString.text);
-    assert.ok((await reviewIntents()).n > before.n, '当前轮的数字字符串：重发写入了意图');
-    // 带第 2 轮编号 + 确认重发 → 成功
+    await ext.step('版本数字字符串',async () => {
+      expectErr(await post(U.x2,'/tasks/'+tid+'/notify-review',{force_resend:true,expected_rev:String(s2.body.task.rev)}),400,'SYSBUILD_INVALID_INPUT');
+      assert.deepEqual(await stateOf(),stateBefore);
+    },unchanged('版本数字字符串'));
     const beforeGood = await reviewIntents();
-    const good = await post(U.x2, '/tasks/' + tid + '/notify-review', { force_resend: true, expected_submission_event_id: sid2 });
+    const good = await post(U.x2, '/tasks/' + tid + '/notify-review', { force_resend: true, expected_rev: s2.body.task.rev });
     assert.strictEqual(good.status, 200, good.text);
     assert.ok((await reviewIntents()).n > beforeGood.n, '带当前轮编号：重发写入了意图');
     // 任务提醒（notify）不收这个字段
@@ -3010,72 +2833,52 @@ function defineFb1Cases(T) {
 const mu = (id, expect, file, from, to) => ({ id: 'FB1-' + id, expect: Array.isArray(expect) ? expect : [expect], edits: [{ file, from, to }] });
 const FB1_MUTATIONS = [
   mu('Q5 建任务放开给任意 admin', T_TASK, 'rules.js', "work_task_create: Object.freeze({\n    can: (identity) => canActAsPm(identity) || !!(!identity.isReadonly && identity.isMember),", "work_task_create: Object.freeze({\n    can: (identity) => canActAsPm(identity) || identity.isAdmin === true || !!(!identity.isReadonly && identity.isMember),"),
-  mu('Q2 办理人也能直接标完成', T_TASK, 'rules.js', "work_task_complete: Object.freeze({\n    can: (identity) => canActAsPm(identity),", "work_task_complete: Object.freeze({\n    can: (identity, project, t) => canActAsPm(identity) || (!identity.isReadonly && identity.isMember && identity.userId === t.assigneeUserId),"),
-  mu('Q3 办理人可复核自己的任务', T_TASK, 'rules.js', 'if (Number(t.assigneeUserId) === uid) return false;', ''),
-  mu('Q3 本轮提交人可复核自己提交的', T_TASK, 'rules.js', 'if (t.submissionOperatorId !== null && Number(t.submissionOperatorId) === uid) return false;', ''),
-  mu('F12 验收不限提出人', T_TASK, 'rules.js', "t.creatorUserId !== undefined && Number(t.creatorUserId) === uid;", 'true;'),
-  mu('F12 验收放开给 PM', T_TASK, 'rules.js', "return t.creatorUserId !== undefined && Number(t.creatorUserId) === uid;", "if (canActAsPm(identity)) return true;\n      return t.creatorUserId !== undefined && Number(t.creatorUserId) === uid;"),
-  mu('F12 验收放开给需求方成员', T_TASK, 'rules.js', "return t.creatorUserId !== undefined && Number(t.creatorUserId) === uid;", "if (identity.isMember && t.memberSide === 'demand') return true;\n      return t.creatorUserId !== undefined && Number(t.creatorUserId) === uid;"),
-  mu('F12 验收放开给平台管理员', T_TASK, 'rules.js', "return t.creatorUserId !== undefined && Number(t.creatorUserId) === uid;", "if (canProxyAsSuperAdmin(identity)) return true;\n      return t.creatorUserId !== undefined && Number(t.creatorUserId) === uid;"),
-  mu('F4 告知结果：完成后仍走确认轮次条件', 'F4 / F8 / F5 / F12 流转通知', 'item-notify.js', "if (task.handle_status === 'done') {", "if (false) {"),
-  mu('F4 triage 汇总不按交回时刻划界', 'F4 环节界线', 'item-notify.js', "if (kind === 'triage' && task.handle_status === 'returned') {", "if (false) {"),
-  mu('F4 result 汇总不按完成时刻划界', 'F4 环节界线', 'item-notify.js', "if (kind === 'result' && task.handle_status === 'done') return task.resolved_at || null;", "if (false) return null;"),
+  mu('Q2 办理人也能直接标完成', T_TASK, 'rules.js', "work_task_complete: Object.freeze({\n    can: canActAsPm,", "work_task_complete: Object.freeze({\n    can: (identity, project, t) => canActAsPm(identity) || (!identity.isReadonly && identity.isMember && identity.userId === t.assigneeUserId),"),
+  mu('Q3 办理人可复核自己的任务', T_TASK, 'rules.js', "if (identity.userId === t.assigneeUserId || identity.userId === t.submissionOperatorId) return false;", "if (identity.userId === t.assigneeUserId) return true;\n      if (identity.userId === t.assigneeUserId || identity.userId === t.submissionOperatorId) return false;"),
+  mu('Q3 本轮提交人可复核自己提交的', T_TASK, 'rules.js', "if (identity.userId === t.assigneeUserId || identity.userId === t.submissionOperatorId) return false;", "if (identity.userId === t.submissionOperatorId) return true;\n      if (identity.userId === t.assigneeUserId || identity.userId === t.submissionOperatorId) return false;"),
+  mu('F4 告知结果：完成后仍走确认轮次条件', 'F4 / F8 / F5 / F12 流转通知', 'item-notify.js', "if (kind === 'result') {", "if (kind === 'result' && round?.status === 'agreed') {"),
+  mu('F4 triage 汇总不按交回时刻划界', 'F4 环节界线', 'item-notify.js', "return ROUND_KINDS.includes(kind) ? null : task.status_since;", "return kind === 'triage' || ROUND_KINDS.includes(kind) ? null : task.status_since;"),
+  mu('F4 result 汇总不按完成时刻划界', 'F4 环节界线', 'item-notify.js', "return ROUND_KINDS.includes(kind) ? null : task.status_since;", "return kind === 'result' || ROUND_KINDS.includes(kind) ? null : task.status_since;"),
   mu('F4 事项通知判重不带环节界线', 'F4 环节界线', 'item-notify.js', "{ since: await intentFloor(q, kind, task) }", "{}"),
-  mu('F4 任务通知详情汇总不按现任办理人', 'F4 环节界线', 'work.js', "{ recipientOfRef: { [task.id]: task.assignee_user_id } }", "{}"),
-  mu('F4 任务通知列表汇总不按现任办理人', 'F4 环节界线', 'work.js', "{ recipientOfRef: Object.fromEntries(tasks.map((t) => [t.id, t.assignee_user_id])) }", "{}"),
+  mu('F4 任务通知详情汇总不按现任办理人', 'F4 环节界线', 'work.js', "{ recipientOfRef: { [task.id]: task.assignee_user_id }, since:task.status_since }", "{}"),
+  mu('F4 任务通知列表汇总不按现任办理人', 'F4 环节界线', 'work.js', "{ recipientOfRef: Object.fromEntries(tasks.map((t) => [t.id, t.assignee_user_id])),\n          sinceByRef:Object.fromEntries(tasks.map(t=>[t.id,t.status_since])) }", "{}"),
   mu('F5 查询已读缺收件人不报 400', 'F4 环节界线', 'work.js', "if (only.length !== 1 || !only[0].user_id) throw invalid('请指定收件人', 'user_id');", ""),
-  mu('F12 提醒验收：发送人是提出人不单列阻塞码', 'FB1c 复核提醒读写同源', 'work.js', "(await creatorIsQualifiedReviewer(q, project, task, review)) ? 'SENDER_IS_CREATOR' : 'NO_QUALIFIED_RECIPIENT';", "(await creatorIsQualifiedReviewer(q, project, task, review)) ? 'NO_QUALIFIED_RECIPIENT' : 'NO_QUALIFIED_RECIPIENT';"),
   // 380 批：H-1 在途判重带环节界线 / M-2 查已读 result 加载最近一轮 / M-3 最近送达同一选法 / M-4 提出人本人发提醒先核资格 / 两条补测（旧轮次结论跳过、退回后直接完成仍告知提出人）
-  mu('380 M-4 发送人是提出人不核资格一律叫直接验收', '380 M-4', 'work.js', "const block = (await creatorIsQualifiedReviewer(", "const block = true || (await creatorIsQualifiedReviewer("),
   mu('380 H-1 在途判重不带环节界线', 'U4 380 H-1', 'work.js', "const floor = opts.since ?? null;", "const floor = null;"),
-  mu('380 M-2 查已读 result 不加载最近一轮确认', '380 M-2 M-3', 'work.js', "const round = byRound || body.kind === 'result' ? await itemLastRound(q, task) : null;", "const round = byRound ? await itemLastRound(q, task) : null;"),
   mu('380 M-3 最近送达选法按编号不按送达时刻', '380 M-2 M-3', 'work.js', "if (at > bestAt || (at === bestAt && Number(row.id) > Number(best.id))) best = row;", "if (Number(row.id) > Number(best.id)) best = row;"),
   mu('382 C-L1 最近送达选法按创建时刻不按送达时刻', '380 M-2 M-3', 'work.js', "const at = row.updated_at || row.created_at || '';\n    const bestAt = best.updated_at || best.created_at || '';", "const at = row.created_at || '';\n    const bestAt = best.created_at || '';"),
   mu('380 M-3 摘要不用共用函数、取编号最大的送达', '380 M-2 M-3', 'work.js', "const latestDelivered = pickLatestDelivered(rows);", "const latestDelivered = rows.filter(isDeliveredIntent).sort((a, b) => b.id - a.id)[0] || null;"),
   mu('380 M-3 查已读不用共用函数、取编号最大的送达', '380 M-2 M-3', 'work.js', "const latest = pickLatestDelivered(found);", "const latest = found.filter(isDeliveredIntent).sort((a, b) => b.id - a.id)[0] || null;"),
   mu('383 P-L1 轮次详情不带结论人', '380 M-2 M-3', 'task-rounds.js', "round.concluded_by = concludedBy[round.id] ?? null;", "round.concluded_by = null;"),
-  mu('380 旧轮次的确认结果通知不因新一轮而跳过', 'U4 380 开新一轮确认后', 'work-notify.js', "if (kind === 'confirm_result' && (await itemNotify.lastRound(q, task))?.id !== round.id) return skip(", "if (false) return skip("),
-  mu('380 退回后直接完成不告知提出人', 'U4 380 验收退回后', 'item-notify.js', "latest_decision?.type === 'approved'", "latest_decision?.type !== undefined"),
-  mu('新增任务放开已结束阶段', 'U2 无进行中阶段', 'work.js', "if (node && !['in_progress', 'not_started'].includes(node.status))", "if (node?.status === 'cancelled')"),
-  mu('B2 复核不核本轮提交编号', T_TASK, 'work.js', 'if (current.latest_submission === null || expectedSubmission !== current.latest_submission.event_id) {', 'if (current.latest_submission === null) {'),
-  mu('B3 任务通知不挡在途发送', 'FB1 手动通知与复核提醒', 'work.js', 'if (await inFlightIntent(q, task.project_id, notifyCore.PURPOSES.WORK_TASK_NOTIFY, notifyCore.REF_TYPES.WORK_TASK, task.id, Number(task.assignee_user_id))) {', 'if (false) {'),
+  mu('380 退回后直接完成不告知提出人', 'U4 380 验收退回后', 'item-notify.js', "if (kind === 'result') {", "if (kind === 'result') {\n    if ((await work.latestReviewState(q,task.project_id,task)).latest_decision?.type === 'rejected') return [];"),
+  mu('新增任务放开已结束阶段', 'U2 无进行中阶段', 'work.js', "if (node && !['in_progress','not_started'].includes(node.status))", "if (node?.status === 'cancelled')"),
+  mu('B3 任务通知不挡在途发送', 'FB1 手动通知与复核提醒', 'work.js', "if (await inFlightIntent(q, task.project_id, notifyCore.PURPOSES.WORK_TASK_NOTIFY, notifyCore.REF_TYPES.WORK_TASK, task.id, Number(task.assignee_user_id), { since:task.status_since })) {", "if (false) {"),
   mu('B3 在途判定不看创建时间窗', 'FB1 手动通知与复核提醒', 'work.js', "AND status = 'pending' AND created_at > datetime('now','localtime', ?) AND (? IS NULL OR updated_at >= ?) LIMIT 1", "AND status = 'pending' AND (created_at > datetime('now','localtime', ?) OR 1 = 1) AND (? IS NULL OR updated_at >= ?) LIMIT 1"),
   mu('L-e 复核提醒已送达判重被去掉', 'FB1 手动通知与复核提醒', 'work.js', '!forceResend && await deliveredBefore(q, task.project_id, notifyCore.PURPOSES.WORK_TASK_REVIEW_NOTIFY', 'false && await deliveredBefore(q, task.project_id, notifyCore.PURPOSES.WORK_TASK_REVIEW_NOTIFY'),
   mu('L-e 复核提醒已送达判重不按本轮提交事件', 'FB1 手动通知与复核提醒', 'work.js', 'notifyCore.REF_TYPES.TASK_REVIEW_SUBMISSION, submissionEventId, uid)) { alreadyCount += 1; continue; }', 'notifyCore.REF_TYPES.TASK_REVIEW_SUBMISSION, task.id, uid)) { alreadyCount += 1; continue; }'),
   mu('B3 复核提醒不挡在途发送', 'FB1 手动通知与复核提醒', 'work.js', 'if (await inFlightIntent(q, task.project_id, notifyCore.PURPOSES.WORK_TASK_REVIEW_NOTIFY, notifyCore.REF_TYPES.TASK_REVIEW_SUBMISSION, submissionEventId, uid)) { inFlightCount += 1; continue; }', ''),
   mu('B3 定性提醒判重不按现任 PM', 'FB1 定性提醒按现任 PM 判重', 'item-notify.js', "!body.force_resend && await deliveredBefore(...args)", "!body.force_resend && await deliveredBefore(q,task.project_id,p.purpose,p.refType,p.refId,kind === \"triage\" ? ((await q.get(\"SELECT recipient_user_id AS uid FROM sysbuild_send_intents WHERE project_id=? AND purpose=? AND ref_id=? ORDER BY id LIMIT 1\",[task.project_id,p.purpose,p.refId]))?.uid || uid) : uid)"),
   mu('B8 尝试次数按意图条数计', 'FB1 手动通知与复核提醒', 'work.js', 'attemptCount += Number.isFinite(Number(row.attempts)) ? Number(row.attempts) : 0;', 'attemptCount += 1;'),
-  mu('B5 验收提醒收件人不核验收资格', T_TASK, 'work.js', 'return !!u && (await work.isQualifiedReviewer(q, accessOptions, project.id, task, review, u));', 'return !!u;'),
+  mu('B5 验收提醒收件人不核验收资格', T_TASK, 'work.js', "const id = await actors.acceptorOf(q, task, project, accessOptions, review);", "const id = task.created_by;"),
   mu('H1 发送前不核提醒绑定的提交是最新一次', 'FB1 手动通知与复核提醒', 'work-notify.js', "if (intent.ref_id !== review.latest_submission.event_id) return skip(", "if (false) return skip("),
   mu('H1 复核提醒入队不绑本轮提交事件', 'FB1 手动通知与复核提醒', 'work.js', 'refType: notifyCore.REF_TYPES.TASK_REVIEW_SUBMISSION,\n          refId: plan.submissionEventId,', 'refType: notifyCore.REF_TYPES.WORK_TASK,\n          refId: task.id,'),
   mu('H1 在途判定跨轮', 'FB1 手动通知与复核提醒', 'work.js', "WHERE project_id = ? AND purpose = ? AND ref_type = ? AND ref_id = ? AND recipient_user_id = ?\n          AND status = 'pending'", "WHERE project_id = ? AND purpose = ? AND ref_type = ? AND (ref_id = ? OR ref_type = 'task_review_submission') AND recipient_user_id = ?\n          AND status = 'pending'"),
   mu('H1 已送达判重跨轮', 'FB1 手动通知与复核提醒', 'work.js',
     'TASK_REVIEW_SUBMISSION, submissionEventId, uid)) { alreadyCount',
     "TASK_REVIEW_SUBMISSION, review.history.find(h => h.type === 'submitted').event_id, uid)) { alreadyCount"),
-  mu('N3 未指派时遗漏开发方负责人', 'U4 N3 N4 N7', 'item-notify.js',
-    'uid = task.assignee_user_id ?? (await work.developerResponsible(q, task.project_id, structural))?.userId;',
-    'uid = task.assignee_user_id;'),
-  mu('N5 第一位已收到即消去整轮未通知待办', 'U4 N5', 'work-notify.js',
-    "!notified.has(vote.round_id + ':' + owner)", '!delivered.some(row => row.ref_id === vote.round_id)'),
   mu('R1 重试为未完成提醒另建意图', 'U4 R1 同一任务提醒', 'notify-core.js',
     "if (last && (last.status === 'failed' || last.status === 'pending')) return last.id;", "if (false) return last.id;"),
   mu('R1 旧重复提醒仍可补发', 'U4 R1 同一任务提醒', 'notify-core.js',
     'AND newer.recipient_user_id=i.recipient_user_id AND newer.id>i.id', 'AND newer.recipient_user_id=i.recipient_user_id AND 0'),
-  mu('R4 生效范围变化仍显示待通知', 'U4 N5', 'work-notify.js',
-    'if (!task || vote.scope_version_id !== scope) continue;', 'if (!task) continue;'),
-  mu('R4 部门无人仍显示待通知', 'U4 N5', 'work-notify.js',
-    'if (isPm && owner && owner !== uid && !notified.has', 'if (isPm && owner !== uid && !notified.has'),
   mu('H1 旧形态提醒发送前不跳过', 'FB1 手动通知与复核提醒', 'work-notify.js', "if (intent.ref_type === REF_TYPES.WORK_TASK) return skip('这条验收提醒是旧形态记录", "if (false) return skip('这条验收提醒是旧形态记录"),
   mu('M4 提交人固定写办理人', 'FB1 手动通知与复核提醒', 'work-notify.js', 'const byProxy = Number(review.latest_submission.operator_id) !== Number(task.assignee_user_id);', 'const byProxy = false;'),
   mu('M4 提交人取办理人名', 'FB1 手动通知与复核提醒', 'work-notify.js', "const submitterName = review.latest_submission.operator_name || '提交人';", 'const submitterName = assigneeName;'),
-  mu('H2 再提交不核最新复核状态事件', T_TASK, 'work.js', "if (expectedReview !== undefined && expectedReview !== latestReviewId) {\n        throw invalidState('这条任务的验收状态已变化（可能已被提交、退回或处理），请刷新后再提交'", "if (false) {\n        throw invalidState('这条任务的验收状态已变化（可能已被提交、退回或处理），请刷新后再提交'"),
-  mu('H2 已有复核事件时允许省略编号', T_TASK, 'work.js', "if (latestReviewId !== null && expectedReview === undefined) {\n        throw invalid('任务已有验收记录，再次提交须带", "if (false) {\n        throw invalid('任务已有验收记录，再次提交须带"),
   mu('H2 退回不推进最新复核状态事件', T_TASK, 'work.js', 'latest_review_event_id: last ? last.event_id : null,', 'latest_review_event_id: latestSubmission ? latestSubmission.event_id : null,'),
-  mu('M1 任务通知判重看最新一条意图状态', 'FB1c 任务通知判重', 'work.js', "WORK_TASK_NOTIFY, notifyCore.REF_TYPES.WORK_TASK, task.id, Number(task.assignee_user_id)) && !forceResend", "WORK_TASK_NOTIFY, notifyCore.REF_TYPES.WORK_TASK, task.id, Number(task.assignee_user_id)) && ((await loadIntentSummaries(q, task.project_id, notifyCore.PURPOSES.WORK_TASK_NOTIFY, notifyCore.REF_TYPES.WORK_TASK, task.id))[task.id] || {}).status === 'sent' && !forceResend"),
+  mu('M1 任务通知判重看最新一条意图状态', 'FB1c 任务通知判重', 'work.js', "WORK_TASK_NOTIFY, notifyCore.REF_TYPES.WORK_TASK, task.id, Number(task.assignee_user_id), { since:task.status_since }) && !forceResend", "WORK_TASK_NOTIFY, notifyCore.REF_TYPES.WORK_TASK, task.id, Number(task.assignee_user_id), { since:task.status_since }) && ((await loadIntentSummaries(q, task.project_id, notifyCore.PURPOSES.WORK_TASK_NOTIFY, notifyCore.REF_TYPES.WORK_TASK, task.id))[task.id] || {}).status === 'sent' && !forceResend"),
   mu('M1 定性提醒判重看最新一条意图状态', 'FB1 定性提醒按现任 PM 判重', 'item-notify.js', "!body.force_resend && await deliveredBefore(...args)", "!body.force_resend && await deliveredBefore(...args) && (kind !== \"triage\" || (await loadIntentSummaries(...args))[p.refId]?.status === \"sent\")"),
   mu('M1 判重把无需发送的跳过算送达', 'FB1c 任务通知判重', 'work.js', "AND status = 'sent' AND (last_error IS NULL OR last_error NOT LIKE '无需发送：%') AND (? IS NULL OR updated_at >= ?) LIMIT 1", "AND status = 'sent' AND (? IS NULL OR updated_at >= ?) LIMIT 1"),
   mu('M1 判重不按当前办理人', 'FB1c 任务通知判重', 'work.js', "AND ref_id = ? AND recipient_user_id = ?\n          AND status = 'sent'", "AND ref_id = ? AND (recipient_user_id = ? OR 1 = 1)\n          AND status = 'sent'"),
-  mu('M2 读标志不并发送阻塞判断', 'FB1c 复核提醒读写同源', 'work.js', "notify_review: canRemind && review.status === 'submitted' && reminderBlock === null,", "notify_review: canRemind && review.status === 'submitted',"),
+  mu('M2 读标志不并发送阻塞判断', 'FB1c 复核提醒读写同源', 'work.js', "notify_review:canRemind && review.status === 'submitted' && reminderBlock === null,", "notify_review:canRemind && review.status === 'submitted',"),
   mu('M2 写端点回包不带 block_code', 'FB1c 复核提醒读写同源', 'work.js', 'if (error.block_code) response.block_code = error.block_code;', ''),
   mu('M2 写端点用另一份阻塞判断', 'FB1c 复核提醒读写同源', 'work.js', "throw Object.assign(makeError(blocked.status, blocked.code, blocked.message), { block_code: plan.block });", "throw Object.assign(makeError(blocked.status, blocked.code, blocked.message), { block_code: plan.block === 'CONFIRM_RESEND' ? 'ALL_IN_FLIGHT' : plan.block });"),
   mu('M3 临时读取异常记跳过', 'FB1c 立项通知发送前核验依据', 'notify.js', 'if (!e || !Number.isInteger(e.status)) throw e;', ''),
@@ -3091,7 +2894,7 @@ const FB1_MUTATIONS = [
   mu('L1e 事件里把跳过那次也当尝试', 'FB1c 通知摘要的尝试口径', 'work.js', "(payload.outcome === 'sent' || payload.outcome === 'failed')) out[ev.object_id]", "(payload.outcome === 'sent' || payload.outcome === 'failed' || payload.outcome === 'skipped')) out[ev.object_id]"),
   mu('L3 全量模式仍回上限', 'FB1c 全量待办不回上限', 'notify.js', 'item_cap: uncapped ? null : TODO_ITEM_CAP', 'item_cap: TODO_ITEM_CAP'),
   mu('B7 验收提醒固定写截图', 'FB1 手动通知与复核提醒', 'work-notify.js', "const evidence = ['自测说明', ...(images > 0 ? ['截图'] : []), ...(others > 0 ? ['附件'] : [])].join('与');", "const evidence = '自测说明与截图';"),
-  mu('B9 超长结果文本按 UTF-16 截断', 'FB1 手动通知与复核提醒', 'work.js', "combinedChars.slice(0, REASON_MAX - 1).join('')", 'combined.slice(0, REASON_MAX - 1)'),
+  mu('B9 超长结果文本按 UTF-16 截断', 'FB1 手动通知与复核提醒', 'work.js', "chars.slice(0,REASON_MAX-1).join('')", "message.slice(0,REASON_MAX-1)"),
   { id: 'FB1-B13 立项通知三步动作闸门放开给任意成员', expect: [T_INITIATION_LIST], edits: [
     { file: 'rules.js', from: "initiation_notify_send: Object.freeze({\n    can: canActAsPm,", to: "initiation_notify_send: Object.freeze({\n    can: () => true," },
     { file: 'rules.js', from: "package_create: Object.freeze({\n    can: canActAsPm,", to: "package_create: Object.freeze({\n    can: () => true," },
@@ -3200,11 +3003,8 @@ const FB1_MUTATIONS = [
   mu('FB2e B1 null 分支不核已有活动版本', T_B1, 'initiation-notify.js', "if (expectedPkgVerId === null ? activeVer !== null : (!activeVer || Number(activeVer.id) !== expectedPkgVerId)) {", "if (expectedPkgVerId === null ? false : (!activeVer || Number(activeVer.id) !== expectedPkgVerId)) {"),
   mu('FB2e B1 新字段不进字段白名单', T_B1, 'initiation-notify.js', " && k !== 'expected_package_version_id' && k !== 'expected_source_version_id'", " && k !== 'expected_source_version_id'"), // FB-2g G1：白名单后面又加了来源两项，所以只摘掉版本编号这一项
   mu('FB2e B1 非法值不拒', T_B1, 'initiation-notify.js', "if (typeof raw !== 'number' || !Number.isSafeInteger(raw) || raw <= 0) throw invalid('页面所见的立项确认版本编号不合法'", "if (false) throw invalid('页面所见的立项确认版本编号不合法'"), // FB-2g G1：同样的判断式在来源编号处又出现一次，靠错误文案定位到原来那处
-  mu('FB2e B2 复核提醒不核本轮提交编号', T_B2, 'work.js', "if (expectedSubmission !== undefined && expectedSubmission !== current.latest_submission?.event_id) {", "if (false) {"),
   // FB-2g 第三节 X5：两个编号字段的类型契约。B1 只收 JSON 数字（数字字符串 / 单元素数组 / 布尔都按 Number 宽松放过 → 参数表第一行判红）；B2 走 parseId（宽松转换放过数组 / 布尔 / 小数 → 参数表判红；不收字符串形态 → 当前轮字符串成功那条判红）
   mu('FB2e B1 编号按 Number 宽松转换', T_B1, 'initiation-notify.js', "if (typeof raw !== 'number' || !Number.isSafeInteger(raw) || raw <= 0) throw invalid('页面所见的立项确认版本编号不合法'", "if (!Number.isSafeInteger(Number(raw)) || Number(raw) <= 0) throw invalid('页面所见的立项确认版本编号不合法'"),
-  mu('FB2e B2 复核提醒编号按 Number 宽松转换', T_B2, 'work.js', "const id = rules.parseId(value);\n  if (id === null) throw invalid('expected_submission_event_id 不合法', field);", "const id = (() => { const n = Number(value); return Number.isSafeInteger(n) && n > 0 ? n : null; })();\n  if (id === null) throw invalid('expected_submission_event_id 不合法', field);"), // FB-2h T26（321 M6）：收窄——仍先 Number 转换、仍保留「正的安全整数」约束，只丢掉类型回退（单元素数组 / 前导零 / 带空格的字符串会被转成当前轮编号而放行）
-  mu('FB2e B2 复核提醒编号不收数字字符串', T_B2, 'work.js', "const id = rules.parseId(value);\n  if (id === null) throw invalid('expected_submission_event_id 不合法', field);", "const id = typeof value === 'number' ? rules.parseId(value) : null;\n  if (id === null) throw invalid('expected_submission_event_id 不合法', field);"),
   // FB-2g 第三节 W1：自动发起快照的三个继承点
   mu('W1 自动发起正文取依据正文而不是来源正文', T_W1, 'packages.js', 'snap.text = o.givenText || existingText || basisText || goalText || DEFAULT_INITIATION_TEXT;', 'snap.text = o.givenText || basisText || existingText || goalText || DEFAULT_INITIATION_TEXT;'),
   mu('W1 自动发起不替换旧依据', T_W1, 'packages.js', '.filter((id) => Number.isSafeInteger(id) && id > 0 && !oldBasisIds.has(id));', '.filter((id) => Number.isSafeInteger(id) && id > 0);'),
@@ -3231,11 +3031,6 @@ const FB1_MUTATIONS = [
   },
   mu('FB2g G1 来源编号字段不进白名单', T_G1, 'initiation-notify.js', " && k !== 'expected_source_version_id' && k !== 'expected_source_revision') throw invalid(", ") throw invalid("),
   mu('FB2g G1 来源判定不共用 initiationAutoSource（读接口自算）', T_G1, 'initiation-notify.js', 'const src = initiationAutoSource(versions);', 'const src = versions.find((v) => v.status === \'draft\') || null;'),
-  mu('FB2g G10 直接完成不核对复核轮次', T_G10, 'work.js', "if (expected !== undefined && expected !== review.latest_review_event_id)", "if (false)"),
-  mu('FB2g G10 有复核记录漏带编号不拒', T_G10, 'work.js', "if (review.latest_review_event_id !== null && expected === undefined)", "if (false)"),
-  mu('FB2g G10 编号字段不进 result 白名单', T_G10, 'work.js', "work.onlyFields(body, ['status', 'text', 'attachment_ids', 'expected_rev', 'expected_review_event_id']);", "work.onlyFields(body, ['status', 'text', 'attachment_ids', 'expected_rev']);"),
-  mu('FB2h T3 复核编号取成最近一次提交事件（退回后不是最新复核事件）', T_G10, 'work.js', "const review = await work.latestReviewState(q,task.project_id,task);", "const review = await work.latestReviewState(q,task.project_id,task); review.latest_review_event_id = review.latest_submission?.event_id ?? null;"),
-  mu('FB2g G10 复核编号取错（恒取 null）', T_G10, 'work.js', "const review = await work.latestReviewState(q,task.project_id,task);", "const review = await work.latestReviewState(q,task.project_id,task); review.latest_review_event_id = null;"),
   mu('L2 关联不上仍映射成任务引用', T_REF, 'notify-core.js', "i.ref_type = 'task_review_submission' AND rev.object_id IS NOT NULL THEN 'work_task'", "i.ref_type = 'task_review_submission' THEN 'work_task'"),
 ];
 

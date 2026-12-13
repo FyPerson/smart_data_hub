@@ -105,7 +105,7 @@
             peopleStrip,
             A.append(A.el('div', 'sbui-row sbui-between'), [
                 A.row(A.el('span', 'sbui-muted', '预计完成'), completionSummary(info.estimated_completion)),
-                info.unclassified ? A.link('待定性 ' + info.unclassified, { project:project.id, tab:'plan', section:'summary' }) : null,
+                info.pm_pending_and_review ? A.link('待 PM 处理 ' + info.pm_pending_and_review, { project:project.id, tab:'plan', task_list:1, filter:'pm' }) : null,
             ]),
             actionStrip,
         ]);
@@ -426,10 +426,6 @@
             await A.render();
         }, '保存', lease);
     }
-    function cardCounts(data, nodeId) {
-        const required = data.cards.filter((card) => card.required && (nodeId === undefined || card.node_id === nodeId));
-        return required.filter((card) => card.complete).length + ' / ' + required.length;
-    }
     function tabIsVisible(key, detail) {
         const spec = A.tabs.get(key);
         return !!spec && (!spec.visible || spec.visible(detail) === true);
@@ -448,173 +444,111 @@
         return params.get('node') || (params.get('stage') === 'initiation'
             ? String(plan.nodes.find((node) => node.template_key === 'p_initiation' && node.batch_id === null)?.id || '') : '');
     }
-    function projectHeader(detail, plan, materials, ops, params, c) {
+    function projectHeader(detail, ops, c) {
         const p = detail.project;
         const name = p.system_name + (p.phase_name ? ' · ' + p.phase_name : '');
         const title = A.el('h1', 'sbui-project-name', name);
         title.title = name;
-        let more = null;
-        if (ops.childElementCount) {
-            more = A.append(A.el('details', 'sbui-project-more'), [A.el('summary', '', '更多'), ops]);
-            ops.classList.add('sbui-project-menu');
-        }
-        const pm = A.el('span', 'sbui-head-person', 'PM ' + (A.cleanPersonName(p.pm_name) || '—'));
-        pm.title = pm.textContent;
         const back = A.link('← 项目列表', {}, 'sbui-head-back');
         back.setAttribute('aria-label', '返回项目列表');
-        const topRow = A.append(A.el('div', 'sbui-hero-top'), [
-            A.append(A.el('div', 'sbui-hero-title-group'), [
-                back, title, projectStatus(p),
-                A.tag(labelOf(buildLabels, p.build_type)),
+        const people = A.append(A.el('div','sbui-chain-people'), [
+            A.el('span','sbui-head-person','PM ' + (A.cleanPersonName(p.pm_name) || '—')),
+            projectPerson(detail,'demand','需求方'), projectPerson(detail,'dev','开发方'),
+        ]);
+        const envBody = A.el('div','sbui-project-menu');
+        const env = A.append(A.el('details','sbui-project-more sbui-chain-env'),[
+            A.el('summary','','测试环境'), envBody,
+        ]);
+        env.addEventListener('toggle',()=>{
+            envBody.replaceChildren();
+            if (!env.open || !A.valid(c)) return;
+            const existing = document.querySelector('.sbui-project-pane .sbui-test-env-bar');
+            if (existing) {
+                env.open=false;
+                existing.scrollIntoView({block:'center'});
+                existing.setAttribute('tabindex','-1');
+                existing.focus({preventScroll:true});
+            } else {
+                envBody.appendChild(A.state.testEnv ? A.testEnvBar(detail,A.state.testEnv.data,c) : A.hint('读取测试环境失败，请刷新后重试。'));
+            }
+        });
+        const guide = A.append(A.el('details','sbui-project-more'), [
+            A.el('summary','','流转规则'),
+            A.append(A.el('div','sbui-project-menu sbui-flow-help'),[
+                A.el('strong','','提出后由 PM 初判'),
+                A.el('p','','PM 选择开发人员。开发人员拿不准时转开发方负责人，意见不一致时由 PM 复核或交需求方拍板。'),
+                A.el('p','','生效范围的增减和所有顺延须经需求方同意。范围缩减后关闭，其他任务由开发人员或 PM 办理。'),
+                A.el('p','','提交自测时填写累计工时。提出人验收，不能验收时由 PM 递补。开发人员和本轮提交人回避。'),
             ]),
-            A.row(A.work.newTaskButton(detail, selectedStageId(plan, params), c), more),
         ]);
-        const activeStages = plan.nodes.filter(n => n.status === 'in_progress');
-        const stageInfo = activeStages.length === 1 ? A.link(activeStages[0].name, {project:p.id,tab:'plan',node:activeStages[0].id}) : A.link(activeStages.length ? activeStages.length + ' 个阶段进行中' : '暂无进行中阶段', {project:p.id,tab:'plan'});
-        const metaRow = A.append(A.el('div', 'sbui-hero-meta'), [
-            pm, A.row(A.el('span','sbui-head-caption','当前阶段'), stageInfo),
-            A.append(A.el('span', 'sbui-head-estimate'), [A.el('span', 'sbui-head-caption', '预计完成'), completionSummary(plan.project.estimated_completion)]),
-            A.el('span', 'sbui-head-required', '必须做的事 ' + cardCounts(materials)),
+        ops.classList.add('sbui-project-menu');
+        const more = ops.childElementCount ? A.append(A.el('details','sbui-project-more'),[A.el('summary','','更多'),ops]) : null;
+        const actions = A.row(env,guide,more);
+        actions.addEventListener('toggle', event => {
+            if (!event.target.open) return;
+            for (const menu of actions.querySelectorAll(':scope > details')) if (menu !== event.target && !menu.contains(event.target)) menu.open = false;
+        },true);
+        return A.append(A.el('header','sbui-project-header sbui-chain-header'),[
+            A.append(A.el('div','sbui-hero-title-group'),[back,title,projectStatus(p),A.tag(labelOf(buildLabels,p.build_type))]),
+            people,actions,
         ]);
-        return A.append(A.el('header', 'sbui-project-header'), [topRow, metaRow]);
     }
-    function projectRail(detail, plan, materials, tab, params) {
-        const p = detail.project.id;
-        const selected = selectedStageId(plan, params);
-        const projectLinks = [
-            ['overview', '概览'], ['packages', '对方确认'], ['members', '成员'],
-            ['timeline', '全项目时间线'], ['notifications', '通知处理'], ['records', '全部记录'],
-        ];
-        const nav = A.el('nav', 'sbui-project-rail');
-        nav.setAttribute('aria-label', '项目导航');
-        const links = A.el('div', 'sbui-rail-items');
-        for (const [key, name] of projectLinks) {
-            if (!tabIsVisible(key, detail)) continue;
-            const link = A.link(name, { project: p, tab: key }, 'sbui-rail-link');
-            const active = tab === key || (key === 'records' && (['entries', 'materials', 'handover'].includes(tab) || (tab === 'plan' && !selected)));
-            if (active) link.setAttribute('aria-current', 'page');
-            links.appendChild(link);
-        }
-        const stages = A.el('div', 'sbui-rail-items');
-        const byId = new Map(plan.nodes.map((node) => [node.id, node]));
-        for (const id of plan.display_stage_ids) {
-            const n = byId.get(id);
-            const link = A.link(n.name, { project: p, tab: 'plan', node: n.id }, 'sbui-rail-link');
-            const dot = A.el('span', 'sbui-rail-dot ' + (stageTones[n.status] || 'wait'));
-            dot.title = labelOf(stageLabels, n.status);
-            link.prepend(dot);
-            const amount = cardCounts(materials, n.id);
-            link.appendChild(A.el('span', 'sbui-rail-count', amount));
-            if (tab === 'plan' && String(n.id) === selected) link.setAttribute('aria-current', 'page');
-            stages.appendChild(link);
-        }
-        return A.append(nav, [A.el('h2', '', '项目视图'), links, A.el('h2', '', '阶段推进轨'), stages]);
-    }
-    function allRecords(detail) {
-        const p = detail.project.id;
-        const destinations = [['plan', '全部阶段'], ['handover', '上线与交接'], ['entries', '登记与办理'], ['packages', '对方确认'], ['materials', '材料版本']];
-        const links = destinations.filter(([tab]) => tabIsVisible(tab, detail)).map(([tab, name]) => A.link(name, { project: p, tab }));
-        return A.panel('全部记录与归档入口', [A.hint('选择下方分类查阅本项目全部阶段计划、上线交接、登记办理、确认单与材料版本。'), A.row(...links)]);
-    }
-    function buildProjectActionBanner(detail, todo) {
-        const id = detail.project.id;
-        // F24：待办读取失败（todo.unavailable）不影响项目页打开，条幅只说明「暂时读不到」，不冒充「暂无待办」。
-        if (todo.unavailable === true) {
-            return A.append(A.el('div', 'sbui-guide-banner calm'), [
-                A.append(A.el('div', 'sbui-guide-main'), [
-                    A.el('div', 'sbui-guide-title', '待办提示暂时无法读取'),
-                    A.el('div', 'sbui-guide-desc', '不影响本项目页面使用；刷新页面可重试，或从左侧导航进入各页签查看。'),
-                ]),
-            ]);
-        }
-        const items = todo.items || {};
-        const mine = (items.confirm || []).filter((x) => Number(x.project_id) === id);
-        const handling = (items.handle || []).filter((x) => Number(x.project_id) === id);
-        const taskKinds = { task_classify:['待 PM 定性','classify'], task_confirm:['待你表态','confirm'], task_confirm_unnotified:['待提醒确认','notifications'], work_task:['待办理',''], task_review:['待你验收','review'] };
-        const reports = (items.report_due || []).filter((x) => Number(x.project_id) === id);
-        const failed = (items.send_failed || []).filter((x) => Number(x.project_id) === id);
-        // F14（302 H2）：服务端对每类待办设显示上限（item_cap）；本项目在某类里被截掉的条数 = omitted_by_project[类别][项目编号]。
-        //   有被截掉的项目待办时不能说「暂无待办」，要说明还有多少没列出，并给「查看全部待办」入口（指向对应页签，那里按服务端全量列出）。
-        const omitted = [];
-        const omittedByProject = todo.omitted_by_project || {};
-        const omittedTargets = {
-            confirm: { project: id, tab: 'packages' }, handle: { project: id, tab: 'packages' }, ...Object.fromEntries(Object.keys(taskKinds).map(k=>[k,{project:id,tab:'plan',task_list:1}])),
-            report_due: { project: id, tab: 'plan' }, send_failed: { project: id, tab: 'notifications' },
+
+    const recordTabs = [['overview','项目档案与关口'],['packages','对方确认'],['timeline','全项目时间线'],
+        ['notifications','通知处理'],['entries','登记与办理'],['materials','材料版本'],['handover','上线与交接']];
+    function projectRail(detail,plan,tab,params) {
+        const project = detail.project.id;
+        const selected = selectedStageId(plan,params);
+        const nav = A.el('nav','sbui-project-rail');
+        nav.setAttribute('aria-label','项目导航');
+        const counts = nodeId => {
+            const tasks = A.state.workData.tasks.filter(t=>!nodeId || t.node_id === nodeId);
+            const pending = tasks.filter(t=>!['closed','done'].includes(t.handle_status)).length;
+            const mine = tasks.filter(t=>t.is_mine).length;
+            const counter = A.el('span','sbui-rail-count',String(pending));
+            counter.title = '未完成 ' + pending + ' 项';
+            const badge = mine ? A.el('span','sbui-rail-count alert',String(mine)) : null;
+            if (badge) badge.title = '待我处理 ' + mine + ' 项';
+            return A.append(A.el('span','sbui-rail-totals'),[counter,badge]);
         };
-        for (const category of Object.keys(omittedByProject)) {
-            const n = Number((omittedByProject[category] || {})[id] || 0);
-            if (n > 0) omitted.push({ category, n });
+        const link = (label, target, active) => {
+            const item = A.link(label,{project,...target},'sbui-rail-link');
+            if (active) item.setAttribute('aria-current','page');
+            return item;
+        };
+        const all = link('全项目任务',{tab:'plan',task_list:1},tab === 'plan' && !selected);
+        all.appendChild(counts());
+        const stages = A.el('div','sbui-rail-items');
+        const byId = new Map(plan.nodes.map(node=>[node.id,node]));
+        for (const id of plan.display_stage_ids) {
+            const node = byId.get(id);
+            const item = link(node.name,{tab:'plan',node:id},tab === 'plan' && selected === String(id));
+            const dot = A.el('span','sbui-rail-dot '+(stageTones[node.status] || 'wait'));
+            dot.title = labelOf(stageLabels,node.status);
+            item.prepend(dot);
+            item.appendChild(counts(id));
+            stages.appendChild(item);
         }
-        const omittedTotal = omitted.reduce((sum, x) => sum + x.n, 0);
-        // FB-2e F17（309 M6）：逐类列出「类别名 N 项」，每类各带自己的入口（原来只挂第一类的入口，其余类别的被截条目找不到去处）。
-        //   「办理」类（handle）的入口核对：服务端这类待办只来自「已有异议 / 不认可、仍待 PM 处理的确认任务」（notify.js 的 handle 构造，每条带 task_id + revision_id），
-        //   直达逻辑（下面 handling 分支）对带 task_id 的条目跳确认任务页；被截掉的条目看不到具体任务，对应的汇总入口就是「对方确认」页签（异议任务在那里列出并可改发），所以 handle → packages 是对的，不改。
-        const omittedLabels = { confirm: '待你确认', handle: '待办理', ...Object.fromEntries(Object.entries(taskKinds).map(([k,v])=>[k,v[0]])), report_due: '进度汇报待交', send_failed: '通知发送失败' };
-        const omittedNote = omittedTotal > 0
-            ? A.append(A.el('div', 'sbui-guide-desc sbui-todo-omitted'), [
-                '本项目还有 ' + omittedTotal + ' 项待办没有在此列出（每类最多显示 ' + (todo.item_cap || '若干') + ' 项）：',
-                ...omitted.flatMap((x) => [
-                    A.link((omittedLabels[x.category] || x.category) + ' ' + x.n + ' 项', omittedTargets[x.category] || { project: id, tab: 'overview' }),
-                    ' ',
-                ]),
-            ])
-            : null;
-        const actions = A.el('div', 'sbui-guide-actions');
-        const parts = [];
-        if (mine.length) {
-            parts.push(mine.length + ' 项待你确认');
-            const first = mine[0];
-            const route = first.revision_id ? { task: first.task_id, revision_id: first.revision_id } : { task: first.task_id };
-            actions.appendChild(A.link('立即查阅确认 (' + mine.length + ')', route, 'primary'));
-        }
-        for (const [key,[label,section]] of Object.entries(taskKinds)) {
-            const group = (items[key] || []).filter(t=>Number(t.project_id) === id);
-            if (!group.length) continue;
-            parts.push(label + ' ' + group.length + ' 项');
-            const toTask = t => ({project:id, tab:'plan', node:t.node_id, work_task:t.work_task_id, ...(section?{section}:{}), ...(t.round_id?{round:t.round_id}:{})});
-            if (group.length === 1) actions.appendChild(A.link(label + ' · ' + group[0].title,toTask(group[0])));
-            else actions.appendChild(A.disclosure(label + '（' + group.length + '）',group.map(t=>A.link(t.title,toTask(t)))));
-        }
-        if (reports.length) {
-            parts.push(reports.length + ' 期进度汇报待交');
-            actions.appendChild(A.link('提交进度汇报', { project: id, tab: 'plan', node: reports[0].node_id }));
-        }
-        if (handling.length) {
-            parts.push(handling.length + ' 项待办理');
-            const first = handling[0];
-            const route = first.task_id
-                ? (first.revision_id ? { task: first.task_id, revision_id: first.revision_id } : { task: first.task_id })
-                : (first.entry_id ? { project: id, tab: 'entries', entry: first.entry_id } : { project: id, tab: 'packages' });
-            actions.appendChild(A.link('去办理 (' + handling.length + ')', route));
-        }
-        if (failed.length && tabIsVisible('notifications', detail)) {
-            parts.push(failed.length + ' 条通知发送失败');
-            actions.appendChild(A.link('去补发通知', { project: id, tab: 'notifications' }));
-        }
-        if (!parts.length && omittedTotal === 0) return A.el('p','sbui-hint','当前本项目暂无需要你立即处理的待办');
-        if (!parts.length) {
-            return A.append(A.el('div', 'sbui-guide-banner'), [
-                A.append(A.el('div', 'sbui-guide-main'), [A.el('div', 'sbui-guide-title', '本项目有待办未在此列出'), omittedNote]),
-            ]);
-        }
-        return A.append(A.el('div', 'sbui-guide-banner'), [
-            A.append(A.el('div', 'sbui-guide-main'), [
-                A.el('div', 'sbui-guide-title', '当前推进焦点：' + parts.join(' · ')),
-                A.el('div', 'sbui-guide-desc', '点击右侧按钮直接进入对应办理页面，完成后状态自动刷新。'),
-                omittedNote,
-            ]),
-            actions,
+        const dims = A.append(A.el('div','sbui-rail-items'),[
+            link('项目记录',{tab:'records'},recordTabs.some(([key])=>key===tab)),
+            link('成员与授权',{tab:'members'},tab==='members'),
         ]);
+        return A.append(nav,[all,A.el('h2','','实施阶段'),stages,A.el('h2','','项目维度'),dims]);
     }
-    async function projectTab(detail, plan, materials, tab, params, c) {
-        if (tab === 'plan' && params.get('task_list') === '1' && !params.has('work_task')) {
-            const data = await A.request('/projects/'+detail.project.id+'/tasks',null,c);
-            A.assertCurrent(c);
-            return A.panel('本项目全部任务',[window.SysBuildItemView.list(data.tasks,{
-                variant:'compact',
-                open:t=>A.navigate({project:detail.project.id,tab:'plan',node:t.node_id,work_task:t.id}),
-            })],A.link('返回计划',{project:detail.project.id,tab:'plan'}));
+
+    function recordNavigation(detail,tab) {
+        const bar = A.el('nav','sbui-record-tabs');
+        bar.setAttribute('aria-label','项目记录');
+        for (const [key,label] of recordTabs) {
+            if (!tabIsVisible(key,detail)) continue;
+            const link = A.link(label,{project:detail.project.id,tab:key==='overview'?'records':key});
+            if (tab===key) link.setAttribute('aria-current','page');
+            bar.appendChild(link);
         }
+        return bar;
+    }
+
+    async function projectTab(detail, plan, materials, tab, params, c) {
         const renderTab = A.tabs.get(tab).render;
         const keys = {
             packages: ['version', '确认内容'], materials: ['material_version', '材料版本'], entries: ['entry', '记录'],
@@ -649,27 +583,38 @@
         const retiredStep = !A.tabs.has(tab) && ['1', '2', '3'].includes(params.get('step'));
         return tab === 'opinions' || params.has('opinion') || retiredStep || retiredProjectTabs.has(tab) || params.has('invitation') || params.has('delegation');
     }
-    function requestedProjectTab(params) {
+    function requestedProjectTab(params,plan) {
         const requestedTab = params.get('tab') || (params.get('view') === 'send-intents' ? 'notifications' : 'overview');
         if (retiredProjectAddress(params, requestedTab)) return 'overview';
         if (params.has('version')) return 'packages';
         if (params.has('material_version')) return 'materials';
         if (params.has('entry')) return 'entries';
+        if (params.has('node') || params.has('work_task') || params.has('card') || params.has('stage')) {
+            if (requestedTab === 'overview' || requestedTab === 'plan') return 'plan';
+        }
+        if (requestedTab === 'records') return 'overview';
+        if (requestedTab === 'overview') {
+            const active = plan.nodes.filter(node=>node.status==='in_progress');
+            if (active.length === 1) params.set('node',String(active[0].id));
+            else params.set('task_list','1');
+            return 'plan';
+        }
         return A.tabs.has(requestedTab) ? requestedTab : 'overview';
     }
     async function project(params, c) {
+        params = new URLSearchParams(params);
         const id = A.id(params.get('project'));
-        const [detail, plan, todo, materials] = await Promise.all([
-            A.request('/projects/' + id, null, c), A.request('/projects/' + id + '/plan', null, c),
-            // F24：待办只是页面上的提示条，读取失败不能让整页打不开；视图过期（stale / Abort）照常上抛，由外层静默丢弃。
-            A.request('/my/todo', null, c).catch((err) => {
-                if (err && (err.stale || err.name === 'AbortError')) throw err;
-                return { unavailable: true, items: {} };
+        const prefix = '/projects/' + id;
+        const [detail,plan,workData,materials,env] = await Promise.all([
+            A.request(prefix,null,c), A.request(prefix+'/plan',null,c), A.request(prefix+'/tasks',null,c),
+            A.request(prefix+'/materials',null,c),
+            A.request(prefix+'/test-env',null,c).catch(err=>{
+                if (err.stale || err.name==='AbortError') throw err;
+                return null;
             }),
-            A.request('/projects/' + id + '/materials', null, c),
         ]);
         A.assertCurrent(c);
-        A.state.detail = detail; A.state.plan = plan; A.state.materials = materials;
+        Object.assign(A.state,{detail,plan,materials,workData,testEnv:env ? {projectId:id,data:env} : null});
         const host = A.el('div');
         const ops = A.row();
         if (detail.actions.edit_basics === true) ops.appendChild(A.button('修改基本信息', () => editBasics(detail, c).catch((err) => A.fail(err, c))));
@@ -679,12 +624,12 @@
             const targetLabel = { active: detail.project.status === 'paused' ? '恢复项目' : '重开项目', paused: '暂停项目', terminated: '终止项目' }[target] || target;
             ops.appendChild(A.button(targetLabel, () => { A.assertCurrent(c); A.dialog(targetLabel, [{ name: 'reason', label: '原因', type: 'textarea', required: true, max: 500 }], async (v, cc) => { await A.request('/projects/' + id + '/status', { method: 'POST', body: { to: target, reason: v.reason } }, cc); await A.render(); }); }, target === 'terminated' ? 'danger' : ''));
         }
-        host.appendChild(projectHeader(detail, plan, materials, ops, params, c));
-        host.appendChild(buildProjectActionBanner(detail, todo));
-        const requestedTab = requestedProjectTab(params);
+        host.appendChild(projectHeader(detail,ops,c));
+        const requestedTab = requestedProjectTab(params,plan);
         const tab = tabIsVisible(requestedTab, detail) ? requestedTab : 'overview';
         if (requestedTab !== tab) host.appendChild(A.hint('当前账号不能查看该项目页签。'));
         const pane = A.el('section', 'sbui-project-pane');
+        if (recordTabs.some(([key])=>key===tab)) pane.appendChild(recordNavigation(detail,tab));
         pane.appendChild(await projectTab(detail, plan, materials, tab, params, c));
         if (tab === 'overview') {
             const basicsCard = A.panel('项目基础档案', [
@@ -695,7 +640,7 @@
             const idPanel = A.panel(null, [identityCard(detail)]);
             pane.appendChild(A.append(A.el('div', 'sbui-overview-grid'), [basicsCard, idPanel]));
         }
-        host.appendChild(A.append(A.el('div', 'sbui-project-layout'), [projectRail(detail, plan, materials, tab, params), pane]));
+        host.appendChild(A.append(A.el('div', 'sbui-project-layout'), [projectRail(detail,plan,tab,params), pane]));
         const layer = pane.querySelector('.sbui-drawer-layer');
         if (!layer) return host;
         host.inert = true;
@@ -715,8 +660,8 @@
             golive_recorded: '记录正式上线', golive_revoked: '撤销正式上线',
             attachment_staged: '暂存附件', attachment_bound: '绑定附件', attachment_frozen: '冻结确认附件清单', attachment_masked: '受控遮蔽附件', attachment_deleted: '软删除附件',
             send_intent_attempted: '记录通知发送尝试', send_intents_resent: '补发通知', send_intent_read_confirmed: '记录通知已读回执', notice_created: '生成知会',
-            work_task_assigned: '指派任务', work_task_returned: '办理人交回任务', work_task_withdrawn: '撤销任务',
-            task_classified: 'PM 定性', task_closed:'按去向结束任务', task_reopened:'重新打开任务', task_impact_reported:'填报任务影响',
+            work_task_assigned: '指派任务', work_task_returned: '交回 PM', work_task_withdrawn: '撤销任务',
+            task_judged: 'PM 初判', task_assessed:'开发评估', task_pm_reviewed:'PM 复核', task_arbitrated:'需求方拍板', work_task_recalled:'收回重判', task_closed:'按去向结束任务', task_reopened:'重新打开任务',
             task_round_created:'登记确认轮次', task_round_voided:'作废确认轮次', task_vote_decided:'需求部门表态', task_round_concluded:'确认轮次结束',
             work_task_created: '新增阶段任务', work_task_resolved: '记录任务结果',
             material_applicable_restored: '恢复材料为适用', material_card_removed: '删除自建材料卡片',
@@ -774,6 +719,5 @@
 
     A.registerRoute('list', list); A.registerRoute('new', newProject); A.registerRoute('project', project);
     A.registerTab('timeline', '全项目时间线', timeline);
-    A.registerTab('records', '全部记录', allRecords);
     A.heading = heading; A.labelOf = labelOf; A.projectLabels = projectLabels; A.nodeLabels = nodeLabels;
 }());

@@ -86,25 +86,25 @@ function defineDashboardCases({ test, U, api, sqlRun, sqlGet, addParty, addMembe
     const materialCards = (await get(U.pm, '/projects/' + pid + '/materials')).body.cards.filter((card) => card.required);
     assert.deepStrictEqual(active.required, { done: materialCards.filter((card) => card.complete).length, total: materialCards.length });
 
-    // 同一任务可以同时等 PM 定性和等本人办理。卡片按实际任务去重，顶部只展示每类前 50 条。
-    const create = async (title, assignee) => {
-      const res = await post(U.pm, '/nodes/' + dev.id + '/tasks', { title, assignee_user_id: assignee });
+    // 两条待 PM 与 53 条自办任务分属单一处理环节，卡片取未截断数。
+    const create = async title => {
+      const res = await post(U.pm, '/nodes/' + dev.id + '/tasks', { title });
       assert.strictEqual(res.status, 201, res.text);
       return res.body.task.id;
     };
-    const dual = await create('同时待定性与待办理', U.pm);
-    const classifyOnly = await create('只待定性', null);
+    const dual = await create('等待 PM 初判');
+    const classifyOnly = await create('第二条初判');
     for (let i = 0; i < 53; i += 1) {
-      await sqlRun(`INSERT INTO sysbuild_tasks(project_id,node_id,title,assignee_user_id,created_by,handle_status,kind,scope_impact,disposition,classified_by,classified_at)
-        VALUES (?,?,'卡片计数夹具',?,?,'todo','bug','in_scope','now',?,datetime('now','localtime'))`, [pid,dev.id,U.pm,U.pm,U.pm]);
+      await sqlRun(`INSERT INTO sysbuild_tasks(project_id,node_id,title,assignee_user_id,created_by,handle_status,route,kind,scope_impact,disposition,classified_by,classified_at)
+        VALUES (?,?,'卡片计数夹具',?,?,'todo','pm','bug','in_scope','now',?,datetime('now','localtime'))`, [pid,dev.id,U.pm,U.pm,U.pm]);
     }
     const todo = (await get(U.pm, '/my/todo')).body;
     assert.strictEqual(todo.items.work_task.length, 50);
-    assert.ok(todo.counts.work_task >= 54);
+    assert.ok(todo.counts.work_task >= 53);
     assert.ok(todo.items.task_classify.some(t => t.project_id === pid && t.work_task_id === dual));
     const response = await cards(U.pm);
     const counted = find(response, pid).card;
-    assert.deepStrictEqual([counted.unclassified, counted.waiting.count, response.body.default_view], [2, 55, 'list']);
+    assert.deepStrictEqual([counted.pm_pending_and_review, counted.waiting.count, response.body.default_view], [2, 55, 'list']);
     assert.deepStrictEqual(counted.waiting.top_action.route, { project:pid, tab:'plan', node:dev.id, work_task:classifyOnly, section:'classify' });
     assert.ok(response.body.waiting_summary && response.body.waiting_summary.project_count >= 1 && response.body.waiting_summary.total_count >= 55);
     const defaultAdminCards = await get(U.admin, '/project-cards');
@@ -118,7 +118,7 @@ function defineDashboardCases({ test, U, api, sqlRun, sqlGet, addParty, addMembe
     assert.deepStrictEqual(response.body.projects.map(({ card, ...fields }) => fields), old.body.projects);
     assert.strictEqual(find(await cards(U.out), pid), undefined, '非成员自己的列表没有该项目');
     expectErr(await cards(U.out, 'all'), 403, 'SYSBUILD_FORBIDDEN');
-    assert.strictEqual(find(await cards(U.ro, 'all'), pid).card.unclassified, 2, '有项目详情资格的只读角色可见待定性计数');
+    assert.strictEqual(find(await cards(U.ro, 'all'), pid).card.pm_pending_and_review, 2, '有项目详情资格的只读角色可见待定性计数');
     for (const viewer of [U.pm, U.own, U.del, U.x1, U.x2, U.ro, U.admin, U.out]) {
       for (const subpath of ['', '/materials', '/tasks']) {
         const read = await get(viewer, '/projects/' + pid + subpath);
@@ -132,7 +132,7 @@ function defineDashboardCases({ test, U, api, sqlRun, sqlGet, addParty, addMembe
       const need = material.cards.filter((card) => card.required);
       const view = find(await cards(viewer), pid).card;
       assert.deepStrictEqual(view.required, { done: need.filter((card) => card.complete).length, total: need.length });
-      assert.strictEqual(view.unclassified, list.filter((item) => item.disposition === null && item.close_kind !== 'withdrawn').length);
+      assert.strictEqual(view.pm_pending_and_review, list.filter((item) => ['pm_pending','pm_review'].includes(item.handle_status)).length);
       assert.strictEqual(view.waiting.count, 0, '需求方和开发方成员不继承 PM 的待定性或待办理计数');
     }
 
@@ -257,9 +257,6 @@ const dashboardMutations = [
   ] },
   { id: 'B6.1 卡片待办误用截断清单', expect: [CARDS], edits: [
     { file: 'dashboard.js', from: 'notifyRoutes.todoFor(q, req.user, true)', to: 'notifyRoutes.todoFor(q, req.user)' },
-  ] },
-  { id: 'U4 卡片把同一任务的定性与办理重复计数', expect: [CARDS], edits: [
-    { file: 'dashboard.js', from: "return 'work_task:' + row.work_task_id", to: "return kind + ':' + row.work_task_id" },
   ] },
   { id: 'B6.1 卡片漏掉实际早开工', expect: [CARDS], edits: [
     { file: 'dashboard.js', from: 'range_unconfirmed_started: nodes.some((node) => rangeUnconfirmedStarted(node, perNode[node.id] || [], overall))', to: 'range_unconfirmed_started: false' },

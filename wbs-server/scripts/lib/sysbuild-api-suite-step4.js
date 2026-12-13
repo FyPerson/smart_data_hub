@@ -67,6 +67,15 @@ function defineStep4Cases(T) {
     assert.deepStrictEqual((await can()).completion_candidates.map((n) => n.id), [dev, optional]);
     assert.strictEqual((await can()).actions.golive, true);
     // v8 生产只有默认批次；同项目其它批次的作用域用夹具验证。
+    const pending = await post('/nodes/'+dev+'/tasks',{title:'上线不应一并完成此阶段'});
+    assert.equal(pending.status,201,pending.text);
+    assert.ok(!(await can()).completion_candidates.some(n=>n.id===dev));
+    const staleSelection = await post(go,{complete_node_ids:[optional,dev]});
+    expectErr(staleSelection,409,'SYSBUILD_STATE');
+    assert.equal(staleSelection.body.field,'complete_node_ids');
+    assert.equal((await keptNode(optional)).status,'not_started');
+    assert.equal((await post('/tasks/'+pending.body.task.id+'/withdraw',{expected_rev:1,reason:'重新核对'})).status,200);
+    assert.deepEqual((await can()).completion_candidates.map(n=>n.id),[dev,optional]);
     const anotherBatch = (await sqlRun("INSERT INTO sysbuild_batches (project_id,seq,name,is_default,status) VALUES (?,2,'夹具第二批',0,'planning')", [pid])).lastID;
     const anotherStage = (await sqlRun("INSERT INTO sysbuild_nodes (project_id,batch_id,name,sort_order,is_golive_milestone) VALUES (?,?,'夹具错批次阶段',10,0)", [pid, anotherBatch])).lastID;
     for (const bad of [otherNode, milestone, anotherStage, ordinary, cancelled]) {
@@ -121,6 +130,13 @@ function defineStep4Cases(T) {
     const eligible = (await plan(pid)).nodes.find((n) => n.id === closing).completion_candidates.map((n) => n.id);
     assert.ok(eligible.includes(dev) && eligible.includes(ordinary), '结项包含 live 批次的未完成节点和普通项目层节点');
     assert.ok(!eligible.includes(optional) && !eligible.includes(milestone) && !eligible.includes(closing) && !eligible.includes(initiation));
+    const lateTask = await post('/nodes/'+dev+'/tasks',{title:'选择结项阶段后又新增任务'});
+    assert.equal(lateTask.status,201,lateTask.text);
+    const changed = (await plan(pid)).nodes.find(n=>n.id===closing);
+    assert.ok(!changed.completion_candidates.some(n=>n.id===dev));
+    expectErr(await post(close,{complete_node_ids:[dev]}),409,'SYSBUILD_CLOSE_BLOCKED');
+    assert.equal((await keptNode(dev)).status,'not_started');
+    assert.equal((await post('/tasks/'+lateTask.body.task.id+'/withdraw',{expected_rev:1,reason:'重复'})).status,200);
     for (const bad of [optional, milestone, closing, cancelled, otherNode]) {
       const wrong = await post(close, { complete_node_ids: [dev, bad] });
       expectErr(wrong, 409, 'SYSBUILD_STATE');

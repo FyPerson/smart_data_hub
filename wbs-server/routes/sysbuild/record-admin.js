@@ -34,8 +34,9 @@ function createRecordAdminRoutes({ db, logger, readonlyIds, writeRoles }) {
 
   function readInput(body, type) {
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw invalid('请求体须为对象', 'body');
-    work.onlyFields(body, type === 'work_task' ? ['reason','expected_title','expected_rev'] : ['reason','expected_title']);
+    work.onlyFields(body, type === 'work_task' ? ['reason','expected_rev'] : ['reason','expected_title']);
     if (type === 'work_task' && (!Number.isSafeInteger(body.expected_rev) || body.expected_rev < 1)) throw invalid('请带上页面所见的任务版本','expected_rev');
+    if (type === 'work_task') return { reason: readText(body.reason,'reason','原因',REASON_MAX) };
     if (!Object.hasOwn(body, 'expected_title')) throw invalid('须带页面所见的标题（expected_title）', 'expected_title');
     if (body.expected_title !== null && typeof body.expected_title !== 'string') throw invalid('页面所见的标题格式不对', 'expected_title');
     return { reason: readText(body.reason, 'reason', '原因', REASON_MAX), expectedTitle: body.expected_title };
@@ -77,20 +78,23 @@ function createRecordAdminRoutes({ db, logger, readonlyIds, writeRoles }) {
       const { row, identity } = await loadTarget(q, type, id, user);
       const blocker = type === 'work_task' ? await taskRemovalBlocker(q,row) : null;
       rules.assertOp('record_remove', identity, identity.project, { removed: false, blocker });
-      if ((row.title ?? null) !== input.expectedTitle) throw invalidState(`这条${TYPE_LABEL[type]}已被修改，请刷新后再操作`, 'expected_title');
+      if (type === 'entry' && (row.title ?? null) !== input.expectedTitle) throw invalidState(`这条${TYPE_LABEL[type]}已被修改，请刷新后再操作`, 'expected_title');
       const title = titleOf(type, row);
-      if (type === 'work_task') {
-        const changed = await q.run("UPDATE sysbuild_tasks SET rev = rev + 1, updated_at = datetime('now','localtime') WHERE id = ? AND rev = ? AND handle_status = ?",[id,req.body.expected_rev,row.handle_status]);
-        const stored = await q.get('SELECT rev FROM sysbuild_tasks WHERE id=?',[id]);
-        if (changed.changes !== 1 || stored?.rev !== req.body.expected_rev+1) throw invalidState('任务已变化，请刷新后再移除','expected_rev');
-      }
       const skipped = await skipOpenIntents(q, user, row.project_id, type, id, `${TYPE_LABEL[type]}已被平台管理员移除`);
+      const payload = { object_type:type, object_id:id, title, reason:input.reason, node_id:row.node_id ?? null,
+        skipped_intents:skipped, by_super_admin:true };
+      const removed = { object_type:type, object_id:id, project_id:row.project_id, node_id:row.node_id ?? null };
+      if (type === 'work_task') {
+        const flow = require('./task-transitions');
+        flow.requireRevision(req.body,row);
+        const { eventId } = await flow.applyTransition(q,user,row,{},removals.REMOVED,{ ...payload,transition:'T34' });
+        return { removed:{ ...removed, event_id:eventId }, next_notify:[] };
+      }
       const ev = await writeEvent(q, {
-        projectId: row.project_id, objectType: type, objectId: id, eventType: removals.REMOVED,
-        payload: { object_type: type, object_id: id, title, reason: input.reason, node_id: row.node_id ?? null, skipped_intents: skipped, by_super_admin: true },
-        operatorId: Number(user.id), operatorName: operatorNameOf(user),
+        projectId:row.project_id, objectType:type, objectId:id, eventType:removals.REMOVED,
+        payload, operatorId:Number(user.id), operatorName:operatorNameOf(user),
       });
-      return { removed: { object_type: type, object_id: id, project_id: row.project_id, node_id: row.node_id ?? null, event_id: ev.lastID } };
+      return { removed:{ ...removed, event_id:ev.lastID } };
     });
     res.json(out);
   }));
