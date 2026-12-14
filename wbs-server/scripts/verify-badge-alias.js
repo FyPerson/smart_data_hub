@@ -306,6 +306,8 @@ const PAGE_ALIAS_SPECS = [
             //   （橙）——CSS 侧 .si-s-prerelease 已同步改引；这条映射不跟着改会当场红。
             dev: 'active', liaisontest: 'special', review: 'review', prerelease: 'prerelease',
             released: 'done', closed: 'archived', hold: 'hold', rejected: 'rejected', void: 'voided',
+            // [#252 R1c·方案 v1.6 §9] 线上异常：红色系，语义层取 rejected 同色系（不新造 token）
+            onlinefault: 'rejected',
         },
         // 本页是全站唯一原本就有 key→class 白名单的页：SI_STATUS_CLASS 的 **value 集**就是 class 片段
         // 全集，故 kind='objectValues'（它的 key 是中文状态值，与本表的英文片段 key 不同名）。
@@ -327,6 +329,7 @@ const PAGE_ALIAS_SPECS = [
                 '待验证': 'review', '待验收': 'review',
                 '待上线': 'prerelease',
                 '已上线': 'released',
+                '线上异常': 'onlinefault',   // [#252 R1c·方案 v1.6 §9]
                 '已关闭': 'closed',
                 '已暂缓': 'hold',
                 '已拒绝': 'rejected',

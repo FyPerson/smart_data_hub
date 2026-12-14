@@ -117,6 +117,9 @@ function parseArr(val, label) {
 }
 
 (async () => {
+  // [#252 R2e] 列表 SELECT 新增 my_online_fault_pending 投影列要 JOIN users（账号可操作判定）；本脚本是独立内存库夹具、原先没有 users 表，
+  //   补一张只含判定所需列的最小表（不插行：本脚本不涉及线上异常单，列恒为 0）。
+  await new Promise((res, rej) => db.run(`CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY, username TEXT, display_name TEXT, role TEXT, status TEXT)`, (e) => e ? rej(e) : res()));
   mod.initSchema();   // ⚠️ 必须显式调用（index.js:400 注释：server.js 启动 db 回调内调用）——漏了则 serialize
                       //    末条 DDL 的 callback 永不触发 runSysMigration，readiness 永久 false 且 error 为 null
   await waitReady();

@@ -292,7 +292,7 @@ async function main() {
       assert.strictEqual(r.status, 409, `[2b-sched]：已暂缓态 set-scheduled-start 应 409, got ${r.status} ${JSON.stringify(r.body)}`);
       assert.strictEqual(r.body.code, 'SCHEDULED_START_STATUS_INVALID', '[2b-sched]：错误码 SCHEDULED_START_STATUS_INVALID');
 
-      // 再次 hold：hold.from=['处理中'] 唯一，已暂缓态再 hold → 400 INVALID_TRANSITION（同 close/reopen 待上线态同构判例）
+      // 再次 hold：hold.from=['处理中','线上异常']（处理中 + 线上异常，#252 R1c 起；原为唯一处理中），已暂缓态再 hold → 400 INVALID_TRANSITION（同 close/reopen 待上线态同构判例）
       const idRehold = await mkIssue('bug', '处理中');
       await mkMember(idRehold, 5, '开发甲', 'pending', { isPrimary: true });
       await setRep(idRehold, 5, '开发甲');
@@ -300,7 +300,7 @@ async function main() {
       assert.strictEqual(r.status, 200, `[2b-rehold]：第一次 hold 200, got ${r.status}`);
       r = await call('POST', `/api/sys-issues/${idRehold}/hold`, adminTok, { reason: '[2b-rehold] 尝试再次暂缓' });
       assert.strictEqual(r.status, 400, `[2b-rehold]：已暂缓态再次 hold 应 400, got ${r.status} ${JSON.stringify(r.body)}`);
-      assert.strictEqual(r.body.code, 'INVALID_TRANSITION', '[2b-rehold]：错误码 INVALID_TRANSITION（hold.from 唯一处理中，不含已暂缓）');
+      assert.strictEqual(r.body.code, 'INVALID_TRANSITION', '[2b-rehold]：错误码 INVALID_TRANSITION（hold.from 为处理中 + 线上异常〔#252 R1c 起〕，不含已暂缓）');
       const holdCountRehold = await get(`SELECT COUNT(*) c FROM sys_issue_timeline WHERE issue_id=? AND action_code='hold'`, [idRehold]);
       assert.strictEqual(holdCountRehold.c, 1, '[2b-rehold]：拒绝后 timeline 仍只有 1 条 hold 记录（无重复写入）');
 

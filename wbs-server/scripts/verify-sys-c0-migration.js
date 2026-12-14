@@ -90,6 +90,18 @@ async function main() {
   await waitReady();
   ok('[P1] initSchema() 完整跑通（其余表全新建 + sys_releases 走 ALTER 分支）→ ready=true（迁移链路整体成功，非仅不报错）');
 
+  // #252 线上异常 R1a：首次部署场景（除 sys_releases 外其余表全新建出）下，三张新表、异常轮部分唯一索引、
+  //   sys_issues.fault_fix_count（该列只走 [1a-21] 的 ALTER，补在表尾）与删除审计六个新列都应一并在位。
+  const ofTables = (await all(`SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'sys_issue_online_fault%' ORDER BY name`)).map(r => r.name);
+  assert.deepStrictEqual(ofTables, ['sys_issue_online_fault_attachments', 'sys_issue_online_fault_statements', 'sys_issue_online_faults'], '[P1] 线上异常三张新表全新建出');
+  assert.ok((await all(`SELECT 1 FROM pragma_index_list('sys_issue_online_faults') WHERE "unique"=1 AND partial=1`)).length >= 1, '[P1] 异常轮部分唯一索引已建');
+  assert.ok((await all(`PRAGMA table_info(sys_issues)`)).some(c => c.name === 'fault_fix_count'), '[P1] sys_issues.fault_fix_count 在位');
+  const auditColsP1 = (await all(`PRAGMA table_info(sys_issue_delete_audit)`)).map(c => c.name);
+  for (const c of ['online_fault_count', 'online_faults_json', 'online_fault_statement_count', 'online_fault_statements_json', 'online_fault_attachment_count', 'online_fault_attachments_json']) {
+    assert.ok(auditColsP1.includes(c), `[P1] 删除审计新列 ${c} 在位`);
+  }
+  ok('[P1] #252 线上异常：三张新表 + 异常轮部分唯一索引 + fault_fix_count + 删除审计六个新列随首次部署一并建出');
+
   // 旧列原值精确保留
   const row1After = await get('SELECT * FROM sys_releases WHERE id=?', [relId1]);
   const row2After = await get('SELECT * FROM sys_releases WHERE id=?', [relId2]);

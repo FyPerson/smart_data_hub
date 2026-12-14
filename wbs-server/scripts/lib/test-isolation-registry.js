@@ -22,6 +22,7 @@
 const MIGRATED = Object.freeze({
     'test-sys-overdue-hold-playwright.js': Object.freeze({}), // 超期自动暂缓 C4：备注天数（页面时钟固定）/ 恢复按钮矩阵 / 在册开发端到端恢复，经 test-env 自起实例
     'test-sys-hold-note-playwright.js': Object.freeze({}), // #208 C3：test-env 实例身份先行
+    'test-sys-online-fault-playwright.js': Object.freeze({}), // #252 R3b：线上异常详情页动作 / 提示条 / 409，经 test-env 自起实例（夹具直连实例库）
     'test-sys-hold-note-mutations-playwright.js': Object.freeze({}), // C3 私有 HTML 副本、共享临时实例
     'test-codex-perm-e2e.js': Object.freeze({}),
     'test-requester-done-creator-visibility-playwright.js': Object.freeze({}),
@@ -196,6 +197,10 @@ const MIGRATED = Object.freeze({
     'verify-incident-api.js': Object.freeze({}),
     // 故障记录 T2：页面冒烟（Playwright，自起临时实例；登记方式照 test-quick-log-playwright.js，进验收批跑清单 test-acceptance-batch.json）。
     'test-incident-playwright.js': Object.freeze({}),
+    // #252 线上异常 R1a：数据层验证（三张新表约束正反对照 + 旧库迁移 + 就绪核对反例）。先 await testEnv.ready()（隔离实例哨兵），被测库全是 mkdtemp 临时目录里的 sqlite 文件，不起服务、不连 3000。FAMILY 自动纳入（verify-sys-*）。
+    'verify-sys-online-fault-schema.js': Object.freeze({}),
+    // #252 线上异常 R2a：R2 流程验证（重建段提取 + 暂缓期冻结花名册，R2b–R2e 往里追加用例组）。先 await testEnv.ready()（隔离实例哨兵），被测库是 mkdtemp 临时目录里的 sqlite 文件，HTTP 只监听回环安全端口段，不连 3000、不碰业务库。FAMILY 自动纳入（verify-sys-*）。
+    'verify-sys-online-fault-flow.js': Object.freeze({}),
 });
 
 /** 已迁移脚本里「豁免必须调用 ready()」的（显式列出，附理由；理由本身由分析器核对：这类脚本不得有任何网络 / 库 / 进程 I/O）。原在 verify-test-env-suite.js，S4a 搬来 */

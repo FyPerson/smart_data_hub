@@ -62,6 +62,9 @@ const EXPECTED_INDEXES = [
   'idx_sys_release_exec_active',     // sys_release_executors：部分唯一索引 (release_id,user_id) WHERE removed_at IS NULL（代次语义闸）
   'idx_sys_release_exec_release',    // sys_release_executors：(release_id, removed_at)
   'idx_sys_release_exec_user',       // sys_release_executors：(user_id, exec_status)
+  // ── #252 线上异常 R1a（方案 v1.6 §7.1 / §6.4）新增 2 索引 ──────────
+  'uq_sys_online_fault_open',               // sys_issue_online_faults：部分唯一索引 (issue_id) WHERE outcome IS NULL（每单至多一轮未结束）
+  'idx_sys_online_fault_attach_issue_fault', // sys_issue_online_fault_attachments：(issue_id, fault_id, id)
 ];
 
 let passed = 0;
@@ -91,6 +94,21 @@ async function main() {
     assert.ok(I.SYS_DELETE_AUDIT_KEY_COLS.includes(c), '#208 审计新列必须进 readiness 锚点');
   }
   ok('#208 C1：备注附件整表全列锚点 + 审计两新列 readiness 登记');
+  // #252 线上异常 R1a：三张新表进 REQUIRED_TABLES + 整表全列锚点（同 #208 口径）+ 删除审计六个新列进锚点
+  for (const [tbl, keyCols] of [
+    ['sys_issue_online_faults', I.SYS_ONLINE_FAULTS_KEY_COLS],
+    ['sys_issue_online_fault_statements', I.SYS_ONLINE_FAULT_STATEMENTS_KEY_COLS],
+    ['sys_issue_online_fault_attachments', I.SYS_ONLINE_FAULT_ATTACHMENTS_KEY_COLS]]) {
+    assert.ok(I.SYS_REQUIRED_TABLES.includes(tbl), `${tbl} 必须在 SYS_REQUIRED_TABLES`);
+    const cols = (await all(`PRAGMA table_info(${tbl})`)).map(c => c.name);
+    assert.deepStrictEqual(cols.filter(c => c !== 'id').sort(), keyCols.slice().sort(), `${tbl} 全部非 id 列必须与整表全列锚点一致`);
+    assert.strictEqual((await all(`PRAGMA foreign_key_list(${tbl})`)).length, 0, `${tbl} 不写外键（方案 v1.6 §7.2）`);
+  }
+  for (const c of ['online_fault_count', 'online_faults_json', 'online_fault_statement_count', 'online_fault_statements_json',
+    'online_fault_attachment_count', 'online_fault_attachments_json']) {
+    assert.ok(I.SYS_DELETE_AUDIT_KEY_COLS.includes(c), `#252 审计新列 ${c} 必须进 readiness 锚点`);
+  }
+  ok('#252 R1a：三张新表进 REQUIRED_TABLES + 整表全列锚点 + 零外键，删除审计六个新列进 readiness 锚点');
 
   // [1-C2a] 角色权限重构 C2a：物删审计表结构与约束（本文件是"约束漂移"的权威检查点——
   //   readiness 按既有分工只查表在/列在，CHECK/NOT NULL/UNIQUE 一律由本脚本守，见 index.js initSchema 头部注释）。
@@ -119,8 +137,14 @@ async function main() {
   assert.ok(I.SYS_ISSUES_KEY_COLS.includes('intake_notified_at'),'[75] readiness includes intake_notified_at');
   // Fresh schema order is captured before the migration simulation below can re-append the column.
   const freshOrder = issueColRows.map(r => r.name);
-  assert.strictEqual(freshOrder[freshOrder.length - 1], 'intake_notified_at', '[75] fresh schema (CREATE + migrations) ends with intake_notified_at');
+  // #252 R1a：表尾新增 fault_fix_count（[1a-21]，sys_issues 最后一次 ALTER，只走 ALTER、不进 CREATE），intake_notified_at 退为倒数第二。
+  assert.deepStrictEqual(freshOrder.slice(-2), ['intake_notified_at', 'fault_fix_count'], '[75] fresh schema (CREATE + migrations) ends with intake_notified_at, fault_fix_count');
+  assert.doesNotMatch(sysIssuesCreateSql, /^\s*fault_fix_count\s/m, '[252] fault_fix_count is ALTER-only (no column definition in CREATE)');
+  assert.deepStrictEqual(issueColRows.filter(r=>r.name==='fault_fix_count').map(r=>({type:r.type,notnull:r.notnull,default:r.dflt_value})),[{type:'INTEGER',notnull:1,default:'0'}],'[252] fault_fix_count schema exact');
+  assert.ok(I.SYS_ISSUES_KEY_COLS.includes('fault_fix_count'),'[252] readiness includes fault_fix_count');
   // Drop only in this in-memory fixture to simulate the old schema; production never rebuilds.
+  //   #252：先删 fault_fix_count 再删 intake_notified_at，迁移按代码顺序补回，列序才与新库一致。
+  await run('ALTER TABLE sys_issues DROP COLUMN fault_fix_count');
   await run('ALTER TABLE sys_issues DROP COLUMN intake_notified_at');
   await I.runSysMigration();
   const migratedRows = await all('PRAGMA table_info(sys_issues)');
@@ -129,6 +153,8 @@ async function main() {
   assert.deepStrictEqual(migratedRows.filter(r=>r.name==='intake_notified_at').map(r=>({type:r.type,notnull:r.notnull,default:r.dflt_value})),[{type:'DATETIME',notnull:0,default:null}],'[75] migrated intake_notified_at schema exact');
   await I.runSysMigration();
   assert.strictEqual((await all('PRAGMA table_info(sys_issues)')).filter(r=>r.name==='intake_notified_at').length,1,'[75] lazy migration idempotent');
+  assert.deepStrictEqual(migratedRows.filter(r=>r.name==='fault_fix_count').map(r=>({type:r.type,notnull:r.notnull,default:r.dflt_value})),[{type:'INTEGER',notnull:1,default:'0'}],'[252] migrated fault_fix_count schema exact');
+  assert.strictEqual((await all('PRAGMA table_info(sys_issues)')).filter(r=>r.name==='fault_fix_count').length,1,'[252] lazy migration of fault_fix_count idempotent');
   ok('[75] intake timestamp nullable DATETIME + readiness + old-schema migration + idempotence');
   const missingKey = I.SYS_ISSUES_KEY_COLS.filter(c => !issueCols.includes(c));
   assert.strictEqual(missingKey.length, 0, `_internals KEY_COLS 在真实表缺失: ${missingKey.join(',')}`);
@@ -168,11 +194,11 @@ async function main() {
   assert.strictEqual(nnBroken.length, 0, `sys_issues NOT NULL 约束缺失: ${nnBroken.join(',')}`);
   ok(`sys_issues 核心 NOT NULL 约束生效（${ISSUE_NOTNULL.length} 列：type/status/title/system_name/source/created_by(_name)/record_source/三计数/三通知/评估两闸门列 needs_feasibility·blocked，codex 18 M-1）`);
 
-  // [4] 索引齐全（15 个，通知改造 C1a 新增 dev_assignees ×2 + 上线体统一重构 C0 新增 4）
-  const idxRows = (await all("SELECT name FROM sqlite_master WHERE type='index' AND name LIKE 'idx_sys%'")).map(r => r.name);
+  // [4] 索引齐全（以 EXPECTED_INDEXES 实数为准；通知改造 C1a 新增 dev_assignees ×2 + 上线体统一重构 C0 新增 4 + #252 新增 2）
+  const idxRows = (await all("SELECT name FROM sqlite_master WHERE type='index' AND (name LIKE 'idx_sys%' OR name LIKE 'uq_sys%')")).map(r => r.name);
   const missingIdx = EXPECTED_INDEXES.filter(i => !idxRows.includes(i));
   assert.strictEqual(missingIdx.length, 0, `索引缺失: ${missingIdx.join(',')}`);
-  ok(`${EXPECTED_INDEXES.length} 索引齐全（releases ×1 + issues ×6 + timeline ×1 + attach ×1 + dev_assignees ×2[含部分唯一索引] + 上线体统一重构 C0 新增 4[releases_assignee/duty_roster×2/timeline_action_ref] + 上线执行人多选 C0 新增 3[release_exec_active(部分唯一)/release/user]）`);
+  ok(`${EXPECTED_INDEXES.length} 索引齐全（releases ×1 + issues ×6 + timeline ×1 + attach ×1 + dev_assignees ×2[含部分唯一索引] + 上线体统一重构 C0 新增 4[releases_assignee/duty_roster×2/timeline_action_ref] + 上线执行人多选 C0 新增 3[release_exec_active(部分唯一)/release/user] + #252 线上异常 新增 2[uq_sys_online_fault_open(部分唯一)/idx_sys_online_fault_attach_issue_fault]）`);
 
   // ── 各表合法插入需要的最小列工具 ──
   const insIssue = (extra = '', cols = '', vals = []) =>
@@ -501,8 +527,8 @@ async function main() {
         'eta_overrun_reason_code', 'eta_overrun_reason_note', 'dev_estimated_first_at', 'dev_estimated_at_on_release',
         'completion_overrun_reason_code', 'completion_overrun_reason_note',
         'derive_root_id', 'derive_seq', 'derive_seq_alloc',
-        'exec_mode', 'vendor_name', 'intake_notified_at'],
-      `[M2③] online_source 之后应恰好是 fast_release_* 六列 + post_release_acceptance/post_accepted_at/post_derive_issue_id 三列 + eta_overrun_reason_code/_note/dev_estimated_first_at/dev_estimated_at_on_release 四列 + completion_overrun_reason_code/_note 两列 + derive_root_id/derive_seq/derive_seq_alloc 三列 + [S1a·2026-09-07] exec_mode/vendor_name 两列（[1a-19]）+ intake_notified_at（前置旧库迁移后追加，顺序不漂移），实得 ${JSON.stringify(colsAfterOnlineSource)}`);
+        'exec_mode', 'vendor_name', 'intake_notified_at', 'fault_fix_count'],
+      `[M2③] online_source 之后应恰好是 fast_release_* 六列 + post_release_acceptance/post_accepted_at/post_derive_issue_id 三列 + eta_overrun_reason_code/_note/dev_estimated_first_at/dev_estimated_at_on_release 四列 + completion_overrun_reason_code/_note 两列 + derive_root_id/derive_seq/derive_seq_alloc 三列 + [S1a·2026-09-07] exec_mode/vendor_name 两列（[1a-19]）+ intake_notified_at（前置旧库迁移后追加，顺序不漂移）+ fault_fix_count（#252·[1a-21]·表尾），实得 ${JSON.stringify(colsAfterOnlineSource)}`);
     // 默认值行为：裸插入 → NULL
     await run(`INSERT INTO sys_issues (type, status, title, system_name, created_by, created_by_name) VALUES ('feature', '开发中', 't-online-source-default', 'BMS', 1, 'admin')`);
     const osDefault = await get(`SELECT online_source FROM sys_issues WHERE title='t-online-source-default'`);
@@ -727,13 +753,14 @@ async function main() {
     assert.ok(rootInfo.cid < seqInfo.cid && seqInfo.cid < allocInfo.cid,
       `derive_root_id/derive_seq/derive_seq_alloc 声明顺序应依次递增，实得 root=${rootInfo.cid}/seq=${seqInfo.cid}/alloc=${allocInfo.cid}`);
     // [S1a 补丁 T·T11] derive_seq_alloc 已不再是表尾——[S1a·2026-09-07] exec_mode/vendor_name 两列
-    //   （[1a-19]，config 流激活执行方式契约）新增在其后，intake_notified_at 经本套件旧库迁移测试后为真正末列（见上方 [9h-c9]
-    //   colsAfterOnlineSource 列表已同源钉住该顺序）。derive_root_id/derive_seq/derive_seq_alloc 三列
+    //   （[1a-19]，config 流激活执行方式契约）新增在其后；此后依次追加 intake_notified_at（#75）、fault_fix_count（#252）——
+    //   历史追加顺序如此，当前末两列依次为 intake_notified_at、fault_fix_count，真正末列是 fault_fix_count
+    //   （见上方 [9h-c9] colsAfterOnlineSource 列表已同源钉住该顺序）。derive_root_id/derive_seq/derive_seq_alloc 三列
     //   自身的声明序（root<seq<alloc，见上方 assert.ok）与本组"派生单编号"语义无关的 exec_mode/
     //   vendor_name 无需并入——那是另一个特性的三列内部相对顺序，不是"谁是表尾"这件事。
     const lastColDn = dnCols[dnCols.length - 1];
-    assert.strictEqual(lastColDn.name, 'intake_notified_at',
-      `[表尾钉死] intake_notified_at 应是旧库迁移后最后一列（#75 追加），实际末列=${lastColDn.name}——将来再加新列时本断言会红，提醒把这一行的期望更新为新的末列`);
+    assert.strictEqual(lastColDn.name, 'fault_fix_count',
+      `[表尾钉死] fault_fix_count 应是旧库迁移后最后一列（#252 追加，其前是 #75 的 intake_notified_at），实际末列=${lastColDn.name}——将来再加新列时本断言会红，提醒把这一行的期望更新为新的末列`);
     // 默认值行为：裸插入 → 三列全 NULL
     await run(`INSERT INTO sys_issues (type, status, title, system_name, created_by, created_by_name) VALUES ('bug', '待受理', 't-derive-num-default', 'BMS', 1, 'admin')`);
     const dnDefault = await get(`SELECT derive_root_id, derive_seq, derive_seq_alloc FROM sys_issues WHERE title='t-derive-num-default'`);

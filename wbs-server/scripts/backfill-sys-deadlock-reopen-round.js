@@ -1,5 +1,9 @@
 // scripts/backfill-sys-deadlock-reopen-round.js — 打回死锁单存量修复（2026-08-12 用户拍板）
 //
+// ⚠️ 历史一次性工具（#252 R1b 修复批登记）：#252 R1b 起开发轮次 = return_count + reopen_count + fault_fix_count + 1
+//   （共用函数 routes/sys-iteration/index.js computeDevRoundNo），本脚本内仍是 return_count + reopen_count + 1 两项公式，
+//   勿对含修复次数（fault_fix_count > 0）的新数据重跑。本脚本公式未改、未重新运行。
+//
 // 做什么：把「开发态但零 pending 成员」的存量单解开——对每个完成态在册成员执行 remove + re-add，
 //   与 index.js 引擎里 return/reopen 的自动重开一轮**逐字同源**：
 //     ⓪ 账号资格闸：用户不存在 / status≠active / role=viewer → 跳过该成员（数据一行不动）

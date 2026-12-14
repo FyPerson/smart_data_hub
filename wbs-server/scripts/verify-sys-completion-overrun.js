@@ -215,7 +215,10 @@ async function main() {
     const indexCleanForWriteAudit = cleanParts.join('') + indexSrc.slice(cleanOffset);
     const { extractStatusWriteSites, extractDynamicSetSites, countStatusWritesByText } = require('./_sys-status-write-sites');
     const writeSites = extractStatusWriteSites(indexSrc);
-    assert.strictEqual(writeSites.length, 8, '[S②] status UPDATE 写点总数必须恰为 8');
+    // 2026-12-13 #252 R2c 收口：8 → 12。线上异常 R2a/R2b/R2c 新增四个只改主状态的写点（登记 / 表态自动排除 / 取消 / 开始修复，均为专用端点内的条件 UPDATE），
+    //   它们的目标态是「线上异常 / 已上线 / 本类型开发态入口」，不是待对接测试 / 待验证，所以全部 reachable: false、不进完成理由闸审计范围；
+    //   R2b 提交时这里漏登记（基线 cb7d60ec 即为 11 ≠ 8，本脚本在该基线已红），本次一并补齐。
+    assert.strictEqual(writeSites.length, 12, '[S②] status UPDATE 写点总数必须恰为 12');
     assert.strictEqual(countStatusWritesByText(indexSrc), writeSites.length, '[S②b] 文本计数必须与语法计数全等');
     // [S②c] SET 子句为空或含变量拼接的写点，写什么列由运行时决定，静态扫描无法判断是否写 status：
     //   逐条登记「归属 :: SET 子句」，新增或改动任何一处都必须来这里人工核对后登记（硬门，无放行分支）。
@@ -229,6 +232,8 @@ async function main() {
       'sysIssueTransition :: ${setClause}',
       "clearPendingConsultOnLeave :: ${SYS_CLEAR_TECH_LEAD_FIELDS_SQL.join(', ')}, updated_at=datetime('now','localtime')",
       "router.post /sys-issues/:id/submit/withdraw :: ${SYS_CLEAR_FAST_RELEASE_AUTH_FIELDS_SQL.join(', ')}, updated_at = datetime('now','localtime')",
+      // 2026-12-13 #252 R2c：开始修复专用事务里「可消费授权」分支的清六列 UPDATE（片段来源同上，不含 status；与撤回提交端点同写法）
+      "sysStartOnlineFaultFix :: ${SYS_CLEAR_FAST_RELEASE_AUTH_FIELDS_SQL.join(', ')}, updated_at = datetime('now','localtime')",
       "router.post /sys-issues/:id/edit-in-revision :: ${setFrags.join(', ')}, updated_at = datetime('now','localtime')",
       "router.post /sys-issues/:id/cancel-consult :: ${SYS_CLEAR_TECH_LEAD_FIELDS_SQL.join(', ')}, updated_at=datetime('now','localtime')",
       "router.post /sys-issues/:id/estimate :: dev_estimated_at = ?, ${effortSetFrag} eta_overrun_reason_code = ?, eta_overrun_reason_note = ?, updated_at = datetime('now','localtime')",
@@ -253,7 +258,7 @@ async function main() {
       assert.ok(Array.isArray(strings) && strings.length > 0, '[S②d] ' + name + ' 必须恰好一处声明且含字符串');
       assert.deepStrictEqual(strings.filter(s => /\bstatus\s*=/i.test(s) || /^\s*status\s*$/i.test(s)), [], '[S②d] ' + name + ' 不得含 status');
     }
-    ok('[S②] status UPDATE 写点精确八处（折叠拼接的语法扫描与去注释文本扫描两套计数全等）+ 十四处动态 SET 写点逐条登记 + 六个片段来源不含 status（常规写法回归防护，非完整性证明，见 _sys-status-write-sites.js 头注）');
+    ok('[S②] status UPDATE 写点精确十二处（折叠拼接的语法扫描与去注释文本扫描两套计数全等）+ 十五处动态 SET 写点逐条登记 + 六个片段来源不含 status（常规写法回归防护，非完整性证明，见 _sys-status-write-sites.js 头注）');
     const EXPECTED_STATUS_WRITE_SITES = [
       { owner: 'runSysMigration', prefix: "UPDATE sys_issues SET status = '待指派'", where: "WHERE type IN ('feature','improvement') AND status IN ('待评估','已排期')", reachable: false },
       { owner: 'runSysMigration', prefix: "UPDATE sys_issues SET status = '待受理'", where: "WHERE status = '待商议'", reachable: false },
@@ -262,6 +267,11 @@ async function main() {
       { owner: 'sysIssueTransition', prefix: 'UPDATE sys_issues SET ${setClause}', where: 'WHERE id = ? AND status = ?${whereExtra}', reachable: true, gateKind: 'exempt' },
       { owner: 'router.post /sys-issues', prefix: 'UPDATE sys_issues SET status = ?', where: 'WHERE id = ? AND status = ?', reachable: false },
       { owner: 'router.post /sys-issues/:id/assign', prefix: "UPDATE sys_issues SET status = ?, updated_at = datetime('now','localtime'), gate_deferred_at = NULL", where: 'WHERE id = ? AND status = ?', reachable: false },
+      // #252 线上异常四个专用写点（见上方 [S②] 注释）：登记（已上线→线上异常）/ 表态触发自动排除（线上异常→已上线）/ 取消（线上异常→已上线）/ 开始修复（线上异常→开发态入口）
+      { owner: 'sysPersistOnlineFaultReport', prefix: "UPDATE sys_issues SET status = ?, updated_at = datetime('now','localtime')", where: 'WHERE id = ? AND status = ?', reachable: false },
+      { owner: 'router.post /sys-issues/:id/online-fault/statement', prefix: "UPDATE sys_issues SET status = ?, updated_at = datetime('now','localtime')", where: 'WHERE id = ? AND status = ?', reachable: false },
+      { owner: 'router.post /sys-issues/:id/online-fault/cancel', prefix: "UPDATE sys_issues SET status = ?, updated_at = datetime('now','localtime')", where: 'WHERE id = ? AND status = ?', reachable: false },
+      { owner: 'sysStartOnlineFaultFix', prefix: 'UPDATE sys_issues SET status = ?, fault_fix_count = fault_fix_count + 1,', where: 'WHERE id = ? AND status = ?', reachable: false },
       { owner: '_publishReleaseCoreInTxn', prefix: "UPDATE sys_issues SET status = '已上线', released_at =", where: "WHERE release_id = ? AND status = '待上线'", reachable: false },
     ];
     assert.strictEqual(EXPECTED_STATUS_WRITE_SITES.length, writeSites.length, '[S③前置] 期望表与写点数全等');
@@ -272,7 +282,7 @@ async function main() {
       assert.strictEqual(hits.length, 1, '[S③] 写点 #' + i + ' 结构锚必须恰好命中一处：' + expected.owner);
       return hits[0];
     });
-    assert.deepStrictEqual(matches.map(site => site.start), writeSites.map(site => site.start), '[S③] 八条结构锚的相对顺序必须全等');
+    assert.deepStrictEqual(matches.map(site => site.start), writeSites.map(site => site.start), '[S③] 十二条结构锚的相对顺序必须全等');
     // Gate metadata below retains its original assertions. This extra syntax check binds the real
     // completion gate call to the owning function body (nested functions excluded) and to source
     // order before its status UPDATE. Execution order is proven by the runtime cases further down
@@ -303,30 +313,30 @@ async function main() {
     const ltPassBlock = indexCleanForWriteAudit.slice(ltPassStart, ltPassEnd);
     assert.ok(!ltPassBlock.includes('resolveCompletionOverrunReasonForWrite'), '[S③豁免子断言] ⭐ case \'liaison_test_pass\' 代码块不应引用 resolveCompletionOverrunReasonForWrite（撤闸未彻底则本断言会红）');
 
-    ok('[S③] 八条写点：语法归属、SQL 指纹唯一命中、相对顺序、原 reachable/gateKind 与豁免块断言、真实 gate 调用检查');
+    ok('[S③] 十二条写点：语法归属、SQL 指纹唯一命中、相对顺序、原 reachable/gateKind 与豁免块断言、真实 gate 调用检查');
     const brokenSites = extractStatusWriteSites(indexSrc + '\nvoid "UPDATE sys_issues SET status = ? WHERE id = ?";');
-    assert.notStrictEqual(brokenSites.length, 8, '[S④] 新增旁路写点必须打破八处计数');
-    assert.strictEqual(brokenSites.length, 9, '[S④] 新增一处 status UPDATE 后总数必须恰为九');
-    ok('[S④] 源码副本追加第九写点，计数断言红灯自证');
+    assert.notStrictEqual(brokenSites.length, 12, '[S④] 新增旁路写点必须打破十二处计数');
+    assert.strictEqual(brokenSites.length, 13, '[S④] 新增一处 status UPDATE 后总数必须恰为十三');
+    ok('[S④] 源码副本追加第十三写点，计数断言红灯自证');
     // Retain both original S④b controls: status need not be the first SET field,
     // while notify_status and other suffix columns must not count as main status.
     const secondField = extractStatusWriteSites(indexSrc + '\nvoid "UPDATE sys_issues SET foo = ?, status = ? WHERE id = ?";');
-    assert.strictEqual(secondField.length, 9, '[S④b] status 作为 SET 子句第二项追加后总数恰为 9');
+    assert.strictEqual(secondField.length, 13, '[S④b] status 作为 SET 子句第二项追加后总数恰为 13');
     const suffixOnly = extractStatusWriteSites(indexSrc + '\nvoid "UPDATE sys_issues SET notify_status = ? WHERE id = ?";');
-    assert.strictEqual(suffixOnly.length, 8, '[S④b-反向] 仅写 notify_status 时总数仍为 8');
+    assert.strictEqual(suffixOnly.length, 12, '[S④b-反向] 仅写 notify_status 时总数仍为 12');
     ok('[S④b] 非首项 status 正向计数 + notify_status 后缀反向排除，原有双向反证保留');
     // [S④c] 旁路写法自证：每种变体都必须打破 [S②]–[S②c] 组合门（语法计数 8、文本计数 8、动态登记全等），
     //   并钉住三项各自的取值（期望手写，不由被测函数生成）。
     const bypassVariants = [
-      ['单引号拼接', "\nvoid ('UPDATE sys_issues SET ' + 'status = ? WHERE id = ?');", 9, 9, false],
-      ['双引号拼接', '\nvoid dbRunAsync("UPDATE sys_issues SET " + "status = ? WHERE id = ?", []);', 9, 8, false],
-      ['模板串拼接', '\nvoid (`UPDATE sys_issues SET ` + `status = ? WHERE id = ?`);', 9, 8, false],
-      ['拆开关键字', '\nvoid ("UPDATE " + "sys_issues SET status = ? WHERE id = ?");', 9, 8, false],
-      ['字面量前带 SQL 注释', '\nvoid `-- bump\n UPDATE sys_issues SET status = ? WHERE id = ?`;', 9, 9, false],
-      ['单串多语句', "\nvoid 'BEGIN; UPDATE sys_issues SET status = ? WHERE id = ?';", 9, 9, false],
-      ['小写关键字', "\nvoid 'update sys_issues set status = ? where id = ?';", 9, 9, false],
-      ['变量代入列名', "\nconst __col = 'status'; void `UPDATE sys_issues SET ${__col} = ? WHERE id = ?`;", 8, 8, true],
-      ['+= 追加 SET 子句', "\nlet __q = 'UPDATE sys_issues SET '; __q += 'status = ? WHERE id = ?';", 8, 9, true],
+      ['单引号拼接', "\nvoid ('UPDATE sys_issues SET ' + 'status = ? WHERE id = ?');", 13, 13, false],
+      ['双引号拼接', '\nvoid dbRunAsync("UPDATE sys_issues SET " + "status = ? WHERE id = ?", []);', 13, 12, false],
+      ['模板串拼接', '\nvoid (`UPDATE sys_issues SET ` + `status = ? WHERE id = ?`);', 13, 12, false],
+      ['拆开关键字', '\nvoid ("UPDATE " + "sys_issues SET status = ? WHERE id = ?");', 13, 12, false],
+      ['字面量前带 SQL 注释', '\nvoid `-- bump\n UPDATE sys_issues SET status = ? WHERE id = ?`;', 13, 13, false],
+      ['单串多语句', "\nvoid 'BEGIN; UPDATE sys_issues SET status = ? WHERE id = ?';", 13, 13, false],
+      ['小写关键字', "\nvoid 'update sys_issues set status = ? where id = ?';", 13, 13, false],
+      ['变量代入列名', "\nconst __col = 'status'; void `UPDATE sys_issues SET ${__col} = ? WHERE id = ?`;", 12, 12, true],
+      ['+= 追加 SET 子句', "\nlet __q = 'UPDATE sys_issues SET '; __q += 'status = ? WHERE id = ?';", 12, 13, true],
     ];
     const registrySorted = DYNAMIC_SET_REGISTRY.slice().sort();
     for (const [label, tail, expectedAst, expectedText, expectedDynamicChanged] of bypassVariants) {
@@ -334,7 +344,7 @@ async function main() {
       const textCount = countStatusWritesByText(indexSrc + tail);
       const dynamicChanged = JSON.stringify(dynamicKeys(indexSrc + tail)) !== JSON.stringify(registrySorted);
       assert.deepStrictEqual([astCount, textCount, dynamicChanged], [expectedAst, expectedText, expectedDynamicChanged], '[S④c] ' + label + ' 三项取值');
-      assert.ok(!(astCount === 8 && textCount === 8 && !dynamicChanged), '[S④c] ' + label + ' 必须打破组合门');
+      assert.ok(!(astCount === 12 && textCount === 12 && !dynamicChanged), '[S④c] ' + label + ' 必须打破组合门');
     }
     ok('[S④c] 九种旁路写法（三种引号拼接/拆关键字/前置注释/多语句/小写/变量列名/+= 追加）均被组合门判红');
 

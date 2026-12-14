@@ -178,6 +178,121 @@ async function scenarioNoUsersTable() {
   db.close();
 }
 
+// ── 场景 C（#252 R1b 修复批·codex 636 M-4）：历史回填的轮次口径随 fault_fix_count 进入三项公式 ──────────
+//   C1：fault_fix_count > 0 的待回填单 → 回填出的 primary 行 round_no = return+reopen+fault_fix+1（三项，不是两项）
+//   C2：旧库带待回填单、fault_fix_count 补列未生效（吞掉 ALTER 的半成品态）→ 回填被跳过（不写错轮次）、
+//       [2] 复查点名 sys_issues 缺 fault_fix_count 列、readiness 未置位、写入口 503
+//   C3：补列后（正常重启）→ 回填按三项公式补齐、readiness 置位
+async function scenarioFaultFixCount() {
+  // C1：内存库，直接把待回填单的三个计数列造成互不相同的值
+  {
+    const db = new sqlite3.Database(':memory:');
+    const { run, all, get } = makeDbHelpers(db);
+    const mod = makeMod(db, run, get, all);
+    const I = mod._internals;
+    mod.initSchema();
+    await waitReady(I);
+    const r = await run(
+      `INSERT INTO sys_issues (type, status, title, system_name, created_by, created_by_name, assigned_to, assigned_to_name, return_count, reopen_count, fault_fix_count)
+       VALUES ('feature', '开发中', '三项公式回填', 'BMS', 1, 'admin', 5, '开发甲', 1, 2, 3)`);
+    const ctl = await run(
+      `INSERT INTO sys_issues (type, status, title, system_name, created_by, created_by_name, assigned_to, assigned_to_name, return_count, reopen_count, fault_fix_count)
+       VALUES ('feature', '开发中', '对照：F=0', 'BMS', 1, 'admin', 6, '开发乙', 1, 2, 0)`);
+    await I.runSysMigration(null);
+    await waitReady(I);
+    // codex 638 L-4：先断言在册主责行恰 1 条（is_primary=1 AND removed_at IS NULL），再看它的 round_no——
+    //   只查「第一条行」会在回填多写了行 / 写成软删行时仍凭巧合绿
+    const primaries = await all(`SELECT id, user_id, round_no FROM sys_issue_dev_assignees WHERE issue_id = ? AND is_primary = 1 AND removed_at IS NULL`, [r.lastID]);
+    assert.strictEqual(primaries.length, 1, `C1：在册主责行（is_primary=1 AND removed_at IS NULL）应恰 1 条，实得 ${primaries.length}`);
+    assert.strictEqual(primaries[0].user_id, 5, `C1：在册主责行 user_id 应为待回填单的 assigned_to=5，实得 ${primaries[0].user_id}`);
+    // codex 639 L-1：round_no 断言直接绑在上面取到的那一条唯一在册主责行上（不再另按 issue_id 取「第一条」，
+    //   否则回填给非主责行写对 7、主责行写错时仍可能凭取到的行绿）
+    assert.strictEqual(primaries[0].round_no, 7, `C1：在册主责行 round_no = 1+2+3+1 = 7（三项公式，两项公式会得 4），实得 ${primaries[0].round_no}`);
+    const ctlPrimaries = await all(`SELECT id, user_id, round_no FROM sys_issue_dev_assignees WHERE issue_id = ? AND is_primary = 1 AND removed_at IS NULL`, [ctl.lastID]);
+    assert.strictEqual(ctlPrimaries.length, 1, `C1 对照：F=0 的同构单在册主责行也应恰 1 条，实得 ${ctlPrimaries.length}`);
+    assert.strictEqual(ctlPrimaries[0].user_id, 6, `C1 对照：在册主责行 user_id 应为 assigned_to=6，实得 ${ctlPrimaries[0].user_id}`);
+    assert.strictEqual(ctlPrimaries[0].round_no, 4, `C1 对照：F=0 的同构单在册主责行 round_no = 1+2+0+1 = 4，实得 ${ctlPrimaries[0].round_no}`);
+    ok('⭐ [C1] 历史回填口径：fault_fix_count=3 的待回填单 round_no=7（对照组 F=0 → 4），三项公式');
+    db.close();
+  }
+
+  // C2 / C3：文件库，分两次启动
+  const os = require('os');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sys-r1bfix-backfill-'));
+  const file = path.join(dir, 'legacy.db');
+  const openCase = (swallow) => {
+    const db = new sqlite3.Database(file);
+    if (swallow) {
+      const origRun = db.run;
+      db.run = function (sql, ...args) {
+        if (typeof sql === 'string' && swallow.test(sql)) {
+          const cb = args.find(a => typeof a === 'function');
+          if (cb) setImmediate(() => cb.call({}, null));
+          return this;
+        }
+        return origRun.call(this, sql, ...args);
+      };
+    }
+    const h = makeDbHelpers(db);
+    const mod = makeMod(db, h.run, h.get, h.all);
+    return { db, ...h, mod, I: mod._internals };
+  };
+  const settle = async (c) => {
+    const S = c.I.SYS_SCHEMA_STATE;
+    for (let n = 0; n < 1000; n++) {
+      if (S.ready) return { ready: true, error: S.error };
+      if (S.error) { await new Promise(r => setTimeout(r, 300)); return { ready: !!S.ready, error: S.error }; }
+      await new Promise(r => setTimeout(r, 10));
+    }
+    throw new Error('readiness 超时未落定');
+  };
+  const closeDb = (db) => new Promise((res, rej) => db.close(e => e ? rej(e) : res()));
+  let issueId;
+  {
+    const a = openCase(null);
+    a.mod.initSchema();
+    assert.strictEqual((await settle(a)).ready, true, 'C2 阶段 A 应就绪');
+    const r = await a.run(
+      `INSERT INTO sys_issues (type, status, title, system_name, created_by, created_by_name, assigned_to, assigned_to_name, return_count, reopen_count)
+       VALUES ('feature', '开发中', '旧库待回填', 'BMS', 1, 'admin', 5, '开发甲', 1, 2)`);
+    issueId = r.lastID;
+    await a.run('ALTER TABLE sys_issues DROP COLUMN fault_fix_count');
+    await a.run('DELETE FROM sys_issue_dev_assignees');
+    await closeDb(a.db);
+  }
+  {
+    const b = openCase(/^ALTER TABLE sys_issues ADD COLUMN fault_fix_count/);
+    b.mod.initSchema();
+    const r = await settle(b);
+    assert.strictEqual(r.ready, false, 'C2：fault_fix_count 补列未生效 → readiness 不应置位');
+    assert.ok(r.error && r.error.startsWith('sys_issues 关键列缺失') && r.error.includes('fault_fix_count'),
+      `C2：[2] 复查应点名 sys_issues 缺 fault_fix_count（而不是回填 SELECT 抛 no such column），实得：${r.error}`);
+    const cnt = await b.get('SELECT COUNT(*) AS c FROM sys_issue_dev_assignees');
+    assert.strictEqual(cnt.c, 0, `C2：回填应被跳过（不写任何轮次），sys_issue_dev_assignees 实有 ${cnt.c} 行`);
+    let status = null, passedNext = false;
+    b.I.requireSysSchemaReady({}, { status(c) { status = c; return this; }, json() { return this; } }, () => { passedNext = true; });
+    assert.strictEqual(status, 503, 'C2：写入口 503');
+    assert.strictEqual(passedNext, false, 'C2：写入口不放行');
+    await closeDb(b.db);
+    ok('⭐ [C2] 旧库待回填单 + fault_fix_count 补列未生效 → 回填跳过（0 行写入）、[2] 点名 sys_issues 缺 fault_fix_count、未就绪、写入口 503');
+  }
+  {
+    const c = openCase(null);
+    c.mod.initSchema();
+    const r = await settle(c);
+    assert.strictEqual(r.ready, true, `C3：补列后重启应就绪，实得 ${r.error}`);
+    const row = await c.get('SELECT round_no, is_primary FROM sys_issue_dev_assignees WHERE issue_id = ? AND removed_at IS NULL', [issueId]);
+    assert.ok(row && row.is_primary === 1, 'C3：补列后重启应补齐 primary 行');
+    assert.strictEqual(row.round_no, 4, `C3：补列后 fault_fix_count 取默认 0 → round_no = 1+2+0+1 = 4，实得 ${row.round_no}`);
+    const fix = await c.get('SELECT fault_fix_count FROM sys_issues WHERE id = ?', [issueId]);
+    assert.strictEqual(fix.fault_fix_count, 0, 'C3：补出的 fault_fix_count 默认 0');
+    await closeDb(c.db);
+    ok('⭐ [C3] 补列后正常重启：就绪 + 回填补齐 primary 行（round_no=4，三项公式在 F=0 时的取值）');
+  }
+  fs.unlinkSync(file);
+  fs.rmdirSync(dir);
+}
+
 // ── F4：index.js 注释修正——反事实旧表述已删，新四行正交表述已在 ──────────
 function verifyF4Comment() {
   const src = fs.readFileSync(path.join(__dirname, '../routes/sys-iteration/index.js'), 'utf8');
@@ -189,6 +304,7 @@ function verifyF4Comment() {
 async function main() {
   await scenarioWithUsersTable();
   await scenarioNoUsersTable();
+  await scenarioFaultFixCount();
   verifyF4Comment();
   console.log(`\n[全部通过] ${passed}/${passed} ✓ 通知改造 Commit C1b 历史迁移端到端验证通过`);
   console.log('  覆盖：补 primary 子表行(4 场景 user_name 优先级) + dev notify 回填 + G12 恰好1条断言 + 幂等(二跑逐字不变/已有在册跳过不覆盖) + requester 历史快照数据基础 + users 表缺失降级 + F4 注释修正');

@@ -11,6 +11,8 @@
 'use strict';
 
 const { isInFamily } = require('../../routes/sys-iteration/status-families');
+const { ONLINE_FAULT_STATUS } = require('../../routes/sys-iteration/online-fault-rules');   // P18：直接按状态字面值判，不经族表（codex 640 L-2）
+const OH = require('../../routes/sys-iteration/overdue-hold');   // P19：最近一次暂缓锚点条件 HOLD_ANCHOR_EVENT_WHERE_SQL
 
 // ── db helper（原生 sqlite3.Database 实例的 Promise 化，探针模块自带，不依赖调用方注入 dbAllAsync）──────────
 function promisifyDb(db) {
@@ -32,6 +34,14 @@ const REQUIRED_REASON_ACTIONS = ['excuse', 'remove', 'self-remove', 'supersede-e
 
 function nonEmptyTrim(s, min, max) {
   return typeof s === 'string' && s.trim().length >= min && s.trim().length <= max;
+}
+
+// 同 nonEmptyTrim，但长度按码点计（[...s].length）；仅 P11 对「系统代写」no_code 事件（payload.via === 'online_fault_fix'）与 config 单 no_code 事件的 no_code_reason 用。
+// 其余 no_code 事件仍用 nonEmptyTrim（UTF-16 单元 ≤ 500）。
+function nonEmptyTrimCp(s, min, max) {
+  if (typeof s !== 'string') return false;
+  const n = [...s.trim()].length;
+  return n >= min && n <= max;
 }
 
 // H3（86 号审）：commit_id/dev_assignee_id 的「原始值为正整数」校验——禁 Number(v) 强转（会把 null/''/'3'
@@ -249,10 +259,23 @@ async function p11(H) {
   }
 
   const badNoCode = [];
-  const noCodeRows = await H.all(`SELECT id, payload_json FROM sys_issue_dev_events WHERE action = 'no_code'`);
+  const noCodeRows = await H.all(
+    `SELECT e.id AS id, e.payload_json AS payload_json, i.type AS issue_type
+       FROM sys_issue_dev_events e LEFT JOIN sys_issues i ON i.id = e.issue_id
+      WHERE e.action = 'no_code'`);
   for (const r of noCodeRows) {
     const { ok, value } = safeParseJson(r.payload_json);
-    const good = ok && value && value.mode === 'no_code' && nonEmptyTrim(value.no_code_reason, 1, 500);
+    // [R2c 修复批 2·M-3 → R2-V·647 L-1 收窄 → R2-V 小修批] 按码点计 ≤ 500 的有两类：
+    //   ① 「系统代写」的事件（payload.via === 'online_fault_fix'，开始修复事务写入；表态说明最多 480 码点 + 前缀，非 BMP 字符一个算两个 UTF-16 单元会被误判红）；
+    //   ② config 单的 no_code 事件：上限出处是全类型的 validateNoCodeReasonField（routes/sys-iteration/index.js:11663 定义，:11666 按码点 ≤ 500），
+    //      config 单另有 10 码点下限（assertNoCodeReasonTypeConstraints 的 config 分支，属提交端点校验）；探针只证「上限」这条不变量，
+    //      不跟进 config 的下限——下限由提交端点把关，探针不比端点更严，也不替端点重复守下限。
+    //   其余（非 config 单的普通提交 / 修订）保持原约束：trim 后 UTF-16 单元 1..500（对应端点对非 config 单的 reason.length ≤ 500），不把整条探针放宽成码点口径。
+    const codepointCounted = (!!value && value.via === 'online_fault_fix') || r.issue_type === 'config';
+    const reasonOk = codepointCounted
+      ? nonEmptyTrimCp(value && value.no_code_reason, 1, 500)
+      : nonEmptyTrim(value && value.no_code_reason, 1, 500);
+    const good = ok && value && value.mode === 'no_code' && reasonOk;
     if (!good) badNoCode.push(r.id);
   }
 
@@ -458,9 +481,99 @@ async function p16(H) {
   return result('P16', bad.length === 0, bad.length === 0 ? '全部修正链按实例逐事件严格相邻（amend_of=上一条 id，amend_no=上一条+1）' : bad.join('；'));
 }
 
-const PROBE_FNS = [p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15, p16];
+// ── P17-P22（#252 线上异常 R1d，方案 v1.6 §7.4 六条恒真探针）──────────
+//   三张新表在 initSchema 里随 sys 模块建好（R1a），探针直接查表、不做缺表兜底：与 P1-P16 同约定——探针只由验证脚本与
+//   C0 重置脚本调用，二者的库都已跑过 initSchema（生产运行时不跑）。孤儿类（所属轮 / 所属主单不存在）统一归 P22，
+//   其余探针对缺失的父行用 INNER JOIN 跳过，避免同一份脏数据让多条探针同时亮红。
 
-// 依次跑 P1-P15，返回 [{id,pass,detail}, ...]（顺序固定 P1→P15）。
+// ── P17：ONLINE_FAULT 族恒真 ── 主状态属 ONLINE_FAULT 族的 issue：在册≥1 ∧ 无 pending 在册（与 P15 同口径，保证取消与自动排除能回到已上线）
+async function p17(H) {
+  const rows = await H.all(`
+    SELECT i.id, i.type, i.status,
+      (SELECT COUNT(*) FROM sys_issue_dev_assignees da WHERE da.issue_id = i.id AND da.removed_at IS NULL) AS active_count,
+      (SELECT COUNT(*) FROM sys_issue_dev_assignees da WHERE da.issue_id = i.id AND da.removed_at IS NULL AND da.dev_status = 'pending') AS pending_count
+    FROM sys_issues i
+  `);
+  const bad = rows.filter(r => isInFamily(r.type, r.status, 'ONLINE_FAULT') && (r.active_count === 0 || r.pending_count > 0));
+  return result('P17', bad.length === 0, bad.length === 0 ? '所有线上异常族(ONLINE_FAULT)issue 在册≥1 且无 pending 在册' : `${bad.length} 单主状态∈ONLINE_FAULT 但零在册或含 pending：issue_id=${bad.map(r => r.id).join(',')}`);
+}
+
+// ── P18：主状态 = 线上异常 ⇒ 恰有一轮未结束（outcome IS NULL）。不依赖部分唯一索引：多于一轮、零轮都判红
+//   判据按状态字面值（r.status === ONLINE_FAULT_STATUS），不用 isInFamily：族表若被改坏（线上异常被挪出 ONLINE_FAULT 族），
+//   P17 会因族判定为假而静默跳过，P18 必须仍能抓到「主状态是线上异常却没有恰一轮未结束」（codex 640 L-2）。P17 保留族判定。
+async function p18(H) {
+  const rows = await H.all(`
+    SELECT i.id, i.type, i.status,
+      (SELECT COUNT(*) FROM sys_issue_online_faults f WHERE f.issue_id = i.id AND f.outcome IS NULL) AS open_count
+    FROM sys_issues i
+  `);
+  const bad = rows.filter(r => r.status === ONLINE_FAULT_STATUS && r.open_count !== 1);
+  return result('P18', bad.length === 0, bad.length === 0 ? '所有线上异常单恰有一轮未结束' : `${bad.length} 单主状态=线上异常但未结束轮数≠1：${bad.map(r => `issue ${r.id}(未结束轮=${r.open_count})`).join('; ')}`);
+}
+
+// ── P19：有未结束轮 ⇒ 主状态 ∈ {线上异常, 已暂缓}；为已暂缓时，最近一次暂缓的来源是线上异常。
+//   「最近一次暂缓」直接引用 overdue-hold.js 的 HOLD_ANCHOR_EVENT_WHERE_SQL，按 id 倒序取 1 条看 from_status（方案 §5.2 判据②：
+//   只看锚点，不加「锚点 = 最近一次状态变化」）。锚点缺失判红（证明不了来自线上异常）。所属主单不存在的轮归 P22，这里不计。
+async function p19(H) {
+  const rows = await H.all(`
+    SELECT f.id AS fault_id, f.issue_id, i.status
+    FROM sys_issue_online_faults f
+    JOIN sys_issues i ON i.id = f.issue_id
+    WHERE f.outcome IS NULL
+  `);
+  const bad = [];
+  for (const r of rows) {
+    if (r.status === '线上异常') continue;
+    if (r.status !== '已暂缓') { bad.push(`fault ${r.fault_id}(issue ${r.issue_id}) 有未结束轮但主状态=${r.status}`); continue; }
+    const anchor = await H.get(
+      `SELECT id, from_status FROM sys_issue_timeline WHERE issue_id = ? AND ${OH.HOLD_ANCHOR_EVENT_WHERE_SQL} ORDER BY id DESC LIMIT 1`,
+      [r.issue_id]
+    );
+    if (!anchor) bad.push(`fault ${r.fault_id}(issue ${r.issue_id}) 已暂缓但无暂缓锚点`);
+    else if (anchor.from_status !== '线上异常') bad.push(`fault ${r.fault_id}(issue ${r.issue_id}) 已暂缓但最近一次暂缓来源=${JSON.stringify(anchor.from_status)}`);
+  }
+  return result('P19', bad.length === 0, bad.length === 0 ? '所有未结束轮的主状态∈{线上异常, 已暂缓}，已暂缓者最近一次暂缓来自线上异常' : bad.join('；'));
+}
+
+// ── P20：表态的 issue_id 与所属轮的 issue_id 一致（所属轮不存在归 P22）
+async function p20(H) {
+  const rows = await H.all(`
+    SELECT s.id FROM sys_issue_online_fault_statements s
+    JOIN sys_issue_online_faults f ON f.id = s.fault_id
+    WHERE s.issue_id <> f.issue_id
+  `);
+  return result('P20', rows.length === 0, rows.length === 0 ? '表态 issue_id 与所属轮一致' : `${rows.length} 条表态 issue_id 与所属轮不一致：id=${rows.map(r => r.id).join(',')}`);
+}
+
+// ── P21：表态按 dev_assignee_id 关联花名册实例（含已软删历史行）：实例存在，且实例的 issue_id、user_id 与表态一致。
+//   不按当前 removed_at 判断（开始修复会合法软删旧实例；写入时在册由事务内校验保证，方案 §7.4 / 613 M-4）。
+async function p21(H) {
+  const rows = await H.all(`
+    SELECT s.id FROM sys_issue_online_fault_statements s
+    LEFT JOIN sys_issue_dev_assignees da ON da.id = s.dev_assignee_id
+    WHERE da.id IS NULL OR da.issue_id <> s.issue_id OR da.user_id <> s.user_id
+  `);
+  return result('P21', rows.length === 0, rows.length === 0 ? '表态关联的花名册实例存在且 issue_id / user_id 一致' : `${rows.length} 条表态的 dev_assignee_id 指向不存在的实例或 issue_id / user_id 不一致：id=${rows.map(r => r.id).join(',')}`);
+}
+
+// ── P22：孤儿与跨单引用 ── ① 表态的所属轮存在；② 截图附件的所属轮存在；③ 截图附件 issue_id 与所属轮一致；④ 异常轮所属主单存在
+async function p22(H) {
+  const orphanStmt = await H.all(`SELECT s.id FROM sys_issue_online_fault_statements s LEFT JOIN sys_issue_online_faults f ON f.id = s.fault_id WHERE f.id IS NULL`);
+  const orphanAtt = await H.all(`SELECT a.id FROM sys_issue_online_fault_attachments a LEFT JOIN sys_issue_online_faults f ON f.id = a.fault_id WHERE f.id IS NULL`);
+  const crossAtt = await H.all(`SELECT a.id FROM sys_issue_online_fault_attachments a JOIN sys_issue_online_faults f ON f.id = a.fault_id WHERE a.issue_id <> f.issue_id`);
+  const orphanFault = await H.all(`SELECT f.id FROM sys_issue_online_faults f LEFT JOIN sys_issues i ON i.id = f.issue_id WHERE i.id IS NULL`);
+  const pass = orphanStmt.length === 0 && orphanAtt.length === 0 && crossAtt.length === 0 && orphanFault.length === 0;
+  const details = [];
+  if (orphanStmt.length > 0) details.push(`${orphanStmt.length} 条表态的所属轮不存在：id=${orphanStmt.map(r => r.id).join(',')}`);
+  if (orphanAtt.length > 0) details.push(`${orphanAtt.length} 条截图附件的所属轮不存在：id=${orphanAtt.map(r => r.id).join(',')}`);
+  if (crossAtt.length > 0) details.push(`${crossAtt.length} 条截图附件 issue_id 与所属轮不一致：id=${crossAtt.map(r => r.id).join(',')}`);
+  if (orphanFault.length > 0) details.push(`${orphanFault.length} 个异常轮所属主单不存在：fault id=${orphanFault.map(r => r.id).join(',')}`);
+  return result('P22', pass, pass ? '表态 / 截图附件无孤儿且无跨单引用，异常轮所属主单均存在' : details.join('；'));
+}
+
+const PROBE_FNS = [p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15, p16, p17, p18, p19, p20, p21, p22];
+
+// 依次跑 P1-P22（P17-P22 为 #252 线上异常 R1d 新增），返回 [{id,pass,detail}, ...]（顺序固定 P1→P22）。
 //   纯 SELECT——db 若已在事务内（BEGIN IMMEDIATE 已开），本函数不额外开/提交/回滚事务，调用方自行控制。
 async function runProbes(db) {
   const H = promisifyDb(db);

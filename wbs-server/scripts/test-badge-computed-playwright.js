@@ -107,6 +107,8 @@ const PAGES = [
             'si-s-dev': 'active', 'si-s-liaisontest': 'special', 'si-s-review': 'review', 'si-s-prerelease': 'prerelease',
             'si-s-released': 'done', 'si-s-closed': 'archived', 'si-s-hold': 'hold', 'si-s-rejected': 'rejected',
             'si-s-void': 'voided',
+            // [#252 R1c·方案 v1.6 §9] 线上异常：红色系，语义层取 rejected（与 verify-badge-alias.js 的 tiers.onlinefault 同步）
+            'si-s-onlinefault': 'rejected',
         },
         legacyDirect: ['rgb(243, 244, 246)', 'rgb(224, 231, 255)', 'rgb(254, 243, 199)', 'rgb(219, 234, 254)', 'rgb(237, 233, 254)', 'rgb(204, 251, 241)', 'rgb(209, 250, 229)', 'rgb(226, 232, 240)', 'rgb(254, 249, 195)', 'rgb(229, 231, 235)'],
     },

@@ -118,7 +118,7 @@ const create = (extra) => call('POST', '/api/sys-issues', adminTok,
 //   建表 commit 补了 DELETE 级联，但本文件的残留计数口径没跟着扩，级联删得对不对**零测试覆盖**，
 //   违反 index.js DELETE 端点头部"⛔ 三件套契约"（快照读/DELETE/verify 残留断言必须同步）。现补齐第 7 项。
 async function bizRows(id) {
-  const [issue, tl, att, dev, commits, events, snaps, fastExec, holdNoteAtt] = await Promise.all([
+  const [issue, tl, att, dev, commits, events, snaps, fastExec, holdNoteAtt, ofRound, ofStmt, ofAtt] = await Promise.all([
     get('SELECT COUNT(*) c FROM sys_issues WHERE id=?', [id]),
     get('SELECT COUNT(*) c FROM sys_issue_timeline WHERE issue_id=?', [id]),
     get('SELECT COUNT(*) c FROM sys_issue_attachments WHERE issue_id=?', [id]),
@@ -128,13 +128,18 @@ async function bizRows(id) {
     get('SELECT COUNT(*) c FROM sys_issue_release_commit_snapshots WHERE issue_id=?', [id]),
     get('SELECT COUNT(*) c FROM sys_fast_release_executors WHERE issue_id=?', [id]),
     get('SELECT COUNT(*) c FROM sys_issue_hold_note_attachments WHERE issue_id=?', [id]),
+    // [#252 R2e] 线上异常三张子表（第 9–11 张 issue_id 子表）：残留计数口径同步扩，否则「级联删得对不对」零覆盖
+    get('SELECT COUNT(*) c FROM sys_issue_online_faults WHERE issue_id=?', [id]),
+    get('SELECT COUNT(*) c FROM sys_issue_online_fault_statements WHERE issue_id=?', [id]),
+    get('SELECT COUNT(*) c FROM sys_issue_online_fault_attachments WHERE issue_id=?', [id]),
   ]);
   return { issue: issue.c, timeline: tl.c, att: att.c, dev: dev.c,
-    commits: commits.c, events: events.c, snaps: snaps.c, fastExec: fastExec.c, holdNoteAtt: holdNoteAtt.c };
+    commits: commits.c, events: events.c, snaps: snaps.c, fastExec: fastExec.c, holdNoteAtt: holdNoteAtt.c,
+    ofRound: ofRound.c, ofStmt: ofStmt.c, ofAtt: ofAtt.c };
 }
 const auditCount = async (id) => (await get('SELECT COUNT(*) c FROM sys_issue_delete_audit WHERE issue_id=?', [id])).c;
 
-// 造一张"有料"的单：八张 issue_id 子表**全部**塞进可识别内容，使快照与级联都有可验证的对象。
+// 造一张"有料"的单：除 release_commit_snapshots（夹具造不出，snaps=0）外的十张 issue_id 子表（原七张 + R2e 线上异常三张）都塞了内容，使快照与级联都有可验证的对象。
 //   ⭐ 对抗审 F1/F7 收口：原来只塞 timeline/附件/**一条** dev_assignees，于是
 //   "dev 名册没进快照""commits/events 既没删也没断言"两个缺口都被夹具的贫瘠一起盖住了
 //   （[[feedback_test_assertion_self_error]] 的"夹具规模不足"形态：夹具造不出的东西，断言就测不到）。
@@ -165,7 +170,7 @@ async function makeRichIssue(title) {
   //   历史行同样必须进快照：它记录着"这单曾经指派过谁、谁通知过他"，删掉就再也说不清换过谁。
   const da1 = await run(`INSERT INTO sys_issue_dev_assignees (issue_id, user_id, user_name, is_primary, notify_status, notify_sent_by)
                          VALUES (?,?,?,1,'sent',13)`, [id, 5, '开发王']);
-  await run(`INSERT INTO sys_issue_dev_assignees (issue_id, user_id, user_name, is_primary, notify_status, notify_sent_by)
+  const da2 = await run(`INSERT INTO sys_issue_dev_assignees (issue_id, user_id, user_name, is_primary, notify_status, notify_sent_by)
              VALUES (?,?,?,0,'failed',2)`, [id, 6, '开发李']);
   await run(`INSERT INTO sys_issue_dev_assignees (issue_id, user_id, user_name, is_primary, removed_at)
              VALUES (?,?,?,0,datetime('now','localtime'))`, [id, 7, '示例发布者']);
@@ -181,6 +186,16 @@ async function makeRichIssue(title) {
   const fe1 = await run(`INSERT INTO sys_fast_release_executors (issue_id, user_id, user_name, added_by, added_by_name)
              VALUES (?,?,?,?,?)`, [id, 9, '执行人乙', 1, '管理员']);
   await run(`UPDATE sys_fast_release_executors SET removed_at = datetime('now','localtime'), removed_by = 1, removed_by_name = '管理员' WHERE id = ?`, [fe1.lastID]);
+  // [#252 R2e] 线上异常三张子表：1 轮（已结案，免触发唯一未结束轮索引）+ 2 条表态（1 条已撤回）+ 1 张截图记录（无盘上文件，仅表行）。
+  const of1 = await run(`INSERT INTO sys_issue_online_faults (issue_id, seq, reported_by, reported_by_name, symptom, reported_at, last_online_source_kind,
+               outcome, outcome_by, outcome_by_name, closed_at)
+             VALUES (?,1,1,'管理员','可识别的现象描述',datetime('now','localtime'),'release_publish','excluded',1,'管理员',datetime('now','localtime'))`, [id]);
+  await run(`INSERT INTO sys_issue_online_fault_statements (fault_id, issue_id, user_id, user_name, dev_assignee_id, note, created_at)
+             VALUES (?,?,5,'开发王',?,'不是我这边的问题',datetime('now','localtime'))`, [of1.lastID, id, da1.lastID]);
+  await run(`INSERT INTO sys_issue_online_fault_statements (fault_id, issue_id, user_id, user_name, dev_assignee_id, note, created_at, withdrawn_at, withdrawn_reason)
+             VALUES (?,?,6,'开发李',?,'撤回前的表态',datetime('now','localtime'),datetime('now','localtime'),'写错了')`, [of1.lastID, id, da2.lastID]);   // 用户 6 的表态挂用户 6 自己的成员实例（P21 口径：实例的 issue_id / user_id 与表态一致）
+  await run(`INSERT INTO sys_issue_online_fault_attachments (issue_id, fault_id, file_name, original_name, file_size, mime_type, uploaded_by, uploaded_by_name)
+             VALUES (?,?,?,?,?,?,?,?)`, [id, of1.lastID, 'sys-iteration/' + id + '/online-fault/audit-probe.png', '截图.png', 10, 'image/png', 1, '管理员']);
   return id;
 }
 
@@ -212,6 +227,20 @@ async function main() {
     //   +fast_release_executors_count 配套计数列——补齐后本表五组 issue_id 子表快照全部 json+count 成对，
     //   不再有"6 组配对里唯一漏 count"的不对称）。
     assert.ok(MUST.length >= 25, `审计表锚点应含五张子表的 json+count（实际 ${MUST.length} 列）`);
+    // #252 线上异常 R1a（方案 v1.6 §7.5）：再加三张子表各一组 json+count = 六列。锚点数组实数 35 列
+    //   （#252 之前 29 列，其中含 #208 备注附件的 2 列；29 + 6 = 35），断言下限取 35；
+    //   六列必须在 KEY_COLS、真实表里在位、NOT NULL 且带默认值（'[]' / 0，使省略这些列的既有 INSERT 照常通过）。
+    const OF_AUDIT_COLS = ['online_fault_count', 'online_faults_json', 'online_fault_statement_count', 'online_fault_statements_json',
+      'online_fault_attachment_count', 'online_fault_attachments_json'];
+    const infoOf = await all(`PRAGMA table_info(sys_issue_delete_audit)`);
+    for (const c of OF_AUDIT_COLS) {
+      assert.ok(MUST.includes(c), `#252 审计新列 ${c} 必须进 SYS_DELETE_AUDIT_KEY_COLS`);
+      const col = infoOf.find(x => x.name === c);
+      assert.ok(col, `审计表缺列 ${c}`);
+      assert.strictEqual(col.notnull, 1, `${c} 必须 NOT NULL`);
+      assert.strictEqual(col.dflt_value, c.endsWith('_json') ? "'[]'" : '0', `${c} 默认值（新旧库路径一致）`);
+    }
+    assert.ok(MUST.length >= 35, `审计表锚点应再含三张线上异常子表的 json+count（实际 ${MUST.length} 列）`);
     // NOT NULL 约束：审计三要素（谁/为什么/什么时候）与五份快照都不允许空行占位
     //   （fast_release_executors_json/_count 同批加入——它们经 alterAddMissingCols 老库路径分别带
     //   DEFAULT '[]'/DEFAULT 0 补列，本断言验证的是**新库 CREATE TABLE 路径**这两列同样 NOT NULL，
@@ -256,12 +285,94 @@ async function main() {
     ok(`[S] schema：进 REQUIRED_TABLES + **${MUST.length} 列锚点（从 _internals 常量派生，含 S1 收口批新增 fast_release_executors_json/_count + S13-b·B3 新增 issue_derive_root_id/issue_derive_seq）** + 审计要素 NOT NULL + **零外键、零 DELETE 语句** + reason DB 层 CHECK（空/空白/超长直写也被拒）`);
   }
 
+  // ═══ [F] 前端审计详情 SECTIONS 静态对拍（#252 R3a·R0 矩阵 3.7）═══
+  //   详情端点整行返回、响应层对 SYS_AUDIT_SNAPSHOT_JSON_COLS 逐列脱敏；前端 SECTIONS 决定哪些快照列会被渲染出来。
+  //   后端白名单加了三列而前端不加 → 数据在响应里、页面上看不到（审计面板静默缺三块）。故两边做集合对拍：
+  //   前端 ⊇ 后端白名单；另把三个新键与中文标签钉死。SYS_AUDIT_SNAPSHOT_JSON_COLS 未导出到 _internals，两侧都读源码文本。
+  //   抽取 + 比较封成纯函数 checkAuditSections(htmlText, jsText)，真实源码跑一遍，再对源码字符串做内存变异（不改磁盘）证明会判红。
+  {
+    const jsSrcF = fs.readFileSync(path.join(__dirname, '..', 'routes', 'sys-iteration', 'index.js'), 'utf8').replace(/\r\n/g, '\n');
+    const htmlSrcF = fs.readFileSync(path.join(__dirname, '..', 'public', 'Sys_Iteration.html'), 'utf8').replace(/\r\n/g, '\n');
+    const NEW_SECTIONS = [
+      ['online_faults_json', '线上异常轮快照'],
+      ['online_fault_statements_json', '线上异常表态快照'],
+      ['online_fault_attachments_json', '线上异常截图清单快照'],
+    ];
+    const stripLineComments = (s) => s.split('\n').map((ln) => ln.replace(/\/\/.*$/, '')).join('\n');
+    function checkAuditSections(htmlText, jsText) {
+      // 后端白名单
+      const bm = [...jsText.matchAll(/const SYS_AUDIT_SNAPSHOT_JSON_COLS = \[([\s\S]*?)\];/g)];
+      assert.strictEqual(bm.length, 1, `SYS_AUDIT_SNAPSHOT_JSON_COLS 声明应恰 1 处（实得 ${bm.length}）`);
+      const backendCols = [...stripLineComments(bm[0][1]).matchAll(/'([^']+)'/g)].map((x) => x[1]);
+      assert.ok(backendCols.length >= 11, `后端白名单应含 8 + 3 = 11 列（实得 ${backendCols.length}）`);
+      // 前端 SECTIONS：只认 siOpenDeleteAuditDetail 里的那一处
+      const fnIdx = htmlText.indexOf('async function siOpenDeleteAuditDetail(');
+      assert.ok(fnIdx >= 0, '能定位 siOpenDeleteAuditDetail');
+      const rest = htmlText.slice(fnIdx);
+      const sm = rest.match(/const SECTIONS = \[([\s\S]*?)\n\s*\];/);
+      assert.ok(sm, '能定位 SECTIONS 数组字面量（锚点：`const SECTIONS = [` … 换行 `];`）');
+      // 元素 = ['键', '标签']，单 / 双引号都认；匹配完剩下的非空白非逗号内容（识别不了的元素）直接判失败，不静默漏掉（codex 650 C-7）
+      const secText = stripLineComments(sm[1]);
+      const elemRe = /\[\s*(['"])([^'"]+)\1\s*,\s*(['"])([^'"]+)\3\s*\]/g;
+      const feSections = [...secText.matchAll(elemRe)].map((x) => [x[2], x[4]]);
+      const leftover = secText.replace(elemRe, '').replace(/[\s,]/g, '');
+      assert.strictEqual(leftover, '', `SECTIONS 里有识别不了的元素（只认 ['键','标签'] 形态），残留：${JSON.stringify(leftover.slice(0, 80))}`);
+      const feKeys = feSections.map((x) => x[0]);
+      assert.strictEqual(new Set(feKeys).size, feKeys.length, `SECTIONS 键不重复（${feKeys}）`);
+      const missing = backendCols.filter((c) => !feKeys.includes(c));
+      assert.deepStrictEqual(missing, [], `前端 SECTIONS 必须覆盖后端白名单全部列，缺：${JSON.stringify(missing)}`);
+      // 反向（#252 R3a 修复批 1·L2）：前端 SECTIONS 的每个键也必须在后端白名单内——前端多展示一列而后端没把它列入
+      //   SYS_AUDIT_SNAPSHOT_JSON_COLS，该列在响应里不经 maskJsonSnapshotText 脱敏，页面上会直接露出未脱敏内容。
+      const extra = feKeys.filter((c) => !backendCols.includes(c));
+      assert.deepStrictEqual(extra, [], `前端 SECTIONS 的每个键都必须在后端 SYS_AUDIT_SNAPSHOT_JSON_COLS 白名单内（多出的列响应层不脱敏），多出：${JSON.stringify(extra)}`);
+      for (const [k, label] of NEW_SECTIONS) {
+        const hit = feSections.find((x) => x[0] === k);
+        assert.ok(hit, `SECTIONS 含 ${k}`);
+        assert.strictEqual(hit[1], label, `${k} 的中文标签应为「${label}」（实得「${hit && hit[1]}」）`);
+      }
+      return { backendCols, feKeys };
+    }
+    const realF = checkAuditSections(htmlSrcF, jsSrcF);
+    // 变异（内存，不改磁盘）：前端各去掉一项新键 → 判红；改标签 → 判红；后端白名单多一列、前端没有 → 判红
+    let mutN = 0;
+    for (const [k, label] of NEW_SECTIONS) {
+      const mutHtml = htmlSrcF.replace(`['${k}', '${label}'],`, '');
+      assert.notStrictEqual(mutHtml, htmlSrcF, `变异锚点存在：${k}`);
+      assert.throws(() => checkAuditSections(mutHtml, jsSrcF), assert.AssertionError, `前端去掉 ${k} 应判红`);
+      const mutLabel = htmlSrcF.replace(`['${k}', '${label}']`, `['${k}', '${label}X']`);
+      assert.notStrictEqual(mutLabel, htmlSrcF, `变异锚点存在（标签）：${k}`);
+      assert.throws(() => checkAuditSections(mutLabel, jsSrcF), assert.AssertionError, `前端 ${k} 标签改错应判红`);
+      mutN += 2;
+    }
+    const mutBackend = jsSrcF.replace("'online_fault_attachments_json'];", "'online_fault_attachments_json', 'future_snapshot_json'];");
+    assert.notStrictEqual(mutBackend, jsSrcF, '变异锚点存在：后端白名单末项');
+    assert.throws(() => checkAuditSections(htmlSrcF, mutBackend), assert.AssertionError, '后端白名单新增一列而前端 SECTIONS 没有 → 应判红');
+    mutN += 1;
+    // 反向变异：前端多展示一列后端白名单里没有的 fast_release_executors_json（该列在响应层不脱敏）→ 判红
+    const mutFeExtra = htmlSrcF.replace("['online_fault_attachments_json', '线上异常截图清单快照'],", "['online_fault_attachments_json', '线上异常截图清单快照'],\n        ['fast_release_executors_json', '先行上线执行人快照'],");
+    assert.notStrictEqual(mutFeExtra, htmlSrcF, '变异锚点存在：前端 SECTIONS 末项');
+    assert.throws(() => checkAuditSections(mutFeExtra, jsSrcF), assert.AssertionError, '前端多一列 fast_release_executors_json 而后端白名单没有 → 应判红');
+    mutN += 1;
+    // 双引号写法多一列（旧正则只认单引号，会静默漏掉这一列）→ 判红
+    const mutFeDq = htmlSrcF.replace("['online_fault_attachments_json', '线上异常截图清单快照'],", "['online_fault_attachments_json', '线上异常截图清单快照'],\n        [\"fast_release_executors_json\", \"先行上线执行人快照\"],");
+    assert.notStrictEqual(mutFeDq, htmlSrcF, '变异锚点存在：前端 SECTIONS 末项（双引号变异）');
+    assert.throws(() => checkAuditSections(mutFeDq, jsSrcF), assert.AssertionError, '前端用双引号写法多一列 fast_release_executors_json → 应判红');
+    mutN += 1;
+    // 识别不了的元素（非二元数组写法）→ 判红，不静默漏掉
+    const mutFeOdd = htmlSrcF.replace("['online_fault_attachments_json', '线上异常截图清单快照'],", "['online_fault_attachments_json', '线上异常截图清单快照'],\n        { key: 'fast_release_executors_json', label: 'x' },");
+    assert.notStrictEqual(mutFeOdd, htmlSrcF, '变异锚点存在：前端 SECTIONS 末项（非数组元素变异）');
+    assert.throws(() => checkAuditSections(mutFeOdd, jsSrcF), assert.AssertionError, '前端 SECTIONS 里出现识别不了的元素 → 应判红');
+    mutN += 1;
+    ok(`[F] 前端审计详情 SECTIONS 静态对拍：后端白名单 ${realF.backendCols.length} 列 = 前端 SECTIONS ${realF.feKeys.length} 项（双向：缺列与多列都判红），三个线上异常键与中文标签（线上异常轮快照 / 表态快照 / 截图清单快照）钉死；内存变异 ${mutN} 种（三键各去一项、三键各改标签、后端多一列、前端多一列、前端双引号写法多一列、前端出现识别不了的元素）全部判红`);
+  }
+
   // ═══ [V] reason 契约（负例必须无副作用）═══
   {
     const id = await makeRichIssue('V-reason 契约');
     const before = await bizRows(id);
-    assert.deepStrictEqual(before, { issue: 1, timeline: 4, att: 1, dev: 3, commits: 1, events: 1, snaps: 0, fastExec: 2, holdNoteAtt: 2 },
+    assert.deepStrictEqual(before, { issue: 1, timeline: 4, att: 1, dev: 3, commits: 1, events: 1, snaps: 0, fastExec: 2, holdNoteAtt: 2, ofRound: 1, ofStmt: 2, ofAtt: 1 },
       '前置：单据 + 4 条 timeline + 普通附件 + 2 备注附件 + **3 行协作开发（含 1 软删历史行）** + commit + dev event' +
+      ' + **线上异常 1 轮 / 2 表态 / 1 截图（#252 R2e）**' +
       ' + **2 行先行上线两步化执行人（含 1 软删历史行）** 各就位' +
       '（夹具自检：夹具造不出的东西断言就测不到，F1/F7 两个洞正是被贫瘠夹具盖住的；fastExec 同理是 S1 收口批 H1 补的洞）');
 
@@ -297,8 +408,8 @@ async function main() {
     const r = await call('DELETE', '/api/sys-issues/' + id, admin2Tok, { reason: '清理测试脏单' });
     assert.strictEqual(r.status, 200, `删除 200（实际 ${r.status}：${JSON.stringify(r.body)}）`);
 
-    assert.deepStrictEqual(await bizRows(id), { issue: 0, timeline: 0, att: 0, dev: 0, commits: 0, events: 0, snaps: 0, fastExec: 0, holdNoteAtt: 0 },
-      '⭐ **八张 issue_id 子表全清**（对抗审 F7：dev_commits/dev_events 此前从不被删，留永久孤儿行；' +
+    assert.deepStrictEqual(await bizRows(id), { issue: 0, timeline: 0, att: 0, dev: 0, commits: 0, events: 0, snaps: 0, fastExec: 0, holdNoteAtt: 0, ofRound: 0, ofStmt: 0, ofAtt: 0 },
+      '⭐ **十一张 issue_id 子表全清**（对抗审 F7：dev_commits/dev_events 此前从不被删，留永久孤儿行；' +
       'fastExec=0 若 index.js 的 DELETE FROM sys_fast_release_executors 那行不存在，本条会红——若该行只删了' +
       '在册行、漏删软删历史行，fastExec 会残留 1 而非 0，同样会红：断言覆盖的是"全量"而非"当前代次"）');
 
@@ -374,6 +485,18 @@ async function main() {
       '同 dev_assignees 软删历史行同一断言精神，"这单曾安排过谁执行"不因物删而说不清');
     const feCols = (await all(`PRAGMA table_info(sys_fast_release_executors)`)).map(c => c.name);
     for (const c of feCols) assert.ok(c in fej[0], `先行上线两步化执行人快照缺列 ${c} —— 快照必须是整行（SELECT *），否则加列即漏证`);
+    // [#252 R2e] 线上异常三张子表快照：json + count 成对、count 与快照长度交叉一致、整行（含软删式撤回行）
+    const ofj = JSON.parse(a.online_faults_json), ofsj = JSON.parse(a.online_fault_statements_json), ofaj = JSON.parse(a.online_fault_attachments_json);
+    assert.strictEqual(a.online_fault_count, ofj.length, 'online_fault_count 与快照长度交叉一致');
+    assert.strictEqual(a.online_fault_statement_count, ofsj.length, 'online_fault_statement_count 与快照长度交叉一致');
+    assert.strictEqual(a.online_fault_attachment_count, ofaj.length, 'online_fault_attachment_count 与快照长度交叉一致');
+    assert.deepStrictEqual([ofj.length, ofsj.length, ofaj.length], [1, 2, 1], '线上异常三表快照条数应为 1 / 2 / 1（塞入行数）');
+    assert.strictEqual(ofj[0].symptom, '可识别的现象描述', '异常轮次快照含现象描述原文');
+    assert.ok(ofsj.some(s => s.user_id === 6 && s.withdrawn_at && s.withdrawn_reason === '写错了'), '已撤回表态也在快照里（撤回不是删除）');
+    assert.strictEqual(ofaj[0].original_name, '截图.png', '截图记录快照含原始文件名');
+    for (const [tbl, rowSnap] of [['sys_issue_online_faults', ofj[0]], ['sys_issue_online_fault_statements', ofsj[0]], ['sys_issue_online_fault_attachments', ofaj[0]]]) {
+      for (const c of (await all(`PRAGMA table_info(${tbl})`)).map(x => x.name)) assert.ok(c in rowSnap, `${tbl} 快照缺列 ${c} —— 快照必须是整行（SELECT *）`);
+    }
     ok('[D] 正常删除：**八张子表清空** + 审计行含 operator/reason + **九份 JSON 快照可还原、与计数逐一交叉一致**（含 dev 名册/软删历史行/commit/events/先行上线两步化执行人软删历史行）（admin2 删 admin1 的单，归属分得清）');
   }
 
@@ -498,6 +621,11 @@ async function main() {
     //   index.js :11779 一带真实 INSERT 已带这两列——本护栏补上，未来新写点/改写点漏列即红，不必等
     //   生产运行时才发现列表页子编号展示缺口）。
     const REQUIRED_COLS = ['fast_release_executors_json', 'fast_release_executors_count', 'issue_derive_root_id', 'issue_derive_seq'];
+    // [#252 R2e·2026-12-13] 线上异常三张子表的六个审计列：同样走 ALTER 路径补入的老库带 DEFAULT，省列 INSERT 在老库静默放行、在新库
+    //   被 NOT NULL 拒绝，是同一类「新写点漏列」风险——真实扫描纳入（合成反例样本只自测扫描器能提取列清单，列表保持原四列不变）。
+    const ONLINE_FAULT_AUDIT_COLS = ['online_fault_count', 'online_faults_json', 'online_fault_statement_count',
+      'online_fault_statements_json', 'online_fault_attachment_count', 'online_fault_attachments_json'];
+    const REAL_REQUIRED_COLS = REQUIRED_COLS.concat(ONLINE_FAULT_AUDIT_COLS);
     // 表名匹配三种带引号写法 + 裸写法（正则字面量本身允许含反引号字符，不受"模板字符串禁反引号"规则
     // 约束——那条规则管的是 JS 模板字符串里嵌 SQL 注释，这里是普通 /.../ 正则字面量，性质不同）。
     const TABLE_NAME_ALT = '(?:"sys_issue_delete_audit"|\\[sys_issue_delete_audit\\]|`sys_issue_delete_audit`|sys_issue_delete_audit)';
@@ -551,7 +679,7 @@ async function main() {
       while ((m = re.exec(src)) !== null) {
         insertSitesFound++;
         const colListText = m[1];
-        for (const col of REQUIRED_COLS) {
+        for (const col of REAL_REQUIRED_COLS) {
           assert.ok(colListText.includes(col),
             `[T] ${path.relative(routesDir, file)} 内一处 INSERT INTO sys_issue_delete_audit 的列清单应显式含 ${col}，实得列清单文本：${colListText.replace(/\s+/g, ' ').trim()}`);
         }
@@ -559,7 +687,7 @@ async function main() {
     }
     assert.ok(insertSitesFound >= 1,
       `[T] 应在 routes/ 下至少扫到 1 处 INSERT INTO sys_issue_delete_audit（若为 0，说明扫描正则本身失效或写点被移走，本护栏形同虚设），实得 ${insertSitesFound} 处`);
-    ok(`[T] 静态扫描：routes/ 下 ${insertSitesFound} 处 INSERT INTO sys_issue_delete_audit 全部显式含 ${REQUIRED_COLS.join(' + ')}（codex 382-H1 替代护栏 + codex 383-M3 加固 + S13 收口 LOW-4 纳入两新列：大小写/冲突子句/三种带引号表名/任意空白换行全覆盖，未来新写点漏列即红）`);
+    ok(`[T] 静态扫描：routes/ 下 ${insertSitesFound} 处 INSERT INTO sys_issue_delete_audit 全部显式含 ${REAL_REQUIRED_COLS.join(' + ')}（codex 382-H1 替代护栏 + codex 383-M3 加固 + S13 收口 LOW-4 纳入两新列：大小写/冲突子句/三种带引号表名/任意空白换行全覆盖，未来新写点漏列即红）`);
   }
 
   console.log(`\n✅ verify-sys-delete-audit 全部通过（${passed} 组·角色权限重构 C2a 物删审计 + codex 382-H1 静态护栏）`);

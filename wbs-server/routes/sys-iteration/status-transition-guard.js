@@ -10,8 +10,9 @@
 // 三层组合与函数签名的关系（工程取舍说明）：
 //   方案 §1 原文"内部按序"①②③，但③"进族门禁"需要活体 roster 数据（在册计数/是否全完成态）——这类数据必须
 //   在调用方的同一事务内查询（不变量 8：成员写+选举+门禁+主状态+event 同一事务），一个不接 db 的纯函数无法
-//   自己去查。故本函数签名扩展方案原文的 6 个位置参数，加一个可选的第 7 参数 `rosterInfo`
-//   `{ activeCount, allComplete }`——调用方在同一事务内查完 roster 后传入；不需要③层的 routeKind/edge 组合
+//   自己去查。故本函数入参对象在方案原文基础上加两个可选字段 `rosterActiveCount` / `rosterAllComplete`
+//   （在册计数 / 是否全员完成态；早期设计曾写作「第 7 参数 rosterInfo {activeCount, allComplete}」，现为单个入参对象里的
+//   两个平铺字段，以下方函数签名为准）——调用方在同一事务内查完 roster 后传入；不需要③层的 routeKind/edge 组合
 //   （即 after 不落在 SYS_DEV/SYS_VERIFY 族，或本就在该族内的"横向"转移）不必传。①②层保持纯函数、不接 db，
 //   可直接单测。三层仍是"同一次调用内按序执行"的组合，只是③层的输入来源从"函数内部查询"改为"调用方传入"，
 //   语义不变、只是依赖注入方式不同（避免给一个状态机守卫函数硬绑 db 连接这个新的隐式依赖面）。
@@ -19,6 +20,7 @@
 
 const SF = require('./status-families');
 const T = require('./transitions');
+const OFR = require('./online-fault-rules');   // [#252 R1c] 线上异常五条边的边表（纯数据，守卫与测试共用，不另存第二份）
 
 // 结构化错误——不用 index.js 内的 SysTransitionError（本模块不依赖 index.js，防循环依赖）；
 // 调用方 catch 后按 .httpStatus/.code/.message 转换（index.js 的 sendSysTransitionError 已加一段
@@ -78,8 +80,13 @@ class MainStatusGuardError extends Error {
 // ⭐ [超期自动暂缓 方案 v1.5 §五第 6 点] 第 8 种 routeKind：OVERDUE_HOLD——后台扫描的自动暂缓，只服务一条边
 //   「待验证 / 待上线 → 已暂缓」、action 恒 'overdue_hold'。按「一个 routeKind 对应一条边」的惯例单独登记，
 //   不放宽 ADMIN_TRANSITION（ADMIN_TRANSITION 反向拒绝 action='overdue_hold'，见该分支）。
-const ROUTE_KINDS = ['CREATE', 'ADMIN_TRANSITION', 'GATE', 'RELEASE', 'RESET', 'NO_COMMIT_ONLINE', 'FAST_RELEASE_CONFIRM', 'OVERDUE_HOLD'];
+// ⭐ [#252 线上异常 R1c·方案 v1.6 §5.1] 第 9 种 routeKind：ONLINE_FAULT——只认五条边（边表见 online-fault-rules.js：
+//   登记 / 恢复进线上异常、取消 / 自动排除回已上线、开始修复进开发态），其余一律 409；同样不放宽 ADMIN_TRANSITION。
+const ROUTE_KINDS = ['CREATE', 'ADMIN_TRANSITION', 'GATE', 'RELEASE', 'RESET', 'NO_COMMIT_ONLINE', 'FAST_RELEASE_CONFIRM', 'OVERDUE_HOLD', 'ONLINE_FAULT'];
 const RELEASE_ACTION_KINDS = ['publish', 'hotfix', 'execute'];
+// [#252 R1c·方案 §5.1 出口白名单] before=线上异常时 ADMIN_TRANSITION 只放行的两个动作：暂缓（现有 hold，from 已补线上异常）、
+//   作废（现有 void，from:'*'）。不在边表里（边表只管 ONLINE_FAULT 路由的五条边）。
+const ADMIN_ONLINE_FAULT_EXIT_ACTIONS = ['hold', 'void'];
 
 // 白名单外 / 边非法 / 未知状态 → 409（状态机排他冲突，方案 §10）。
 function reject409(msg) { throw new MainStatusGuardError(409, 'GATE_INVARIANT', msg); }
@@ -118,6 +125,9 @@ const ALLOWED_TARGET_FAMILIES = {
   FAST_RELEASE_CONFIRM: ['RELEASE'],
   // [超期自动暂缓 §五第 6 点] 自动暂缓只写「已暂缓」，「已暂缓」归 D_PRE 族（status-families.js）。
   OVERDUE_HOLD: ['D_PRE'],
+  // [#252 R1c·方案 v1.6 §5.1] 线上异常五条边的目标族：登记 / 恢复 → ONLINE_FAULT，取消 / 自动排除 → RELEASE（已上线，
+  //   照常过 RELEASE 进族门），开始修复 → DEV（照常过 DEV 进族门）。ADMIN_TRANSITION 的白名单**不加** ONLINE_FAULT。
+  ONLINE_FAULT: ['ONLINE_FAULT', 'RELEASE', 'DEV'],
 };
 
 // H1（91 号审）：RELEASE 的 action×actionKind 合法配对（开发计划 §2.5——publish=变更流 publish 动作／
@@ -131,7 +141,7 @@ const RELEASE_ACTION_ACTIONKIND_PAIRS = {
 /**
  * assertMainStatusTransition —— 不变量 7 三层组合的统一入口。
  * @param {object} p
- * @param {'CREATE'|'ADMIN_TRANSITION'|'GATE'|'RELEASE'|'RESET'|'NO_COMMIT_ONLINE'|'FAST_RELEASE_CONFIRM'|'OVERDUE_HOLD'} p.routeKind
+ * @param {'CREATE'|'ADMIN_TRANSITION'|'GATE'|'RELEASE'|'RESET'|'NO_COMMIT_ONLINE'|'FAST_RELEASE_CONFIRM'|'OVERDUE_HOLD'|'ONLINE_FAULT'} p.routeKind
  * @param {string|null} p.action - CREATE 固定 'create'；ADMIN_TRANSITION 传 findTransition 解析出的具名 action
  *   （accept/resume/schedule/close/...）；RELEASE 传实际 action（publish/execute-release，供上层记录，本函数
  *   校验用 actionKind 不用这个字段）；GATE 恒 null，本函数强制校验其为 null（合成边，无统一动作码）；
@@ -154,6 +164,23 @@ function assertMainStatusTransition(p) {
 
   if (!ROUTE_KINDS.includes(routeKind)) reject409(`未知 routeKind: ${routeKind}`);
   if (!SF.isKnownIssueType(issueType)) reject409(`未知 issue_type: ${issueType}（族外，不变量 7 ②层）`);
+
+  // ── [#252 线上异常 R1c·方案 v1.6 §5.1「出口白名单」(612 M-1)] before 属 ONLINE_FAULT 族时统一收口，只放行两类：
+  //   ① routeKind=ONLINE_FAULT 且 action ∈ 边表里以线上异常为来源的三个动作（取消 / 自动排除 / 开始修复）；
+  //   ② routeKind=ADMIN_TRANSITION 且 action ∈ {hold, void}（暂缓走现有 hold、作废走现有 from:'*' 的 void，不另设边）。
+  //   其余任何 routeKind、任何动作，只要来源是线上异常，一律 409。
+  //   ⚠️ 位置：routeKind 与 issue_type 校验之后、RESET 提前返回之前（F11）——语义是「线上异常不接受 RESET」：
+  //     before=after=线上异常的 RESET 也 409；其余已知状态的 RESET 契约不变（634 M-2）。
+  //   各 routeKind 本身拿不到 before=线上异常（OVERDUE_HOLD 要求 before 属 overdue_hold.from、RELEASE 要求待上线、
+  //   GATE 只认三族、CREATE 要求为空），本段是纵深防御；真实暴露面是 ADMIN_TRANSITION 的 void（from:'*'）与补了
+  //   来源的 hold。before 为空（CREATE）时 isInFamily 对 null 返回 false，不受影响。
+  if (SF.isInFamily(issueType, before, 'ONLINE_FAULT')) {
+    const exitByOnlineFault = routeKind === 'ONLINE_FAULT' && OFR.onlineFaultExitActions().includes(action);
+    const exitByAdmin = routeKind === 'ADMIN_TRANSITION' && ADMIN_ONLINE_FAULT_EXIT_ACTIONS.includes(action);
+    if (!exitByOnlineFault && !exitByAdmin) {
+      reject409(`来源为线上异常只允许 ONLINE_FAULT 路由的 ${OFR.onlineFaultExitActions().join(' / ')}，或管理员流转的 ${ADMIN_ONLINE_FAULT_EXIT_ACTIONS.join(' / ')}；实际 routeKind=${routeKind} action=${action}（出口白名单）`);
+    }
+  }
 
   // RESET（H1·91 号审 fail-closed 收口）：一次性例外，本身不改主状态——C0 重置脚本走内联实现，不调用本函数
   //   （当前无调用方，本分支仅为白名单完整性保留）。既然"不改主状态"，唯一合法输入形状=before/after 均为该
@@ -178,6 +205,11 @@ function assertMainStatusTransition(p) {
     if (action === 'overdue_hold') reject409('overdue_hold 只能以 OVERDUE_HOLD routeKind 校验（不放宽 ADMIN_TRANSITION）');
   } else if (routeKind === 'OVERDUE_HOLD') {
     if (action !== 'overdue_hold') reject409(`OVERDUE_HOLD routeKind 的 action 必须固定为 'overdue_hold'（本入口只服务"超期自动暂缓"这一条边），实际=${action}`);
+  } else if (routeKind === 'ONLINE_FAULT') {
+    // [#252 R1c·方案 §5.1 / F10] ONLINE_FAULT 只收边表里的五个 action——传别的一律拒（边表见 online-fault-rules.js）。
+    if (!OFR.onlineFaultActions().includes(action)) {
+      reject409(`ONLINE_FAULT routeKind 的 action 必须是 ${OFR.onlineFaultActions().join(' / ')} 之一，实际=${action}`);
+    }
   } else if (routeKind === 'NO_COMMIT_ONLINE') {
     // [C9] 本 routeKind 只服务一条边，action 恒为 'accept'——传别的一律拒（fail-closed，防调用方误用本
     //   入口给其它动作开后门；"只允许一条边"这条限制在下方 ① 层还会再校一次 before→after，两层都不放松）。
@@ -274,6 +306,12 @@ function assertMainStatusTransition(p) {
     if (action === 'resume') {
       if (before !== '已暂缓') reject409(`resume 具名边要求 before=已暂缓，实际=${before}`);
       if (after === '已上线') reject409('resume 不得直接恢复到「已上线」（唯一入口=RELEASE routeKind）');
+      // [#252 R1c·方案 §5.1「守卫 resume 分支显式拒绝」F4] hold.from 补了线上异常之后，下面的合法恢复目标集合
+      //   （hold.from ∪ overdue_hold.from）会包含它，ADMIN_TRANSITION 恢复到线上异常本来只剩第②层白名单
+      //   （ADMIN_TRANSITION 不含 ONLINE_FAULT 族）一道挡；这里在目标集合判断**之前**显式拒绝，消息与第②层的
+      //   「routeKind=… 不允许写入目标族=…」不同（测试直接调用守卫、断言命中本条消息，去掉本行必判红，634 L-1）。
+      //   恢复到线上异常只能走 ONLINE_FAULT routeKind（引擎在调守卫处按局部量推导，R2 接线）。
+      if (after === OFR.ONLINE_FAULT_STATUS) reject409('管理员流转不得恢复到线上异常（应由 ONLINE_FAULT 路由处理）');
       // MED-1（92 号审）：合法恢复目标不是"任意已知状态"——此前实现会误放行 已暂缓（原地空转）/已拒绝/
       //   已作废/已关闭 等非活跃终态（familyOfStatus 只按族分类，不管"是不是暂缓前可能停留的活跃态"）。
       //   "暂缓恢复"的语义只能回到暂缓前的活跃态，唯一权威来源=该 issue_type 的 hold transition 的 from
@@ -372,6 +410,15 @@ function assertMainStatusTransition(p) {
       reject409(`FAST_RELEASE_CONFIRM 边非法：${before}→${after}（仅允许 ${verifyStatus}→已上线·先行上线执行确认翻牌）`);
     }
     afterFamily = 'RELEASE';
+  } else if (routeKind === 'ONLINE_FAULT') {
+    // [#252 R1c·方案 §5.1] 唯一合法边 = 边表（online-fault-rules.js）里 action + before + after 三者都对上的那一条：
+    //   登记（已上线→线上异常）、恢复（已暂缓→线上异常）、取消 / 自动排除（线上异常→已上线）、开始修复（线上异常→
+    //   本类型 DEV 族入口状态，目标按 issueType 解析，DEV 族不是恰好一个状态时规则模块抛错而非静默放行）。
+    //   afterFamily 由 SF.familyOfStatus 求得（线上异常→ONLINE_FAULT、已上线→RELEASE、开发中 / 处理中→DEV）。
+    if (!OFR.matchOnlineFaultEdge({ action, before, after, issueType })) {
+      reject409(`ONLINE_FAULT 边非法：action=${action} ${before}→${after}（issue_type=${issueType}，仅允许边表里的五条边）`);
+    }
+    afterFamily = SF.familyOfStatus(issueType, after);
   } else if (routeKind === 'OVERDUE_HOLD') {
     // [超期自动暂缓 §五第 6 点] 唯一合法边：本类型 overdue_hold.from（待验证 / 待上线）→ 已暂缓。
     //   from 集合读 transitions.js 的 overdue_hold 条目（写读同源，不在此硬编码第二份）。
@@ -429,6 +476,16 @@ function assertMainStatusTransition(p) {
       reject400('进入对接测试态（SYS_LIAISON_TEST）要求在册成员数≥1 且全员完成态（无 pending）');
     }
   }
+  // [#252 R1c·方案 §5.1 新增进入 ONLINE_FAULT 族的门（F10）] after 属 ONLINE_FAULT 族时要求在册≥1 且全员完成态
+  //   （与探针 §7.4 第一条「主状态属 ONLINE_FAULT 族 ⇒ 在册≥1 且无 pending」同口径）。登记与恢复两条进入边由调用方把
+  //   事务内查到的实际花名册值传进来。不用 beforeFamily !== 'ONLINE_FAULT' 写法：线上异常→线上异常没有任何合法边
+  //   （出口白名单与边表都拦下），afterFamily 为 ONLINE_FAULT 即是「进入」。消息与 RELEASE 门可区分。
+  const enteringOnlineFault = afterFamily === 'ONLINE_FAULT';
+  if (enteringOnlineFault) {
+    if (!(Number(rosterActiveCount) >= 1 && rosterAllComplete === true)) {
+      reject400('进入线上异常（ONLINE_FAULT）要求在册成员数≥1 且全员完成态（无 pending）');
+    }
+  }
 
   // 进 SYS_RELEASE 族 roster 门（H1 · 对抗审 2026-07-17 引入，95 号复审收口为完整版本——**不再区分
   //   routeKind**，ADMIN_TRANSITION 的 accept/resume 具名边进「待上线」与 RELEASE 的 publish/hotfix/execute
@@ -482,4 +539,6 @@ function assertMainStatusTransition(p) {
   return { ok: true, afterFamily };
 }
 
-module.exports = { assertMainStatusTransition, MainStatusGuardError, ROUTE_KINDS, RELEASE_ACTION_KINDS };
+// [#252 R1c 修复批] 另导出 ALLOWED_TARGET_FAMILIES / ADMIN_ONLINE_FAULT_EXIT_ACTIONS 两个常量，仅供 verify-sys-online-fault-guard.js 做全等断言
+//   （钉住「ADMIN_TRANSITION 目标族不含 ONLINE_FAULT」「管理员出口恰为 hold / void」），业务代码不消费。
+module.exports = { assertMainStatusTransition, MainStatusGuardError, ROUTE_KINDS, RELEASE_ACTION_KINDS, ALLOWED_TARGET_FAMILIES, ADMIN_ONLINE_FAULT_EXIT_ACTIONS };

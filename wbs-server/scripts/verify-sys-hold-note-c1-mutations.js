@@ -38,8 +38,8 @@ const cases = [
   ['download-read-lock-missing','noteReadRelease = await sysTxnMutex.acquire(5000);','noteReadRelease = () => {};','verify-sys-hold-note-attach.js','FAIL C1 note readers serialize'],
   ['audit-snapshot-empty','JSON.stringify(holdNoteAtts)',"JSON.stringify([])",'verify-sys-hold-note-attach.js','FAIL C1 deletion audit snapshot files'],
   ['audit-delete-missing',"await dbRunAsync('DELETE FROM sys_issue_hold_note_attachments WHERE issue_id = ?', [id]);",'// mutation: omitted note attachment DELETE','verify-sys-hold-note-attach.js','FAIL C1 deletion audit snapshot files'],
-  ['audit-files-removed-kept','for (const a of atts.concat(holdNoteAtts))','for (const a of atts.concat(holdNoteAtts.filter(a => a.status === \'active\')))','verify-sys-hold-note-attach.js','FAIL C1 deletion audit snapshot files'],
-  ['audit-mask-omitted',"'release_snapshots_json', 'hold_note_attachments_json'];","'release_snapshots_json'];",'verify-sys-hold-note-attach.js','FAIL C1 deletion audit snapshot files'],
+  ['audit-files-removed-kept','for (const a of atts.concat(holdNoteAtts, onlineFaultAtts))','for (const a of atts.concat(holdNoteAtts.filter(a => a.status === \'active\'), onlineFaultAtts))','verify-sys-hold-note-attach.js','FAIL C1 deletion audit snapshot files'],
+  ['audit-mask-omitted',"'release_snapshots_json', 'hold_note_attachments_json',","'release_snapshots_json',",'verify-sys-hold-note-attach.js','FAIL C1 deletion audit snapshot files'],
 ];
 let complete = false;
 try {

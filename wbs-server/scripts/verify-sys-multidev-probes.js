@@ -131,7 +131,52 @@ async function buildBaseline(H) {
   await insEvent(issue2, daK, 'add');
   await insEvent(issue2, daK, 'excuse', { reason: '转岗' });
 
-  return { issue1, issue2, daA, daB, daF, daD, daE, daJ, daI, daK, commitB, evRemove, evAdd };
+  // ── #252 线上异常 R1d 夹具（P17-P22 的绿基线数据，方案 v1.6 §7.4）──────────
+  //   issue1 另带一个已结束轮 fault0（fix_started）：已结束轮不影响 P18/P19（它们只看未结束轮）。
+  //   issue3（feature，主状态=线上异常）：在册 daG（no_code 完成态，无 pending）+ 已软删历史实例 daH；未结束轮 fault1；
+  //     表态 stmtG（指向在册 daG）与 stmtH（指向已软删的 daH——P21 不按 removed_at 判断，必须绿）；截图附件 att1。
+  //   issue4（feature，主状态=已暂缓）：未结束轮 fault2；暂缓锚点两条——较早一条来源「待上线」、较新一条来源「线上异常」，
+  //     P19 只有取「id 最大的一条」才为绿（取最早一条会判红）。
+  const insFault = async (issueId, seq, extra = {}) => (await run(
+    `INSERT INTO sys_issue_online_faults (issue_id, seq, reported_by, reported_by_name, symptom, reported_at, last_online_source_kind, outcome, outcome_by, outcome_by_name, closed_at)
+     VALUES (?, ?, 1, 'admin', '夹具现象', '2026-12-12 09:00:00', 'release_publish', ?, ?, ?, ?)`,
+    [issueId, seq, extra.outcome || null, extra.outcome ? 1 : null, extra.outcome ? 'admin' : null, extra.outcome ? '2026-12-12 10:00:00' : null]
+  )).lastID;
+  const fault0 = await insFault(issue1, 1, { outcome: 'fix_started' });
+  const issue3 = (await run(
+    `INSERT INTO sys_issues (type, status, title, system_name, created_by, created_by_name)
+     VALUES ('feature', '线上异常', '基线单3（线上异常）', 'BMS', 1, 'admin')`
+  )).lastID;
+  const daG = await insDa(issue3, 111, '开发辛一', 'no_code', { resolved_at: '2026-12-12 08:00:00', no_code_reason: '夹具：无代码完成' });
+  const daH = await insDa(issue3, 112, '开发辛二', 'no_code', { resolved_at: '2026-12-12 08:00:00', no_code_reason: '夹具：无代码完成', removed_at: '2026-12-12 08:30:00' });
+  const fault1 = await insFault(issue3, 1);
+  const insStmt = async (faultId, issueId, userId, devAssigneeId) => (await run(
+    `INSERT INTO sys_issue_online_fault_statements (fault_id, issue_id, user_id, user_name, dev_assignee_id, note, created_at)
+     VALUES (?, ?, ?, '夹具开发', ?, '不是我这块', '2026-12-12 09:30:00')`,
+    [faultId, issueId, userId, devAssigneeId]
+  )).lastID;
+  const stmtG = await insStmt(fault1, issue3, 111, daG);
+  const stmtH = await insStmt(fault1, issue3, 112, daH);
+  const insAtt = async (issueId, faultId, fileName) => (await run(
+    `INSERT INTO sys_issue_online_fault_attachments (issue_id, fault_id, file_name, original_name, file_size, mime_type, uploaded_by, uploaded_by_name)
+     VALUES (?, ?, ?, '截图.png', 1024, 'image/png', 1, 'admin')`,
+    [issueId, faultId, fileName]
+  )).lastID;
+  const att1 = await insAtt(issue3, fault1, 'fixture-of-att-1.png');
+  const issue4 = (await run(
+    `INSERT INTO sys_issues (type, status, title, system_name, created_by, created_by_name)
+     VALUES ('feature', '已暂缓', '基线单4（异常来源的暂缓）', 'BMS', 1, 'admin')`
+  )).lastID;
+  const fault2 = await insFault(issue4, 1);
+  const insHoldAnchor = async (issueId, fromStatus) => (await run(
+    `INSERT INTO sys_issue_timeline (issue_id, event_type, from_status, to_status, action_code, operator_id, operator_name)
+     VALUES (?, 'status_change', ?, '已暂缓', 'hold', 1, 'admin')`,
+    [issueId, fromStatus]
+  )).lastID;
+  await insHoldAnchor(issue4, '待上线');
+  const anchor4 = await insHoldAnchor(issue4, '线上异常');
+
+  return { issue1, issue2, issue3, issue4, daA, daB, daF, daD, daE, daJ, daI, daK, daG, daH, commitB, evRemove, evAdd, fault0, fault1, fault2, stmtG, stmtH, att1, anchor4, insFault, insStmt, insAtt, insHoldAnchor };
 }
 
 function findProbe(results, id) { return results.find(r => r.id === id); }
@@ -159,12 +204,13 @@ async function main() {
   const baselineResults = await runProbes(base.db);
   const allPass = baselineResults.every(r => r.pass);
   if (!allPass) {
-    console.error('[基线自检失败] 全绿基线本应 16 条全过，实际：');
+    console.error('[基线自检失败] 全绿基线本应 22 条全过，实际：');
     for (const r of baselineResults) console.error(`  ${r.pass ? '✓' : '✗'} ${r.id}: ${r.detail}`);
   }
-  assert.ok(allPass, '全绿基线应 16 条探针全过（若失败见上方逐条 detail）');
-  assert.strictEqual(baselineResults.length, 16, '探针结果集应恰好 16 条（P1-P15 + 2026-09-09 方案 v1.5 新增 P16「修正链恒真」，本文件真实 P8 已被 commit 自然键占用，新探针续号为 P16 非方案文档原写的"P8"，撞号订正见 lib/sys-multidev-probes.js P16 注释）');
-  ok('全绿基线：P1-P16 全部通过（16/16），基线数据本身零违规（基线无 RELEASE 族 issue、无 amend_of 事件，P15/P16 天然 pass）');
+  assert.ok(allPass, '全绿基线应 22 条探针全过（若失败见上方逐条 detail）');
+  assert.strictEqual(baselineResults.length, 22, '探针结果集应恰好 22 条（P1-P15 + 2026-09-09 新增 P16「修正链恒真」+ #252 线上异常 R1d 新增 P17-P22；本文件真实 P8 已被 commit 自然键占用，P16 撞号订正见 lib/sys-multidev-probes.js P16 注释）');
+  assert.deepStrictEqual(baselineResults.map(r => r.id), Array.from({ length: 22 }, (_, i) => `P${i + 1}`), '探针结果集顺序应为 P1→P22');
+  ok('全绿基线：P1-P22 全部通过（22/22），基线数据本身零违规（基线含线上异常夹具：issue3 线上异常单 + 已软删实例表态 + 截图附件、issue4 异常来源暂缓单、issue1 已结束轮；无 RELEASE 族 issue、无 amend_of 事件）');
   base.db.close();
 
   // ── 阶段二：每条探针至少一个反例，验证能亮红 ──────────
@@ -302,6 +348,62 @@ async function main() {
     await s.run(`UPDATE sys_issue_dev_events SET payload_json = ? WHERE action = 'submit' AND issue_id = ?`, [JSON.stringify(badPayload), ids.issue1]);
     await assertOnlyTargetFails(s, 'P11', baselineResults);
     s.db.close();
+  }
+
+  // P11（#252 R2-V·codex 647 L-1 对照）：no_code_reason 为 300 个非 BMP 字符（300 码点 = 600 个 UTF-16 单元）——
+  //   ① 系统代写（payload.via = 'online_fault_fix'，开始修复事务写入）按码点计 ≤ 500 → P11 不报，且所有探针与基线一致；
+  //   ② 同一长文本作为普通（非 config）提交写入（无 via）→ 仍按 UTF-16 单元 ≤ 500 的原约束 → P11 亮红（不能把整条探针放宽成码点口径）。
+  {
+    const longText = '\u{1F600}'.repeat(300);
+    assert.strictEqual([...longText].length, 300, '夹具自检：300 码点');
+    assert.strictEqual(longText.length, 600, '夹具自检：600 个 UTF-16 单元');
+    {
+      const s = await freshDb(); const ids = await buildBaseline(s);
+      await s.run(`UPDATE sys_issue_dev_events SET payload_json = ? WHERE action = 'no_code' AND issue_id = ?`,
+        [JSON.stringify({ mode: 'no_code', no_code_reason: longText, via: 'online_fault_fix', fault_id: 1, seq: 1 }), ids.issue1]);
+      const results = await runProbes(s.db);
+      const p11 = findProbe(results, 'P11');
+      assert.strictEqual(p11.pass, true, `系统代写的 300 码点 no_code 事件不应让 P11 亮红，detail=${p11.detail}`);
+      for (const r of results) assert.strictEqual(r.pass, findProbe(baselineResults, r.id).pass, `系统代写长说明后探针 ${r.id} 状态不应变化`);
+      ok('P11 对照 ①：系统代写（via=online_fault_fix）的 300 码点非 BMP 说明 → P11 不报，其余探针与基线一致');
+      s.db.close();
+    }
+    {
+      const s = await freshDb(); const ids = await buildBaseline(s);
+      await s.run(`UPDATE sys_issue_dev_events SET payload_json = ? WHERE action = 'no_code' AND issue_id = ?`,
+        [JSON.stringify({ mode: 'no_code', no_code_reason: longText }), ids.issue1]);
+      await assertOnlyTargetFails(s, 'P11', baselineResults);   // 普通提交（无 via）：600 个 UTF-16 单元 > 500 → 仍亮红
+      s.db.close();
+    }
+    // ③（R2-V 小修批）同一段 300 码点文本、同样是普通提交（无 via），但单据类型为 config：端点对 config 单只按码点限 10..500 → P11 不报，其余探针与基线一致。
+    //   与上面 ②（非 config、同一 payload → P11 亮红）互为对照：区别只在 sys_issues.type。
+    {
+      const s = await freshDb(); const ids = await buildBaseline(s);
+      await s.run(`UPDATE sys_issues SET type = 'config' WHERE id = ?`, [ids.issue1]);
+      const typeOnlyResults = await runProbes(s.db);   // 先单独改类型：确认类型变更本身不触发任何探针变化（对照基线），再换 payload
+      for (const r of typeOnlyResults) assert.strictEqual(r.pass, findProbe(baselineResults, r.id).pass, `仅改单据类型为 config 后探针 ${r.id} 状态不应变化`);
+      await s.run(`UPDATE sys_issue_dev_events SET payload_json = ? WHERE action = 'no_code' AND issue_id = ?`,
+        [JSON.stringify({ mode: 'no_code', no_code_reason: longText }), ids.issue1]);
+      const results = await runProbes(s.db);
+      const p11 = findProbe(results, 'P11');
+      assert.strictEqual(p11.pass, true, `config 单普通提交的 300 码点 no_code 事件不应让 P11 亮红，detail=${p11.detail}`);
+      for (const r of results) assert.strictEqual(r.pass, findProbe(baselineResults, r.id).pass, `config 单长说明后探针 ${r.id} 状态不应变化`);
+      ok('P11 对照 ③：config 单普通提交（无 via）的 300 码点非 BMP 说明 → P11 不报（按码点），同一 payload 在非 config 单（对照 ②）亮红');
+      s.db.close();
+    }
+    // ④（#252 R3c 顺带小项）config 单 no_code 原因 501 码点 → 只有 P11 判红：证明放宽成码点口径之后，500 码点的上限仍在
+    //   （上限出处 validateNoCodeReasonField 全类型 ≤ 500 码点）。与 ③ 的区别只在长度：300 码点不红、501 码点红。
+    {
+      const s = await freshDb(); const ids = await buildBaseline(s);
+      await s.run(`UPDATE sys_issues SET type = 'config' WHERE id = ?`, [ids.issue1]);
+      const over = '\u{1F600}'.repeat(501);
+      assert.strictEqual([...over].length, 501, '夹具自检：501 码点');
+      await s.run(`UPDATE sys_issue_dev_events SET payload_json = ? WHERE action = 'no_code' AND issue_id = ?`,
+        [JSON.stringify({ mode: 'no_code', no_code_reason: over }), ids.issue1]);
+      await assertOnlyTargetFails(s, 'P11', baselineResults);
+      ok('P11 对照 ④：config 单 no_code 原因 501 码点 → 只有 P11 判红（码点口径下 500 的上限仍在）');
+      s.db.close();
+    }
   }
 
   // P12：零在册开发执行态（新建一个 DEV 族 issue，无任何 dev_assignees 行）
@@ -633,7 +735,194 @@ async function main() {
     s.db.close();
   }
 
-  console.log(`\n[全部通过] ${passed}/${passed} ✓ 探针 P1-P16 独立跑器：基线全绿 + 每条探针至少一个反例能正确亮红`);
+  // ══════════════ #252 线上异常 R1d：P17-P22（方案 v1.6 §7.4）══════════════
+  //   基线（buildBaseline 末段夹具）本身已覆盖正例：线上异常单在册≥1 无 pending 且恰一轮未结束、已软删实例上的表态、
+  //   异常来源暂缓单（两条暂缓锚点，只有取 id 最大一条才绿）、已结束轮（fix_started）。下面每条探针只注入反例，
+  //   并要求只有目标探针转红（assertOnlyTargetFails 逐条比对其余 21 条与基线一致）。
+
+  // P17：ONLINE_FAULT 族在册≥1 且无 pending
+  {
+    const s = await freshDb(); const ids = await buildBaseline(s);
+    await s.run(`INSERT INTO sys_issue_dev_assignees (issue_id, user_id, user_name, dev_status) VALUES (?, 113, '开发辛三', 'pending')`, [ids.issue3]);
+    await assertOnlyTargetFails(s, 'P17', baselineResults);
+    s.db.close();
+  }
+  {
+    const s = await freshDb(); const ids = await buildBaseline(s);
+    await s.run(`UPDATE sys_issue_dev_assignees SET removed_at = '2026-12-12 11:00:00' WHERE id = ?`, [ids.daG]);   // 唯一在册软删 → 零在册
+    await assertOnlyTargetFails(s, 'P17', baselineResults);
+    ok('P17 零在册支同样亮红（线上异常单唯一在册被软删）');
+    s.db.close();
+  }
+
+  // P18：线上异常 ⇒ 恰一轮未结束
+  {
+    const s = await freshDb(); const ids = await buildBaseline(s);
+    await s.run(`UPDATE sys_issue_online_faults SET outcome = 'cancelled', outcome_by = 1, outcome_by_name = 'admin', outcome_note = '取消', closed_at = '2026-12-12 11:00:00' WHERE id = ?`, [ids.fault1]);
+    await assertOnlyTargetFails(s, 'P18', baselineResults);
+    ok('P18 零未结束轮亮红（线上异常单的唯一一轮已被结案）');
+    s.db.close();
+  }
+  {
+    const s = await freshDb(); const ids = await buildBaseline(s);
+    await s.run(`DROP INDEX uq_sys_online_fault_open`);   // 绕开部分唯一索引，证明探针独立计数、不依赖索引兜底
+    await ids.insFault(ids.issue3, 2);
+    await assertOnlyTargetFails(s, 'P18', baselineResults);
+    ok('P18 两轮未结束亮红（绕开部分唯一索引后注入第二个未结束轮）');
+    s.db.close();
+  }
+  {
+    const s = await freshDb(); await buildBaseline(s);
+    const issue5 = (await s.run(`INSERT INTO sys_issues (type, status, title, system_name, created_by, created_by_name) VALUES ('bug', '线上异常', '无轮的线上异常单', 'BMS', 1, 'admin')`)).lastID;
+    await s.run(`INSERT INTO sys_issue_dev_assignees (issue_id, user_id, user_name, dev_status, resolved_at, no_code_reason) VALUES (?, 114, '开发辛四', 'no_code', '2026-12-12 08:00:00', '夹具')`, [issue5]);
+    await assertOnlyTargetFails(s, 'P18', baselineResults);
+    ok('P18 线上异常单（bug 类型）根本没有异常轮亮红');
+    s.db.close();
+  }
+  {
+    // codex 640 L-2：P18 按状态字面值判，不依赖族表。构造「族判定为假」：不改生产族表，只把 status-families 导出的 isInFamily
+    //   对 ONLINE_FAULT 族临时桩成恒假，并清掉探针库的 require 缓存使其重新绑定桩（探针库在 require 时解构取 isInFamily）；
+    //   用完在 finally 里还原导出并再次清缓存，后续用例拿到的仍是真实实现。
+    //   预期：族判定为假时 P17 静默（它保留族判定），P18 仍因「主状态=线上异常 ∧ 零未结束轮」亮红。
+    //   预筛 da6ced96 MED-1：另给 issue3 加在册 pending 成员，使真实族判定下 P17 必红；桩前红、桩后绿才证明重新加载的探针实例确实用上了桩。
+    const s = await freshDb(); const ids = await buildBaseline(s);
+    await s.run(`UPDATE sys_issue_online_faults SET outcome = 'cancelled', outcome_by = 1, outcome_by_name = 'admin', outcome_note = '取消', closed_at = '2026-12-12 11:00:00' WHERE id = ?`, [ids.fault1]);
+    await s.run(`INSERT INTO sys_issue_dev_assignees (issue_id, user_id, user_name, dev_status) VALUES (?, 113, '开发辛三', 'pending')`, [ids.issue3]);
+    assert.strictEqual(findProbe(await runProbes(s.db), 'P17').pass, false, 'P18 族桩对照前提：真实族判定下 P17 因 pending 成员亮红');
+    const sfPath = require.resolve('../routes/sys-iteration/status-families');
+    const probesPath = require.resolve('./lib/sys-multidev-probes');
+    const sf = require(sfPath);
+    const origIsInFamily = sf.isInFamily;
+    const origProbesCache = require.cache[probesPath];   // codex 641 L-1：finally 里恢复原缓存实例，模块身份也复原
+    let patchedResults;
+    try {
+      sf.isInFamily = (t, st, f) => (f === 'ONLINE_FAULT' ? false : origIsInFamily(t, st, f));
+      assert.strictEqual(sf.isInFamily('feature', '线上异常', 'ONLINE_FAULT'), false, 'P18 族桩前提：桩后 ONLINE_FAULT 族判定恒假');
+      delete require.cache[probesPath];
+      patchedResults = await require(probesPath).runProbes(s.db);
+    } finally {
+      sf.isInFamily = origIsInFamily;
+      if (origProbesCache) require.cache[probesPath] = origProbesCache; else delete require.cache[probesPath];
+    }
+    assert.strictEqual(require.cache[probesPath], origProbesCache, 'P18 族桩已还原：探针库缓存恢复为原实例');
+    assert.strictEqual(sf.isInFamily('feature', '线上异常', 'ONLINE_FAULT'), true, 'P18 族桩已还原：真实族判定为真');
+    assert.strictEqual(findProbe(patchedResults, 'P18').pass, false, `族判定为假时 P18 仍应亮红，实际 detail=${findProbe(patchedResults, 'P18').detail}`);
+    assert.strictEqual(findProbe(patchedResults, 'P17').pass, true, 'P17 保留族判定：桩前亮红、桩后不检查转绿（对照，证明重新加载的探针实例用上了桩）');
+    ok('P18 族判定为假（桩）时仍按状态字面值亮红；P17 此时静默（对照，桩确有效），桩已还原');
+    s.db.close();
+  }
+
+  // P19：有未结束轮 ⇒ 主状态 ∈ {线上异常, 已暂缓}；已暂缓时最近一次暂缓来自线上异常
+  {
+    const s = await freshDb(); const ids = await buildBaseline(s);
+    await s.run(`UPDATE sys_issues SET status = '开发中' WHERE id = ?`, [ids.issue3]);   // 有未结束轮却在开发中（P12 在册≥1 仍绿）
+    await assertOnlyTargetFails(s, 'P19', baselineResults);
+    ok('P19 有未结束轮但主状态不在 {线上异常, 已暂缓} 亮红');
+    s.db.close();
+  }
+  {
+    const s = await freshDb(); const ids = await buildBaseline(s);
+    await ids.insHoldAnchor(ids.issue4, '待上线');   // 更新的一次暂缓来自待上线：最近一次暂缓不是线上异常
+    await assertOnlyTargetFails(s, 'P19', baselineResults);
+    const p19 = (await runProbes(s.db)).find(r => r.id === 'P19');
+    assert.ok(/最近一次暂缓来源="待上线"/.test(p19.detail), `P19 detail 应命中「最近一次暂缓来源」分支，实际：${p19.detail}`);
+    ok('P19 最近一次暂缓（id 最大的锚点）来源不是线上异常亮红，detail 命中该分支（基线含更早的待上线锚点，证明取的是最近一条）');
+    s.db.close();
+  }
+  {
+    // codex 639 L-2 独立正例：有效暂缓锚点（来源=线上异常）之后再插一条「不满足 HOLD_ANCHOR_EVENT_WHERE_SQL」的状态变化流水
+    //   （action_code 不是 hold，来源=待上线），主单仍为已暂缓。P19 必须仍绿——它只认暂缓锚点；
+    //   若被误改成「取最近一条状态变化」就会读到来源=待上线而亮红。
+    const s = await freshDb(); const ids = await buildBaseline(s);
+    await s.run(
+      `INSERT INTO sys_issue_timeline (issue_id, event_type, from_status, to_status, action_code, operator_id, operator_name)
+       VALUES (?, 'status_change', '待上线', '已暂缓', 'overdue_hold_probe_not_anchor', 1, 'admin')`, [ids.issue4]);
+    const latest = await s.get(`SELECT id, action_code, from_status FROM sys_issue_timeline WHERE issue_id = ? ORDER BY id DESC LIMIT 1`, [ids.issue4]);
+    assert.strictEqual(latest.action_code, 'overdue_hold_probe_not_anchor', 'P19 正例前提：最近一条流水应是刚插入的非锚点状态变化');
+    assert.ok(latest.id > ids.anchor4, 'P19 正例前提：非锚点流水在有效锚点之后');
+    const results = await runProbes(s.db);
+    const p19 = findProbe(results, 'P19');
+    assert.strictEqual(p19.pass, true, `P19 应仍绿（非锚点的状态变化不改变「最近一次暂缓」），实际 detail=${p19.detail}`);
+    for (const r of results) assert.strictEqual(r.pass, findProbe(baselineResults, r.id).pass, `${r.id} 应与基线一致`);
+    ok('P19 独立正例：有效暂缓锚点之后又有一条非锚点状态变化（来源=待上线、action_code≠hold），P19 仍绿且其余探针与基线一致（防误改成「取最近状态变化」）');
+    s.db.close();
+  }
+  {
+    const s = await freshDb(); const ids = await buildBaseline(s);
+    await s.run(`DELETE FROM sys_issue_timeline WHERE issue_id = ?`, [ids.issue4]);
+    await assertOnlyTargetFails(s, 'P19', baselineResults);
+    const p19 = (await runProbes(s.db)).find(r => r.id === 'P19');
+    assert.ok(/无暂缓锚点/.test(p19.detail), `P19 detail 应命中「无暂缓锚点」分支，实际：${p19.detail}`);
+    ok('P19 已暂缓但暂缓锚点缺失亮红（证明不了来自线上异常），detail 命中该分支');
+    s.db.close();
+  }
+
+  // P20：表态 issue_id 与所属轮一致。为只让 P20 变红，把表态整体改指 issue2 上真实存在的实例 daK（issue2 / user 108），P21 仍绿。
+  {
+    const s = await freshDb(); const ids = await buildBaseline(s);
+    await s.run(`UPDATE sys_issue_online_fault_statements SET issue_id = ?, user_id = 108, dev_assignee_id = ? WHERE id = ?`, [ids.issue2, ids.daK, ids.stmtG]);
+    await assertOnlyTargetFails(s, 'P20', baselineResults);
+    s.db.close();
+  }
+
+  // P21：表态关联的花名册实例存在且 issue_id / user_id 一致（含已软删历史行）
+  {
+    const s = await freshDb(); const ids = await buildBaseline(s);
+    await s.run(`UPDATE sys_issue_online_fault_statements SET dev_assignee_id = 99999 WHERE id = ?`, [ids.stmtG]);
+    await assertOnlyTargetFails(s, 'P21', baselineResults);
+    ok('P21 实例不存在亮红（dev_assignee_id 指向不存在的行）');
+    s.db.close();
+  }
+  {
+    const s = await freshDb(); const ids = await buildBaseline(s);
+    await s.run(`UPDATE sys_issue_online_fault_statements SET user_id = 999 WHERE id = ?`, [ids.stmtG]);
+    await assertOnlyTargetFails(s, 'P21', baselineResults);
+    ok('P21 实例 user_id 与表态不一致亮红');
+    s.db.close();
+  }
+  {
+    const s = await freshDb(); const ids = await buildBaseline(s);
+    // 同一个 user_id=111 在 issue2 上的另一实例（no_code 完成态，不破坏 P14）；表态改指它：只有 issue_id 不一致
+    const other = (await s.run(`INSERT INTO sys_issue_dev_assignees (issue_id, user_id, user_name, dev_status, resolved_at, no_code_reason) VALUES (?, 111, '开发辛一', 'no_code', '2026-12-12 08:00:00', '夹具')`, [ids.issue2])).lastID;
+    await s.run(`UPDATE sys_issue_online_fault_statements SET dev_assignee_id = ? WHERE id = ?`, [other, ids.stmtG]);
+    await assertOnlyTargetFails(s, 'P21', baselineResults);
+    ok('P21 实例 issue_id 与表态不一致亮红（user_id 相同、仅 issue_id 不同）');
+    s.db.close();
+  }
+
+  // P22：孤儿 / 跨单引用 / 异常轮指向不存在的主单
+  {
+    const s = await freshDb(); const ids = await buildBaseline(s);
+    await ids.insStmt(9999, ids.issue3, 111, ids.daG);   // 所属轮 9999 不存在（P20 INNER JOIN 跳过；P21 实例一致仍绿）
+    await assertOnlyTargetFails(s, 'P22', baselineResults);
+    ok('P22 表态孤儿（所属轮不存在）亮红');
+    s.db.close();
+  }
+  {
+    const s = await freshDb(); const ids = await buildBaseline(s);
+    await ids.insAtt(ids.issue3, 9999, 'fixture-of-att-orphan.png');
+    await assertOnlyTargetFails(s, 'P22', baselineResults);
+    ok('P22 截图附件孤儿（所属轮不存在）亮红');
+    s.db.close();
+  }
+  {
+    const s = await freshDb(); const ids = await buildBaseline(s);
+    await s.run(`UPDATE sys_issue_online_fault_attachments SET issue_id = ? WHERE id = ?`, [ids.issue2, ids.att1]);
+    await assertOnlyTargetFails(s, 'P22', baselineResults);
+    ok('P22 截图附件 issue_id 与所属轮不一致（跨单引用）亮红');
+    s.db.close();
+  }
+  {
+    const s = await freshDb(); const ids = await buildBaseline(s);
+    await ids.insFault(9999, 1);   // 未结束轮指向不存在的主单 9999（615 M-1 反例；P18/P19 都靠 sys_issues 行，天然不计）
+    await assertOnlyTargetFails(s, 'P22', baselineResults);
+    const p22 = (await runProbes(s.db)).find(r => r.id === 'P22');
+    assert.ok(/所属主单不存在/.test(p22.detail), `P22 detail 应命中「所属主单不存在」分支，实际：${p22.detail}`);
+    ok('P22 异常轮指向不存在的主单亮红，detail 命中该分支');
+    s.db.close();
+  }
+
+  console.log(`\n[全部通过] ${passed}/${passed} ✓ 探针 P1-P22 独立跑器：基线全绿 + 每条探针至少一个反例能正确亮红`);
 }
 
 main().catch(e => { console.error('\n[失败]', e.message, e.stack); process.exit(1); });

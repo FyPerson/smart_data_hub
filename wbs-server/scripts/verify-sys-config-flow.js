@@ -780,7 +780,7 @@ async function main() {
     }
 
     // [S1a 补丁 V·V4·codex 505-A L1] 跨类型防御负例：bug 单处理中 hold 后，用 SQL 把该 hold timeline
-    //   行的 from_status 改成「待处理」（bug 的 hold.from 恰为 ['处理中']，「待处理」从未是 bug 合法的
+    //   行的 from_status 改成「待处理」（bug 的 hold.from 为 ['处理中','线上异常']——处理中 + 线上异常，#252 R1c 起；「待处理」从未是 bug 合法的
     //   暂缓前态）→ resume 应 409（V4 新增第三道校验命中），状态仍已暂缓。夹具生产不可达（脏数据防御
     //   用例，正常业务流程产生不出这种 timeline 行）——存在理由：resume 唯一信任 timeline 的
     //   from_status 字段来决定恢复目标，若该字段被污染（脏数据/未来新代码误写），旧两道校验
@@ -804,7 +804,7 @@ async function main() {
     assert.strictEqual(dirtyUpd.changes, 1, 'V4 夹具：脏数据构造应命中恰 1 行 hold timeline');
     const resumeV4 = await call('POST', `/api/sys-issues/${bugIdV4}/resume`, adminTok, { reason: 'V4 尝试恢复到脏态' });
     assert.strictEqual(resumeV4.status, 409, `[J] V4 跨类型防御：bug resume 到脏 from_status「待处理」应 409, got ${resumeV4.status} ${JSON.stringify(resumeV4.body)}`);
-    assert.strictEqual(resumeV4.body.code, 'RESUME_TARGET_INVALID', '[J] V4 code=RESUME_TARGET_INVALID（target 不属于 bug hold.from 集合 [处理中]）');
+    assert.strictEqual(resumeV4.body.code, 'RESUME_TARGET_INVALID', '[J] V4 code=RESUME_TARGET_INVALID（target 不属于 bug hold.from 集合 [处理中, 线上异常]〔#252 R1c 起〕）');
     assert.strictEqual(await statusOf(bugIdV4), '已暂缓', '[J] V4 被拒后状态仍已暂缓（未被误恢复）');
 
     ok('[J] hold 四态（待处理/处理中/待验证/待上线）各一 + resume 逐态回原态 + timeline from_status 逐条对拍真实落库；跨类型防御负例：bug 脏 timeline from_status「待处理」→ resume 409 RESUME_TARGET_INVALID（补丁 V·V4）');
@@ -1467,6 +1467,81 @@ async function main() {
       assert.deepStrictEqual(I.sysNotifyStatusesFor(type, 'intake'), ['待受理'], `[L4-intake 已知不对称] 后端 sysNotifyStatusesFor('${type}','intake') 恒 ['待受理']`);
     }
     ok('[L4-intake] intake 通道第 5 份副本已纳管：前端内联字面量 `iss.status===\'待受理\'` 与后端 SYS_NOTIFY_INTAKE_STATUSES 对拍一致；同时显式登记"前端 siNotifyStatusesFor 不接 intake、后端接"这一已知不对称的具体形状（非漂移，是既有设计），供未来变更时对账');
+
+    // [#252 R3a·矩阵 3.3 余项] OA 可填状态集前后端对拍。此前没有任何断言对拍它（[L4-值] 只管通知集合）：
+    //   后端 SYS_OA_ALLOWED_STATUSES 未导出到 _internals，故两侧都从源码文本抽对象字面量（先去 // 注释再按
+    //   `键: [字面量数组]` 抽取）。抽取与比较封成纯函数 compareOaSets(htmlText, jsText)，下方既跑真实源码，
+    //   也在内存里对源码字符串做变异（不改磁盘）喂同一函数，证明它能判红。
+    const oaIndexSrc = fs.readFileSync(path.join(__dirname, '..', 'routes', 'sys-iteration', 'index.js'), 'utf8').replace(/\r\n/g, '\n');
+    const oaHtmlSrc = htmlSrc.replace(/\r\n/g, '\n');
+    function extractKeyedArrays(src, constName) {
+      const re = new RegExp(`const ${constName} = \\{`, 'g');
+      const starts = [...src.matchAll(re)];
+      assert.strictEqual(starts.length, 1, `[L4-OA] ${constName} 声明应恰出现 1 次（实得 ${starts.length}）`);
+      const from = starts[0].index;
+      const endRel = src.slice(from).search(/\n\s*\};/);
+      assert.ok(endRel > 0, `[L4-OA] 能定位 ${constName} 对象字面量结尾（锚点：换行后的 \`};\`）`);
+      const body = src.slice(from, from + endRel).split('\n').map((ln) => ln.replace(/\/\/.*$/, '')).join('\n');
+      const out = {};
+      for (const m of body.matchAll(/(\w+)\s*:\s*\[([^\]]*)\]/g)) {
+        assert.ok(!(m[1] in out), `[L4-OA] ${constName} 键 ${m[1]} 出现多次`);
+        out[m[1]] = [...m[2].matchAll(/'([^']+)'/g)].map((x) => x[1]);
+      }
+      return out;
+    }
+    function compareOaSets(htmlText, jsText) {
+      const fe = extractKeyedArrays(htmlText, 'SI_OA_ALLOWED_STATUSES');
+      const be = extractKeyedArrays(jsText, 'SYS_OA_ALLOWED_STATUSES');
+      assert.deepStrictEqual(Object.keys(fe).sort(), Object.keys(be).sort(), `[L4-OA] 键集合全等：前端=${Object.keys(fe)} 后端=${Object.keys(be)}`);
+      for (const k of Object.keys(be)) {
+        assert.deepStrictEqual(fe[k], be[k], `[L4-OA] 键 ${k} 数组全等（逐值、同顺序）：前端=${JSON.stringify(fe[k])} 后端=${JSON.stringify(be[k])}`);
+      }
+      return { fe, be };
+    }
+    const oaReal = compareOaSets(oaHtmlSrc, oaIndexSrc);
+    assert.deepStrictEqual(Object.keys(oaReal.be).sort(), ['bug', 'config', 'feature', 'improvement'], '[L4-OA] 后端 OA 集合恰四键（feature/improvement/bug/config），抽取器若抽空会先在这里红');
+    for (const k of Object.keys(oaReal.be)) {
+      const arr = oaReal.be[k];
+      assert.ok(arr.includes('已上线') && arr.includes('线上异常'), `[L4-OA] 后端 ${k} 含「已上线」「线上异常」`);
+      assert.strictEqual(arr.indexOf('线上异常'), arr.indexOf('已上线') + 1, `[L4-OA] 后端 ${k}：「线上异常」紧跟「已上线」之后（方案 §9 :417 与已上线同等对待）`);
+    }
+    // 变异对照（内存里改源码字符串，不碰磁盘）：每个键、每一侧各去掉「线上异常」一次，都必须判红；
+    //   再造「键集合不一致」「顺序调换」两种坏法。
+    //   [codex 650 C-6] 变异源码一律在 assert.throws 之外生成，并先断言「目标确实变了」（构造不成功就是断言自己红，
+    //   不会被外层 assert.throws 当成「判红了」吞掉）；assert.throws 只包 compareOaSets，且用 message 正则钉住预期红在哪一个键 / 哪一类上；
+    //   顺序调换限定在 OA 声明块内（单键数组文本内），不在全文替换。
+    function mutateDecl(src, constName, mutateDeclText) {
+      const from = src.indexOf(`const ${constName} = {`);
+      assert.ok(from >= 0, `[L4-OA 变异] 能定位 ${constName} 声明`);
+      const endRel = src.slice(from).search(/\n\s*\};/);
+      assert.ok(endRel > 0, `[L4-OA 变异] 能定位 ${constName} 声明结尾`);
+      const decl = src.slice(from, from + endRel);
+      const mutated = mutateDeclText(decl);
+      assert.notStrictEqual(mutated, decl, `[L4-OA 变异] 变异构造成功（${constName} 声明块确实变了）`);
+      return src.slice(0, from) + mutated + src.slice(from + endRel);
+    }
+    function dropFromDecl(src, constName, key, value) {
+      return mutateDecl(src, constName, (decl) => {
+        const keyRe = new RegExp(`(\\b${key}\\s*:\\s*\\[[^\\]]*?)'${value}',?\\s*`);
+        assert.ok(keyRe.test(decl), `[L4-OA 变异] 变异锚点存在：${constName}.${key} 含 '${value}'`);
+        return decl.replace(keyRe, '$1');
+      });
+    }
+    let oaMutCount = 0;
+    for (const k of ['feature', 'improvement', 'bug', 'config']) {
+      const feMut = dropFromDecl(oaHtmlSrc, 'SI_OA_ALLOWED_STATUSES', k, '线上异常');
+      const beMut = dropFromDecl(oaIndexSrc, 'SYS_OA_ALLOWED_STATUSES', k, '线上异常');
+      const expectKey = new RegExp(`\\[L4-OA\\] 键 ${k} 数组全等`);
+      assert.throws(() => compareOaSets(feMut, oaIndexSrc), { name: 'AssertionError', message: expectKey }, `[L4-OA 变异] 前端 ${k} 去掉「线上异常」应判红，且红在键 ${k} 的数组全等上`);
+      assert.throws(() => compareOaSets(oaHtmlSrc, beMut), { name: 'AssertionError', message: expectKey }, `[L4-OA 变异] 后端 ${k} 去掉「线上异常」应判红，且红在键 ${k} 的数组全等上`);
+      oaMutCount += 2;
+    }
+    const feDrift = mutateDecl(oaHtmlSrc, 'SI_OA_ALLOWED_STATUSES', (decl) => decl.replace(/\bconfig\s*:/, 'config_x:'));
+    assert.throws(() => compareOaSets(feDrift, oaIndexSrc), { name: 'AssertionError', message: /\[L4-OA\] 键集合全等/ }, '[L4-OA 变异] 前端键名漂移（config→config_x）应判红，且红在键集合全等上');
+    const feSwap = mutateDecl(oaHtmlSrc, 'SI_OA_ALLOWED_STATUSES', (decl) => decl.replace(/('已上线'), ('线上异常')/, '$2, $1'));   // 只在 OA 声明块内、只换第一处
+    assert.throws(() => compareOaSets(feSwap, oaIndexSrc), { name: 'AssertionError', message: /\[L4-OA\] 键 \w+ 数组全等/ }, '[L4-OA 变异] 前端顺序调换应判红，且红在某键的数组全等上');
+    oaMutCount += 2;
+    ok(`[L4-OA] OA 可填状态集前后端对拍：四键（feature/improvement/bug/config）键集合全等 + 数组逐值同序全等，均含「线上异常」且紧跟「已上线」；内存变异 ${oaMutCount} 种（四键×前后端各去「线上异常」、键名漂移、顺序调换）全部判红（#252 R3a·矩阵 3.3 余项）`);
   }
 
   // ═══ [V] config × 验收附件两步链（S1d·方案 §7「打回后重提旧截图不误绑」缺口；底层

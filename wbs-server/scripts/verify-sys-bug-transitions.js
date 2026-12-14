@@ -226,7 +226,7 @@ async function main() {
     // ⭐ [bug暂缓方案 20260803 v0.4 §4.1] 10→11 态：补「已暂缓」——bug 流原"无暂缓（有意省略）"设计已被本
     //   方案推翻，兑现 `bug流_方案_20260702_v1.0.md:68` 当年留的预留口子。顺序须与 transitions.js
     //   BUG_FLOW_STATUSES 实际声明顺序一致（statusLabels 直接透传 ALLOWED_STATUSES，非重排）。
-    assert.deepStrictEqual(meta.statusLabels.bug, ['待受理', '待修改', '待处理', '处理中', '待验证', '待上线', '已上线', '已关闭', '已暂缓', '已拒绝', '已作废'], 'bug 状态集 11 态（含受理门 + C6 已关闭 + bug暂缓方案已暂缓）');
+    assert.deepStrictEqual(meta.statusLabels.bug, ['待受理', '待修改', '待处理', '处理中', '待验证', '待上线', '已上线', '线上异常', '已关闭', '已暂缓', '已拒绝', '已作废'], 'bug 状态集 12 态（含受理门 + C6 已关闭 + bug暂缓方案已暂缓 + #252 线上异常）');
     // 受理排期改造 §9：initialStatusesByType 新形状（bug 受理→待受理·无受理→待处理）。
     assert.strictEqual(meta.initialStatusesByType.bug.with_intake, '待受理', 'bug 受理模式初始态=待受理');
     assert.strictEqual(meta.initialStatusesByType.bug.without_intake, '待处理', 'bug 无受理初始态=待处理');
@@ -276,7 +276,7 @@ async function main() {
     assert.strictEqual(meta.actions.set_release_flag, '填发版信息', 'set_release_flag 标签保留（历史 timeline 渲染）');
     assert.strictEqual(meta.actions['confirm-online-norelease'], '确认上线（不发版）', 'confirm-online-norelease 标签保留');
     assert.ok(meta.actions['assign-release-dev'] && meta.actions['execute-release'], '新增两动作标签存在');
-    ok('meta：bug 状态集 11 态（含受理门待受理/待修改 + C6 已关闭 + bug暂缓方案已暂缓）+ 初始态新形状（受理→待受理/无受理→待处理）+ 动作集恰好 24（原 22 + bug暂缓方案新增 hold/resume）+ close/reopen 元数据形状正确（kind=transition/from/to）+ 现含 hold/resume·仍无评估三动作/scope_change/schedule + 旧标签保留供历史渲染');
+    ok('meta：bug 状态集 12 态（含受理门待受理/待修改 + C6 已关闭 + bug暂缓方案已暂缓 + #252 线上异常）+ 初始态新形状（受理→待受理/无受理→待处理）+ 动作集恰好 24（原 22 + bug暂缓方案新增 hold/resume）+ close/reopen 元数据形状正确（kind=transition/from/to）+ 现含 hold/resume·仍无评估三动作/scope_change/schedule + 旧标签保留供历史渲染');
   }
   {
     assert.strictEqual(T.isDevWorkState('bug', '处理中'), true, 'bug 处理中=开发工作态');

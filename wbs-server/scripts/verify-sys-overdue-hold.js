@@ -1476,8 +1476,9 @@ async function runC3() {
     const resume = T.transitionsForType(type).filter(t => t.action === 'resume');
     check(`[M2] ${type} resume 改为 hold_source、理由仍必填`, resume.length === 1 && resume[0].roleGuard === 'hold_source' && JSON.stringify(resume[0].requiredPayload) === '["reason"]');
   }
-  check('[M3] bug 手动 hold 仍只许处理中', JSON.stringify(T.transitionsForType('bug').find(t => t.action === 'hold').from) === '["处理中"]');
-  check('[M3] 变更流手动 hold.from 不变', JSON.stringify(T.transitionsForType('feature').find(t => t.action === 'hold').from) === JSON.stringify(['待指派', '开发中', '待验证', '待上线']));
+  // [#252 R1c·方案 §5.1] 手动 hold.from 末尾各补「线上异常」（暂缓走现有 hold）；期望值同步为含线上异常的精确数组，仍是全等比较。
+  check('[M3] bug 手动 hold 只许处理中 + 线上异常', JSON.stringify(T.transitionsForType('bug').find(t => t.action === 'hold').from) === '["处理中","线上异常"]');
+  check('[M3] 变更流手动 hold.from = 原四态 + 线上异常', JSON.stringify(T.transitionsForType('feature').find(t => t.action === 'hold').from) === JSON.stringify(['待指派', '开发中', '待验证', '待上线', '线上异常']));
   check('[M4] KNOWN_ROLE_GUARDS 含 system、hold_source', T.KNOWN_ROLE_GUARDS.has('system') && T.KNOWN_ROLE_GUARDS.has('hold_source'));
   const meta = T.buildMeta();
   check('[M5] buildMeta 四流都不下发 overdue_hold，resume 照常下发',

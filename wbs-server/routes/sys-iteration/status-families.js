@@ -110,6 +110,17 @@ const SYS_NONRELEASE_TERMINAL_STATUSES = {
   config: ['已关闭', '已拒绝', '已作废'],   // [S1a·config 流激活] 同其余三流（方案 §3）
 };
 
+// ── 线上异常态（ONLINE_FAULT）：已上线后发现线上问题、等待开发表态 / 修复的独立主状态 ──────────
+//   [#252 线上异常 R1c·方案 v1.6 §5.1 / §8] 新基础族，四类都只有「线上异常」一个状态（独立成族，不并入
+//   RELEASE：RELEASE 族把待上线 / 已上线并作一族，进族门与目标族白名单都按它判，混进去会让 ADMIN_TRANSITION
+//   的 RELEASE 白名单顺带放行线上异常）。并入派生族 FROZEN 与 TERMINAL（commit 编辑、成员动作、普通附件写入全关）。
+const SYS_ONLINE_FAULT_STATUSES = {
+  feature: ['线上异常'],
+  improvement: ['线上异常'],
+  bug: ['线上异常'],
+  config: ['线上异常'],
+};
+
 // ── 派生族（不在方案 §4.0 表内单独定义快照值，由上面 4 族按 type 逐一并集算出）──────────
 function unionByType(...familyMaps) {
   const result = {};
@@ -121,14 +132,14 @@ function unionByType(...familyMaps) {
   return result;
 }
 
-// FROZEN = RELEASE ∪ 非发布终态（commit 编辑/成员动作全关）
-const SYS_FROZEN_STATUSES = unionByType(SYS_RELEASE_STATUSES, SYS_NONRELEASE_TERMINAL_STATUSES);
+// FROZEN = RELEASE ∪ 非发布终态 ∪ 线上异常（commit 编辑/成员动作全关）
+const SYS_FROZEN_STATUSES = unionByType(SYS_RELEASE_STATUSES, SYS_NONRELEASE_TERMINAL_STATUSES, SYS_ONLINE_FAULT_STATUSES);
 
-// TERMINAL = 已上线 ∪ 非发布终态（不含待上线——§5.4 附件「非终态」判断专用）
+// TERMINAL = 已上线 ∪ 非发布终态 ∪ 线上异常（不含待上线——§5.4 附件「非终态」判断专用）
 const SYS_TERMINAL_STATUSES = (() => {
   const result = {};
   for (const type of Object.keys(SYS_NONRELEASE_TERMINAL_STATUSES)) {
-    result[type] = ['已上线', ...SYS_NONRELEASE_TERMINAL_STATUSES[type]];
+    result[type] = ['已上线', ...SYS_NONRELEASE_TERMINAL_STATUSES[type], ...SYS_ONLINE_FAULT_STATUSES[type]];
   }
   return result;
 })();
@@ -141,6 +152,7 @@ const FAMILIES = {
   LIAISON_TEST: SYS_LIAISON_TEST_STATUSES,
   VERIFY: SYS_VERIFY_STATUSES,
   RELEASE: SYS_RELEASE_STATUSES,
+  ONLINE_FAULT: SYS_ONLINE_FAULT_STATUSES,
   NONRELEASE_TERMINAL: SYS_NONRELEASE_TERMINAL_STATUSES,
   FROZEN: SYS_FROZEN_STATUSES,
   TERMINAL: SYS_TERMINAL_STATUSES,
@@ -180,7 +192,8 @@ function getFamilyStatuses(issueType, familyName) {
 //   C0 矩阵验证清单 §C 提醒：这是花名册七写入口 409 走"族门"而非"未知族 fail-closed 兜底"的前提）——
 //   仅 feature 落「待对接测试」，improvement/bug 空数组，familyOfStatus 对两者查到本族恒空手继续下一族
 //   （不会误命中，也不影响原有 6 族查找顺序）。
-const BASE_FAMILY_NAMES = ['INTAKE', 'D_PRE', 'DEV', 'LIAISON_TEST', 'VERIFY', 'RELEASE', 'NONRELEASE_TERMINAL'];
+//   [#252 R1c] ONLINE_FAULT 紧跟 RELEASE 之后（方案 §8）。
+const BASE_FAMILY_NAMES = ['INTAKE', 'D_PRE', 'DEV', 'LIAISON_TEST', 'VERIFY', 'RELEASE', 'ONLINE_FAULT', 'NONRELEASE_TERMINAL'];
 function familyOfStatus(issueType, status) {
   for (const name of BASE_FAMILY_NAMES) {
     if (isInFamily(issueType, status, name)) return name;
@@ -223,6 +236,7 @@ module.exports = {
   SYS_LIAISON_TEST_STATUSES,
   SYS_VERIFY_STATUSES,
   SYS_RELEASE_STATUSES,
+  SYS_ONLINE_FAULT_STATUSES,
   SYS_NONRELEASE_TERMINAL_STATUSES,
   SYS_FROZEN_STATUSES,
   SYS_TERMINAL_STATUSES,

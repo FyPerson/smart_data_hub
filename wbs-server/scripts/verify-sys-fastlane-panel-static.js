@@ -258,9 +258,10 @@ check('[S2-fix3 ①回归] 授权按钮"重新"标签措辞未受牵连，仍绑
     assert.ok(/\$\{hasActiveAuth \? '重新先行上线授权' : '先行上线授权'\}/.test(body), '未见授权按钮"重新"标签三元表达式——该措辞应仍绑定 hasActiveAuth（残留镜像），不应被撤销按钮门控切换误伤');
 });
 check('siRenderDrawer 已计算 fastlaneBlock 并并入 siDBody 最终拼接（非孤立死变量）', () => {
-    const body = bodyOf('siRenderDrawer');
-    assert.ok(body, '未提取到 siRenderDrawer 函数体');
-    assert.ok(body.includes('siFastlaneExecSectionHtml('), 'siRenderDrawer 未调用 siFastlaneExecSectionHtml');
+    // [#252 R3-V 修复批 5·2026-12-14] 详情渲染代码已移入内部函数 siRenderDrawerBody（siRenderDrawer 只剩代际外壳），改抽 Body
+    const body = bodyOf('siRenderDrawerBody');
+    assert.ok(body, '未提取到 siRenderDrawerBody 函数体');
+    assert.ok(body.includes('siFastlaneExecSectionHtml('), 'siRenderDrawerBody 未调用 siFastlaneExecSectionHtml');
     const tail = body.slice(body.lastIndexOf("document.getElementById('siDBody').innerHTML"));
     assert.ok(tail.includes('fastlaneBlock'), 'siDBody 最终拼接未包含 fastlaneBlock——区块算出来了但从未渲染（同 blocked 死分支同款漏法）');
 });
@@ -459,8 +460,9 @@ console.log('— ⑫ 「待我处理」聚合卡沙箱真执行（siIsMyPending/
         //   曾含「已生效」config 流预留态）+ archived（已归档=已关闭），键集由 5 → 6。「已生效」预留态
         //   已随 2026-09-07 S1c config 流激活方案拆除（config 终态复用「已上线」），pending_archive
         //   现只剩 '已上线' 一个成员，键集数（6）不受影响。
-        assert.deepStrictEqual(Object.keys(statusGroupsObj).sort(), ['acceptance', 'active', 'archived', 'paused', 'pending_archive', 'release'],
-            `SI_STATUS_GROUPS 提取物键集应恰为这 6 个（排序后比对），实得 ${JSON.stringify(Object.keys(statusGroupsObj).sort())}`);
+        //   [#252 R1c·方案 v1.6 §9] 再加 online_fault 组（线上异常），键集 6 → 7。
+        assert.deepStrictEqual(Object.keys(statusGroupsObj).sort(), ['acceptance', 'active', 'archived', 'online_fault', 'paused', 'pending_archive', 'release'],
+            `SI_STATUS_GROUPS 提取物键集应恰为这 7 个（排序后比对），实得 ${JSON.stringify(Object.keys(statusGroupsObj).sort())}`);
     });
     check('[⑫前置] SI_DEV_FAMILY_STATUSES 提取物基线值恰为 [开发中,处理中]（防提取静默截断；同时是 3b③/3c 两条活体变异的基线快照——变异前先证基线，变异后再证真的变了）', () => {
         // eslint-disable-next-line no-new-func
@@ -1151,8 +1153,8 @@ check('siFastlaneAuthWindowHtml 函数已定义', () => {
     assert.ok(bodyOf('siFastlaneAuthWindowHtml'), '未提取到 siFastlaneAuthWindowHtml 函数体');
 });
 check('siRenderDrawer 已调用 siFastlaneAuthWindowHtml 并拼入 fastlaneBlock（非孤立死函数）', () => {
-    const body = bodyOf('siRenderDrawer');
-    assert.ok(body, '未提取到 siRenderDrawer 函数体');
+    const body = bodyOf('siRenderDrawerBody');   // [#252 R3-V 修复批 5] 渲染代码在 Body 里
+    assert.ok(body, '未提取到 siRenderDrawerBody 函数体');
     assert.ok(/const fastlaneBlock = siFastlaneAuthWindowHtml\(iss\) \+ siFastlaneExecSectionHtml\(/.test(body), 'siRenderDrawer 未见 fastlaneBlock = siFastlaneAuthWindowHtml(iss) + siFastlaneExecSectionHtml(...) 拼接——窗口提示行算出来了但可能没拼进详情 body');
 });
 check('#73 过期不渲染红条，包含矛盾投影和缺deadline反例', () => {

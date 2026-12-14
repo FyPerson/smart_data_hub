@@ -33,7 +33,7 @@ const _mod = require('../routes/sys-iteration')({
 });
 const I = _mod._internals;
 const COLLAB_CHAT_ADMIN_ID = 3;                                  // 示例用户A（deps 常量）
-const SYS_CHAT_ALLOWED_STATUSES = I.SYS_CHAT_ALLOWED_STATUSES;   // ⭐ require 真实（#207：除已关闭/已作废外 12 态）
+const SYS_CHAT_ALLOWED_STATUSES = I.SYS_CHAT_ALLOWED_STATUSES;   // ⭐ require 真实（#207：除已关闭/已作废外 13 态，#252 R1c 加线上异常）
 const SYS_CHAT_EXCLUDED_STATUSES = I.SYS_CHAT_EXCLUDED_STATUSES; // ⭐ require 真实（#207：['已关闭','已作废']）
 const addSysChatMember = I.addSysChatMember;                     // ⭐ require 真实（不排 id=1）
 const T = require('../routes/sys-iteration/transitions');        // ⭐ 状态全集来源（ALLOWED_STATUSES 四流）
@@ -147,8 +147,8 @@ async function main() {
     // [0] SYS_CHAT_ALLOWED_STATUSES 契约（require 真实，防漂移锚点；#207 放开）
     assert.deepStrictEqual([...SYS_CHAT_EXCLUDED_STATUSES].sort(), ['已作废', '已关闭'].sort(), '排除名单 = 已关闭(已归档)/已作废');
     assert.deepStrictEqual([...SYS_CHAT_ALLOWED_STATUSES].sort(),
-        ['待受理', '待修改', '待指派', '待处理', '已暂缓', '开发中', '处理中', '待对接测试', '待验证', '待上线', '已上线', '已拒绝'].sort(),
-        '允许名单 = 除已关闭/已作废外 12 态（含已上线/已拒绝/已暂缓/待受理）');
+        ['待受理', '待修改', '待指派', '待处理', '已暂缓', '开发中', '处理中', '待对接测试', '待验证', '待上线', '已上线', '线上异常', '已拒绝'].sort(),
+        '允许名单 = 除已关闭/已作废外 13 态（含已上线/线上异常/已拒绝/已暂缓/待受理）');
     assert.strictEqual(new Set(SYS_CHAT_ALLOWED_STATUSES).size, SYS_CHAT_ALLOWED_STATUSES.length, '允许名单无重复');
     // [0a] 「允许 ∪ 排除 = 全部状态」硬门：全集取 transitions.ALLOWED_STATUSES 四流并集——新增状态未表态 / 名单里有幽灵值 / 两表相交都判红
     const allStatuses = new Set();
@@ -167,7 +167,7 @@ async function main() {
     assert.ok(m, '前端 SI_CHAT_STATUSES 字面量可定位');
     const feList = m[1].split(',').map(x => x.trim().replace(/^'|'$/g, '')).filter(Boolean);
     assert.deepStrictEqual(feList, [...SYS_CHAT_ALLOWED_STATUSES], '前端 SI_CHAT_STATUSES 与后端 SYS_CHAT_ALLOWED_STATUSES 逐值同序一致 got ' + feList);
-    ok('SYS_CHAT_ALLOWED/EXCLUDED 契约：12 允许 + 2 排除 / 允许∪排除=状态机全集 / 不相交 / 无幽灵值 / 前端镜像逐值一致');
+    ok('SYS_CHAT_ALLOWED/EXCLUDED 契约：13 允许 + 2 排除 / 允许∪排除=状态机全集 / 不相交 / 无幽灵值 / 前端镜像逐值一致');
 
     // [1] addSysChatMember 不排 id=1，但排 ≤0/NaN；'5'→5（require 真实）
     const s1 = new Set(); addSysChatMember(s1, 1); addSysChatMember(s1, 0); addSysChatMember(s1, -3); addSysChatMember(s1, NaN); addSysChatMember(s1, '5');

@@ -349,7 +349,7 @@ async function scenarioReleaseFamilyBackfill() {
   const probeResults = await runProbes(probeDb);
   const failedProbes = probeResults.filter(p => !p.pass);
   assert.strictEqual(failedProbes.length, 0, `HIGH：reset 后独立探针复核应全绿，实际失败：${JSON.stringify(failedProbes)}`);
-  assert.strictEqual(probeResults.length, 16, 'HIGH：探针结果集应恰好 16 条（P1-P15 + P16）');
+  assert.strictEqual(probeResults.length, 22, 'HIGH：探针结果集应恰好 22 条（P1-P16 + #252 R1d 新增 P17-P22；测试库无异常轮，新探针平凡通过）');
   await new Promise((resolve) => probeDb.close(() => resolve()));
 
   ok('[HIGH] 完成态族状态感知回填：DEV 族单仍走 pending（对照）+ 待上线/已上线单（RELEASE）与待验证单（VERIFY）统一回填 no_code（含软删历史行，各自专属文案）+ resolved_at 非空 + 独立复核 P1-P15 全绿（含 P14）');

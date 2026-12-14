@@ -102,12 +102,14 @@ function resolveSysInitialStatusForCreate(type) {
 //   通过后、对接人测试验收前的态，插在「开发中」与「待验证」之间，同 status-families.js LIAISON_TEST 族
 //   顺序），improvement 沿用原状态集不变。C0 矩阵验证清单 §F-3 钉死"拆分必须"，两 key 各自显式列出
 //   （不用共享引用别名）——同 status-families.js 文件头 :19-22 的"独立誊抄范式"，防未来两流分裂时漏改其一。
+//   [#252 线上异常 R1c·方案 v1.6 §8] 四类状态集都在「已上线」之后加「线上异常」（独立主状态，见 status-families.js
+//   ONLINE_FAULT 族）；它不是旁路态，是已上线后发现线上问题、等开发表态 / 修复的主流程态。
 const FEATURE_FLOW_STATUSES = [
-  '待受理', '待修改', '待指派', '开发中', '待对接测试', '待验证', '待上线', '已上线', '已关闭',  // 主流程
+  '待受理', '待修改', '待指派', '开发中', '待对接测试', '待验证', '待上线', '已上线', '线上异常', '已关闭',  // 主流程
   '已暂缓', '已拒绝', '已作废',                                                                  // 旁路态（§3.4）
 ];
 const IMPROVEMENT_FLOW_STATUSES = [
-  '待受理', '待修改', '待指派', '开发中', '待验证', '待上线', '已上线', '已关闭',  // 主流程（无对接测试段）
+  '待受理', '待修改', '待指派', '开发中', '待验证', '待上线', '已上线', '线上异常', '已关闭',  // 主流程（无对接测试段）
   '已暂缓', '已拒绝', '已作废',                                                    // 旁路态（§3.4）
 ];
 // bug 流状态集（bug 方案 §2.2 + 受理排期改造 §4.1 + 上线体统一重构 §6.5 + bug暂缓方案 v0.4 §4.1）：加
@@ -118,14 +120,14 @@ const IMPROVEMENT_FLOW_STATUSES = [
 //   作废：归档改为全类型统一复用 close（已上线→已关闭），BUG_FLOW_TRANSITIONS 新增 close/reopen 两条目
 //   （见下方，reopen 目标态回「处理中」，与 change 流回「开发中」对称）。
 const BUG_FLOW_STATUSES = [
-  '待受理', '待修改', '待处理', '处理中', '待验证', '待上线', '已上线', '已关闭',   // 主流程（已关闭=归档终态，§6.5）
+  '待受理', '待修改', '待处理', '处理中', '待验证', '待上线', '已上线', '线上异常', '已关闭',   // 主流程（已关闭=归档终态，§6.5）
   '已暂缓',                                                              // ← 新增（bug暂缓方案 20260803 v0.4）
   '已拒绝', '已作废',                                                     // 旁路态
 ];
 // config 流状态集（config流激活_方案_20260907_v1.0 §3）：与 BUG_FLOW_STATUSES 同形（无「待对接测试」，
 //   受理门后落「待处理」→开发「处理中」，与 bug 一致；独立誊抄非引用，同本文件三份既有流的既定范式）。
 const CONFIG_FLOW_STATUSES = [
-  '待受理', '待修改', '待处理', '处理中', '待验证', '待上线', '已上线', '已关闭',
+  '待受理', '待修改', '待处理', '处理中', '待验证', '待上线', '已上线', '线上异常', '已关闭',
   '已暂缓',
   '已拒绝', '已作废',
 ];
@@ -359,7 +361,7 @@ const IMPROVEMENT_FLOW_TRANSITIONS = [
     // 受理排期改造 §4.2/§B（129-H1）：from 去「待评估/已排期」（态已删）+ 去「待受理/待修改」（INTAKE 族·禁受理阶段暂缓）——
     //   若允许 INTAKE→hold→已暂缓(D_PRE)，因 add/remove 允许 D_PRE 会形成「待受理→暂缓→加减成员→resume 回待受理」绕过受理门。
     //   受理阶段未进开发无需暂缓·要缓走 intake_return 退改。
-    from: ['待指派', '开发中', '待验证', '待上线'], to: '已暂缓',
+    from: ['待指派', '开发中', '待验证', '待上线', '线上异常'], to: '已暂缓',   // [#252 R1c·方案 §5.1] 末尾补线上异常（暂缓走现有 hold，不另设边）
     roleGuard: 'admin', ownerGuard: null,
     requiredPayload: ['reason'],
     sideEffects: ['进入暂缓前活跃态记入 timeline from_status（H-1 恢复用）'],
@@ -712,7 +714,7 @@ const FEATURE_FLOW_TRANSITIONS = [
     //   需要中断应走 liaison_test_return 打回开发中）。这不是遗漏，未来新增活跃态时不要把「待对接测试」
     //   顺手塞进这个数组——verify-sys-liaison-test.js 有专门的反向锁死断言防误加边。
     action: 'hold',
-    from: ['待指派', '开发中', '待验证', '待上线'], to: '已暂缓',
+    from: ['待指派', '开发中', '待验证', '待上线', '线上异常'], to: '已暂缓',   // [#252 R1c·方案 §5.1] 末尾补线上异常（暂缓走现有 hold，不另设边）
     roleGuard: 'admin', ownerGuard: null,
     requiredPayload: ['reason'],
     sideEffects: ['进入暂缓前活跃态记入 timeline from_status（H-1 恢复用）'],
@@ -1032,7 +1034,7 @@ const BUG_FLOW_TRANSITIONS = [
   //   当年"有意省略"留下的预留口子（S1 只做常量层，守卫/通知/前端为 S2-S4）──────────
   {
     action: 'hold',                         // 暂缓：处理中 → 已暂缓（活跃在册成员 ∨ admin，理由必填）
-    from: ['处理中'], to: '已暂缓',          // ⚠️ 不照抄变更流四态（口径 #5）
+    from: ['处理中', '线上异常'], to: '已暂缓',          // ⚠️ 不照抄变更流四态（口径 #5）；[#252 R1c·方案 §5.1] 末尾补线上异常
     // ⚠️⚠️ S2 已落地 —— 双 null **不代表无授权**：真实闸门是 index.js 内的 assertBugHoldActor(actor, issue)
     //   （定义在 sysIssueTransition 上方，call 点见该函数 [3.4] 段），在 findTransition 之后、任何状态 UPDATE
     //   之前、且是 hold 唯一入口（无专用端点）必经此处。**改动本行务必同步该守卫**——引擎对双 null 是完全
@@ -1338,7 +1340,7 @@ const CONFIG_FLOW_TRANSITIONS = [
   },
   {
     action: 'hold',                         // 暂缓：状态名替换（待处理/处理中/待验证/待上线 → 已暂缓）
-    from: ['待处理', '处理中', '待验证', '待上线'], to: '已暂缓',
+    from: ['待处理', '处理中', '待验证', '待上线', '线上异常'], to: '已暂缓',   // [#252 R1c·方案 §5.1] 末尾补线上异常
     roleGuard: 'admin', ownerGuard: null,
     requiredPayload: ['reason'],
     sideEffects: ['进入暂缓前活跃态记入 timeline from_status（resume 解析用）'],
@@ -1483,7 +1485,7 @@ function isDevWorkState(type, status) {
 // [工期对接测试与风险等级拆分 方案 v1.1 §3.1 点3·C4] 补「待对接测试」——仅 feature 落这个态，且落入时
 //   刻已经历「开发中」（必有 assigned_to），本条只是把它也纳入"进入这些态必须有开发负责人"的全集声明，
 //   不改变任何现有行为（结构上不可能出现"进待对接测试但无 assigned_to"的组合）。
-const REQUIRES_ASSIGNEE_STATUSES = ['开发中', '处理中', '待对接测试', '待验证', '待上线', '已上线', '已关闭'];
+const REQUIRES_ASSIGNEE_STATUSES = ['开发中', '处理中', '待对接测试', '待验证', '待上线', '已上线', '线上异常', '已关闭'];   // [#252 R1c] 加线上异常
 
 // ── meta（决策②，buildMeta：从 TRANSITIONS 派生前端只读视图）──────────
 //   M-4：只返前端必需，**不暴露** roleGuard/ownerGuard/sideEffects/notifyAfterCommit。

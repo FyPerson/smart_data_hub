@@ -24,6 +24,8 @@ const multer = require('multer');     // C3b 附件上传（自建，对齐 corr
 const T = require('./transitions');   // 状态机常量单一来源（§3.7，T-M4）
 const { createExpirySweep, SYSTEM_ACTOR, civilMillis } = require('./expiry-sweep');
 const OH = require('./overdue-hold');   // [超期自动暂缓 方案 v1.5] 恢复来源判定与（C2 起）超期分类共用片段
+const { ONLINE_FAULT_STATUS } = require('./online-fault-rules');   // [#252 R2a] 暂缓期冻结判据②：状态字面值只认规则模块这一份，不手写
+const OFR = require('./online-fault-rules');   // [#252 R2b] 可操作判定 / 自动排除 / 表态口径只认规则模块这一份，index.js 不写第二份账号规则
 const archiveOrigin = require('./archive-origin');
 const SF = require('./status-families');   // C0/C2：主状态族常量 + W06 白名单（§4.0/§5.3，联合 SSOT）
 const { assertMainStatusTransition } = require('./status-transition-guard');   // C2 交付物①：不变量 7 三层组合统一入口
@@ -128,7 +130,10 @@ module.exports = (deps) => {
     //   **必须进 readiness 硬清单**——同 sys_issue_delete_audit 先例（角色权限重构 C2a）："宁可整个 sys
     //   写入口 503，也不放行一个审计写不进去的删除端点"，本表同理：编辑是不可撤销的留痕动作，D9「信息
     //   修改始终可见」依赖本表恒 1 条留痕兜底空批次场景，表不在就不能放行 PATCH /sys-releases/:id。
-    'sys_release_audit'];
+    'sys_release_audit',
+    // ← #252 线上异常（方案 20261212 v1.6 §7.5）：异常轮 / 表态 / 登记截图附件三张新表。同 sys_issue_delete_audit 先例
+    //   进硬清单：表不在就让整个 sys 写入口 503，不放行一个登记不了异常轮的状态机。
+    'sys_issue_online_faults', 'sys_issue_online_fault_statements', 'sys_issue_online_fault_attachments'];
 
   // readiness 复查是"启动期就绪 status-only 抽样"——挑代表性关键不变量列（三侧通知 status 锚点/质量计数/
   //   来源/血缘批次/config 生效时刻），不做全字段全量校验（那是 verify-sys-schema.js 的职责，对齐 corrections
@@ -149,6 +154,7 @@ module.exports = (deps) => {
     'dev_estimated_at', 'deadline', 'assigned_at', 'first_submitted_at', 'accepted_at',
     'released_at', 'closed_at', 'reopened_at',
     'reopen_count', 'return_count', 'scope_changed',
+    'fault_fix_count',  // ← #252 线上异常（v1.6 §7.3）：开始修复次数，轮次公式第三项；只走 ALTER（[1a-21]）
     'notify_status', 'requester_notify_status', 'creator_notify_status',  // ← 三侧锚点（L-6）
     'effected_at',                                                        // ← config 已生效时刻（11-M1），readiness 须含
     'needs_feasibility', 'feasibility_conclusion', 'blocked',            // ← 可行性评估闸门锚点（F1 §2.3，抽样非全列；其余 4 评估列由 verify 全量保障）
@@ -275,10 +281,18 @@ module.exports = (deps) => {
   const SYS_HOLD_NOTE_ATTACHMENTS_KEY_COLS = ['issue_id', 'note_id', 'added_event_id', 'file_name',
     'original_name', 'file_size', 'mime_type', 'status', 'uploaded_by', 'uploaded_by_name', 'created_at',
     'removed_at', 'removed_by', 'removed_by_name', 'removed_event_id'];
+  // #252 线上异常（方案 v1.6 §7.1 / §7.2 / §6.4）：三张一次性建全的新表，全部非 id 列进入 readiness（同 #208 口径）。
+  const SYS_ONLINE_FAULTS_KEY_COLS = ['issue_id', 'seq', 'reported_by', 'reported_by_name', 'reported_on_behalf',
+    'symptom', 'reported_at', 'last_release_id', 'last_release_no', 'last_release_kind', 'last_released_at',
+    'last_online_source_kind', 'outcome', 'outcome_by', 'outcome_by_name', 'outcome_note', 'closed_at'];
+  const SYS_ONLINE_FAULT_STATEMENTS_KEY_COLS = ['fault_id', 'issue_id', 'user_id', 'user_name', 'dev_assignee_id',
+    'note', 'created_at', 'withdrawn_at', 'withdrawn_reason'];
+  const SYS_ONLINE_FAULT_ATTACHMENTS_KEY_COLS = ['issue_id', 'fault_id', 'file_name', 'original_name', 'file_size',
+    'mime_type', 'uploaded_by', 'uploaded_by_name', 'created_at'];
   // ← 通知改造 C1a 新表锚点（bug流通知改造_方案_20260703_v1.5.md §4.1）。sys_issue_dev_assignees 是**一次性
   //   CREATE TABLE（无 ALTER 路径）**——要么整表建全要么不存在，故 readiness 用"结构全列在"模型（非 sys_issues 那种
   //   ALTER 演进表的抽样锚点）：缺任一结构列=建表未完整→[2] 判 ready=false。**列集 = [1c] 迁移依赖全列（SELECT+INSERT
-  //   触达列），并与 [1c] 的 devAssigneesSchemaReady guard 同源**（guard 直接 .every 引用本常量），杜绝 guard/锚点/INSERT
+  //   触达列），并与 [1c] 的 legacyBackfillSchemaReady guard 同源**（guard 直接 .every 引用本常量；#252 R1b 起该 guard 另要求 sys_issues.fault_fix_count 已补上，原名 devAssigneesSchemaReady），杜绝 guard/锚点/INSERT
   //   三处列集漂移（通知改造批1 集成审收口：codex MEDIUM + ultracode 五视角 #5/#6）。
   const SYS_DEV_ASSIGNEES_KEY_COLS = ['issue_id', 'user_id', 'user_name', 'is_primary', 'notify_status',
     'notified_at', 'read_at', 'notify_message_key', 'notify_error', 'removed_at',
@@ -289,8 +303,8 @@ module.exports = (deps) => {
     //   本表由「全新表」范式（无 ALTER）首次破例引入 ALTER 演进——C-1 顺序铁律同样适用：ALTER 必须在下方
     //   [2] 复查之前完成（见 runSysMigration [1a-4]）。
     'dev_status', 'resolved_at', 'no_code_reason', 'superseded_by',
-    // ← D 组件①（详情页轮次后缀「（第N轮）」，2026-08-12）ALTER 追加：round_no（单据级 return_count+
-    //   reopen_count+1，展示层用）。同 notify_sent_by 一带注释同款理由：本表全部写点均须同步该列，
+    // ← D 组件①（详情页轮次后缀「（第N轮）」，2026-08-12）ALTER 追加：round_no（单据级三列轮次，
+    //   公式见 computeDevRoundNo，展示层用）。同 notify_sent_by 一带注释同款理由：本表全部写点均须同步该列，
     //   否则"表在但缺该列"被判 ready，随后 INSERT 撞 no such column → 成员相关端点 500。
     'round_no'];
   // ── 上线体统一重构 C0（方案 v3.4 §6.2，2026-07-28）：排班表锚点，「结构全列在」模型 ────────────────────
@@ -318,6 +332,9 @@ module.exports = (deps) => {
     //   快照 JSON 时仍能显示子编号），与 issue_created_by/issue_created_at 同类"摘要字段"非 json+count 配对。
     'issue_derive_root_id', 'issue_derive_seq',
     'attachment_count', 'timeline_count', 'hold_note_attachment_count', 'hold_note_attachments_json',
+    // ← #252 线上异常（方案 v1.6 §7.5）：三张新子表各一组快照 + 计数（R1a 只建列，写入在 R2）。
+    'online_fault_count', 'online_faults_json', 'online_fault_statement_count', 'online_fault_statements_json',
+    'online_fault_attachment_count', 'online_fault_attachments_json',
     // ← 对抗审 F1/F2/F7 收口：四张子表的快照与计数（按 issue_id 子表统一枚举，非"挑三张"）
     'dev_assignee_count', 'dev_commit_count', 'dev_event_count', 'release_snapshot_count',
     // ← [S1 收口批增量·终裁=补] 第 5 张 issue_id 子表（先行上线两步化执行人集合）的配套 count 列——
@@ -657,6 +674,10 @@ module.exports = (deps) => {
     //   CHECK/NOT NULL/UNIQUE 漂移由 **verify-sys-schema.js 全量覆盖**（含 config release_id 永空 CHECK 等），
     //   **verify-sys-schema 纳入部署前必跑清单**——不靠 readiness 做约束自检（readiness 是每启动热路径，跑
     //   sqlite_master.sql 文本断言职责错位 + 加启动开销）。
+    //   ⚠️ 例外（#252 线上异常，方案 v1.6 §7.5）：异常轮部分唯一索引与表态唯一约束这**两个唯一结构**在
+    //   runSysMigration [2b] 里核结构（PRAGMA index_list / index_info + 读建索引语句核谓词），因为
+    //   `CREATE UNIQUE INDEX IF NOT EXISTS` 对同名旧索引静默跳过，漂移会让「每单至多一轮未结束」失守；
+    //   其余 CHECK / NOT NULL / UNIQUE 仍由 verify 负责，上句口径不变。
     // 建表顺序（RC-L3，FK 引用顺序）：sys_releases → sys_issues（自引用 + 引用 releases）→ timeline → attachments。
     //   注：本项目 foreign_keys=OFF（核实#1），CREATE 时不校验被引用表存在、运行时 FK 不 enforcement——
     //   此顺序为自文档 + 未来开 PRAGMA 兼容 + verify 友好，运行不依赖。
@@ -1058,6 +1079,72 @@ module.exports = (deps) => {
       db.run(`CREATE INDEX IF NOT EXISTS idx_sys_hold_note_attach_issue_note
         ON sys_issue_hold_note_attachments(issue_id, note_id, id)`, recordSysErr('idx_sys_hold_note_attach_issue_note'));
 
+      // ── #252 线上异常（方案 20261212 v1.6 §7.1–§7.2、§6.4；R1a 数据层）──────────────────────────────
+      //   三张**全新表**，CREATE TABLE IF NOT EXISTS 一次建全约束（SQLite 已建表无法补 CHECK）。
+      //   ⚠️ 三张表都不写外键：本库从未开启 PRAGMA foreign_keys，写了不生效、只会让人误以为有约束（§7.2）；
+      //   引用完整性靠「事务内校验 + 恒真探针」。
+      //   异常轮：每单可有多轮（seq 单调），同一单至多一轮未结束（下方部分唯一索引）。
+      db.run(`CREATE TABLE IF NOT EXISTS sys_issue_online_faults (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        issue_id INTEGER NOT NULL,
+        seq INTEGER NOT NULL CHECK (seq >= 1),
+        reported_by INTEGER NOT NULL,
+        reported_by_name TEXT NOT NULL,
+        reported_on_behalf INTEGER NOT NULL DEFAULT 0 CHECK (reported_on_behalf IN (0,1)),
+        symptom TEXT NOT NULL CHECK (length(trim(symptom)) > 0),
+        reported_at DATETIME NOT NULL,
+        last_release_id INTEGER,
+        last_release_no TEXT,
+        last_release_kind TEXT,
+        last_released_at DATETIME,
+        last_online_source_kind TEXT NOT NULL CHECK (last_online_source_kind IN ('release_publish','no_commit_acceptance','unknown_legacy')),
+        outcome TEXT CHECK (outcome IS NULL OR outcome IN ('cancelled','excluded','fix_started','voided')),
+        outcome_by INTEGER,
+        outcome_by_name TEXT,
+        outcome_note TEXT,
+        closed_at DATETIME,
+        CHECK ((outcome IS NULL AND closed_at IS NULL AND outcome_by IS NULL AND outcome_by_name IS NULL AND outcome_note IS NULL)
+          OR (outcome IS NOT NULL AND closed_at IS NOT NULL AND outcome_by IS NOT NULL AND outcome_by_name IS NOT NULL)),
+        CHECK (outcome IS NULL OR outcome <> 'cancelled' OR (outcome_note IS NOT NULL AND length(trim(outcome_note)) > 0)),
+        UNIQUE (issue_id, seq)
+      )`, recordSysErr('sys_issue_online_faults'));
+      // 每单至多一轮未结束。⚠️ 就绪复查（runSysMigration [2b]）按 PRAGMA index_list + sqlite_master 核对
+      //   本索引：unique=1、partial=1、列恰为 [issue_id]、WHERE 谓词确为 outcome IS NULL——改动此语句要同步那处。
+      db.run(`CREATE UNIQUE INDEX IF NOT EXISTS uq_sys_online_fault_open
+        ON sys_issue_online_faults(issue_id) WHERE outcome IS NULL`, recordSysErr('uq_sys_online_fault_open'));
+      //   表态：每人每轮至多一行（撤回后不重写，只记撤回时刻与原因）。UNIQUE 不带 WHERE，由表约束生成
+      //   sqlite_autoindex（origin='u'，就绪复查核 unique=1、partial=0、列序 [fault_id, user_id]）。
+      db.run(`CREATE TABLE IF NOT EXISTS sys_issue_online_fault_statements (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        fault_id INTEGER NOT NULL,
+        issue_id INTEGER NOT NULL,
+        user_id INTEGER NOT NULL,
+        user_name TEXT NOT NULL,
+        dev_assignee_id INTEGER NOT NULL,
+        note TEXT NOT NULL CHECK (length(trim(note)) BETWEEN 1 AND 480),
+        created_at DATETIME NOT NULL,
+        withdrawn_at DATETIME,
+        withdrawn_reason TEXT,
+        CHECK ((withdrawn_at IS NULL AND withdrawn_reason IS NULL) OR (withdrawn_at IS NOT NULL AND withdrawn_reason IS NOT NULL)),
+        UNIQUE (fault_id, user_id)
+      )`, recordSysErr('sys_issue_online_fault_statements'));
+      //   登记时的截图附件：结构仿 sys_issue_hold_note_attachments（#208），关联列换成 fault_id、保留 issue_id；
+      //   截图是登记时的证据、随异常轮永久留档，不提供删除与替换，故不带 status / removed_* 列（§6.4）。
+      db.run(`CREATE TABLE IF NOT EXISTS sys_issue_online_fault_attachments (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        issue_id INTEGER NOT NULL CHECK (typeof(issue_id) = 'integer' AND issue_id > 0),
+        fault_id INTEGER NOT NULL CHECK (typeof(fault_id) = 'integer' AND fault_id > 0),
+        file_name TEXT NOT NULL UNIQUE,
+        original_name TEXT NOT NULL,
+        file_size INTEGER NOT NULL CHECK (typeof(file_size) = 'integer' AND file_size >= 0),
+        mime_type TEXT,
+        uploaded_by INTEGER NOT NULL CHECK (typeof(uploaded_by) = 'integer' AND uploaded_by > 0),
+        uploaded_by_name TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+      )`, recordSysErr('sys_issue_online_fault_attachments'));
+      db.run(`CREATE INDEX IF NOT EXISTS idx_sys_online_fault_attach_issue_fault
+        ON sys_issue_online_fault_attachments(issue_id, fault_id, id)`, recordSysErr('idx_sys_online_fault_attach_issue_fault'));
+
       // ── 2.5 sys_issue_dev_assignees（多开发协作子表，通知改造 Commit C1a，
       //   bug流通知改造_方案_20260703_v1.5.md §4.1，内容 v1.6 定稿）──────────
       //   主开发 assigned_to（DRI，写在 sys_issues）+ 协作开发（本表 is_primary=0）；
@@ -1171,6 +1258,15 @@ module.exports = (deps) => {
         timeline_count INTEGER NOT NULL DEFAULT 0,
         hold_note_attachment_count INTEGER NOT NULL DEFAULT 0,
         hold_note_attachments_json TEXT NOT NULL DEFAULT '[]',
+        -- #252 线上异常（方案 v1.6 §7.5）：三张新子表的快照与计数，各一组 json + count，与 #208 备注附件两列
+        --   同形（NOT NULL DEFAULT '[]' / 0，新旧库两条路径定义一致，省略这些列的既有 INSERT 照常通过）。
+        --   R1a 只建列；删除端点写快照、删子表、删文件在 R2，此前这些列恒为默认值（'[]' / 0）。
+        online_fault_count INTEGER NOT NULL DEFAULT 0,
+        online_faults_json TEXT NOT NULL DEFAULT '[]',
+        online_fault_statement_count INTEGER NOT NULL DEFAULT 0,
+        online_fault_statements_json TEXT NOT NULL DEFAULT '[]',
+        online_fault_attachment_count INTEGER NOT NULL DEFAULT 0,
+        online_fault_attachments_json TEXT NOT NULL DEFAULT '[]',
         -- ⭐ 对抗审 F1/F2/F7 收口：**按 issue_id 子表统一枚举**，不再是"挑三张"。
         --   初版只快照 issue/timeline/attachments 三份，而带 issue_id 的子表实为 6 张 ——
         --   dev_assignees 被删却没快照（协作开发名册 + 每人的 C2b notify_sent_by 一起消失，
@@ -1527,6 +1623,81 @@ module.exports = (deps) => {
     });
   }
 
+  // ── #252 线上异常：索引结构核对（方案 v1.6 §7.5，R1a）──────────────────────────────────────────────
+  //   为什么需要：`CREATE UNIQUE INDEX IF NOT EXISTS` 对同名旧索引是静默 no-op，列存在性复查看不见
+  //   「同名同列但谓词写错」「表态唯一性被一个部分索引替代」这类漂移。照 routes/legacy-archive/index.js
+  //   checkIndexStructure 的思路（PRAGMA index_list / index_info + sqlite_master 读建索引语句）改写到本模块内，
+  //   不 require 跨模块私有函数。返回 problem 字符串数组（空 = 就位），由 runSysMigration [2b] 置 error。
+  //   - 异常轮：须有 unique=1、partial=1、列恰为 [issue_id]，且 WHERE 谓词规范化后确为 `outcome IS NULL` 的索引；
+  //     另外任何 unique 且列恰为 [issue_id] 的索引都必须满足这套条件（错谓词的同列唯一索引会误拦合法行）。
+  //   - 谓词只认规范写法 `outcome IS NULL`（空白 / 大小写 / 末尾分号不敏感）；加括号等语义等价的写法
+  //     一律判未就绪，属保守取舍（本索引只由本模块上面的 CREATE 语句建出，不存在合法的其他写法）。
+  //   - 表态：unique=1 的索引总数恰为 1，且这一条 origin='u'（表约束生成的 sqlite_autoindex）、partial=0、
+  //     列恰为 [fault_id, user_id]（列序一致）；手工建的同列唯一索引（origin='c'）、带 WHERE 的部分索引、
+  //     重复 / 反序复合索引都判未就绪（codex 635 M-1 / 636 M-1，口径与异常轮对称）。
+  const normalizeSysSqlFragment = (s) => String(s || '').replace(/\s+/g, ' ').replace(/;\s*$/, '').trim().toLowerCase();
+  async function checkSysOnlineFaultIndexStructure() {
+    const dbAll = (sql, params) => new Promise((resolve, reject) => {
+      db.all(sql, params || [], (err, rows) => err ? reject(err) : resolve(rows || []));
+    });
+    const problems = [];
+    const listUniqueIndexes = async (table) => {
+      const idxRows = await dbAll(`PRAGMA index_list('${table}')`);
+      const out = [];
+      for (const r of idxRows) {
+        if (Number(r.unique) !== 1) continue;
+        const info = await dbAll(`PRAGMA index_info('${String(r.name).replace(/'/g, "''")}')`);
+        const cols = info.slice().sort((a, b) => a.seqno - b.seqno).map(x => x.name);
+        out.push({ name: r.name, partial: Number(r.partial) === 1, origin: String(r.origin || ''), cols });
+      }
+      return out;
+    };
+    const sameCols = (a, b) => a.length === b.length && a.every((c, i) => c === b[i]);
+
+    // 异常轮
+    const faultUniq = (await listUniqueIndexes('sys_issue_online_faults')).filter(i => sameCols(i.cols, ['issue_id']));
+    let faultGood = 0;
+    for (const idx of faultUniq) {
+      let why = null;
+      if (!idx.partial) {
+        why = '非部分索引（缺少 WHERE outcome IS NULL）';
+      } else {
+        const sqlRows = await dbAll(`SELECT sql FROM sqlite_master WHERE type='index' AND name=?`, [idx.name]);
+        const sqlText = (sqlRows[0] && sqlRows[0].sql) || '';
+        const m = /\bWHERE\b([\s\S]*)$/i.exec(sqlText);
+        const actual = m ? m[1] : '';
+        if (normalizeSysSqlFragment(actual) !== 'outcome is null') why = `WHERE 谓词不是 outcome IS NULL（实际「${actual.trim()}」）`;
+      }
+      if (why) problems.push(`sys_issue_online_faults 的 (issue_id) 唯一索引 ${idx.name} 不合格：${why}`);
+      else faultGood++;
+    }
+    if (faultGood === 0) problems.push('sys_issue_online_faults 缺少「UNIQUE (issue_id) WHERE outcome IS NULL」部分唯一索引（每单至多一轮未结束）');
+
+    // 表态
+    //   [codex 635 M-1 / 636 M-1] 表态表 unique=1 的索引总数必须恰为 1，且这一条是表约束生成的
+    //   （origin='u'）、列序 [fault_id, user_id]、partial=0。两类问题要分开看（636 L-1）：
+    //   - 单列唯一索引（UNIQUE(fault_id) / UNIQUE(user_id)）会限制合法数据：误拦合法的第二个人或第二轮表态；
+    //   - 重复 / 反序的复合唯一索引（如再建一个 (fault_id, user_id) 或 (user_id, fault_id)）不拦合法数据，
+    //     但属结构漂移：表约束之外又冒出手工索引，说明这张表被人动过，同样判未就绪。
+    //   「只有手工同列唯一索引、没有表约束」（origin='c'）也判未就绪：约束本体丢了，靠手工索引撑着不是 DDL 声明的结构。
+    const stmtAllUniq = await listUniqueIndexes('sys_issue_online_fault_statements');
+    const stmtGood = stmtAllUniq.filter(i => sameCols(i.cols, ['fault_id', 'user_id']) && !i.partial && i.origin === 'u');
+    const stmtExtra = stmtAllUniq.filter(i => !stmtGood.includes(i));
+    if (stmtGood.length === 0) problems.push('sys_issue_online_fault_statements 缺少由表约束生成的 UNIQUE (fault_id, user_id) 非部分唯一索引（每人每轮一行；手工 CREATE UNIQUE INDEX 不算）');
+    //   [codex 638 M-1] 符合条件的这一条也必须恰为 1：表上同时声明 UNIQUE(fault_id, user_id) 与 UNIQUE(fault_id COLLATE NOCASE, user_id)
+    //   时两条都是 origin='u'、同列名、非部分，都落进 stmtGood，既不算「缺」也不进 stmtExtra——只靠上面两条判据放过。
+    else if (stmtGood.length > 1) problems.push(`sys_issue_online_fault_statements 上有 ${stmtGood.length} 条满足条件的 UNIQUE (fault_id, user_id) 表约束索引（${stmtGood.map(i => i.name).join(', ')}）：必须恰 1 条，多出的是重复声明（如带 COLLATE 的同列唯一约束）`);
+    for (const idx of stmtExtra) {
+      const kind = idx.origin !== 'u' ? '不是表约束生成（origin=' + idx.origin + '）' : (idx.partial ? '部分索引' : '多出的表约束索引');
+      problems.push(`sys_issue_online_fault_statements 上有多余的唯一索引 ${idx.name}（列 [${idx.cols.join(', ')}]，${kind}）：只允许表约束 UNIQUE (fault_id, user_id) 生成的这一条`);
+    }
+    // 显式要求「总数恰 1 且合格恰 1」；上面各分支已穷尽所有不满足的情形，这一行只在将来有人改动分支后兜底
+    if ((stmtAllUniq.length !== 1 || stmtGood.length !== 1) && !problems.some(p => p.startsWith('sys_issue_online_fault_statements'))) {
+      problems.push(`sys_issue_online_fault_statements 唯一索引总数 ${stmtAllUniq.length}、合格 ${stmtGood.length}，不是「总数恰 1 且合格恰 1」`);
+    }
+    return problems;
+  }
+
   // ── schema 就绪探测 + 迁移（方案 §3.5 / 核实#5；bug 流 Commit ① 起含 ALTER）─────────────────
   //   C1~C6 时代「全新模块无 ALTER」前提就此终结：sys 四表已上线 v1.102.0（生产有表），bug 流新列走
   //   [1a] 幂等 ALTER 补列（照 corrections runCorrectionMigration [2a] 系列范式）+ [1b] release_type 回填，
@@ -1718,11 +1889,11 @@ module.exports = (deps) => {
         '角色权限重构 C2b·逐 dev 子表通知操作者留痕');
       // [D 组件①·2026-08-12] round_no：详情页成员区轮次后缀「（第N轮）」用（单据级，与打回×N 徽章/
       //   reopen_count 同一心智）。路径 A 写侧物化——全部 INSERT INTO sys_issue_dev_assignees 写点同步
-      //   写入 round_no = 写入当时的 return_count+reopen_count+1，不走读侧 timeline 对齐推算。存量行
+      //   写入 round_no = 写入当时的 return_count+reopen_count+fault_fix_count+1（#252 R1b 起三列，见 computeDevRoundNo），不走读侧 timeline 对齐推算。存量行
       //   （ALTER 前已存在）该列为 NULL，前端对 NULL 降级回退旧文案「（已移出）」（不显示"第 null 轮"），
       //   历史回填见 scripts/backfill-sys-dev-assignee-round.js（默认 --dry-run）。
       await alterAddMissingCols('sys_issue_dev_assignees', [['round_no', 'INTEGER']],
-        'D 组件①·成员区轮次序号（单据级 return_count+reopen_count+1，展示层用）');
+        'D 组件①·成员区轮次序号（单据级三列轮次，公式见 computeDevRoundNo，展示层用）');
 
       // [1a-5c] ⭐ 角色权限重构 v2.1 §4：OA 流程号列。历史沿革：C2.5（v1.9）时期本列曾在"预沟通通过"
       //   端点提交时才回填；**C2.5 已撤销**，现由受理通过后、单据进入 §4 显式允许状态集内时经 set-oa-number 端点
@@ -2147,10 +2318,19 @@ module.exports = (deps) => {
       ];
       await alterAddMissingCols('sys_issues', SYS_CONFIG_FLOW_ISSUE_COLS, 'S1a·config流激活_方案_20260907_v1.0 §4 执行方式契约');
 
-      // [1a-20] #75 intake 成功发送时间：同 online_source 之后各列只走 ALTER、不进 CREATE，且须是
-      //   sys_issues 的最后一次 ALTER——新库与旧库迁移后的列序才一致（verify-sys-schema [M2③]/[75] 守）。
+      // [1a-20] #75 intake 成功发送时间：同 online_source 之后各列只走 ALTER、不进 CREATE——新库与旧库迁移后的
+      //   列序才一致（verify-sys-schema [M2③]/[75] 守）。历史追加顺序：本列追加时是 sys_issues 的最后一次 ALTER；
+      //   此后 [1a-21] 又追加了 fault_fix_count，当前末两列依次为 intake_notified_at、fault_fix_count。
       //   本列已入 SYS_ISSUES_KEY_COLS 锚点，ALTER 在下方 [2] 复查之前完成（顺序铁律同 [1a]）。
       await alterAddMissingCols('sys_issues', [['intake_notified_at', 'DATETIME']], '#75 intake 成功发送时间');
+
+      // [1a-21] #252 线上异常（方案 v1.6 §7.3）：开始修复次数。**只走 ALTER、不进 sys_issues 的 CREATE**
+      //   （同 [1a-20] 之后各列的惯例，新库与旧库迁移后列序一致），是 sys_issues 当前最后一次 ALTER，当前末两列依次为 intake_notified_at、fault_fix_count；
+      //   轮次公式 = return_count + reopen_count + fault_fix_count + 1（共用函数 computeDevRoundNo 已在 R1b 加，见 assertValidRoundNo 上方）。
+      //   ALTER 带 NOT NULL DEFAULT 0 + CHECK：存量行回填 0；CHECK 随列定义进入表 DDL（SQLite 3.37+ ALTER ADD
+      //   COLUMN 支持，同 sys_issue_timeline.payload_json 先例）。本列已入 SYS_ISSUES_KEY_COLS，
+      //   ALTER 在下方 [2] 复查之前完成（顺序铁律同 [1a]）。
+      await alterAddMissingCols('sys_issues', [['fault_fix_count', 'INTEGER NOT NULL DEFAULT 0 CHECK (fault_fix_count >= 0)']], '#252 线上异常·开始修复计数（方案 v1.6 §7.3）');
 
       // [C2·A 块] 上线逾期留痕——2 列（overdue_reason_code/overdue_reason_note），照 :2073-2077
       //   SYS_COMPLETION_OVERRUN_ISSUE_COLS 同款写法（无 DDL CHECK，理由码值域由服务层
@@ -2193,6 +2373,15 @@ module.exports = (deps) => {
         ['hold_note_attachments_json', "TEXT NOT NULL DEFAULT '[]'"],
         ['hold_note_attachment_count', 'INTEGER NOT NULL DEFAULT 0'],
       ], '#208 C1 备注附件快照与计数（新旧库定义一致）');
+      // #252 线上异常（方案 v1.6 §7.5）：三张新子表的快照 + 计数，与上一条同形、新旧库定义逐字一致。
+      await alterAddMissingCols('sys_issue_delete_audit', [
+        ['online_fault_count', 'INTEGER NOT NULL DEFAULT 0'],
+        ['online_faults_json', "TEXT NOT NULL DEFAULT '[]'"],
+        ['online_fault_statement_count', 'INTEGER NOT NULL DEFAULT 0'],
+        ['online_fault_statements_json', "TEXT NOT NULL DEFAULT '[]'"],
+        ['online_fault_attachment_count', 'INTEGER NOT NULL DEFAULT 0'],
+        ['online_fault_attachments_json', "TEXT NOT NULL DEFAULT '[]'"],
+      ], '#252 线上异常·删除审计三张新子表快照与计数（R1a 只建列，写入在 R2）');
       // [S13-b·B3·矩阵行12] 补 issue_derive_root_id/issue_derive_seq——「删除审计」是矩阵唯一双记例外
       //   （子编号+括号真实 id 都留），理由=删除是子编号失去反查能力的唯一场景，审计须留真实锚点（用户
       //   2026-08-13 裁定）。issue_json 快照本已含这两列（SELECT * 整行快照天然带出），但列表端点出于
@@ -2263,13 +2452,22 @@ module.exports = (deps) => {
       const devAssigneesCols = (await new Promise((resolve, reject) => {
         db.all(`PRAGMA table_info(sys_issue_dev_assignees)`, (err, rows) => err ? reject(err) : resolve(rows || []));
       })).map(c => c.name);
-      const devAssigneesSchemaReady = SYS_DEV_ASSIGNEES_KEY_COLS.every(c => devAssigneesCols.includes(c));
+      //   [#252 R1b] 本步 SELECT 新读 sys_issues.fault_fix_count（轮次公式第三项，由 [1a-21] 补列）：同款防御——
+      //   该列没补上（补列未生效的半成品态）时同样跳过本步，让 [2] 的 SYS_ISSUES_KEY_COLS 复查给出点名 sys_issues
+      //   的「关键列缺失」，不让本步抛原始 SQLITE_ERROR（no such column）把迁移整体熔断成不点名的「迁移异常」。
+      const issuesRoundCols = (await new Promise((resolve, reject) => {
+        db.all(`PRAGMA table_info(sys_issues)`, (err, rows) => err ? reject(err) : resolve(rows || []));
+      })).map(c => c.name);
+      // [#252 R1b 修复批] 原名 devAssigneesSchemaReady：名字只说了子表关键列，实际还要求 sys_issues.fault_fix_count 已补上
+      //   （回填读它算轮次），故改名 legacyBackfillSchemaReady——「历史回填所需的两张表结构都就绪」。
+      const legacyBackfillSchemaReady = SYS_DEV_ASSIGNEES_KEY_COLS.every(c => devAssigneesCols.includes(c))
+        && issuesRoundCols.includes('fault_fix_count');
       let legacyAssignedRows = [];
-      if (devAssigneesSchemaReady) {
+      if (legacyBackfillSchemaReady) {
         legacyAssignedRows = await new Promise((resolve, reject) => {
           db.all(
             `SELECT id, assigned_to, assigned_to_name, notify_status, notified_at, notify_message_key, notify_error, read_at,
-                    reopen_count, return_count
+                    reopen_count, return_count, fault_fix_count
                FROM sys_issues
               WHERE assigned_to IS NOT NULL
                 AND NOT EXISTS (
@@ -2280,7 +2478,7 @@ module.exports = (deps) => {
           );
         });
       } else {
-        logger.warn('[系统迭代迁移] 通知改造 C1b：sys_issue_dev_assignees 关键列不全，跳过历史迁移回填（[2] 复查用同一 SYS_DEV_ASSIGNEES_KEY_COLS 锚点集据此判 ready=false）');
+        logger.warn('[系统迭代迁移] 通知改造 C1b：sys_issue_dev_assignees 关键列不全（或 sys_issues.fault_fix_count 未补上），跳过历史迁移回填（[2] 复查用同一 SYS_DEV_ASSIGNEES_KEY_COLS / SYS_ISSUES_KEY_COLS 锚点集据此判 ready=false）');
       }
       if (legacyAssignedRows.length > 0) {
         const usersTableExists = await new Promise((resolve, reject) => {
@@ -2298,15 +2496,15 @@ module.exports = (deps) => {
         for (const row of legacyAssignedRows) {
           const resolvedName = (usersTableExists ? userNameById.get(row.assigned_to) : null) || row.assigned_to_name || `user#${row.assigned_to}`;
           // [D 组件①] 该行是"当下仍生效"的主开发（迁移只补 primary 子表缺行的存量单），round_no
-          //   取该单**当前**轮次（return_count+reopen_count+1）——与全部其余写点同一公式，非恒为 1
+          //   取该单**当前**轮次（return_count+reopen_count+fault_fix_count+1，见 computeDevRoundNo）——与全部其余写点同一公式，非恒为 1
           //   （历史单在本迁移跑之前完全可能已经历过 return/reopen）。
-          const legacyRoundNo = (Number(row.return_count) || 0) + (Number(row.reopen_count) || 0) + 1;
+          const legacyRoundNo = computeDevRoundNo(row);
           // [D-fix2 LOW-1] 本行若抛出，会中断本次 runSysMigration（启动期迁移），readiness 门不置位，
           //   全站 sys 端点在 requireSysSchemaReady 处一律 503——这是**有意的 fail-closed**，不是漏了兜底：
-          //   触发条件是某张历史单 return_count/reopen_count 已经是脏数据（负数等），若在这里静默放行，
+          //   触发条件是某张历史单 return_count / reopen_count / fault_fix_count 已经是脏数据（负数等），若在这里静默放行，
           //   等于让一条已知非法的 round_no 带着迁移一路写进 primary 子表，后续所有消费 round_no 的展示/
           //   统计都会拿到错误值且无人知晓；503 优于带着错误数据继续跑。迁移本身幂等（`legacyAssignedRows`
-          //   来自"仍缺 primary 子表行"的差量查询），人工修复该单的 return_count/reopen_count 脏值后
+          //   来自"仍缺 primary 子表行"的差量查询），人工修复该单三个计数列的脏值后
           //   重启服务即可自动重跑本迁移补全，不需要额外补救脚本。
           assertValidRoundNo(legacyRoundNo, '迁移回填 primary 子表行');
           await new Promise((resolve, reject) => {
@@ -2425,6 +2623,10 @@ module.exports = (deps) => {
         ['sys_fast_release_executors', SYS_FAST_RELEASE_EXECUTORS_KEY_COLS],
         // ← 上线单管理体验优化 R-C4（方案 20260824_v1.3 §3.0）：批次级审计表，结构全列在模型（同上）。
         ['sys_release_audit', SYS_RELEASE_AUDIT_KEY_COLS],
+        // ← #252 线上异常（方案 v1.6 §7.5）：三张一次性建全的新表，全部非 id 列进复查（同 #208 口径）。
+        ['sys_issue_online_faults', SYS_ONLINE_FAULTS_KEY_COLS],
+        ['sys_issue_online_fault_statements', SYS_ONLINE_FAULT_STATEMENTS_KEY_COLS],
+        ['sys_issue_online_fault_attachments', SYS_ONLINE_FAULT_ATTACHMENTS_KEY_COLS],
       ];
       for (const [tbl, keyCols] of checks) {
         const cols = await new Promise((resolve, reject) => {
@@ -2439,6 +2641,23 @@ module.exports = (deps) => {
         const missingCols = keyCols.filter(c => !colNames.includes(c));
         if (missingCols.length > 0) {
           SYS_SCHEMA_STATE.error = `${tbl} 关键列缺失：${missingCols.join(',')}`;
+          logger.error(`[系统迭代 C1] 🚫 ${SYS_SCHEMA_STATE.error} → sys-* 写入口将返 503`);
+          return;
+        }
+      }
+
+      // [2b] #252 线上异常：两个唯一性结构的索引核对（方案 v1.6 §7.5）。列在不代表唯一性在：
+      //   `CREATE UNIQUE INDEX IF NOT EXISTS` 遇同名旧索引静默跳过，谓词写错 / 部分索引顶替表约束都会让
+      //   「每单至多一轮未结束」「每人每轮一行」失守。任一不成立 → 置 error 并返回，readiness 不置位（写入口 503）。
+      {
+        let idxProblems;
+        try {
+          idxProblems = await checkSysOnlineFaultIndexStructure();
+        } catch (idxErr) {
+          idxProblems = [`索引结构核对失败：${idxErr && idxErr.message}`];
+        }
+        if (idxProblems.length > 0) {
+          SYS_SCHEMA_STATE.error = `线上异常索引结构不符：${idxProblems.join('；')}`;
           logger.error(`[系统迭代 C1] 🚫 ${SYS_SCHEMA_STATE.error} → sys-* 写入口将返 503`);
           return;
         }
@@ -2591,8 +2810,8 @@ module.exports = (deps) => {
   }
 
   // [D 组件①·SD2 三轮插入批 M2a] round_no 合法性运行时断言——round_no 由各写点现算
-  //   （return_count+reopen_count+1 变体），正常路径下恒是正整数；本断言防的是"内部计算产生脏值却悄悄
-  //   落库"这类不该发生但也不该被沉默吞掉的场景（如 sys_issues.return_count/reopen_count 被绕过校验
+  //   （computeDevRoundNo 的三列公式及其 +1 变体），正常路径下恒是正整数；本断言防的是"内部计算产生脏值却悄悄
+  //   落库"这类不该发生但也不该被沉默吞掉的场景（如 sys_issues 的 return_count / reopen_count / fault_fix_count 被绕过校验
   //   写入负数等极端脏数据），不是给正常用户输入兜底——用户从不直接传 round_no，这条不在任何请求体
   //   校验链路上，纯防御性。
   //   [D-fix2 LOW-5·登记接受] round_no 列本身**不加** DB 级 CHECK（如 `CHECK(round_no IS NULL OR
@@ -2606,11 +2825,27 @@ module.exports = (deps) => {
   //   "内部不变量被破坏"家族（该家族统一 500 + 专属 INVARIANT 码），原 400/VALIDATION 是把两个不同性质
   //   的错误家族混进了同一个码，错位。触发前先 logger.error 一行——数据完整性事件不许服务端零日志
   //   （不能只靠调用方拿到异常后自己决定要不要记）。
+  // [#252 R1b·方案 v1.6 §7.3] 开发轮次号共用口径：return_count + reopen_count + fault_fix_count + 1。
+  //   index.js 内只此一处写这个加法（静态守卫 verify-sys-round-no-static.js 禁止 routes/sys-iteration/*.js 别处对三个计数列手写 `+`）；
+  //   row 须同时投影三个计数列（缺键严格报错，方案 §9 P3）；键存在但值为 null / 非数一律按 0 处理。
+  //   打回 / 重开用自增前快照时写 `computeDevRoundNo(row) + 1`。
+  //   ⚠️ 缺键与 null 是两回事：SELECT 漏投影某列时该键根本不在 row 上，Number(undefined) || 0 会静默当 0、轮次少算一项且零报错；
+  //   所以先逐键 hasOwnProperty 检查（sqlite3 行对象的列都是自有属性），缺任一键按 assertValidRoundNo 同形的 INVARIANT 错误抛出。
+  function computeDevRoundNo(row) {
+    const missing = ['return_count', 'reopen_count', 'fault_fix_count'].filter(k => !row || !Object.prototype.hasOwnProperty.call(row, k));
+    if (missing.length > 0) {
+      logger.error(`[系统迭代] 开发轮次计算缺少计数列 ${missing.join('/')}（单 id=${row && row.id}）——调用点的 SELECT 漏投影，属内部不变量被破坏`);
+      throw new SysTransitionError(500, 'ROUND_NO_INVARIANT',
+        `round_no 计算异常：调用点漏投影计数列 ${missing.join('/')}（单 id=${row && row.id}）——请联系管理员`);
+    }
+    return (Number(row.return_count) || 0) + (Number(row.reopen_count) || 0) + (Number(row.fault_fix_count) || 0) + 1;
+  }
+
   function assertValidRoundNo(roundNo, context) {
     if (!Number.isInteger(roundNo) || roundNo < 1) {
-      logger.error(`[系统迭代] round_no 计算异常（${context}）：期望正整数，实得 ${JSON.stringify(roundNo)}——数据完整性事件，请核查该单 return_count/reopen_count 是否被写入非法值`);
+      logger.error(`[系统迭代] round_no 计算异常（${context}）：期望正整数，实得 ${JSON.stringify(roundNo)}——数据完整性事件，请核查该单 return_count / reopen_count / fault_fix_count 三列是否被写入非法值（轮次公式见 computeDevRoundNo）`);
       throw new SysTransitionError(500, 'ROUND_NO_INVARIANT',
-        `round_no 计算异常（${context}）：期望正整数，实得 ${JSON.stringify(roundNo)}——请联系管理员核查该单 return_count/reopen_count 是否被写入非法值`);
+        `round_no 计算异常（${context}）：期望正整数，实得 ${JSON.stringify(roundNo)}——请联系管理员核查该单 return_count / reopen_count / fault_fix_count 三列是否被写入非法值`);
     }
   }
 
@@ -3380,6 +3615,9 @@ module.exports = (deps) => {
     afterDeleteEventsHook: null,        // amend commits→no_code：delete-commit 事件已写、最终 no_code 事件未写
     beforeFinalEventHook: null,         // amend 任意方向：最终 submit/no_code 事件写入前
     detailHoldHook: null,               // 详情端 sysTxnMutex 临界区内、读取交付字段前——可释放屏障（Promise）
+    // [#252 R2-V·codex 647 H-1] 详情端「锁外主行已读完、sysTxnMutex 尚未获取」的屏障：测试在这里停住详情请求，期间完成开始修复 / 取消 / 重新登记等写，
+    //   验证锁内重读主状态能识别「主行陈旧」并返回 409 SYS_DETAIL_STALE。仅 SYS_TEST_HOOKS=1 生效（生产路径整行短路）。
+    detailBeforeLockHook: null,
     // [C3b·H2] amend 事务真实获锁时刻打点——排队用例原先用"HTTP 响应到达时刻"代理"amend 获锁时刻"，两者
     // 隔着整段事务执行时间，删掉互斥锁后该代理时刻依然满足">=详情进入时刻"这个弱断言（假绿）。改为在
     // amend 端点 sysBeginImmediate() 成功返回后立即调用本钩子，测试侧据此拿到真实获锁时刻。
@@ -3421,6 +3659,26 @@ module.exports = (deps) => {
     holdNoteUuidHook: null,
     holdNoteAfterPersistHook: null, // 已写事件、移动/INSERT/移除之后，测试实际补偿与落库重验
     holdNoteBeforeResponseHook: null, // 提交后异常不再回滚或删正式文件
+    // #252 R2b（方案 v1.6 §6.4）：登记端点同款两个测试钩子，仅 SYS_TEST_HOOKS=1 时生效、无客户端参数。
+    //   onlineFaultAfterPersistHook：截图已移动 / 已入库、提交之前（事务内）；onlineFaultBeforeResponseHook(res)：提交之后、发响应之前。
+    onlineFaultAfterPersistHook: null,
+    onlineFaultBeforeResponseHook: null,
+    // #252 R2b 修复批 1：同 holdNoteUuidHook——测试专用 UUID 替换（无客户端参数），生产始终 crypto.randomUUID。用来构造「生成的文件名与正式目录里已存在的文件同名」的撞名分支。
+    onlineFaultUuidHook: null,
+    // #252 R2c：开始修复事务内、选代表之后、后置条件核对之前（无客户端参数，仅 SYS_TEST_HOOKS=1 生效）。
+    //   正常路径下后置条件由重建计划本身保证、真实请求打不到 409 ONLINE_FAULT_POSTCONDITION_FAILED；测试用本钩子在同事务内改库
+    //   （如软删刚建的 pending / 改 assigned_to），证明「校验落库结果」这一层确实在、并且映射成 409 整体回滚。勿当死代码删除。
+    onlineFaultFixBeforePostcheckHook: null,
+    // #252 R2c 修复批 1：开始修复提交之后、对零人代办新开发加群（syncSysChatAddDevs）之前调用 (issueId, devIds)，只记录入参、不改行为
+    //   （无客户端参数，仅 SYS_TEST_HOOKS=1 生效）；测试靠它断言传给加群的名单恰是新指定开发（日志条数断言证明不了名单）。
+    onlineFaultFixChatAddHook: null,
+    // #252 R2d：引擎 case 'void' 主状态 UPDATE 已成功、同事务结束异常轮之前调用 ({ issueId, faultId, seq })（无客户端参数，仅 SYS_TEST_HOOKS=1 生效）。
+    //   正常路径下未结束轮在锁内已核对、走到结案 UPDATE 只可能命中一行；测试用本钩子在同事务内先把该轮结案，证明「结案 UPDATE 检查 changes、
+    //   失败整笔回滚、主状态不变」这一层确实在。勿当死代码删除。
+    onlineFaultVoidAfterMainUpdateHook: null,
+    // #252 R2e：物理删除端点——线上异常三张子表已删、主表 DELETE 之前调用 ({ issueId })（无客户端参数，仅 SYS_TEST_HOOKS=1 生效）。
+    //   测试用它在同事务内先删掉主行，让主表 DELETE 命中 0 行走 409 回滚，证明失败时子表、审计行、截图文件都原样保留。勿当死代码删除。
+    deleteBeforeMainDeleteHook: null,
   };
   let __sysTxnRelease = null;   // 当前持锁事务的 release（单持有者不变量，mutex 串行化保证）
   let __sysCurrentTxnTag = null;   // [#83·S1] 当前持锁事务归属标记，仅 persist 设置，供 onSysTxnRelease 钩子按 tag 计数
@@ -3788,10 +4046,46 @@ module.exports = (deps) => {
   //   不得误伤（§10.4 第 19 条断言锁定）。刻意做成独立函数、在各端点内显式调用（而非塞进
   //   assertMemberActionFamilyAllowed 内部）——后者被 commit 行编辑三端点共用（MEMBER_ACTION_FAMILY_MATRIX.commit），
   //   把冻结逻辑写进共享函数会连带影响未在本方案范围内的 commit 编辑端点，故显式收窄到 5 个目标端点各自调用。
-  function assertRosterNotFrozen(issueType, status) {
+  //   [#252 R2a·方案 v1.6 §5.2 / 矩阵 2.5] 线上异常期间名单冻结（**不分类型**，feature / improvement / config / bug 都冻结）：
+  //     判据①「有未结束异常轮」（sys_issue_online_faults.outcome IS NULL）——任何主状态下都成立；
+  //     判据②「已暂缓且最近一次暂缓来自线上异常」——暂缓流水的 from_status = 线上异常。
+  //     两条判据由 readOnlineFaultFreezeFlagsInTxn 在**调用方事务内、锁内重读 row 之后**算成两个布尔传入，
+  //     本函数保持同步纯函数：第三参数必须是含两个布尔键的对象，缺键 / 非布尔一律 500 fail-closed，不静默当 false。
+  //     判定顺序：先线上异常（码 ONLINE_FAULT_ROSTER_FROZEN），再走原 bug 判据（码与消息不变）。
+  function assertRosterNotFrozen(issueType, status, flags) {
+    if (!flags || typeof flags !== 'object'
+        || typeof flags.hasOpenFault !== 'boolean' || typeof flags.lastHoldFromOnlineFault !== 'boolean') {
+      throw new SysTransitionError(500, 'ROSTER_FREEZE_FLAGS_INVARIANT',
+        '名单冻结判定入参缺失或形态非法（需 { hasOpenFault: boolean, lastHoldFromOnlineFault: boolean }）——内部不变量被破坏');
+    }
+    if (flags.hasOpenFault || flags.lastHoldFromOnlineFault) {
+      throw new SysTransitionError(409, 'ONLINE_FAULT_ROSTER_FROZEN', '线上异常期间成员名单已冻结，请先处理线上异常');
+    }
     if (issueType === 'bug' && status === '已暂缓') {
       throw new SysTransitionError(409, 'HOLD_ROSTER_FROZEN', '暂缓期成员名单已冻结，请先恢复（resume）后再调整');
     }
+  }
+
+  // [#252 R2a·矩阵 2.5] 名单冻结的两个线上异常判据标志（只读，须在 sysBeginImmediate 事务内、已重读 sys_issues 行之后调用）。
+  //   ① hasOpenFault：本单有未结束异常轮（outcome IS NULL；部分唯一索引保证至多 1 条，这里只问有没有）。
+  //   ② lastHoldFromOnlineFault：仅当 status === '已暂缓' 时查——本单**最近一次暂缓流水**的 from_status 是线上异常。
+  //      「最近一次」= HOLD_ANCHOR_EVENT_WHERE_SQL（overdue-hold.js，与恢复取暂缓前状态的原查询同源）下 id 最大的一条，
+  //      **不**加「锚点 = 最近一次状态变化」条件、**不**排除自动暂缓事件（方案 F8）；非已暂缓一律 false。
+  //   返回值两个键都是严格布尔，供 assertRosterNotFrozen 的 fail-closed 形态检查。
+  async function readOnlineFaultFreezeFlagsInTxn(issueId, status) {
+    const openRow = await dbGetAsync(
+      'SELECT 1 AS hit FROM sys_issue_online_faults WHERE issue_id = ? AND outcome IS NULL LIMIT 1',
+      [issueId]
+    );
+    let lastHoldFromOnlineFault = false;
+    if (status === '已暂缓') {
+      const holdRow = await dbGetAsync(
+        `SELECT from_status FROM sys_issue_timeline WHERE issue_id = ? AND ${OH.HOLD_ANCHOR_EVENT_WHERE_SQL} ORDER BY id DESC LIMIT 1`,
+        [issueId]
+      );
+      lastHoldFromOnlineFault = !!holdRow && holdRow.from_status === ONLINE_FAULT_STATUS;
+    }
+    return { hasOpenFault: !!openRow, lastHoldFromOnlineFault };
   }
 
   // 协调人判定（附录B：协调人=对接人∪admin）。
@@ -3858,7 +4152,11 @@ module.exports = (deps) => {
   //   误读为"已通知/已读"。判定基准=assigned_to 实际变化（含变为 NULL，例如零在册），而非"是否发生过换人操作"
   //   ——与 91 号审 M5（reassign 通知判定改"代表真实变化"）同一口径；建单 path A 场景（新单五列本就是 CREATE
   //   default 'not_sent'/NULL）重置无害，不特判 CREATE 调用点（避免维护第二条判断路径，成本可控）。
-  async function electRepresentative(issueId) {
+  //   [#252 R2c·方案 v1.6 §4.6「选代表」] 可选第 2 参 `{ preferUserIds }`：只有线上异常「开始修复」的零人代办传——
+  //   传入非空数组时，先从「集合 ∩ 在册行」里取 user_id 最小者当选（activeRows 已按 user_id ASC），交集为空才回到下面的原规则 ①②③。
+  //   原因：零人代办时停用的原负责人还在册，规则 ①（现任仍在册就保留）会把一个不可操作的人继续留作代表。
+  //   其余 10 个调用点不传第 2 参、行为不变。
+  async function electRepresentative(issueId, { preferUserIds } = {}) {
     const issue = await dbGetAsync('SELECT assigned_to, assigned_at FROM sys_issues WHERE id = ?', [issueId]);
     const prevAssignedTo = (issue && issue.assigned_to !== null && issue.assigned_to !== undefined) ? Number(issue.assigned_to) : null;
     const activeRows = await dbAllAsync(
@@ -3866,7 +4164,11 @@ module.exports = (deps) => {
       [issueId]
     );
     let winner = null;
-    if (issue && issue.assigned_to !== null && issue.assigned_to !== undefined) {
+    if (Array.isArray(preferUserIds) && preferUserIds.length > 0) {
+      const preferSet = new Set(preferUserIds.map(Number));
+      winner = activeRows.find(r => preferSet.has(Number(r.user_id))) || null;                  // ⓪ 偏好集合 ∩ 在册行里 user_id 最小者（仅零人代办传入）
+    }
+    if (!winner && issue && issue.assigned_to !== null && issue.assigned_to !== undefined) {
       winner = activeRows.find(r => Number(r.user_id) === Number(issue.assigned_to)) || null;   // ① 现任仍在册
     }
     if (!winner) winner = activeRows.find(r => r.dev_status === 'pending') || null;              // ② 在册 pending 最小 user_id
@@ -3902,6 +4204,199 @@ module.exports = (deps) => {
       await dbRunAsync(`UPDATE sys_issues SET assigned_to = NULL, assigned_to_name = NULL, assigned_at = NULL${notifyResetSql} WHERE id = ?`, [issueId]);
     }
     return winner ? { userId: winner.user_id, userName: winner.user_name } : null;
+  }
+
+  // [#252 R2a·方案 v1.6 §4.6「写法」·矩阵 2.2] 开新一轮时的花名册重建段——原 sysIssueTransition 内
+  //   `if (action === 'return' || action === 'reopen')` 块里的重建部分，**逐字搬出，行为不变**，供通用引擎
+  //   （return / reopen，本批）与后续线上异常「开始修复」专用事务（R2c 再加 trigger 分支）共用，不另写第二份。
+  //   调用方须已在 sysBeginImmediate 事务内；本函数不开事务、不取互斥、不选代表。
+  //   ⚠️ **选代表归调用方**（方案 F2）：本函数只返回实际重建数 rebuiltCount，调用方 `rebuiltCount > 0` 才调
+  //   electRepresentative——零重建（全部成员被 ⓪ 跳过 / 无完成态成员）时花名册一行未动，调用是纯多余。
+  //   ⚠️ 新一轮 round_no 由调用方算好传入（引擎里 `const newRoundNo = computeDevRoundNo(row) + 1;` 逐字保留，
+  //   verify-sys-round-no-static.js 按该声明名绑定且全文件只许一处）；本函数只做形态断言，不对计数列做任何运算。
+  async function rebuildDevRosterForNewRoundInTxn(opts) {
+    if (!opts || typeof opts !== 'object') {
+      throw new SysTransitionError(500, 'REBUILD_ARGS_INVARIANT', '重建花名册入参缺失（需 { issueId, roundNo, trigger, actor }）——内部不变量被破坏');
+    }
+    const { issueId, roundNo, trigger, actor } = opts;
+    if (trigger !== 'return' && trigger !== 'reopen' && trigger !== 'online_fault_fix') {
+      throw new SysTransitionError(500, 'REBUILD_TRIGGER_INVARIANT', `重建花名册的触发动作非法：${JSON.stringify(trigger)}（本函数只接受 return / reopen / online_fault_fix）——内部不变量被破坏`);
+    }
+    if (!Number.isInteger(issueId) || issueId < 1) {
+      throw new SysTransitionError(500, 'REBUILD_ARGS_INVARIANT', `${trigger} 重开一轮失败：issueId 须为正整数，实得 ${JSON.stringify(issueId)}——内部不变量被破坏`);
+    }
+    if (!actor || typeof actor !== 'object' || !Number.isInteger(actor.id) || actor.id < 1) {
+      throw new SysTransitionError(500, 'REBUILD_ARGS_INVARIANT', `${trigger} 重开一轮失败：actor 缺少正整数 id——内部不变量被破坏`);
+    }
+    assertValidRoundNo(roundNo, `rebuild ${trigger} 自动重开一轮`);
+    // [#252 R2c·方案 v1.6 §4.6 / 634 M-3] online_fault_fix 是第三个触发动作：必须带锁内确认的异常轮（faultId / faultSeq，正整数）
+    //   和重建计划 plan（OFR.planOnlineFaultRebuild 的成功结果），逐人处理表（规则 1-5）整段在下面的专用函数里；
+    //   return / reopen 带了这三个键中的任何一个（防误用）一律 500，**旧行为原样保留**——下面从 finishedRows 起的逻辑一个字没动。
+    //   专用函数是另起的函数声明，不在本函数体内复制账号判断（账号口径来自计划，计划只经 OFR.isOperableAccount 判定）。
+    if (trigger === 'online_fault_fix') {
+      const { faultId, faultSeq, plan } = opts;
+      if (!Number.isInteger(faultId) || faultId < 1 || !Number.isInteger(faultSeq) || faultSeq < 1 || !plan || typeof plan !== 'object') {
+        throw new SysTransitionError(500, 'REBUILD_ARGS_INVARIANT', `${trigger} 重开一轮失败：须带 faultId / faultSeq（正整数）与 plan（重建计划）——内部不变量被破坏`);
+      }
+      return rebuildDevRosterForOnlineFaultFixInTxn({ issueId, roundNo, actor, faultId, faultSeq, plan });
+    }
+    if ('faultId' in opts || 'faultSeq' in opts || 'plan' in opts) {
+      throw new SysTransitionError(500, 'REBUILD_ARGS_INVARIANT', `${trigger} 重开一轮失败：不接受 faultId / faultSeq / plan（只有 online_fault_fix 用）——内部不变量被破坏`);
+    }
+    // [验收打回/重开自动重开一轮·2026-08-12 用户拍板] return/reopen 对完成态成员执行 remove + re-add。
+    //   ⚠️ **不是**照搬 liaison_test_return 的原地重置——那样会打破 §1 不变量1「完成态不回 pending」
+    //   （B4b）。该不变量不是历史包袱，是分轮留痕的前提：`bug_cause_records`/`noCodeRecords`/
+    //   `workNoteRows` 都按 **MAX(id) per dev_assignee_id** 取"该实例最近一次提交事件"，其无损性恰恰
+    //   依赖"dev_status CAS 单向 ⇒ 同一实例至多一条 submit/no_code 事件"。原地把 code_submitted 改回
+    //   pending 就等于放开「同实例重复提交」，第二轮事件的 id 更大 ⇒ **第一轮的 bug 产生原因/无代码说明
+    //   被静默丢弃**。故本实现走系统自己认定的"标准重置路径 remove+re-add"，旧实例连同其 dev_status 与
+    //   全部留痕原样封存，新实例开新一轮。
+    //   ⚠️ **顺序与 reassign 的"先插新再移旧"相反**：那里 toAdd/toRemove 是不同的人，本处是同一个人，
+    //   受 partial unique index `idx_sys_dev_assignee_active (issue_id,user_id) WHERE removed_at IS NULL`
+    //   约束，必须先软删旧行让出在册位、再插新行，颠倒即撞唯一约束。
+    //   ⚠️ 逐状态口径与 liaison_test_return 一致：只处理 code_submitted/no_code；excused 不动（豁免
+    //   语义不因打回被拉回队列）；pending 不动（本就能提交，重开会白白丢掉其既有实例 id 与关联事件）。
+    //   ⚠️ 不复用 addOrReaddMembers：该 helper 会查 users 表并对「用户不存在 / 已降为 viewer」抛 400——
+    //   那是 admin 主动加人时的正确行为，但本处是**打回的自动连带动作**，开发账号事后被停用/降权不应
+    //   反过来让 admin 打不回单子。user_name 改为"能重算就重算、否则沿用旧行快照"，不引入任何失败面。
+    //   （既有先例：reassign 同样因"语义不同不该硬复用"而内联，见 reassign 端点注释。）
+    const finishedRows = await dbAllAsync(
+      `SELECT id, user_id, user_name FROM sys_issue_dev_assignees
+        WHERE issue_id = ? AND removed_at IS NULL AND dev_status IN ('code_submitted', 'no_code')
+        ORDER BY id ASC`,
+      [issueId]
+    );
+    let rebuiltCount = 0;
+    for (const oldRow of finishedRows) {
+      // ⓪ 账号资格前置判定（codex 343 HIGH-1 收口）——**必须在软删之前**，否则会出现"软删了却没
+      //   新建"⇒ 成员凭空消失。判据逐字照抄本文件既有同款场景（`!u || status!=='active' ||
+      //   role==='viewer'` → 跳过并记录），不自创口径。
+      //   ⚠️ 为什么"跳过"而不是"照旧 re-add"：无条件 re-add 会给已停用/已降为 viewer 的账号造出一个
+      //   **不可行动的 pending 成员**——他在前端看不到提交按钮、后端也不放行，死锁只是从「无 pending」
+      //   换形态成「有 pending 但没人能动」，反而更难诊断（codex 343 HIGH-1 原话）。
+      //   ⚠️ 为什么不整体报错阻断打回：账号事后被停用/降权是人事侧的正常变动，不应反过来让 admin
+      //   打不回单子。跳过的成员保持完成态在册（数据不动），admin 可用改派把单子交给在岗的人——
+      //   这条路本来就存在，且此时死锁的真实根因是"人已不可用"而非本机制。
+      const u = await dbGetAsync('SELECT display_name, username, role, status FROM users WHERE id = ?', [oldRow.user_id]);
+      if (!u || u.status !== 'active' || u.role === 'viewer') {
+        logger.warn(`[系统迭代] ${trigger} 重开一轮跳过不可参与账号：issue=${issueId} user_id=${oldRow.user_id}(${oldRow.user_name}) ` +
+          `原因=${!u ? '用户不存在' : (u.status !== 'active' ? `账号状态 ${u.status}` : '角色为 viewer')}；` +
+          `该成员保持完成态在册，如需继续开发请改派给在岗成员`);
+        continue;
+      }
+      // ① 软删旧实例——状态机三件套（双条件守卫含 removed_at IS NULL + changes===1 + 失败阻断）。
+      //   刻意**不动** dev_status：旧实例必须保持 code_submitted/no_code，这正是 B4b 与分轮留痕的载体。
+      const rmUpd = await dbRunAsync(
+        `UPDATE sys_issue_dev_assignees SET removed_at = datetime('now','localtime')
+          WHERE id = ? AND issue_id = ? AND removed_at IS NULL`,
+        [oldRow.id, issueId]
+      );
+      if (!rmUpd || rmUpd.changes !== 1) {
+        throw new SysTransitionError(409, 'GATE_INVARIANT',
+          `${trigger} 重开一轮失败：旧实例(id=${oldRow.id})软删异常（changes=${rmUpd && rmUpd.changes}）`);
+      }
+      // ② 插新 pending 实例（同一 user_id 的新一轮）。user_name 取 ⓪ 已查到的行重算，回退旧快照。
+      const userName = u.display_name || u.username || oldRow.user_name;
+      const insRes = await dbRunAsync(
+        `INSERT INTO sys_issue_dev_assignees (issue_id, user_id, user_name, is_primary, dev_status, round_no) VALUES (?, ?, ?, 0, 'pending', ?)`,
+        [issueId, oldRow.user_id, userName, roundNo]
+      );
+      // action='re-add' 是 DDL CHECK 既有枚举，语义正是"曾有历史行的同一人重新入册"。
+      //   ⚠️ 旧实例 id 走 **payload** 而非 relatedDevAssigneeId：恒真探针 P10 是**双向**约束
+      //   （supersede-excuse ⇒ related 必非空；其它 action ⇒ 必空，见 lib/sys-multidev-probes.js）。
+      //   本处初版挂了 related，被 S10n 的 P10 当场判红——related 是 supersede-excuse 的专属链路字段，
+      //   不是通用"关联实例"槽。放宽 P10 会削弱一条恒真不变量去迁就一个新场景，不划算；payload 同样
+      //   能让"新一轮承接自哪个旧实例"可追，且不动任何既有约束。
+      await insertDevEvent({
+        issueId, devAssigneeId: insRes.lastID,
+        action: 're-add', reason: `${trigger === 'return' ? '验收打回' : '重开'}自动重开一轮`,
+        operatorId: actor.id,
+        payload: { superseded_dev_assignee_id: oldRow.id, trigger },
+      });
+      rebuiltCount++;
+    }
+    // [#252 R2c] 返回值三字段：return / reopen 后两项恒为空数组（旧调用方只读 rebuiltCount，不受影响）
+    return { rebuiltCount, withdrawnStatementIds: [], noCodeMembers: [] };
+  }
+
+  // [#252 R2c·方案 v1.6 §4.6 逐人处理表] online_fault_fix 的花名册重建——**严格按计划执行**，不自己判断资格 / 表态：
+  //   计划（OFR.planOnlineFaultRebuild）已按「1 excused 不动 / 2 账号不可操作跳过 / 3 触发人 / 4 本轮有未撤回表态的他人 / 5 其余」分好动作：
+  //     keep_excused、skip_inoperable → 原实例与原完成态、原表态一字不动（continue，不进任何写）；
+  //     rebuild_pending → 软删旧实例、新建 pending；rebuild_no_code → 软删旧实例、新建 no_code（resolved_at = 当时、no_code_reason = 计划里的「线上异常第 N 轮表态：<说明>」）。
+  //   规则 3 的触发人若本轮有未撤回表态，在这里（本函数内）同事务撤回：withdrawn_at / withdrawn_reason = OFR.ONLINE_FAULT_FIX_WITHDRAW_REASON，
+  //   原表态行保留；被撤回的表态 id 进返回值，由调用方写进开始修复那条履历的 payload（撤回不另立时间线事件，方案 §9）。
+  //   旧实例用库值复核（须仍在册、确属本单本人、dev_status 为 code_submitted / no_code）：已上线要求全员完成（探针 P15），出现 pending 说明数据与计划不一致 → 409，不静默跳过。
+  //   所有 dbRunAsync 的 SQL 都是静态字面量（规则脚本 [O0aa] 硬门：不拼接、不传变量；上面的 rebuildDevRosterForNewRoundInTxn 同样受该门约束）。
+  //   调用方须已在事务内；本函数不开事务、不取互斥、不选代表（选代表归调用方，同 return / reopen）。
+  async function rebuildDevRosterForOnlineFaultFixInTxn({ issueId, roundNo, actor, faultId, faultSeq, plan }) {
+    if (plan.ok !== true || !Array.isArray(plan.dispositions) || plan.faultSeq !== faultSeq) {
+      throw new SysTransitionError(500, 'REBUILD_ARGS_INVARIANT', 'online_fault_fix 重建失败：plan 不是本轮（faultSeq）的成功计划——内部不变量被破坏');
+    }
+    const eventReason = `线上异常第${faultSeq}轮开始修复`;
+    let rebuiltCount = 0;
+    const withdrawnStatementIds = [];
+    const noCodeMembers = [];
+    for (const d of plan.dispositions) {
+      if (d.action === 'keep_excused' || d.action === 'skip_inoperable') continue;
+      if (d.action !== 'rebuild_pending' && d.action !== 'rebuild_no_code') {
+        throw new SysTransitionError(500, 'REBUILD_ARGS_INVARIANT', `online_fault_fix 重建失败：计划里的动作非法 ${JSON.stringify(d.action)}——内部不变量被破坏`);
+      }
+      const oldRow = await dbGetAsync(
+        `SELECT id, user_id, user_name, dev_status FROM sys_issue_dev_assignees WHERE id = ? AND issue_id = ? AND removed_at IS NULL`,
+        [d.memberId, issueId]);
+      if (!oldRow || Number(oldRow.user_id) !== d.userId || (oldRow.dev_status !== 'code_submitted' && oldRow.dev_status !== 'no_code')) {
+        throw new SysTransitionError(409, 'ONLINE_FAULT_ROSTER_INVALID', '开发名单存在待定成员或成员已变化，请联系管理员核查');
+      }
+      const u = await dbGetAsync('SELECT display_name, username FROM users WHERE id = ?', [oldRow.user_id]);
+      const userName = (u && (u.display_name || u.username)) || oldRow.user_name;
+      const rmUpd = await dbRunAsync(
+        `UPDATE sys_issue_dev_assignees SET removed_at = datetime('now','localtime')
+          WHERE id = ? AND removed_at IS NULL AND issue_id = ?`,
+        [oldRow.id, issueId]);
+      if (!rmUpd || rmUpd.changes !== 1) {
+        throw new SysTransitionError(409, 'GATE_INVARIANT', `online_fault_fix 重建失败：旧实例(id=${oldRow.id})软删异常（changes=${rmUpd && rmUpd.changes}）`);
+      }
+      let insRes;
+      if (d.action === 'rebuild_no_code') {
+        insRes = await dbRunAsync(
+          `INSERT INTO sys_issue_dev_assignees (issue_id, user_id, user_name, is_primary, dev_status, round_no, resolved_at, no_code_reason)
+           VALUES (?, ?, ?, 0, 'no_code', ?, datetime('now','localtime'), ?)`,
+          [issueId, oldRow.user_id, userName, roundNo, d.noCodeReason]);
+        noCodeMembers.push({ dev_assignee_id: insRes.lastID, user_id: oldRow.user_id, user_name: userName });
+      } else {
+        insRes = await dbRunAsync(
+          `INSERT INTO sys_issue_dev_assignees (issue_id, user_id, user_name, is_primary, dev_status, round_no) VALUES (?, ?, ?, 0, 'pending', ?)`,
+          [issueId, oldRow.user_id, userName, roundNo]);
+      }
+      for (const stmtId of d.withdrawStatementIds) {
+        const wd = await dbRunAsync(
+          `UPDATE sys_issue_online_fault_statements SET withdrawn_at = datetime('now','localtime'), withdrawn_reason = ?
+            WHERE id = ? AND fault_id = ? AND user_id = ? AND withdrawn_at IS NULL`,
+          [OFR.ONLINE_FAULT_FIX_WITHDRAW_REASON, stmtId, faultId, d.userId]);
+        if (!wd || wd.changes !== 1) {
+          throw new SysTransitionError(409, 'GATE_INVARIANT', `online_fault_fix 重建失败：表态(id=${stmtId})撤回异常（changes=${wd && wd.changes}）`);
+        }
+        withdrawnStatementIds.push(stmtId);
+      }
+      await insertDevEvent({
+        issueId, devAssigneeId: insRes.lastID,
+        action: 're-add', reason: eventReason,
+        operatorId: actor.id,
+        payload: { superseded_dev_assignee_id: oldRow.id, trigger: 'online_fault_fix', fault_id: faultId, seq: faultSeq, dev_status: d.action === 'rebuild_no_code' ? 'no_code' : 'pending' },
+      });
+      // [R2c 修复批 1·HIGH-1] 转成 no_code 的新实例必须带一条 no_code 事件：撤回提交端点（WITHDRAW_NO_SUBMIT_EVENT）与修正端点都按
+      //   「完成态实例必有 submit/no_code 事件」取最新一条做令牌 / 比对，缺了就撤不回、改不了。系统代写：payload 只含 mode / no_code_reason /
+      //   via / fault_id / seq，**不写** self_tested / test_env_deployed（那两个 true 是提交人本人勾选确认，系统代写不得伪造）。
+      if (d.action === 'rebuild_no_code') {
+        await insertDevEvent({
+          issueId, devAssigneeId: insRes.lastID,
+          action: 'no_code', operatorId: actor.id,
+          payload: { mode: 'no_code', no_code_reason: d.noCodeReason, via: 'online_fault_fix', fault_id: faultId, seq: faultSeq },
+        });
+      }
+      rebuiltCount++;
+    }
+    return { rebuiltCount, withdrawnStatementIds, noCodeMembers };
   }
 
   // [codex 98 号 HIGH 回填] GATE 纵深：DEV→VERIFY 候选命中"全员完成态"后仍需资格过滤——dev_estimated_at
@@ -4558,13 +5053,18 @@ module.exports = (deps) => {
   //   §4.4"新建 pending 实例"与 supersede §4.2"INSERT 新 pending"同一原则，防"复活时忘记重置 dev_status 等
   //   字段"的整类 bug）；该 user_id 此前从未出现过→action='add'；曾有历史行（必是软删）→action='re-add'。
   //   调用方须已在事务内（sysBeginImmediate 已开）。返回 { added:[dev_assignee_id,...], skipped:[user_id,...] }。
-  //   [D 组件①] roundNo：调用方传入的"当前轮次"（issue 的 return_count+reopen_count+1，调用方已在同
-  //   事务内查过 sys_issues 行），本函数内不重复查询——同一事务内 issue 行的这两列在本函数执行期间不会
+  //   [D 组件①] roundNo：调用方传入的"当前轮次"（issue 的三列轮次，见 computeDevRoundNo，调用方已在同
+  //   事务内查过 sys_issues 行），本函数内不重复查询——同一事务内 issue 行的这三列在本函数执行期间不会
   //   变化（本函数不改 sys_issues），调用方一次算好传入即可。
-  async function addOrReaddMembers(issueId, userIds, actorId, roundNo) {
+  //   [#252 R2c·方案 v1.6 §4.6 零人代办] 可选第 5 参 reason（非空字符串）：写进每条 add / re-add 成员事件的 reason 列；
+  //   不传 = 事件不带原因（现有唯一调用点 dev-assignees POST 不传，行为不变）。传了但不是非空字符串 → 500（编程错误，不静默丢弃）。
+  async function addOrReaddMembers(issueId, userIds, actorId, roundNo, reason) {
     // [D 组件①·SD2 三轮插入批 M2a] 入口断言——调用方现算好传入，这里不重算只验（防调用方未来新增
     //   调用点时传错/漏算，或算式本身因脏数据产出非法值，在写库前拦下而不是让 round_no 悄悄落一个坏值）。
     assertValidRoundNo(roundNo, 'addOrReaddMembers 入口');
+    if (reason !== undefined && (typeof reason !== 'string' || !reason.trim())) {
+      throw new SysTransitionError(500, 'ADD_MEMBERS_REASON_INVARIANT', 'addOrReaddMembers 的 reason 须为非空字符串或不传——内部不变量被破坏');
+    }
     const rawList = Array.isArray(userIds) ? userIds : [];
     if (rawList.length === 0) throw new SysTransitionError(400, 'VALIDATION', 'user_ids 不能为空');
     // L1（91 号审）：逐项 parsePositiveId 严格校验，任一非法（非正整数/字符串/小数/0/负数）整请求 400 零副作用——
@@ -4595,7 +5095,7 @@ module.exports = (deps) => {
       );
       const daId = result.lastID;
       const action = everSeenUserIds.has(uid) ? 're-add' : 'add';
-      await insertDevEvent({ issueId, devAssigneeId: daId, action, operatorId: actorId });
+      await insertDevEvent({ issueId, devAssigneeId: daId, action, reason, operatorId: actorId });
       added.push(daId);
       addedUserIds.push(uid);
     }
@@ -4910,8 +5410,9 @@ module.exports = (deps) => {
   //   【不信任调用方快照】本函数自己重新 SELECT 六列现值（同 attemptFastReleaseFlipInTxn"禁传入调用方
   //   预计算的计数/快照"同款精神）——即便调用方已经判过一次残留∧过期，仍在这里独立复核，事务串行下
   //   两次判定理论必然一致，但不因"理论一致"就省略这层复核（同本文件其余纵深防御范式）。
+  //   [#252 R2c] 末尾新增 'online_fault_fix'：线上异常「开始修复」是第六个授权终结事件（方案 v1.6 §4.7，已过期支调本内核）。
   const FAST_RELEASE_EXPIRY_TRIGGERS = ['submit_gate', 'exec_confirm', 'roster_add', 'roster_remove',
-    'event_five', 'revoke', 'reauthorize', 'batch_publish', 'submit_withdraw', 'sweep'];
+    'event_five', 'revoke', 'reauthorize', 'batch_publish', 'submit_withdraw', 'sweep', 'online_fault_fix'];
   async function terminateExpiredFastReleaseAuthInTxn(issueId, actor, trigger, nowStr) {
     if (!FAST_RELEASE_EXPIRY_TRIGGERS.includes(trigger)) {
       throw new Error(`terminateExpiredFastReleaseAuthInTxn: 未知 trigger="${trigger}"（调用方传参错误，非业务态）`);
@@ -5639,10 +6140,64 @@ module.exports = (deps) => {
   // 受理排期改造 §4.2/§B：删「待评估/已排期」→「待指派」。活跃态并集 = 变更流 + bug + config 各自 hold.from
   //   （与 overdue_hold.from 的待验证 / 待上线）的并集——已上线/已关闭=终态，旁路态/INTAKE 不在内。bug 的
   //   「处理中」、config 的「待处理」分别在 S2、S1a 补入（此前漏列导致 RESUME_TARGET_INVALID，见原端点注释）。
-  const RESUME_ACTIVE_STATES = ['待指派', '开发中', '待验证', '待上线', '处理中', '待处理'];
-  async function resolveResumeTargetInTxn(row, holdSource, degrade) {
+  // [#252 R2d·方案 §5.2 F9] 补「线上异常」：异常来源的暂缓恢复回线上异常（四类 hold.from 已含）；线上异常属 ONLINE_FAULT 族、
+  //   不是 VERIFY / RELEASE 族，下方降级块不触发。
+  const RESUME_ACTIVE_STATES = ['待指派', '开发中', '待验证', '待上线', '处理中', '待处理', '线上异常'];
+  // [#252 R2d·方案 §4.4 / §5.2] 作废 / 暂缓 / 恢复三条路径共用的 fault_id 解析（可省略的那一类，对照 R2b 三端点的必填解析）：
+  //   只有键不存在（undefined）算未带（方案 :411：前端省略这个键、不提交空值）；null、空串及其他非正整数一律 400（与 parseOnlineFaultFaultId 同一个解析、
+  //   同一个 400 码 VALIDATION），合法的解析成 number 再往下比对。
+  function parseOptionalFaultId(payload) {
+    const raw = payload ? payload.fault_id : undefined;
+    if (raw === undefined) return { provided: false, faultId: null };
+    const n = parseOnlineFaultFaultId(raw);
+    if (!n) throw new SysTransitionError(400, 'VALIDATION', 'fault_id 须为正整数');
+    return { provided: true, faultId: n };
+  }
+  // 作废 / 暂缓的轮次绑定（方案 §4.4 :116-120，F12）：锁内查本单未结束轮；有 → 请求必须带 fault_id 且相等；无 → 请求不得带。
+  //   不符一律 409 ONLINE_FAULT_ROUND_STALE。只在引擎权限段与 bug 暂缓操作人检查之后、case 'void' / 'hold' 开头调用（不向无权者泄露状态）。
+  //   返回查到的未结束轮（无则 null），作废用同一个值在主 UPDATE 之后结案，不重查。
+  //   [645 M-1] 暂缓专用的 fail-closed：holdFromStatus（锁内 row.status）传「线上异常」且查不到未结束轮 = 脏态（主状态与异常轮不一致），
+  //   暂缓后恢复只会撞 D1 冲突；这里直接 409 ONLINE_FAULT_HOLD_STATE_CONFLICT（与恢复 D1 同码），不暂缓。作废不传该参数（管理员处置脏单的出口）。
+  //   复用上面已查到的 open，不新增查询。
+  //   [646 M-1] 暂缓分支双向一致检查（holdFromStatus 只有 hold 传）：② 反向脏态——有未结束轮、但主状态不是线上异常（如开发中挂着未结束轮）→
+  //   同样 409 HOLD_STATE_CONFLICT + warn，且先于 fault_id 核对（带对 fault_id 也拦）。作废不传该参数，不拦（作废是出口，会结案该轮）。
+  async function checkVoidHoldRoundInTxn(issueId, payload, holdFromStatus) {
+    const f = parseOptionalFaultId(payload);
+    const open = await dbGetAsync(`SELECT id, seq FROM sys_issue_online_faults WHERE issue_id = ? AND outcome IS NULL`, [issueId]);
+    if (!open && holdFromStatus === ONLINE_FAULT_STATUS) {
+      logger.warn(`[系统迭代] 暂缓线上异常单失败：单 #${issueId} 主状态为线上异常，但没有未结束异常轮（脏态）`);
+      throw onlineFaultHoldConflict('hold');
+    }
+    if (open && holdFromStatus !== undefined && holdFromStatus !== ONLINE_FAULT_STATUS) {
+      logger.warn(`[系统迭代] 暂缓单失败：单 #${issueId} 主状态为「${holdFromStatus}」，但有未结束异常轮 #${open.id}（反向脏态）`);
+      throw onlineFaultHoldConflict('hold');
+    }
+    if (open) {
+      if (!f.provided || f.faultId !== open.id) throw onlineFaultStale();
+    } else if (f.provided) {
+      throw onlineFaultStale();
+    }
+    return open || null;
+  }
+  //   action：'hold'（暂缓路径）/ 'resume'（恢复路径），码相同、提示语各自对应动作；必须显式传，缺省或其他值 → 抛错（防调用点漏传）。
+  function onlineFaultHoldConflict(action) {
+    if (action === 'hold') return new SysTransitionError(409, 'ONLINE_FAULT_HOLD_STATE_CONFLICT', '线上异常记录与本单状态不一致，无法暂缓，请联系平台管理员核查');
+    if (action === 'resume') return new SysTransitionError(409, 'ONLINE_FAULT_HOLD_STATE_CONFLICT', '线上异常记录与暂缓记录不一致，无法恢复，请联系平台管理员核查');
+    throw new Error(`onlineFaultHoldConflict 的 action 只能是 hold / resume，收到 ${JSON.stringify(action)}`);
+  }
+  async function resolveResumeTargetInTxn(row, holdSource, degrade, payload) {
     if (!holdSource || holdSource.reason === 'read_error') {
       throw new SysTransitionError(500, 'RESUME_SOURCE_READ_FAILED', '读取暂缓记录失败，未恢复，请稍后重试');
+    }
+    // [#252 R2d·方案 §5.2 F7] 只新增这一个查询：本单未结束异常轮（来源①）。来源②只用传入的 holdSource，不另查暂缓锚点。
+    //   权限已在引擎 [resume 权限段] 先判过，下面的新错误码只有有权恢复的人看得到。
+    const openRound = await dbGetAsync(`SELECT id FROM sys_issue_online_faults WHERE issue_id = ? AND outcome IS NULL`, [row.id]);
+    // D1：有未结束轮、但暂缓记录证明不了来自线上异常（锚点缺失 / 取不到暂缓前状态 / 锚点错轮）→ 冲突码，先于下面原有的两个码；
+    //   没有未结束轮时这三种情况照旧报原有两码。
+    if (openRound && (holdSource.reason === 'no_anchor' || holdSource.reason === 'empty_prior'
+        || holdSource.reason === 'anchor_mismatch' || !holdSource.anchor)) {
+      logger.warn(`[系统迭代] 恢复线上异常来源暂缓失败：单 #${row.id} 有未结束异常轮 #${openRound.id}，但暂缓记录证明不了来源（reason=${holdSource.reason}）`);
+      throw onlineFaultHoldConflict('resume');
     }
     if (holdSource.reason === 'no_anchor' || holdSource.reason === 'empty_prior') {
       throw new SysTransitionError(409, 'RESUME_NO_PRIOR_STATUS', '无法定位暂缓前状态（timeline 缺暂缓事件）');
@@ -5651,6 +6206,23 @@ module.exports = (deps) => {
     //   「无锚点」分支 fail-closed，不恢复。
     if (holdSource.reason === 'anchor_mismatch' || !holdSource.anchor) {
       throw new SysTransitionError(409, 'RESUME_HOLD_ANCHOR_MISMATCH', '暂缓记录异常，无法确定恢复目标，请联系平台管理员核查');
+    }
+    // 双源一致：来源① 有未结束轮、来源② 锚点的暂缓前状态是线上异常，两者必须同真同假，否则 409 冲突（同时覆盖 P19「异常来源暂缓仍在、
+    //   未结束轮已丢」）。日志记单号、未结束轮 fault_id（有的话）、锚点 id。
+    const anchorFromOnlineFault = holdSource.anchor.fromStatus === ONLINE_FAULT_STATUS;
+    if (!!openRound !== anchorFromOnlineFault) {
+      logger.warn(`[系统迭代] 恢复线上异常来源暂缓失败：单 #${row.id} 未结束异常轮 ${openRound ? '#' + openRound.id : '无'}，暂缓锚点 #${holdSource.anchor.id} 的暂缓前状态=${holdSource.anchor.fromStatus}，两个来源不一致`);
+      throw onlineFaultHoldConflict('resume');
+    }
+    // 轮次核对（两个分支都做，614 H-2）：有未结束轮 → 请求 fault_id 必须严格等于它；没有 → 请求不得带 fault_id。不符 409 ROUND_STALE。
+    //   fault_id 解析放在这里（权限之后）：格式非法 400 VALIDATION。同一轮暂缓两次、旧页面带同一 fault_id 恢复照常成功。
+    {
+      const f = parseOptionalFaultId(payload);
+      if (openRound) {
+        if (!f.provided || f.faultId !== openRound.id) throw onlineFaultStale();
+      } else if (f.provided) {
+        throw onlineFaultStale();
+      }
     }
     let target = holdSource.anchor.fromStatus;
     // C10 末次审 #2（codex149）：存量兼容——历史 hold 流水的旧态「待评估/已排期」映射为「待指派」（C1 迁移只改
@@ -5661,6 +6233,16 @@ module.exports = (deps) => {
     if (!RESUME_ACTIVE_STATES.includes(target) || !(T.ALLOWED_STATUSES[row.type] || []).includes(target)
         || !sourceT || !Array.isArray(sourceT.from) || !sourceT.from.includes(target)) {
       throw new SysTransitionError(409, 'RESUME_TARGET_INVALID', `暂缓前状态「${target}」非合法活跃态，不可恢复`);
+    }
+    // [#252 R2d·方案 :234 追加] 恢复到线上异常的花名册自检：三项集合校验之后、锁内现读在册行（removed_at IS NULL）——
+    //   在册 ≥ 1 且无「待定」成员，否则 409 ONLINE_FAULT_ROSTER_INVALID（与 R2b 登记端点同码）。暂缓窗口内花名册可能被改动；
+    //   guard 的进族门禁（enteringOnlineFault，400 GATE_INVARIANT）保留为第二道防线，本检查是第一道、报业务码。
+    if (target === ONLINE_FAULT_STATUS) {
+      const ofRosterRows = await dbAllAsync(`SELECT dev_status FROM sys_issue_dev_assignees WHERE issue_id = ? AND removed_at IS NULL`, [row.id]);
+      const ofRoster = analyzeRosterForGate(ofRosterRows);
+      if (ofRoster.activeCount < 1 || ofRoster.pendingCount > 0) {
+        throw new SysTransitionError(409, 'ONLINE_FAULT_ROSTER_INVALID', '开发名单不满足线上异常条件（无在册开发人员或仍有待定成员），请先由管理员处理开发名单');
+      }
     }
     // [codex C3 对抗审 HIGH-A 回填] 降级回 DEV 族——暂缓窗口内成员换血/移除完成态成员后，若仍机械恢复到暂缓前
     //   的 VERIFY/RELEASE 态，会被 [2b] 进族门禁（在册≥1∧全完成）永久拒绝。目标∈VERIFY/RELEASE 族且 roster
@@ -5712,7 +6294,7 @@ module.exports = (deps) => {
       // R-6：事务内读 DB 真实状态作为 fromStatus（+ 权限/闸门用列）。
       const row = await dbGetAsync(
         `SELECT id, type, status, assigned_to, assigned_to_name, created_by, dev_estimated_at,
-                first_submitted_at, reopen_count, return_count, origin_issue_id,
+                first_submitted_at, reopen_count, return_count, fault_fix_count, origin_issue_id,
                 needs_feasibility, feasibility_conclusion, feasibility_requirement_confirm,
                 feasibility_risk, blocked, release_id, needs_release, gate_deferred_at,
                 intake_required,
@@ -5854,7 +6436,7 @@ module.exports = (deps) => {
       if (action === 'resume') {
         // [超期自动暂缓 §六第 2、4 点] 恢复目标由引擎按锁内那一次来源判定解析（原恢复端点的动态目标回调已并入
         //   resolveResumeTargetInTxn，不再另查锚点），按来源分开校验目标集合。
-        toStatus = await resolveResumeTargetInTxn(row, resumeHoldSource, resumeDegrade);
+        toStatus = await resolveResumeTargetInTxn(row, resumeHoldSource, resumeDegrade, payload);
       } else if (action !== 'overdue_hold' && typeof opts.resolveToStatusInTxn === 'function') {
         // overdue_hold 的目标态由引擎按转换常量解析（落到末尾的 resolveToStatus 分支），不应用调用方的钩子；
         //   resume 已在上面的第一个分支由引擎解析，钩子同样不会被调用。
@@ -5950,8 +6532,16 @@ module.exports = (deps) => {
             `目标态「${SYS_ONLINE_STATUS}」缺少免上线直翻裁决（action=${action}，directFlip=${noCommitOnlineVerdict ? noCommitOnlineVerdict.directFlip : '(引擎未产生裁决)'}）——进「已上线」必须经准入四条件判定，拒绝无裁决放行`);
         }
         // [超期自动暂缓 §五第 6 点] overdue_hold 走自己的 OVERDUE_HOLD routeKind（守卫反向拒绝它走 ADMIN_TRANSITION）。
+        // [#252 R2d·方案 §5.1 F4] 恢复到线上异常是第九种 routeKind ONLINE_FAULT 的一条边（resume 已暂缓 → 线上异常）：同样按「边的真实形状」
+        //   由引擎局部量推导（action === 'resume' ∧ 目标为线上异常），调用方无从自报；花名册两个值仍是上面锁内现查的那一份。
+        //   守卫 ADMIN_TRANSITION 分支对「恢复到线上异常」的显式拒绝保持不动（兜底，防这里推导被改坏）。
+        let guardRouteKind;
+        if (action === 'overdue_hold') guardRouteKind = 'OVERDUE_HOLD';
+        else if (action === 'resume' && toStatus === ONLINE_FAULT_STATUS) guardRouteKind = 'ONLINE_FAULT';
+        else if (isNoCommitDirectOnline) guardRouteKind = 'NO_COMMIT_ONLINE';
+        else guardRouteKind = 'ADMIN_TRANSITION';
         assertMainStatusTransition({
-          routeKind: action === 'overdue_hold' ? 'OVERDUE_HOLD' : (isNoCommitDirectOnline ? 'NO_COMMIT_ONLINE' : 'ADMIN_TRANSITION'),
+          routeKind: guardRouteKind,
           action, actionKind: null, issueType: type,
           before: fromStatus, after: toStatus, rosterActiveCount, rosterAllComplete,
         });
@@ -6098,9 +6688,13 @@ module.exports = (deps) => {
       //   bug 流 Commit ①（[审:M4] 同族）：全集常量收敛到 T.REQUIRES_ASSIGNEE_STATUSES（跨类型 union，
       //   含 bug 的 处理中；已拒绝/已作废/待处理 等无开发态不在内），替换本地硬编码防加类型漏。
       if (T.REQUIRES_ASSIGNEE_STATUSES.includes(toStatus)) {
-        const willHaveAssignee = (payload.assigned_to !== undefined && payload.assigned_to !== null)
-          ? parsePositiveId(payload.assigned_to)
-          : Number(row.assigned_to) > 0;
+        // [#252 R2d·方案 §5.1 :233 D2] 目标为线上异常（目前只有恢复这一条进入边会到这里）只认锁内主行的 assigned_to，请求体里的同名字段
+        //   一律不读（客户端不能借它让门禁通过）；其余目标态的请求体分支本期不动。
+        const willHaveAssignee = toStatus === ONLINE_FAULT_STATUS
+          ? parsePositiveId(row.assigned_to)
+          : (payload.assigned_to !== undefined && payload.assigned_to !== null)
+            ? parsePositiveId(payload.assigned_to)
+            : Number(row.assigned_to) > 0;
         if (!willHaveAssignee) {
           throw new SysTransitionError(409, 'NO_ASSIGNEE_FOR_DEV_STATE', `进入「${toStatus}」前必须有开发负责人`);
         }
@@ -6112,6 +6706,9 @@ module.exports = (deps) => {
       const setParams = [];
       let summary = null;
       let timelineRoundNo = null;   // C3b：submit 写本轮交付轮次到 timeline.round_no（其余动作 NULL）
+      // [#252 R2d·方案 §4.4 / §13] case 'void' 在锁内核对轮次时查到的本单未结束异常轮 { id, seq }（无则 null）；主 UPDATE 成功后同事务用它结案，
+      //   不重查（避免两次读不一致）。只有 case 'void' 赋值；case 'hold' 只做轮次核对、不结束本轮。
+      let onlineFaultRoundToClose = null;
       let timelinePayloadJson = null;   // [codex 291 号 H-2] 结构化留痕，[2026-09-06 决策记录 D3/D4/J4] 现由
       //   case 'liaison_test_pass' / 'accept' / 'return' / 'close' 写值，其余动作恒 NULL
       // [组A·2.2/2.4] 受理 ETA 结果——仅 case 'intake_accept' 写值，其余动作恒 null；makeTransitionEndpoint
@@ -7083,6 +7680,8 @@ module.exports = (deps) => {
           break;
         }
         case 'void': {
+          // [#252 R2d·方案 §4.4 F12] 轮次绑定：排在权限段与 bug 暂缓操作人检查之后（不向无权者泄露状态），作废结束本轮写在主 UPDATE 之后。
+          onlineFaultRoundToClose = await checkVoidHoldRoundInTxn(issueId, payload);
           const reason = (typeof payload.reason === 'string' ? payload.reason.trim() : '');
           if (!reason) throw new SysTransitionError(400, 'VOID_REASON_REQUIRED', '请填写作废原因');
           summary = reason;
@@ -7114,6 +7713,8 @@ module.exports = (deps) => {
           break;
         }
         case 'hold': {
+          // [#252 R2d·方案 §4.4 F12] 轮次绑定（同 case 'void'）；暂缓不结束本轮、表态保留，所以不保留返回值。
+          await checkVoidHoldRoundInTxn(issueId, payload, row.status);
           const reason = (typeof payload.reason === 'string' ? payload.reason.trim() : '');
           if (!reason) throw new SysTransitionError(400, 'HOLD_REASON_REQUIRED', '请填写暂缓原因');
           summary = reason;
@@ -7189,6 +7790,23 @@ module.exports = (deps) => {
       if (overdueSystemCall && upd && upd.changes === 0) throw new OverdueHoldAbandon('update_noop');
       if (!upd || upd.changes !== 1) {
         throw new SysTransitionError(409, 'CONCURRENT_STATE_CHANGE', '迭代单状态已变更，请刷新重试');
+      }
+
+      // [#252 R2d·方案 §4.4 / §13] 作废同事务结束本轮：用 case 'void' 锁内核对时查到的那一轮（不重查），条件 UPDATE 带 outcome IS NULL，
+      //   changes 必须为 1——轮次在锁内已核对，走到这里只可能是并发异常，抛错整笔回滚（主状态、时间线都不落）。表态不撤回、不删除。
+      //   时间线那一行（下面 [7] 通用写入）的 summary 在作废原因后追加「｜线上异常第 N 轮随作废结束」（不新增 INSERT 写点）。
+      if (action === 'void' && onlineFaultRoundToClose) {
+        if (SYS_TEST_HOOKS_ENABLED && __testHooks.onlineFaultVoidAfterMainUpdateHook) {
+          await __testHooks.onlineFaultVoidAfterMainUpdateHook({ issueId, faultId: onlineFaultRoundToClose.id, seq: onlineFaultRoundToClose.seq });
+        }
+        const closedRound = await dbRunAsync(
+          `UPDATE sys_issue_online_faults SET outcome = 'voided', outcome_by = ?, outcome_by_name = ?, outcome_note = ?, closed_at = datetime('now','localtime')
+           WHERE id = ? AND outcome IS NULL`, [actor.id, actor.name, summary, onlineFaultRoundToClose.id]);
+        if (!closedRound || closedRound.changes !== 1) throw onlineFaultStale();
+        summary = `${summary}｜线上异常第${onlineFaultRoundToClose.seq}轮随作废结束`;
+        // [方案 :414 追加] 结案的那一行时间线带结构化 payload（复用 [7] 通用写入的 timelinePayloadJson，不新增 INSERT 写点）；
+        //   没有未结束轮的作废保持 NULL（void 动作没有别的 payload 写入者，timelinePayloadJson 此处必为初始值 null）。
+        timelinePayloadJson = JSON.stringify({ online_fault: { fault_id: onlineFaultRoundToClose.id, seq: onlineFaultRoundToClose.seq, outcome: 'voided' } });
       }
 
       // [组 C·SC1·§3C.4] 首诺快照双条件写入——仅 case 'intake_accept' 的写分支之一真正落库了新 ETA 时
@@ -7371,94 +7989,26 @@ module.exports = (deps) => {
       }
 
       // [验收打回/重开自动重开一轮·2026-08-12 用户拍板] return/reopen 对完成态成员执行 remove + re-add。
-      //   ⚠️ **不是**照搬上方 liaison_test_return 的原地重置——那样会打破 §1 不变量1「完成态不回 pending」
-      //   （B4b）。该不变量不是历史包袱，是 :5849 那套分轮留痕的前提：`bug_cause_records`/`noCodeRecords`/
-      //   `workNoteRows` 都按 **MAX(id) per dev_assignee_id** 取"该实例最近一次提交事件"，其无损性恰恰
-      //   依赖"dev_status CAS 单向 ⇒ 同一实例至多一条 submit/no_code 事件"。原地把 code_submitted 改回
-      //   pending 就等于放开「同实例重复提交」，第二轮事件的 id 更大 ⇒ **第一轮的 bug 产生原因/无代码说明
-      //   被静默丢弃**（:5851 注释已预告这个后果）。故本实现走系统自己认定的"标准重置路径 remove+re-add"
-      //   （:5837），旧实例连同其 dev_status 与全部留痕原样封存，新实例开新一轮。
-      //   ⚠️ **顺序与 reassign 的"先插新再移旧"相反**：那里 toAdd/toRemove 是不同的人，本处是同一个人，
-      //   受 partial unique index `idx_sys_dev_assignee_active (issue_id,user_id) WHERE removed_at IS NULL`
-      //   约束，必须先软删旧行让出在册位、再插新行，颠倒即撞唯一约束。
-      //   ⚠️ 逐状态口径与 liaison_test_return 一致：只处理 code_submitted/no_code；excused 不动（豁免
-      //   语义不因打回被拉回队列）；pending 不动（本就能提交，重开会白白丢掉其既有实例 id 与关联事件）。
-      //   ⚠️ 不复用 addOrReaddMembers：该 helper 会查 users 表并对「用户不存在 / 已降为 viewer」抛 400——
-      //   那是 admin 主动加人时的正确行为，但本处是**打回的自动连带动作**，开发账号事后被停用/降权不应
-      //   反过来让 admin 打不回单子。user_name 改为"能重算就重算、否则沿用旧行快照"，不引入任何失败面。
-      //   （既有先例：reassign 同样因"语义不同不该硬复用"而内联，见 :2915 注释。）
+      //   [#252 R2a·矩阵 2.2] 重建段（含「为什么不是原地重置」「先软删再插新」「逐状态口径」「不复用 addOrReaddMembers」
+      //   全部约束说明）已原样搬进 rebuildDevRosterForNewRoundInTxn（electRepresentative 之后），本处只留三步：
+      //   算新一轮序号 → 调重建函数 → 实际重建数 > 0 才选代表（方案 F2：选代表归调用方）。
       if (action === 'return' || action === 'reopen') {
-        // [D 组件①] 新一轮 round_no = 本函数 [6] 主表 UPDATE 之后的 return_count+reopen_count+1。
-        //   ⚠️ 差一错误陷阱：row.return_count/row.reopen_count 是 [R-6] 处、事务刚开始时读的快照
+        // [D 组件①] 新一轮 round_no = 本函数 [6] 主表 UPDATE 之后的三列轮次（computeDevRoundNo 口径）。
+        //   ⚠️ 差一错误陷阱：row.return_count/row.reopen_count（及 row.fault_fix_count）是 [R-6] 处、事务刚开始时读的快照
         //   （早于 [6] 的主表 UPDATE），此刻真实库值已经历 [6] 的自增（setFrags 按 action 二选一自增，
         //   见上方 'return'/'reopen' 两个 switch 分支）——若直接拿 row 快照相加会少算 1（把新一轮误标
         //   成旧一轮）。这里按 action 显式 +1 还原"UPDATE 后"的值，等价于同事务内重读一次，但省一次
         //   查询（return_count 只在 action='return' 时 +1，reopen_count 只在 action='reopen' 时 +1，
         //   两者互斥，[6] 的 setFrags 已保证）。
-        const newReturnCount = (Number(row.return_count) || 0) + (action === 'return' ? 1 : 0);
-        const newReopenCount = (Number(row.reopen_count) || 0) + (action === 'reopen' ? 1 : 0);
-        const newRoundNo = newReturnCount + newReopenCount + 1;
-        assertValidRoundNo(newRoundNo, `sysIssueTransition ${action} 自动重开一轮`);
-        const finishedRows = await dbAllAsync(
-          `SELECT id, user_id, user_name FROM sys_issue_dev_assignees
-            WHERE issue_id = ? AND removed_at IS NULL AND dev_status IN ('code_submitted', 'no_code')
-            ORDER BY id ASC`,
-          [issueId]
-        );
-        let reopenedCount = 0;
-        for (const oldRow of finishedRows) {
-          // ⓪ 账号资格前置判定（codex 343 HIGH-1 收口）——**必须在软删之前**，否则会出现"软删了却没
-          //   新建"⇒ 成员凭空消失。判据逐字照抄本文件既有同款场景 :5168（`!u || status!=='active' ||
-          //   role==='viewer'` → 跳过并记录），不自创口径。
-          //   ⚠️ 为什么"跳过"而不是"照旧 re-add"：无条件 re-add 会给已停用/已降为 viewer 的账号造出一个
-          //   **不可行动的 pending 成员**——他在前端看不到提交按钮、后端也不放行，死锁只是从「无 pending」
-          //   换形态成「有 pending 但没人能动」，反而更难诊断（codex 343 HIGH-1 原话）。
-          //   ⚠️ 为什么不整体报错阻断打回：账号事后被停用/降权是人事侧的正常变动，不应反过来让 admin
-          //   打不回单子。跳过的成员保持完成态在册（数据不动），admin 可用改派把单子交给在岗的人——
-          //   这条路本来就存在，且此时死锁的真实根因是"人已不可用"而非本机制。
-          const u = await dbGetAsync('SELECT display_name, username, role, status FROM users WHERE id = ?', [oldRow.user_id]);
-          if (!u || u.status !== 'active' || u.role === 'viewer') {
-            logger.warn(`[系统迭代] ${action} 重开一轮跳过不可参与账号：issue=${issueId} user_id=${oldRow.user_id}(${oldRow.user_name}) ` +
-              `原因=${!u ? '用户不存在' : (u.status !== 'active' ? `账号状态 ${u.status}` : '角色为 viewer')}；` +
-              `该成员保持完成态在册，如需继续开发请改派给在岗成员`);
-            continue;
-          }
-          // ① 软删旧实例——状态机三件套（双条件守卫含 removed_at IS NULL + changes===1 + 失败阻断）。
-          //   刻意**不动** dev_status：旧实例必须保持 code_submitted/no_code，这正是 B4b 与分轮留痕的载体。
-          const rmUpd = await dbRunAsync(
-            `UPDATE sys_issue_dev_assignees SET removed_at = datetime('now','localtime')
-              WHERE id = ? AND issue_id = ? AND removed_at IS NULL`,
-            [oldRow.id, issueId]
-          );
-          if (!rmUpd || rmUpd.changes !== 1) {
-            throw new SysTransitionError(409, 'GATE_INVARIANT',
-              `${action} 重开一轮失败：旧实例(id=${oldRow.id})软删异常（changes=${rmUpd && rmUpd.changes}）`);
-          }
-          // ② 插新 pending 实例（同一 user_id 的新一轮）。user_name 取 ⓪ 已查到的行重算，回退旧快照。
-          const userName = u.display_name || u.username || oldRow.user_name;
-          const insRes = await dbRunAsync(
-            `INSERT INTO sys_issue_dev_assignees (issue_id, user_id, user_name, is_primary, dev_status, round_no) VALUES (?, ?, ?, 0, 'pending', ?)`,
-            [issueId, oldRow.user_id, userName, newRoundNo]
-          );
-          // action='re-add' 是 DDL CHECK 既有枚举（:972），语义正是"曾有历史行的同一人重新入册"。
-          //   ⚠️ 旧实例 id 走 **payload** 而非 relatedDevAssigneeId：恒真探针 P10 是**双向**约束
-          //   （supersede-excuse ⇒ related 必非空；其它 action ⇒ 必空，见 lib/sys-multidev-probes.js:205）。
-          //   本处初版挂了 related，被 S10n 的 P10 当场判红——related 是 supersede-excuse 的专属链路字段，
-          //   不是通用"关联实例"槽。放宽 P10 会削弱一条恒真不变量去迁就一个新场景，不划算；payload 同样
-          //   能让"新一轮承接自哪个旧实例"可追，且不动任何既有约束。
-          await insertDevEvent({
-            issueId, devAssigneeId: insRes.lastID,
-            action: 're-add', reason: `${action === 'return' ? '验收打回' : '重开'}自动重开一轮`,
-            operatorId: actor.id,
-            payload: { superseded_dev_assignee_id: oldRow.id, trigger: action },
-          });
-          reopenedCount++;
-        }
-        // 与其余所有成员变动点一致收尾。判据用**实际重开数**而非 finishedRows.length——全部成员都被 ⓪
+        //   [#252 R1b·方案 §7.3] 写法改为 computeDevRoundNo(row) + 1：return / reopen 二选一自增恰好 +1，
+        //   不再对计数列手写加法；fault_fix_count 在本动作内不变，由 computeDevRoundNo 从快照读入。
+        const newRoundNo = computeDevRoundNo(row) + 1;
+        const rebuilt = await rebuildDevRosterForNewRoundInTxn({ issueId, roundNo: newRoundNo, trigger: action, actor });
+        // 与其余所有成员变动点一致收尾。判据用**实际重建数**而非完成态成员数——全部成员都被账号资格前置判定
         //   跳过时花名册一行未动，此时调 electRepresentative 是纯多余（与"零可重开成员"分支同口径）。
         //   本场景 user_id 集合不变、现任代表必仍在册（判据①命中），故 assigned_to 恒不变、M2 的
         //   notify 五列重置不会触发；调用是为与既有范式统一 + 防判据演进。
-        if (reopenedCount > 0) await electRepresentative(issueId);
+        if (rebuilt.rebuiltCount > 0) await electRepresentative(issueId);
       }
 
       // ⭐⭐ PH-2 挂载点改造（C2.5 撤销·方案 v2.1 §2 矩阵·helper 本体不变）：原挂"离开待商议"两条边
@@ -8190,7 +8740,7 @@ module.exports = (deps) => {
       let assignNotifyReason = false;   // [组 C·SC1·§3C.7] 超容差理由写入/变化时通知建单人
       const assignInsertedUserIds = [];   // [#207] 本次新入册的开发 user_id（事务提交后若已建群则加群）
       try {
-        const row = await dbGetAsync('SELECT id, type, status, oa_number, oa_exempt, intake_liaison_id, reopen_count, return_count, dev_estimated_at, deadline, eta_overrun_reason_code, eta_overrun_reason_note FROM sys_issues WHERE id = ?', [id]);
+        const row = await dbGetAsync('SELECT id, type, status, oa_number, oa_exempt, intake_liaison_id, reopen_count, return_count, fault_fix_count, dev_estimated_at, deadline, eta_overrun_reason_code, eta_overrun_reason_note FROM sys_issues WHERE id = ?', [id]);
         if (!row) { await sysRollback(); return res.status(404).json({ error: '迭代单不存在', code: 'SYS_ISSUE_NOT_FOUND' }); }
         assertKnownIssueStatus(row.type, row.status);
         // ⭐⭐ [C10·裁定2·绑单精判] 权限从 isSysCoordinator（admin∨白名单[13]）收紧为 **admin ∨ 该单 intake_liaison_id 本人**——
@@ -8320,7 +8870,7 @@ module.exports = (deps) => {
         //   执行过的单上到达（return/reopen 目标态均落 DEV 族，不回 D_PRE，见 transitions.js），故本端点
         //   可达时 return_count/reopen_count 恒为 0——但仍按公式读值计算，不依赖这条隐式不变量硬编码
         //   字面量 1（防未来流程变更让该不变量失效时悄悄写错轮次）。
-        const assignRoundNo = (Number(row.return_count) || 0) + (Number(row.reopen_count) || 0) + 1;
+        const assignRoundNo = computeDevRoundNo(row);
         assertValidRoundNo(assignRoundNo, '/assign 端点');
         const memberIds = [devId, ...collaborators.map(c => c.id)];
         const existingActive = await dbAllAsync(`SELECT user_id FROM sys_issue_dev_assignees WHERE issue_id = ? AND removed_at IS NULL`, [id]);
@@ -8498,7 +9048,7 @@ module.exports = (deps) => {
     try {
       await sysBeginImmediate();
       try {
-        const row = await dbGetAsync('SELECT id, type, status, assigned_to, intake_liaison_id, reopen_count, return_count, dev_estimated_at, deadline, eta_overrun_reason_code, eta_overrun_reason_note FROM sys_issues WHERE id = ?', [id]);
+        const row = await dbGetAsync('SELECT id, type, status, assigned_to, intake_liaison_id, reopen_count, return_count, fault_fix_count, dev_estimated_at, deadline, eta_overrun_reason_code, eta_overrun_reason_note FROM sys_issues WHERE id = ?', [id]);
         if (!row) { await sysRollback(); return res.status(404).json({ error: '迭代单不存在', code: 'SYS_ISSUE_NOT_FOUND' }); }
         rowStatusAtStart = row.status;
         const prevAssignedTo = (row.assigned_to !== null && row.assigned_to !== undefined) ? Number(row.assigned_to) : null;
@@ -8520,7 +9070,8 @@ module.exports = (deps) => {
         //   [MED-3·排序] 实际校验逻辑下移到 :5015 一带（assertRosterNotFrozen/assertMemberActionFamilyAllowed/
         //   REASSIGN_STALE/no-op/LAST_ASSIGNEE 全部通过之后、真写 operationId 生成之前）——本闸纯校验零
         //   副作用，下移不改变其它闸门的可观测行为，理由与 /assign 同款（见该端点 R4 之后的同标记注释）。
-        assertRosterNotFrozen(row.type, row.status);   // S2·§4.5：暂缓期改派冻结（bug-only）
+        const freezeFlags = await readOnlineFaultFreezeFlagsInTxn(id, row.status);   // [#252 R2a] 线上异常两判据（事务内、锁内重读 row 之后）
+        assertRosterNotFrozen(row.type, row.status, freezeFlags);   // S2·§4.5：暂缓期改派冻结（bug-only）+ R2a 线上异常冻结（不分类型）
         assertMemberActionFamilyAllowed('reassign', row.type, row.status);
         const family = SF.familyOfStatus(row.type, row.status);
         // [#56·2026-09-10] D1/D13/J18 引入的 exec_mode/vendor_name（执行方式/乙方名称）可附带变更契约
@@ -8650,7 +9201,7 @@ module.exports = (deps) => {
 
         // [D 组件①] reassign 本身不改 return_count/reopen_count（那两列只在 return/reopen 两个 action
         //   内自增，见 sysIssueTransition 对应 switch 分支），row 快照就是当前真实值，直接按公式计算。
-        const reassignRoundNo = (Number(row.return_count) || 0) + (Number(row.reopen_count) || 0) + 1;
+        const reassignRoundNo = computeDevRoundNo(row);
         assertValidRoundNo(reassignRoundNo, 'reassign 端点');
 
         // [组A·2.3] 超时指派命中时，独立 UPDATE 落库 + 独立 timeline 行（本端点主流程不改 sys_issues.status，
@@ -8837,14 +9388,15 @@ module.exports = (deps) => {
       let addResult = { added: [], skipped: [] }, gateResult = { changed: false }, rowStatusAtStart = null;
       await sysBeginImmediate();
       try {
-        const row = await dbGetAsync('SELECT id, type, status, intake_liaison_id, reopen_count, return_count FROM sys_issues WHERE id = ?', [id]);
+        const row = await dbGetAsync('SELECT id, type, status, intake_liaison_id, reopen_count, return_count, fault_fix_count FROM sys_issues WHERE id = ?', [id]);
         if (!row) { await sysRollback(); return res.status(404).json({ error: '迭代单不存在', code: 'SYS_ISSUE_NOT_FOUND' }); }
         rowStatusAtStart = row.status;
         assertKnownIssueStatus(row.type, row.status);
         // ⭐⭐ [C10·裁定2·绑单精判] admin ∨ 该单 intake_liaison_id 本人（行为变更·示例对接人从可操作所有单→仅名下单）。
         // ⭐ [C10-fix5 HIGH] 叠加 eligibility（撤销资格即失操作权·fail-closed）。
         if (!(await isBoundLiaisonEligibleOrAdmin(actor, row))) { await sysRollback(); return res.status(403).json({ error: '仅管理员或该单对接人可执行此操作', code: 'NOT_BOUND_LIAISON' }); }
-        assertRosterNotFrozen(row.type, row.status);   // S2·§4.5：暂缓期加人冻结（bug-only）
+        const freezeFlags = await readOnlineFaultFreezeFlagsInTxn(id, row.status);   // [#252 R2a] 线上异常两判据（事务内、锁内重读 row 之后）
+        assertRosterNotFrozen(row.type, row.status, freezeFlags);   // S2·§4.5：暂缓期加人冻结（bug-only）+ R2a 线上异常冻结（不分类型）
         const addFamily = assertMemberActionFamilyAllowed('add', row.type, row.status);
         // R4 下沉：待指派族加成员=投入开发资源，feature/improvement/config 须先有 OA（与 /assign、reassign
         //   同守卫，仅 bug 豁免，2026-09-09 方案 v1.5 D1）。
@@ -8853,9 +9405,9 @@ module.exports = (deps) => {
         //   新增集合再守卫"的精细化——那要在守卫前复制 addOrReaddMembers 的集合逻辑，两份必漂。
         if (addFamily === 'D_PRE') await assertSysDevCommitmentOaGuard(id, row.type);
 
-        // [D 组件①] 当前轮次 = 该单 return_count+reopen_count+1（本端点不触发 return/reopen，
+        // [D 组件①] 当前轮次 = 该单三列轮次（computeDevRoundNo 口径，本端点不触发 return/reopen，
         //   计数在本事务内不变，读一次即可用于全部新增行）。
-        const currentRoundNo = (Number(row.return_count) || 0) + (Number(row.reopen_count) || 0) + 1;
+        const currentRoundNo = computeDevRoundNo(row);
         addResult = await addOrReaddMembers(id, rawIds, actor.id, currentRoundNo);
         await electRepresentative(id);
         gateResult = await runWGate(id, row.type, row.status, actor);
@@ -8902,7 +9454,8 @@ module.exports = (deps) => {
         // ⭐ [C10-fix5 HIGH] 绑单精判叠加 eligibility（撤销资格即失操作权·fail-closed）；isSelf 自移除不受此约束。
         const isBoundOrAdmin = await isBoundLiaisonEligibleOrAdmin(actor, row);
         if (!isSelf && !isBoundOrAdmin) { await sysRollback(); return res.status(403).json({ error: '仅管理员、该单对接人或本人可移除', code: 'NOT_BOUND_LIAISON' }); }
-        assertRosterNotFrozen(row.type, row.status);   // S2·§4.5：暂缓期移人冻结（bug-only，含本人自移除）
+        const freezeFlags = await readOnlineFaultFreezeFlagsInTxn(id, row.status);   // [#252 R2a] 线上异常两判据（事务内、锁内重读 row 之后）
+        assertRosterNotFrozen(row.type, row.status, freezeFlags);   // S2·§4.5：暂缓期移人冻结（bug-only，含本人自移除）+ R2a 线上异常冻结（不分类型）
         assertMemberActionFamilyAllowed('remove', row.type, row.status);
 
         const family = SF.familyOfStatus(row.type, row.status);
@@ -8966,7 +9519,8 @@ module.exports = (deps) => {
         // ⭐⭐ [C10·裁定2·绑单精判] admin ∨ 该单 intake_liaison_id 本人（行为变更）。
         // ⭐ [C10-fix5 HIGH] 叠加 eligibility（撤销资格即失操作权·fail-closed）。
         if (!(await isBoundLiaisonEligibleOrAdmin(actor, row))) { await sysRollback(); return res.status(403).json({ error: '仅管理员或该单对接人可执行此操作', code: 'NOT_BOUND_LIAISON' }); }
-        assertRosterNotFrozen(row.type, row.status);   // S2·§4.5：暂缓期开脱冻结（bug-only）
+        const freezeFlags = await readOnlineFaultFreezeFlagsInTxn(id, row.status);   // [#252 R2a] 线上异常两判据（事务内、锁内重读 row 之后）
+        assertRosterNotFrozen(row.type, row.status, freezeFlags);   // S2·§4.5：暂缓期开脱冻结（bug-only）+ R2a 线上异常冻结（不分类型）
         assertMemberActionFamilyAllowed('excuse', row.type, row.status);   // 仅 SYS_DEV
 
         const target = await dbGetAsync('SELECT id, dev_status FROM sys_issue_dev_assignees WHERE id = ? AND issue_id = ? AND removed_at IS NULL', [assigneeId, id]);
@@ -9006,14 +9560,15 @@ module.exports = (deps) => {
       // 1. BEGIN IMMEDIATE
       await sysBeginImmediate();
       try {
-        const row = await dbGetAsync('SELECT id, type, status, intake_liaison_id, reopen_count, return_count FROM sys_issues WHERE id = ?', [id]);
+        const row = await dbGetAsync('SELECT id, type, status, intake_liaison_id, reopen_count, return_count, fault_fix_count FROM sys_issues WHERE id = ?', [id]);
         if (!row) { await sysRollback(); return res.status(404).json({ error: '迭代单不存在', code: 'SYS_ISSUE_NOT_FOUND' }); }
         rowStatusAtStart = row.status;
         assertKnownIssueStatus(row.type, row.status);
         // 2. 校验（⭐⭐ [C10·裁定2·绑单精判] admin ∨ 该单 intake_liaison_id 本人·行为变更；主状态∈SYS_DEV∪SYS_VERIFY；目标在册∧excused）
         // ⭐ [C10-fix5 HIGH] 叠加 eligibility（撤销资格即失操作权·fail-closed）。
         if (!(await isBoundLiaisonEligibleOrAdmin(actor, row))) { await sysRollback(); return res.status(403).json({ error: '仅管理员或该单对接人可执行此操作', code: 'NOT_BOUND_LIAISON' }); }
-        assertRosterNotFrozen(row.type, row.status);   // S2·§4.5：暂缓期开脱恢复冻结（bug-only）
+        const freezeFlags = await readOnlineFaultFreezeFlagsInTxn(id, row.status);   // [#252 R2a] 线上异常两判据（事务内、锁内重读 row 之后）
+        assertRosterNotFrozen(row.type, row.status, freezeFlags);   // S2·§4.5：暂缓期开脱恢复冻结（bug-only）+ R2a 线上异常冻结（不分类型）
         assertMemberActionFamilyAllowed('supersede', row.type, row.status);   // SYS_DEV∪SYS_VERIFY
         const target = await dbGetAsync('SELECT id, user_id, user_name, dev_status, removed_at FROM sys_issue_dev_assignees WHERE id = ? AND issue_id = ?', [assigneeId, id]);
         if (!target || target.removed_at !== null || target.dev_status !== 'excused') {
@@ -9037,7 +9592,7 @@ module.exports = (deps) => {
         //   当前轮次公式现算——若在该成员 excused 期间单据经历过 return/reopen（excused 成员不参与那套
         //   remove+re-add，见 :3921 一带注释"excused 不动"），新实例应带上**当前**（更新的）轮次，
         //   与旧 excused 实例（停留在被开脱时的旧轮次）自然产生轮次差，如实反映"这是新一轮重新入场"。
-        const supersedeRoundNo = (Number(row.return_count) || 0) + (Number(row.reopen_count) || 0) + 1;
+        const supersedeRoundNo = computeDevRoundNo(row);
         assertValidRoundNo(supersedeRoundNo, 'supersede-excuse 端点');
         const insRes = await dbRunAsync(
           `INSERT INTO sys_issue_dev_assignees (issue_id, user_id, user_name, is_primary, dev_status, round_no) VALUES (?, ?, ?, 0, 'pending', ?)`,
@@ -9089,7 +9644,8 @@ module.exports = (deps) => {
   //   ⚠️ 用独立的显式允许 / 排除名单，**不复用** status-families.js 的 TERMINAL 族（附件、冻结等规则在用，口径不同）。
   //   守卫 verify-sys-create-chat.js [0] 断言「允许 ∪ 排除 = transitions.ALLOWED_STATUSES 全部状态」且两表不相交——
   //   新增状态时两表必须表态，否则判红。前端镜像 SI_CHAT_STATUSES（Sys_Iteration.html）须与本表逐值一致。
-  const SYS_CHAT_ALLOWED_STATUSES = ['待受理', '待修改', '待指派', '待处理', '已暂缓', '开发中', '处理中', '待对接测试', '待验证', '待上线', '已上线', '已拒绝'];
+  //   [#252 R1c·方案 v1.6 §9 拉群] 线上异常可以拉群，加入允许名单（紧跟已上线）；前端 SI_CHAT_STATUSES 同批同步。
+  const SYS_CHAT_ALLOWED_STATUSES = ['待受理', '待修改', '待指派', '待处理', '已暂缓', '开发中', '处理中', '待对接测试', '待验证', '待上线', '已上线', '线上异常', '已拒绝'];
   const SYS_CHAT_EXCLUDED_STATUSES = ['已关闭', '已作废'];
   // [#207] 拉群发起人 = 管理员 ∪ 本单在册开发（removed_at IS NULL，含 excused；与「开发不分主次」规则一致，
   //   不再按单个 assigned_to 判）。可见性闸同步按在册判。
@@ -9519,7 +10075,8 @@ module.exports = (deps) => {
   //   （457-H2 冻结）。本次抽取是纯结构重排：SQL 列表文本逐字符原样保留，零契约变化（跨阶段契约
   //   §3.1 B1→B2 基线对拍钉住"抽取前后 key 集合/行数/行序完全一致"）。
   function buildSysIssuesListSelect({ uid, nowStr }) {
-    // [「待我处理」全角色卡·方案 §3.1 selectParams 冻结口径] **恰 5 个**（历经 2 → 4 → 5）——按投影区
+    // [「待我处理」全角色卡·方案 §3.1 selectParams 冻结口径] **恰 6 个**（历经 2 → 4 → 5 → 6（R2e））——按投影区
+    //   （R2e 起第 6 个是 my_online_fault_pending 绑 uid，位于 my_release_exec_pending 之后；下面逐条清单里的「恰 5 个」「改判恰 5」为 R2e 之前的沿革文字，当前契约以本行与下方 selectParams 处为准）
     //   文本出现顺序：① fast_release_active_auth CASE 绑 nowStr ② fast_release_my_pending 绑 uid（以上
     //   两个即 S1 起既有的"恰 2 个"）③ my_dev_pending 绑 uid（紧随 fast_release_my_pending 之后新插）
     //   ④ is_my_intake_liaison 绑 uid（紧随 my_dev_pending 之后）⑤ **my_release_exec_pending 绑 uid**
@@ -9527,9 +10084,11 @@ module.exports = (deps) => {
     //   release_planned_date/release_created_by 均为纯子查询**不带占位符**，只有本列需要绑 uid；
     //   原 release_rep_issue_id 已随「待办不去重」二次拍板移除，不影响占位符数）。
     //   verify-sys-list-badge-fields「SELECT 恰 N 占位符」
-    //   守卫同批改判恰 5（唯一权威口径=方案 §3.1；本注释、下方 fast_release_my_pending 批注与
+    //   守卫同批改判恰 5（R2e 起为恰 6；唯一权威口径=方案 §3.1；本注释、下方 fast_release_my_pending 批注与
     //   badge-fields 守卫期望值均为其副本——改数字须按方案口径同步全部副本，勿只改一处）。
-    const selectParams = [nowStr, uid, uid, uid, uid];
+    //   [#252 R2e·2026-12-13] 恰 6 个：⑥ **my_online_fault_pending 绑 uid**（位于 my_release_exec_pending 之后、fault_fix_count 之前）；
+    //   副本在 verify-sys-list-badge-fields（selectBlockQMarks）与 verify-sys-my-pending-cols（bindParams），改数字须同批同步。
+    const selectParams = [nowStr, uid, uid, uid, uid, uid];
         // [C8 风险/优先级双显·方案 v1.7 §9.2] risk_level 加入列表 SELECT——**只读扩字段**，纯展示用途
         //   （列表页优先级列改上下双行：上=优先级徽章、下=风险等级小字）。不加筛选、不加排序、不进任何
         //   写路径；C5 受理门 intake_accept 仍是该列唯一写点，本次零改动。
@@ -9617,9 +10176,9 @@ module.exports = (deps) => {
                 -- [S1·先行上线授权超时收回] 本列改判"可消费"（残留∧未过消费窗口）而非仅"残留"——过期
                 --   授权不应再驱动前端「待我处理」卡（值班身份分支）/筛选/x-N 徽章继续显示为"可用"。
                 --   唯一新增占位符绑本 SELECT
-                --   最上方物化的 listNowStr（与后续三个 uid 共用 selectParams 分段绑定，本 CASE 在投影区
-                --   文本顺序上最先出现，故 selectParams 首位恒为 listNowStr——完整四元组见本函数
-                --   （buildSysIssuesListSelect）最上方 selectParams 声明处的「待我处理」全角色卡批注）。
+                --   最上方物化的 listNowStr（与后续各 uid 共用 selectParams 分段绑定，本 CASE 在投影区
+                --   文本顺序上最先出现，故 selectParams 首位恒为 listNowStr——完整占位符清单与个数见本函数
+                --   （buildSysIssuesListSelect）最上方 selectParams 声明处的批注）。
                 (CASE WHEN ${FAST_RELEASE_CONSUMABLE_AUTH_WHERE_SQL} THEN 1 ELSE 0 END) AS fast_release_active_auth,
                 (SELECT COUNT(*) FROM sys_fast_release_executors fe
                    WHERE ${sysFastReleaseExecActiveWhere('fe', 'sys_issues.id')}) AS fast_release_exec_total_count,
@@ -9630,9 +10189,9 @@ module.exports = (deps) => {
                 --      同源谓词（不另写一份 issue_id/removed_at 字面量），本列自身占位符绑当前 uid
                 --      （见本函数 buildSysIssuesListSelect 最上方 selectParams 声明处的分段绑定说明·S-fix3 起 SELECT 段与
                 --      WHERE 段参数分离声明、执行点按 SQL 段文本顺序拼接；[「待我处理」全角色卡批注]
-                --      selectParams 现恒 4 个——本列的 uid 之前还有 fast_release_active_auth CASE 改判
-                --      "可消费"新增的 nowStr，本列之后还有 my_dev_pending/is_my_intake_liaison 各绑一个
-                --      uid，本列不是"唯一新增占位符"，但仍是自身占位符的绑定值）。
+                --      selectParams 个数与顺序以该处声明为准）——本列的 uid 之前还有 fast_release_active_auth CASE 改判
+                --      "可消费"新增的 nowStr，本列之后还有其他列各绑 uid，本列不是"唯一新增占位符"，
+                --      但仍是自身占位符的绑定值）。
                 --      **原始信号不掺闸**：本列不 AND fast_release_active_auth——前端「待我处理」卡
                 --      （值班身份分支）/筛选消费时必须自行与 fast_release_active_auth=1 AND（沿用徽章既有前置三条件：
                 --      type='bug' AND status='待验证' AND fast_release_active_auth），本列只回答"我在不在
@@ -9673,7 +10232,7 @@ module.exports = (deps) => {
                 -- [上线排期三态徽章·2026-08-27 用户拍板] release 侧派生列——供列表「待上线」徽章
                 --   （未排期／已排期未派执行人／已排期已派执行人 + 逾期叠加）与「待我处理」新分支消费。
                 --   ⚠️ 前三列均不带占位符（纯子查询，无 ? 绑定），仅 my_release_exec_pending 带 uid ⇒
-                --   上方 selectParams「恰 5 个」的冻结契约与 verify-sys-list-badge-fields 的占位符守卫
+                --   上方 selectParams「恰 6 个」（R2e 起，原为 5 个）的冻结契约与 verify-sys-list-badge-fields 的占位符守卫
                 --   **均不受影响**，勿误改那处数字。
                 --   （原第四列 release_rep_issue_id「批次代表单」已随 2026-08-27 二次拍板「待办不去重、
                 --   逐张计入」移除——前端从未消费该列，代表机制整体拆除见 Sys_Iteration.html ⑧ 头注释。）
@@ -9695,12 +10254,32 @@ module.exports = (deps) => {
                 --   钉钉 notify_status 早已 sent——一次性通知发过就过去了，持续在办清单里却没有他这一条。
                 --   ⚠️ removed_at IS NULL 与上方 release_exec_count 同口径（软删的执行人不算数）。
                 --   ⚠️ 本列**带 uid 占位符**——是四列 release 派生列里唯一带绑定参数的，故 selectParams
-                --   由「恰 4 个」变为「恰 5 个」，见本函数最上方声明处的同步说明。
+                --   由「恰 4 个」变为「恰 5 个」（R2e 又加 my_online_fault_pending 变为「恰 6 个」），见本函数最上方声明处的同步说明。
                 (SELECT EXISTS(SELECT 1 FROM sys_release_executors e2
                    WHERE e2.release_id = sys_issues.release_id AND e2.removed_at IS NULL
                      AND e2.user_id = ? AND e2.exec_status = 'pending'))
                   AS my_release_exec_pending,
-                reopen_count, return_count, scope_changed, created_at, updated_at,
+                -- [#252 R2e·方案 §9 F16 / R0 矩阵 2.10] 线上异常「待我处理」：主状态为线上异常 ∧ 有未结束异常轮 ∧ 我是可操作的在册开发
+                --   ∧ 我在本轮没有未撤回表态。「可操作的在册开发」逐条翻自 online-fault-rules 的 isOperableDev / isOperableAccount：
+                --   在册（removed_at IS NULL）∧ dev_status 不是 excused ∧ 账号 status 为 active ∧ role 不是 viewer
+                --   （角色为 NULL 不是 viewer、算可操作，所以用 IS NOT；账号不存在则 JOIN 不到、算不可操作）。
+                --   本列**带 uid 占位符**（只一个：表态按成员行自己的 user_id 比对，不再绑第二个 uid），占位符总数见本函数最上方声明处。
+                --   ⚠️ 本段注释禁用反引号（整条 SQL 在 JS 模板字符串内）。
+                --   [R2-V·647 M-2] 表态只认两列都对的行（s.fault_id = f.id 且 s.issue_id = f.issue_id）：错配行不算已表态，与详情读取同口径。
+                --   状态字面量直接写「线上异常」而不做模板插值：list-badge-fields 守卫会把模板里的常量引用当具名常量去定位定义体，
+                --   解构导入的常量定位不到会判红；与规则模块那份的一致性由 verify-sys-online-fault-flow 的投影列对拍钉住。
+                (CASE WHEN sys_issues.status = '线上异常' AND EXISTS (
+                   SELECT 1 FROM sys_issue_online_faults f
+                     JOIN sys_issue_dev_assignees da ON da.issue_id = f.issue_id
+                     JOIN users u ON u.id = da.user_id
+                    WHERE f.issue_id = sys_issues.id AND f.outcome IS NULL
+                      AND da.user_id = ? AND da.removed_at IS NULL AND da.dev_status IS NOT 'excused'
+                      AND u.status = 'active' AND u.role IS NOT 'viewer'
+                      AND NOT EXISTS (SELECT 1 FROM sys_issue_online_fault_statements s
+                                       WHERE s.fault_id = f.id AND s.issue_id = f.issue_id AND s.user_id = da.user_id AND s.withdrawn_at IS NULL)
+                 ) THEN 1 ELSE 0 END) AS my_online_fault_pending,
+                -- fault_fix_count：方案 v1.6 §7.3 点名的列清单（开发轮次公式第三项，列表投影必须带，#252 R1b）
+                reopen_count, return_count, fault_fix_count, scope_changed, created_at, updated_at,
                 tech_lead_id, tech_lead_notify_status,   -- S5 手动化：列表通知徽章消费（193 复审：oa_number 已撤——
                 --   "顺带"加列=未经 187 读权契约证明的扩面；徽章不消费它，列表不需要它）
                 (SELECT EXISTS(SELECT 1 FROM sys_issue_timeline tl2 WHERE tl2.issue_id = sys_issues.id
@@ -9967,7 +10546,7 @@ module.exports = (deps) => {
       //   退化为"不在任何执行人集合"，不需额外判空。
       // [「待我处理」全角色卡·方案 §3.1·457-H2 冻结] SELECT 投影区占位符与 selectParams 完整冻结口径
       //   已抽成模块内纯函数 buildSysIssuesListSelect（定义于本路由之前，经 _internals 导出）——路由
-      //   不再自行声明 selectParams 数组，只算 nowStr 传给该函数；完整 4 元组口径见其函数头注释。
+      //   不再自行声明 selectParams 数组，只算 nowStr 传给该函数；完整占位符口径与个数见其函数头注释。
       const listNowRow = await dbGetAsync(`SELECT datetime('now','localtime') AS n`);
       const listNowStr = listNowRow && listNowRow.n;
       if (!listNowStr) throw new Error('获取服务器时间失败（内部错误，无法计算先行上线授权可消费性）');
@@ -10412,6 +10991,7 @@ module.exports = (deps) => {
       //   某个 sysCommit/sysRollback 误释放这里的锁）。issue 主行仍在锁外；#208 C1 起 timeline
       //   也在本临界区读，以对应备注附件版本。附件面的"一致"依赖上传/删除均持锁写（见 H1），本处
       //   锁内读到的即为已提交的最终态，accept 事务内另有 computeDeliveryRev 重算兜底二次校验。
+      if (SYS_TEST_HOOKS_ENABLED && __testHooks.detailBeforeLockHook) { await __testHooks.detailBeforeLockHook({ issueId: id }); }
       let deliveryLockRelease;
       try {
         deliveryLockRelease = await sysTxnMutex.acquire(5000);
@@ -10419,7 +10999,24 @@ module.exports = (deps) => {
         throw new SysTransitionError(503, 'SYS_BUSY', '系统繁忙（并发处理中），请稍后重试');
       }
       let devAssignees, devCommits, noCodeRecords, bugCauseRecords = [], deliveryRev, attachments, timeline, holdNoteAttachments;
+      let onlineFaultRows, onlineFaultUsers;   // [#252 R2e] 详情 online_fault 块的原始行（锁内读，锁外按权限构造）
+      let lockedStatus;                         // [#252 R2-V] 锁内重读的主状态
       try {
+      // [#252 R2-V·codex 647 H-1] 主行在锁外读、online_fault 原始行在锁内读：开始修复 / 取消 / 暂缓若插在两次读之间，响应会是
+      //   「status=线上异常 + open_fault_id=null」（前端据此作废时省略 fault_id，绕过方案 §4.4 的旧页面保护）。
+      //   修法：持锁后、读任何交付字段之前，重读主状态；与锁外 row.status 不同 → 不构造详情，409 SYS_DETAIL_STALE（finally 释放锁）。
+      //   只比 status，不比 updated_at：其他字段的锁外陈旧是平台既有、已登记接受的（见上文「主行仍在锁外…不宣称整份详情为一致快照」）。
+      //   本处要保证的同源只依赖主状态（「主状态 ↔ 异常轮 ↔ 能力位」）；比 updated_at 会把一切不改状态的并发写都变成 409，
+      //   扩大用户刷新面而不增加保护。（变异实测 v2b：在比 status 之外再比 updated_at，首个红点为 RACE-R5（R3 只在跨秒时才会红），由 R5 钉住。）
+      //   窗口内单据被删（读不到主行）→ 404，与本文件其他端点「迭代单不存在」同码；状态不同仍 409。
+      const statusNow = await dbGetAsync(`SELECT status FROM sys_issues WHERE id = ?`, [id]);
+      if (!statusNow) {
+        throw new SysTransitionError(404, 'SYS_ISSUE_NOT_FOUND', '迭代单不存在');
+      }
+      if (statusNow.status !== row.status) {
+        throw new SysTransitionError(409, 'SYS_DETAIL_STALE', '单据状态刚刚变化，请刷新后重试');
+      }
+      lockedStatus = statusNow.status;
       timeline = await dbAllAsync(
         `SELECT id, event_type, from_status, to_status, summary, action_code, ref_id, round_no,
                 operator_id, operator_name, created_at, payload_json
@@ -10686,6 +11283,15 @@ module.exports = (deps) => {
            FROM sys_issue_attachments WHERE issue_id = ? AND status = 'active' ORDER BY id`,
         [id]
       );
+      // [#252 R2e] 线上异常块原始行：与附件同一把读锁内读（轮次 / 表态 / 截图元数据 / 在册成员一次读齐，不在锁外二次读库）。
+      //   users 只按 users.id 建 Map（R2 备注 7），账号是否可操作只经规则模块判定。
+      onlineFaultRows = await readOnlineFaultDetailRows(id);
+      //   [#252 R2-V·2.5] users 只服务于 can_state / can_fix / can_fix_with_assignees / all_operable_stated，这些位都要求「主状态 = 线上异常 ∧ 有未结束轮」；
+      //   不满足时不读 users（传空 Map，能力位在 buildOnlineFaultDetail 里被 hasOpenRound 整体压成 false），详情不依赖 users 表的列。
+      //   主状态取锁内重读的 lockedStatus（与 buildOnlineFaultDetail 用的 row.status 此时必相等）。
+      onlineFaultUsers = (lockedStatus === ONLINE_FAULT_STATUS && onlineFaultRows.rounds.some(r => r.outcome === null || r.outcome === undefined))
+        ? await onlineFaultUsersMapInTxn([...onlineFaultRows.members.map(m => m.user_id), Number(uid)])
+        : new Map();
       // [B·D11] 与上方全部交付字段同一把锁下计算——避免"先算 rev 再读内容"或"先读内容再算 rev"两种
       // 顺序各自的竞态窗口（530 H2）。
       deliveryRev = await computeDeliveryRev(id);
@@ -10801,7 +11407,15 @@ module.exports = (deps) => {
       //   （admin ∨ 对接人 ∨ 本批次执行人），其余读者拿 null。前端 siCanOpenRelease 以"brief 非空"为唯一
       //   判据（数据即权限，前端不复算四分支），写读同源单点在此。
       const canSeeReleaseBrief = isAdmin || isIntakeLiaisonUser || isReleaseExecutor;
-      res.json({ issue: row, timeline: sysProjectHoldNoteTimeline(timeline, canSeeAttachmentList), hold_note_attachments: canSeeAttachmentList ? holdNoteAttachments : [], attachments: outAttachments, specAttachments: outSpecAttachments, hasSpecAttachment: outSpecAttachments.length > 0, origin_issue: originIssue, derived_issues: derivedIssues, derive_family: deriveFamily, related_correction: relatedCorrection, dev_assignees: devAssignees, dev_commits: devCommits, no_code_records: noCodeRecords, bug_cause_records: bugCauseRecords, release_brief: canSeeReleaseBrief ? releaseBrief : null, fast_release_executors: fastReleaseExecutors, fast_release_exec_progress: fastReleaseExecProgress });
+      // [#252 R2e·方案 §9 :404-414] online_fault 块：轮次与表态对所有能看到详情的人可见；截图元数据只给有读权限者
+      //   （判据 = 下载端点同一句：isCreator ∨ sysCanReadIssueAttachments——建单人不在花名册也能看到自己登记的截图，其余人沿用附件读权）。
+      //   能力位按当前读者现算，字段名与取值口径见 buildOnlineFaultDetail。
+      const onlineFaultActor = { id: Number(attActor.id), role: attActor.role };
+      const onlineFaultCanReadShots = onlineFaultIsCreatorOrAdmin(row, onlineFaultActor).isCreator || canSeeAttachmentList;
+      const onlineFaultBlock = buildOnlineFaultDetail({
+        row, actor: onlineFaultActor, ...onlineFaultRows, usersMap: onlineFaultUsers, canReadShots: onlineFaultCanReadShots,
+      });
+      res.json({ online_fault: onlineFaultBlock, issue: row, timeline: sysProjectHoldNoteTimeline(timeline, canSeeAttachmentList), hold_note_attachments: canSeeAttachmentList ? holdNoteAttachments : [], attachments: outAttachments, specAttachments: outSpecAttachments, hasSpecAttachment: outSpecAttachments.length > 0, origin_issue: originIssue, derived_issues: derivedIssues, derive_family: deriveFamily, related_correction: relatedCorrection, dev_assignees: devAssignees, dev_commits: devCommits, no_code_records: noCodeRecords, bug_cause_records: bugCauseRecords, release_brief: canSeeReleaseBrief ? releaseBrief : null, fast_release_executors: fastReleaseExecutors, fast_release_exec_progress: fastReleaseExecProgress });
     } catch (err) {
       // [B·B.5·2026-09-09 方案 v1.5，C3b·L2 复用既有 helper 订正] 详情端 SysTransitionError 从固定 500
       // 改为按 status 透传——锁超时（503 SYS_BUSY）等须让前端拿到可操作信息而非"未知详情查询失败"。
@@ -12748,6 +13362,715 @@ module.exports = (deps) => {
     } catch (err) { sendSysTransitionError(res, err); }
   });
 
+  // ============================================================
+  // 二·九-b、#252 线上异常 R2b：登记 / 表态（含自动排除）/ 取消 三个端点 + 登记截图下载
+  //   方案 docs/local/系统迭代/系统迭代_线上异常状态_方案_20261212_v1.6.md §4.2–§4.5、§5.1、§5.3、§5.4、§6.1、§6.4、§7.1、§7.2
+  //   共同约定：事务 = sysBeginImmediate → 锁内重读主表行 → 判定 → 写 → 提交；每次改主状态前过 assertMainStatusTransition
+  //   （routeKind 'ONLINE_FAULT'，花名册两个值在锁内现查，口径同 :5418-5420 一带 analyzeRosterForGate 的既有调用点）；
+  //   状态机 UPDATE 三件套（WHERE 带旧状态 + changes===1 否则 409 GATE_INVARIANT）；账号可操作 / 自动排除只认 online-fault-rules.js。
+  //   本批不发任何通知（方案 §9 留到后续批次）。
+  // ============================================================
+  const ONLINE_FAULT_SYMPTOM_MAX = HOLD_NOTE_CONTENT_MAX;          // 500：与暂缓备注正文同上限（同一个常量，不另立数字）
+  const ONLINE_FAULT_CANCEL_REASON_MAX = HOLD_NOTE_REASON_MAX;     // 200：引擎作废原因只要求非空、无上限；这里取暂缓备注作废原因的同值 200（HOLD_NOTE_REASON_MAX）
+  const ONLINE_FAULT_SOURCE_KINDS = ['release_publish', 'no_commit_acceptance', 'unknown_legacy'];   // = sys_issue_online_faults.last_online_source_kind 的 CHECK 值域
+  function onlineFaultStale() { return new SysTransitionError(409, 'ONLINE_FAULT_ROUND_STALE', '线上异常已更新，请刷新页面'); }
+  function onlineFaultInvalid(res, message) { return res.status(400).json({ error: message, code: 'VALIDATION' }); }
+  // fault_id：正整数；字符串形态只收十进制整数字面量（'1e0' / ' 5 ' / '05' 一律拒），解析成数字再往下传（JS 严格相等比对用）。
+  function parseOnlineFaultFaultId(v) {
+    if (typeof v === 'string' && !/^[1-9]\d*$/.test(v)) return null;
+    if (typeof v !== 'string' && typeof v !== 'number') return null;
+    const n = parsePositiveId(v);
+    return Number.isSafeInteger(n) ? n : null;
+  }
+  // 登记入参（锁外纯格式）：症状 trim 后 1..500 码点；expected_fault_count 只收字符串 /^\d+$/（0 合法，所以不用 parsePositiveId）。
+  function parseOnlineFaultReportBody(body) {
+    const b = body || {};
+    if (typeof b.symptom !== 'string') return { ok: false, message: '症状描述必填' };
+    const symptom = b.symptom.trim();   // JS trim（含全角空格）；SQLite trim 只剥 ASCII 空格，所以落库的是这里 trim 过的值
+    if (symptom.includes('\u0000')) return { ok: false, message: '症状描述含非法字符' };   // 只拒 NUL（不放行到库约束）；换行 / 制表照旧放行
+    const len = holdNoteCharLen(symptom);
+    if (len < 1) return { ok: false, message: '症状描述必填' };
+    if (len > ONLINE_FAULT_SYMPTOM_MAX) return { ok: false, message: `症状描述不能超过 ${ONLINE_FAULT_SYMPTOM_MAX} 字` };
+    const raw = b.expected_fault_count;
+    if (typeof raw !== 'string' || !/^\d+$/.test(raw) || !Number.isSafeInteger(Number(raw))) {
+      return { ok: false, message: 'expected_fault_count 必填，须为非负整数字符串' };
+    }
+    return { ok: true, symptom, expectedFaultCount: Number(raw) };
+  }
+  function parseOnlineFaultStatementBody(body) {
+    const b = body || {};
+    const faultId = parseOnlineFaultFaultId(b.fault_id);
+    if (!faultId) return { ok: false, message: 'fault_id 必填，须为正整数' };
+    if (typeof b.note !== 'string') return { ok: false, message: '表态说明必填' };
+    const note = b.note.trim();
+    if (note.includes('\u0000')) return { ok: false, message: '表态说明含非法字符' };   // 只拒 NUL，其余照旧
+    const len = holdNoteCharLen(note);
+    if (len < 1) return { ok: false, message: '表态说明必填' };
+    if (len > OFR.ONLINE_FAULT_STATEMENT_NOTE_MAX) return { ok: false, message: `表态说明不能超过 ${OFR.ONLINE_FAULT_STATEMENT_NOTE_MAX} 字` };
+    return { ok: true, faultId, note };
+  }
+  function parseOnlineFaultCancelBody(body) {
+    const b = body || {};
+    const faultId = parseOnlineFaultFaultId(b.fault_id);
+    if (!faultId) return { ok: false, message: 'fault_id 必填，须为正整数' };
+    if (typeof b.reason !== 'string') return { ok: false, message: '取消原因必填' };
+    const reason = b.reason.trim();
+    if (reason.includes('\u0000')) return { ok: false, message: '取消原因含非法字符' };   // 只拒 NUL，其余照旧
+    const len = holdNoteCharLen(reason);
+    if (len < 1) return { ok: false, message: '取消原因必填' };
+    if (len > ONLINE_FAULT_CANCEL_REASON_MAX) return { ok: false, message: `取消原因不能超过 ${ONLINE_FAULT_CANCEL_REASON_MAX} 字` };
+    return { ok: true, faultId, reason };
+  }
+  // 建单人本人或 admin（与引擎 roleGuard='creator_or_admin' 同判据、同拒绝码：用锁内重读行的 created_by）。
+  function onlineFaultIsCreatorOrAdmin(row, actor) {
+    const isCreator = Number(row.created_by) === Number(actor.id) && Number(actor.id) > 0;
+    return { allowed: actor.role === 'admin' || isCreator, isCreator };
+  }
+  function onlineFaultNotAuthorized() { return new SysTransitionError(403, 'NOT_AUTHORIZED_FOR_TRANSITION', '无权执行此状态流转'); }
+  // 锁内取花名册两个门禁值（口径逐字同 :5418-5420 的既有调用点）：在册行的 dev_status → analyzeRosterForGate。
+  async function onlineFaultRosterAnalysisInTxn(issueId) {
+    const rows = await dbAllAsync(`SELECT dev_status FROM sys_issue_dev_assignees WHERE issue_id = ? AND removed_at IS NULL`, [issueId]);
+    return analyzeRosterForGate(rows);
+  }
+  function onlineFaultGuard(action, issueType, before, after, analysis) {
+    assertMainStatusTransition({
+      routeKind: 'ONLINE_FAULT', action, actionKind: null, issueType, before, after,
+      rosterActiveCount: analysis.activeCount, rosterAllComplete: analysis.allComplete,
+    });
+  }
+  // users 只按 users.id 建 Map（不 LEFT JOIN：账号被删时不会有一行 id 为空的幽灵行）；可操作与否只经规则模块判定。
+  async function onlineFaultUsersMapInTxn(userIds) {
+    const ids = [...new Set(userIds)].filter(v => Number.isInteger(v) && v > 0);
+    const map = new Map();
+    if (!ids.length) return map;
+    const rows = await dbAllAsync(`SELECT id, status, role, display_name, username FROM users WHERE id IN (${ids.map(() => '?').join(',')})`, ids);
+    for (const u of rows) map.set(u.id, u);
+    return map;
+  }
+  // §4.4 锁内轮次核对：主状态须为「线上异常」、有未结束轮、且请求的 fault_id 与它严格相等（都是数字），否则 409 ONLINE_FAULT_ROUND_STALE。
+  async function onlineFaultLockedRoundInTxn(issueId, row, faultId) {
+    if (!row || row.status !== ONLINE_FAULT_STATUS) throw onlineFaultStale();
+    const open = await dbGetAsync(`SELECT * FROM sys_issue_online_faults WHERE issue_id = ? AND outcome IS NULL`, [issueId]);
+    if (!open || open.id !== faultId) throw onlineFaultStale();
+    return open;
+  }
+  function onlineFaultUniqueViolation(e) { return /UNIQUE constraint failed/i.test(String((e && e.message) || '')); }
+  // [#252 R2-V·codex 647 M-2·硬门] 表态 / 开始修复事务在读本轮表态内容之前，先查本轮是否有「错配表态」：行的 fault_id 指向本轮、行自身 issue_id ≠ 本轮的 issue_id。
+  //   存在 → 409 ONLINE_FAULT_DATA_CONFLICT + warn（单号 / 轮 / 错配行 id），零写入（调用点都在任何写之前、权限判定之后）。
+  //   只加在消费表态内容的两个事务（表态：自动排除判定；开始修复：no_code 合成与撤回）；取消 / 作废 / 暂缓是管理员收尾出口，不消费表态内容，不加此门。
+  //   不做「智能放行」（例如只忽略错配行继续）：错配说明库里数据已不可信，宁可拒绝让管理员核查。
+  async function onlineFaultAssertNoMismatchedStatementsInTxn(round) {
+    const bad = await dbAllAsync(
+      `SELECT id FROM sys_issue_online_fault_statements WHERE fault_id = ? AND issue_id <> ? ORDER BY id ASC`, [round.id, round.issue_id]);
+    if (bad.length > 0) {
+      logger.warn(`[系统迭代] 线上异常表态数据错配：单 #${round.issue_id} 异常轮 #${round.id} 有 ${bad.length} 条表态的 issue_id 与该轮不一致（表态行 id=${bad.map(r => r.id).join(',')}），拒绝表态 / 开始修复`);
+      throw new SysTransitionError(409, 'ONLINE_FAULT_DATA_CONFLICT', '线上异常记录数据不一致，请联系平台管理员核查');
+    }
+  }
+
+  // [#252 R2e·方案 §4.4 :113 / §9 :404-414] 详情 online_fault 块的读取（临界区内，同详情其余交付字段同一把读锁）。
+  //   只读取，不判权限；截图元数据只取展示列（不取 file_name：落盘路径不外发，下载走 /online-fault-attachments/:id）。
+  async function readOnlineFaultDetailRows(issueId) {
+    const rounds = await dbAllAsync(`SELECT * FROM sys_issue_online_faults WHERE issue_id = ? ORDER BY seq ASC, id ASC`, [issueId]);
+    //   [646 M-2 → 647 M-2 改] 表态与截图只认「两列都对」的行：fault_id 属本单的轮 **且** 行自身 issue_id = 本单。
+    //   错配行（fault_id 指向本单的轮、issue_id 却是别单，或反过来）不展示、不计入；与列表投影列同口径，也与截图下载端点（要求两列一致）同口径。
+    //   错配行由恒真探针 P20 / P22 暴露；表态 / 开始修复事务里遇到错配直接 409 ONLINE_FAULT_DATA_CONFLICT（见 onlineFaultAssertNoMismatchedStatementsInTxn）。
+    const statements = await dbAllAsync(
+      `SELECT * FROM sys_issue_online_fault_statements WHERE issue_id = ? AND fault_id IN (SELECT id FROM sys_issue_online_faults WHERE issue_id = ?) ORDER BY id ASC`, [issueId, issueId]);
+    const shots = await dbAllAsync(
+      `SELECT id, fault_id, original_name, file_size, mime_type, created_at FROM sys_issue_online_fault_attachments WHERE issue_id = ? AND fault_id IN (SELECT id FROM sys_issue_online_faults WHERE issue_id = ?) ORDER BY id ASC`, [issueId, issueId]);
+    const members = await dbAllAsync(
+      `SELECT id, user_id, removed_at, dev_status FROM sys_issue_dev_assignees WHERE issue_id = ? AND removed_at IS NULL ORDER BY id ASC`, [issueId]);
+    return { rounds, statements, shots, members };
+  }
+  // 由已读出的行构造 online_fault 块（纯函数：不读库）。
+  //   能力位与各端点同源的部分直接调同一批函数：onlineFaultIsCreatorOrAdmin（登记 / 取消端点的建单人或 admin 判据）、
+  //   OFR.isOperableDev（表态 / 开始修复端点的「在册 ∧ 非开脱 ∧ 账号可操作」）、OFR.listOperableUserIds（开始修复端点的可操作集合）、
+  //   OFR.activeStatementUserIds（表态端点「本轮是否已有未撤回表态」）。成员取法同表态端点：本人第一条在册行（ORDER BY id ASC）。
+  //   ⚠️ 与端点的差别（报告第 5 节登记）：这里只给「按钮该不该出现」，不复做端点里的并发核对（fault_id / expectedFaultCount）与登记前的花名册自检。
+  function buildOnlineFaultDetail({ row, actor, rounds, statements, shots, members, usersMap, canReadShots }) {
+    const perm = onlineFaultIsCreatorOrAdmin(row, actor);
+    const open = rounds.find(r => r.outcome === null || r.outcome === undefined) || null;
+    const statusIsFault = row.status === ONLINE_FAULT_STATUS;
+    const operableIds = OFR.listOperableUserIds(members, usersMap);
+    const actorMember = members.find(m => Number(m.user_id) === Number(actor.id)) || null;   // members 已是在册行、按 id 升序
+    const actorOperable = !!actorMember && OFR.isOperableDev(actorMember, usersMap.get(actor.id) || null);
+    const hasOpenRound = statusIsFault && !!open;
+    //   规则模块的轮次硬门要求只传本轮的表态：先按未结束轮的 id 圈出，再取未撤回表态的 user_id 列表。
+    const openStatedIds = open ? OFR.activeStatementUserIds(statements.filter(s => s.fault_id === open.id), open.id) : [];
+    const alreadyStated = !!open && openStatedIds.includes(actor.id);
+    //   [#252 R2-V·647 M-1·方案 §4.5 :135 / §9 :410] 「可表态的开发已全部表态」：复用表态端点自动排除的同一个判定函数 shouldAutoExclude
+    //   （可操作集合非空 ∧ 其中每人都有未撤回表态）。只在「主状态 = 线上异常 ∧ 有未结束轮」时才可能为 true；其余一律 false。
+    //   正常情况下全员表态时事务内已自动排除、轮不会还开着；它为 true 说明可操作集合在表态之后变小（成员停用 / 降为观察员等），前端据此提示。
+    const allOperableStated = hasOpenRound && OFR.shouldAutoExclude({ operableUserIds: operableIds, activeStatementUserIds: openStatedIds });
+    const capabilities = {
+      can_report: row.status === SYS_ONLINE_STATUS && row.online_source !== ONLINE_SOURCE_AUTHORIZED_FASTLANE && perm.allowed,
+      can_cancel: hasOpenRound && perm.allowed,
+      can_state: hasOpenRound && actorOperable && !alreadyStated,
+      can_fix: hasOpenRound && actorOperable,
+      can_fix_with_assignees: hasOpenRound && actor.role === 'admin' && operableIds.length === 0,
+    };
+    return {
+      total_count: rounds.length,
+      open_fault_id: open ? open.id : null,
+      all_operable_stated: allOperableStated,
+      rounds: rounds.map(r => ({
+        id: r.id, seq: r.seq, symptom: r.symptom,
+        reported_by: r.reported_by, reported_by_name: r.reported_by_name, reported_on_behalf: r.reported_on_behalf,
+        reported_at: r.reported_at,
+        last_release_id: r.last_release_id, last_release_no: r.last_release_no, last_release_kind: r.last_release_kind,
+        last_released_at: r.last_released_at, last_online_source_kind: r.last_online_source_kind,
+        outcome: r.outcome, outcome_by: r.outcome_by, outcome_by_name: r.outcome_by_name, outcome_note: r.outcome_note, closed_at: r.closed_at,
+        statements: statements.filter(s => s.fault_id === r.id).map(s => ({
+          id: s.id, user_id: s.user_id, user_name: s.user_name, note: s.note,
+          created_at: s.created_at, withdrawn_at: s.withdrawn_at, withdrawn_reason: s.withdrawn_reason,
+        })),
+        screenshots: canReadShots ? shots.filter(a => a.fault_id === r.id).map(a => ({
+          id: a.id, original_name: a.original_name, file_size: a.file_size, mime_type: a.mime_type, created_at: a.created_at,
+        })) : [],
+      })),
+      capabilities,
+    };
+  }
+
+  // 登记：五态事务所有者（仿 sysPersistHoldNote）——端点只清本次 pending；提交后不删正式文件，回滚未确认时也不删。
+  async function sysPersistOnlineFaultReport(issueId, parsed, files, actor) {
+    const movedPaths = [], added = [];
+    let state = 'idle', rollbackError;
+    try {
+      await sysBeginImmediate(); state = 'inTxn';
+      const row = await dbGetAsync(
+        `SELECT id, type, status, created_by, online_source, release_id, released_at, assigned_to FROM sys_issues WHERE id = ?`, [issueId]);
+      if (!row) throw new SysTransitionError(404, 'SYS_ISSUE_NOT_FOUND', '迭代单不存在');
+      const perm = onlineFaultIsCreatorOrAdmin(row, actor);
+      if (!perm.allowed) throw onlineFaultNotAuthorized();
+      if (row.status !== SYS_ONLINE_STATUS) throw onlineFaultStale();
+      if (row.online_source === ONLINE_SOURCE_AUTHORIZED_FASTLANE) {
+        throw new SysTransitionError(409, 'ONLINE_FAULT_FASTLANE_EXCLUDED', '先行上线单不能登记线上异常，请走补验收或派生新单');
+      }
+      const cnt = await dbGetAsync(`SELECT COUNT(*) AS c FROM sys_issue_online_faults WHERE issue_id = ?`, [issueId]);
+      if (cnt.c !== parsed.expectedFaultCount) throw onlineFaultStale();
+      // §5.1 花名册自检：负责人为正整数、在册 ≥ 1 人且没有 pending（请求里同名字段一律不读）。
+      const analysis = await onlineFaultRosterAnalysisInTxn(issueId);
+      if (!(Number.isInteger(row.assigned_to) && row.assigned_to > 0) || analysis.activeCount < 1 || analysis.pendingCount > 0) {
+        throw new SysTransitionError(409, 'ONLINE_FAULT_ROSTER_INVALID', '单据负责人或开发名单不满足登记条件，请先由管理员处理开发名单');
+      }
+      // §5.3 当次上线快照：按事务内查到的批次事实填写。「是否批次发布」只认 deriveOnlineSourceKind(row)（唯一来源，不另写 release_id 判据）；
+      //   批次 id 与 source_kind 都从它分出的两个分支里来。批次行查得到时按 sys_releases.status 细分（已发布 / 其余归 unknown_legacy），悬垂原值照记。
+      const derivedKind = deriveOnlineSourceKind(row);
+      let snap;
+      if (derivedKind === 'release_publish') {
+        const rel = await dbGetAsync(`SELECT id, release_no, status, release_kind FROM sys_releases WHERE id = ?`, [row.release_id]);
+        if (!rel) snap = { id: row.release_id, no: null, kind: null, source: 'unknown_legacy' };   // 悬垂：原值照记，编号 / 类型为空
+        else snap = { id: rel.id, no: rel.release_no, kind: rel.release_kind, source: rel.status === '已发布' ? 'release_publish' : 'unknown_legacy' };
+      } else {
+        snap = { id: null, no: null, kind: null, source: derivedKind };
+      }
+      if (!ONLINE_FAULT_SOURCE_KINDS.includes(snap.source)) {
+        throw new SysTransitionError(500, 'ONLINE_FAULT_SOURCE_KIND_INVALID', `上线方式无法归入快照值域（${snap.source}）`);
+      }
+      onlineFaultGuard('online_fault_report', row.type, SYS_ONLINE_STATUS, ONLINE_FAULT_STATUS, analysis);
+      const seq = cnt.c + 1;
+      const onBehalf = (actor.role === 'admin' && !perm.isCreator) ? 1 : 0;
+      let round;
+      try {
+        round = await dbRunAsync(
+          `INSERT INTO sys_issue_online_faults (issue_id, seq, reported_by, reported_by_name, reported_on_behalf, symptom, reported_at,
+             last_release_id, last_release_no, last_release_kind, last_released_at, last_online_source_kind)
+           VALUES (?, ?, ?, ?, ?, ?, datetime('now','localtime'), ?, ?, ?, ?, ?)`,
+          [issueId, seq, actor.id, actor.name, onBehalf, parsed.symptom, snap.id, snap.no, snap.kind, row.released_at == null ? null : row.released_at, snap.source]);
+      } catch (e) {
+        if (onlineFaultUniqueViolation(e)) throw onlineFaultStale();   // 每单至多一轮未结束（部分唯一索引）/ (issue_id, seq) 撞号
+        throw e;
+      }
+      const faultId = round.lastID;
+      const upd = await dbRunAsync(
+        `UPDATE sys_issues SET status = ?, updated_at = datetime('now','localtime') WHERE id = ? AND status = ?`,
+        [ONLINE_FAULT_STATUS, issueId, SYS_ONLINE_STATUS]);
+      if (!upd || upd.changes !== 1) throw new SysTransitionError(409, 'GATE_INVARIANT', '迭代单状态已变更，请刷新重试');
+      // 登记截图（§6.4）：与普通附件上传端点及其授权相互独立——权限只在上面「建单人或 admin」那一处判定。
+      const finalDir = path.join(SYS_UPLOAD_BASE, String(issueId), 'online-fault');
+      for (const f of files) {
+        const rule = validateSysAttachmentRule('screenshot', f.originalname, f.size);
+        if (!rule.ok) throw new SysTransitionError(400, 'ONLINE_FAULT_ATTACHMENT_INVALID', rule.error);
+        const uuid = SYS_TEST_HOOKS_ENABLED && __testHooks.onlineFaultUuidHook ? await __testHooks.onlineFaultUuidHook() : crypto.randomUUID();
+        fs.mkdirSync(finalDir, { recursive: true });
+        const finalName = uuid + rule.normalizedExt, finalPath = path.join(finalDir, finalName);
+        // Windows rename 会覆盖：碰撞即失败、不换名重试，旧文件从不进本请求的补偿名单。
+        if (fs.existsSync(finalPath)) throw new SysTransitionError(500, 'ONLINE_FAULT_FILE_COLLISION', '附件存储冲突，请重试');
+        fs.renameSync(f.path, finalPath); movedPaths.push(finalPath);
+        const data = { issue_id: issueId, fault_id: faultId,
+          file_name: path.join('sys-iteration', String(issueId), 'online-fault', finalName).replace(/\\/g, '/'),
+          original_name: sanitizeSysOriginalName(f.originalname), file_size: f.size,
+          mime_type: typeof f.mimetype === 'string' && f.mimetype.trim() ? f.mimetype : null,
+          uploaded_by: actor.id, uploaded_by_name: actor.name };
+        const ins = await dbRunAsync(
+          `INSERT INTO sys_issue_online_fault_attachments (issue_id, fault_id, file_name, original_name, file_size, mime_type, uploaded_by, uploaded_by_name)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          [data.issue_id, data.fault_id, data.file_name, data.original_name, data.file_size, data.mime_type, data.uploaded_by, data.uploaded_by_name]);
+        added.push({ id: ins.lastID, original_name: data.original_name, file_size: data.file_size });
+      }
+      if (SYS_TEST_HOOKS_ENABLED && __testHooks.onlineFaultAfterPersistHook) {
+        await __testHooks.onlineFaultAfterPersistHook({ issueId, faultId, seq, addedIds: added.map(a => a.id) });
+      }
+      // 提交前复核：同一事务且持互斥锁，仅测试钩子 onlineFaultAfterPersistHook 可改变状态；P2 用例依赖它构造回滚，勿当死代码删除。
+      const nowRow = await dbGetAsync(`SELECT status FROM sys_issues WHERE id = ?`, [issueId]);
+      const nowOpen = await dbGetAsync(`SELECT id FROM sys_issue_online_faults WHERE issue_id = ? AND outcome IS NULL`, [issueId]);
+      if (!nowRow || nowRow.status !== ONLINE_FAULT_STATUS || !nowOpen || nowOpen.id !== faultId) throw onlineFaultStale();
+      await dbRunAsync(
+        `INSERT INTO sys_issue_timeline (issue_id, event_type, from_status, to_status, summary, action_code, operator_id, operator_name, payload_json)
+         VALUES (?, 'status_change', ?, ?, ?, 'online_fault_report', ?, ?, ?)`,
+        [issueId, SYS_ONLINE_STATUS, ONLINE_FAULT_STATUS, `登记线上异常（第 ${seq} 轮）：${holdNoteSummary(parsed.symptom)}`, actor.id, actor.name,
+          JSON.stringify({ fault_id: faultId, seq, screenshot_count: added.length })]);
+      await dbRunAsync('COMMIT'); state = 'committed'; releaseSysTxn();
+      return { ok: true, id: issueId, fault_id: faultId, seq, status: ONLINE_FAULT_STATUS, attachments: added };
+    } catch (err) {
+      const openTxn = state === 'inTxn';   // 只有本函数自己开出的事务才由本函数回滚（BEGIN 失败时 state 仍是 idle，不动别人的事务）
+      if (openTxn) {
+        try { await dbRunAsync('ROLLBACK'); state = 'rolledBack'; }
+        catch (rb) { state = 'rollbackUnconfirmed'; rollbackError = rb; }
+        releaseSysTxn();
+      }
+      if (state === 'rollbackUnconfirmed') {
+        try { logger.error('[系统迭代] 线上异常登记回滚未确认', { issueId, movedPaths, cause: err.message, rollback: rollbackError.message }); } catch (_) {}
+        throw new SysTransitionError(500, 'TXN_ROLLBACK_UNCONFIRMED', '线上异常登记回滚未确认，请联系管理员核查');
+      }
+      if (state === 'rolledBack') {   // 回滚已确认才补偿删本次移动的文件；提交后 / 回滚未确认都不删
+        for (const file of movedPaths) {
+          try { fs.unlinkSync(file); } catch (unlinkError) { try { logger.warn('[系统迭代] 线上异常截图补偿清理失败', { issueId, file, error: unlinkError.message }); } catch (_) {} }
+        }
+      }
+      throw err;
+    }
+  }
+
+  router.post('/sys-issues/:id/online-fault', authenticateToken, requireSysSchemaReady, sysIdGuard,
+    sysUploadMw('files', 5, true), async (req, res) => {
+      const id = parsePositiveId(req.params.id);
+      try {
+        const parsed = parseOnlineFaultReportBody(req.body);
+        if (!parsed.ok) return onlineFaultInvalid(res, parsed.message);
+        const files = Array.isArray(req.files) ? req.files : [];
+        for (const f of files) {
+          const verdict = validateSysAttachmentRule('screenshot', f.originalname, f.size);
+          if (!verdict.ok) return res.status(400).json({ code: 'ONLINE_FAULT_ATTACHMENT_INVALID', error: verdict.error });
+        }
+        const saved = await sysPersistOnlineFaultReport(id, parsed, files, sysActor(req));
+        if (SYS_TEST_HOOKS_ENABLED && __testHooks.onlineFaultBeforeResponseHook) await __testHooks.onlineFaultBeforeResponseHook(res);
+        logger.info(`用户 ${req.user.username} 登记迭代单 #${id} 的线上异常第 ${saved.seq} 轮（异常轮 #${saved.fault_id}，截图 ${saved.attachments.length} 张）`);
+        res.json(saved);
+      } catch (err) {
+        if (res.headersSent) { sysFinishBrokenResponse(res); return; }
+        sendSysTransitionError(res, err);
+      } finally { sysCleanupOrphanFiles(req, id); }
+    });
+
+  // 表态：在册且可操作的开发对本轮表态「排除」；表态后若可操作集合全员都已表态，同事务自动排除（线上异常 → 已上线）。
+  router.post('/sys-issues/:id/online-fault/statement', authenticateToken, requireSysSchemaReady, sysIdGuard, async (req, res) => {
+    const id = parsePositiveId(req.params.id);
+    const parsed = parseOnlineFaultStatementBody(req.body);
+    if (!parsed.ok) return onlineFaultInvalid(res, parsed.message);
+    const actor = sysActor(req);
+    try {
+      await sysBeginImmediate();
+      let out;
+      try {
+        const row = await dbGetAsync(`SELECT id, type, status FROM sys_issues WHERE id = ?`, [id]);
+        if (!row) throw new SysTransitionError(404, 'SYS_ISSUE_NOT_FOUND', '迭代单不存在');   // 回滚只走下面那一个 catch（与登记端点一致）
+        // 权限：本单有未移除的成员实例、且该成员可操作（在册 ∧ 非开脱 ∧ 账号可操作，口径全在规则模块）。
+        const member = await dbGetAsync(
+          `SELECT id, issue_id, user_id, removed_at, dev_status FROM sys_issue_dev_assignees
+           WHERE issue_id = ? AND user_id = ? AND removed_at IS NULL ORDER BY id ASC LIMIT 1`, [id, actor.id]);
+        const actorUsers = await onlineFaultUsersMapInTxn([actor.id]);
+        if (!member || !OFR.isOperableDev(member, actorUsers.get(actor.id) || null)) {
+          throw new SysTransitionError(403, 'ONLINE_FAULT_NOT_OPERABLE_DEV', '只有本单在册且可操作的开发可以对线上异常表态');
+        }
+        const round = await onlineFaultLockedRoundInTxn(id, row, parsed.faultId);
+        await onlineFaultAssertNoMismatchedStatementsInTxn(round);   // [647 M-2] 错配表态硬门：先于 dup 判定（否则错配行会撞 ALREADY_STATED / UNIQUE）
+        const dup = await dbGetAsync(
+          `SELECT id FROM sys_issue_online_fault_statements WHERE fault_id = ? AND user_id = ? AND withdrawn_at IS NULL`, [round.id, actor.id]);
+        if (dup) throw new SysTransitionError(409, 'ONLINE_FAULT_ALREADY_STATED', '你已对本轮线上异常表过态');
+        // §7.2 引用完整性（库里没有外键）：成员实例确属本单、本人；异常轮确属本单且未结束。
+        if (Number(member.issue_id) !== id || Number(member.user_id) !== actor.id || !(Number.isInteger(member.id) && member.id > 0)
+            || Number(round.issue_id) !== id || round.outcome !== null) {
+          throw new SysTransitionError(500, 'ONLINE_FAULT_REFERENCE_INVARIANT', '表态引用的成员实例或异常轮与本单不一致');
+        }
+        let stmt;
+        try {
+          stmt = await dbRunAsync(
+            `INSERT INTO sys_issue_online_fault_statements (fault_id, issue_id, user_id, user_name, dev_assignee_id, note, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, datetime('now','localtime'))`,
+            [round.id, id, actor.id, actor.name, member.id, parsed.note]);
+        } catch (e) {
+          if (onlineFaultUniqueViolation(e)) throw new SysTransitionError(409, 'ONLINE_FAULT_ALREADY_STATED', '你已对本轮线上异常表过态');
+          throw e;
+        }
+        await dbRunAsync(
+          `INSERT INTO sys_issue_timeline (issue_id, event_type, summary, action_code, operator_id, operator_name, payload_json)
+           VALUES (?, 'note', ?, 'online_fault_statement', ?, ?, ?)`,
+          [id, `表态排除（第 ${round.seq} 轮）：${holdNoteSummary(parsed.note)}`, actor.id, actor.name,
+            JSON.stringify({ fault_id: round.id, seq: round.seq, statement_id: stmt.lastID })]);
+        // §4.5 自动排除：可操作集合非空且每人都有未撤回表态。
+        const members = await dbAllAsync(
+          `SELECT id, user_id, removed_at, dev_status FROM sys_issue_dev_assignees WHERE issue_id = ? AND removed_at IS NULL ORDER BY id ASC`, [id]);
+        const usersMap = await onlineFaultUsersMapInTxn(members.map(m => m.user_id));
+        const statements = await dbAllAsync(
+          `SELECT id, user_id, withdrawn_at, fault_id FROM sys_issue_online_fault_statements WHERE fault_id = ? ORDER BY id ASC`, [round.id]);
+        const exclude = OFR.shouldAutoExclude({
+          operableUserIds: OFR.listOperableUserIds(members, usersMap),
+          activeStatementUserIds: OFR.activeStatementUserIds(statements, round.id),
+        });
+        if (exclude) {
+          const analysis = await onlineFaultRosterAnalysisInTxn(id);
+          onlineFaultGuard('online_fault_excluded', row.type, ONLINE_FAULT_STATUS, SYS_ONLINE_STATUS, analysis);
+          const back = await dbRunAsync(
+            `UPDATE sys_issues SET status = ?, updated_at = datetime('now','localtime') WHERE id = ? AND status = ?`,
+            [SYS_ONLINE_STATUS, id, ONLINE_FAULT_STATUS]);
+          if (!back || back.changes !== 1) throw new SysTransitionError(409, 'GATE_INVARIANT', '迭代单状态已变更，请刷新重试');
+          const closed = await dbRunAsync(
+            `UPDATE sys_issue_online_faults SET outcome = 'excluded', outcome_by = ?, outcome_by_name = ?, closed_at = datetime('now','localtime')
+             WHERE id = ? AND outcome IS NULL`, [actor.id, actor.name, round.id]);
+          if (!closed || closed.changes !== 1) throw new SysTransitionError(409, 'GATE_INVARIANT', '异常轮已被结束，请刷新重试');
+          await dbRunAsync(
+            `INSERT INTO sys_issue_timeline (issue_id, event_type, from_status, to_status, summary, action_code, operator_id, operator_name, payload_json)
+             VALUES (?, 'status_change', ?, ?, ?, 'online_fault_excluded', ?, ?, ?)`,
+            [id, ONLINE_FAULT_STATUS, SYS_ONLINE_STATUS, `自动排除线上异常（第 ${round.seq} 轮）：可操作开发已全部表态排除`, actor.id, actor.name,
+              JSON.stringify({ fault_id: round.id, seq: round.seq, statement_id: stmt.lastID })]);
+        }
+        await sysCommit();
+        out = { ok: true, id, fault_id: round.id, seq: round.seq, statement_id: stmt.lastID, excluded: !!exclude, status: exclude ? SYS_ONLINE_STATUS : ONLINE_FAULT_STATUS };
+      } catch (txErr) {
+        try { await sysRollback(); } catch (_) { /* ignore */ }
+        throw txErr;
+      }
+      logger.info(`用户 ${req.user.username} 对迭代单 #${id} 的线上异常第 ${out.seq} 轮表态排除${out.excluded ? '（触发自动排除）' : ''}`);
+      return res.json(out);
+    } catch (err) { return sendSysTransitionError(res, err); }
+  });
+
+  // 取消：建单人或 admin 取消本轮线上异常（线上异常 → 已上线），原因必填、留在异常轮与履历里。
+  router.post('/sys-issues/:id/online-fault/cancel', authenticateToken, requireSysSchemaReady, sysIdGuard, async (req, res) => {
+    const id = parsePositiveId(req.params.id);
+    const parsed = parseOnlineFaultCancelBody(req.body);
+    if (!parsed.ok) return onlineFaultInvalid(res, parsed.message);
+    const actor = sysActor(req);
+    try {
+      await sysBeginImmediate();
+      let out;
+      try {
+        const row = await dbGetAsync(`SELECT id, type, status, created_by FROM sys_issues WHERE id = ?`, [id]);
+        if (!row) throw new SysTransitionError(404, 'SYS_ISSUE_NOT_FOUND', '迭代单不存在');   // 回滚只走下面那一个 catch（与登记端点一致）
+        if (!onlineFaultIsCreatorOrAdmin(row, actor).allowed) throw onlineFaultNotAuthorized();
+        const round = await onlineFaultLockedRoundInTxn(id, row, parsed.faultId);
+        const analysis = await onlineFaultRosterAnalysisInTxn(id);
+        onlineFaultGuard('online_fault_cancel', row.type, ONLINE_FAULT_STATUS, SYS_ONLINE_STATUS, analysis);
+        const back = await dbRunAsync(
+          `UPDATE sys_issues SET status = ?, updated_at = datetime('now','localtime') WHERE id = ? AND status = ?`,
+          [SYS_ONLINE_STATUS, id, ONLINE_FAULT_STATUS]);
+        if (!back || back.changes !== 1) throw new SysTransitionError(409, 'GATE_INVARIANT', '迭代单状态已变更，请刷新重试');
+        const closed = await dbRunAsync(
+          `UPDATE sys_issue_online_faults SET outcome = 'cancelled', outcome_by = ?, outcome_by_name = ?, outcome_note = ?, closed_at = datetime('now','localtime')
+           WHERE id = ? AND outcome IS NULL`, [actor.id, actor.name, parsed.reason, round.id]);
+        if (!closed || closed.changes !== 1) throw new SysTransitionError(409, 'GATE_INVARIANT', '异常轮已被结束，请刷新重试');
+        await dbRunAsync(
+          `INSERT INTO sys_issue_timeline (issue_id, event_type, from_status, to_status, summary, action_code, operator_id, operator_name, payload_json)
+           VALUES (?, 'status_change', ?, ?, ?, 'online_fault_cancel', ?, ?, ?)`,
+          [id, ONLINE_FAULT_STATUS, SYS_ONLINE_STATUS, `取消线上异常（第 ${round.seq} 轮）：${holdNoteSummary(parsed.reason)}`, actor.id, actor.name,
+            JSON.stringify({ fault_id: round.id, seq: round.seq, reason: parsed.reason })]);
+        await sysCommit();
+        out = { ok: true, id, fault_id: round.id, seq: round.seq, status: SYS_ONLINE_STATUS };
+      } catch (txErr) {
+        try { await sysRollback(); } catch (_) { /* ignore */ }
+        throw txErr;
+      }
+      logger.info(`用户 ${req.user.username} 取消迭代单 #${id} 的线上异常第 ${out.seq} 轮（异常轮 #${out.fault_id}）`);
+      return res.json(out);
+    } catch (err) { return sendSysTransitionError(res, err); }
+  });
+
+  // ============================================================
+  // #252 R2c：开始修复专用事务（方案 v1.6 §4.6 / §4.7 / §6.1，R0 矩阵 2.1 第四端点 / 2.3 / 2.4 / 2.12）
+  //   线上异常 → 本类型开发态入口（feature / improvement 开发中，bug / config 处理中），不走通用引擎（transitions.js 不登记 online_fault_*，§6.2）。
+  //   一条写事务内按顺序：权限（先于一切状态 / 轮次）→ 轮次核对 → 重建计划（零人代办的前置自查就在计划里，先于任何写）→ 守卫 →
+  //   主更新（§4.7 清字段 + fault_fix_count + 1）→ 重读 → 先行上线授权终结（第六个终结事件）→ 花名册重建（含撤回触发人旧表态）→
+  //   零人代办入册 → 选代表 → 后置条件（按落库结果核）→ 异常轮结案 → 履历 → 提交；提交后零人代办的新开发加群（best-effort）。
+  //   不发任何通知（方案 §4.6 末 / §一「自动通知全部关闭」）。
+  // ============================================================
+  const ONLINE_FAULT_ASSIGNEE_IDS_MAX = 50;   // 零人代办名单上限：防异常大数组撑爆 IN 查询；正常使用是 1~3 人
+  // 入参（锁外纯格式）。assignee_ids 的「键是否存在」就是零人代办开关（R2 备注 4）：有键（含 []）= 零人代办请求，没有 = 普通开始修复；
+  //   有键时必须是数组、元素逐个按正整数解析（沿用 fault_id 的解析口径：数字，或十进制整数字符串），否则 400。
+  //   note 可选：JS trim 后为空视为未提供；非空含 NUL 400、码点 1..480（OFR.ONLINE_FAULT_STATEMENT_NOTE_MAX）。
+  function parseOnlineFaultFixBody(body) {
+    const b = body || {};
+    const faultId = parseOnlineFaultFaultId(b.fault_id);
+    if (!faultId) return { ok: false, message: 'fault_id 必填，须为正整数' };
+    let note = null;
+    if (b.note !== undefined && b.note !== null) {
+      if (typeof b.note !== 'string') return { ok: false, message: '说明须为文本' };
+      const t = b.note.trim();   // JS trim（含全角空格）；落库与履历都用 trim 后的值
+      if (t.includes('\u0000')) return { ok: false, message: '说明含非法字符' };
+      if (t) {
+        if (holdNoteCharLen(t) > OFR.ONLINE_FAULT_STATEMENT_NOTE_MAX) return { ok: false, message: `说明不能超过 ${OFR.ONLINE_FAULT_STATEMENT_NOTE_MAX} 字` };
+        note = t;
+      }
+    }
+    let assigneeIds = null;   // null = 没有这个键
+    if (Object.prototype.hasOwnProperty.call(b, 'assignee_ids')) {
+      if (!Array.isArray(b.assignee_ids)) return { ok: false, message: 'assignee_ids 须为数组' };
+      if (b.assignee_ids.length > ONLINE_FAULT_ASSIGNEE_IDS_MAX) return { ok: false, message: `assignee_ids 最多 ${ONLINE_FAULT_ASSIGNEE_IDS_MAX} 人` };
+      assigneeIds = [];
+      for (const raw of b.assignee_ids) {
+        const uid = parseOnlineFaultFaultId(raw);
+        if (!uid) return { ok: false, message: 'assignee_ids 的每一项须为正整数' };
+        assigneeIds.push(uid);
+      }
+    }
+    return { ok: true, faultId, note, assigneeIds };
+  }
+  function onlineFaultFixAssigneeInvalid() {
+    return new SysTransitionError(409, 'ONLINE_FAULT_ASSIGNEE_INVALID', '指定的开发不符合条件（零人代办只在没有可操作开发时可用；每人须为可操作账号、且不在当前开发名单内）');
+  }
+
+  async function sysStartOnlineFaultFix(issueId, parsed, actor) {
+    await sysBeginImmediate();
+    try {
+      const row = await dbGetAsync(`SELECT id, type, status FROM sys_issues WHERE id = ?`, [issueId]);
+      if (!row) throw new SysTransitionError(404, 'SYS_ISSUE_NOT_FOUND', '迭代单不存在');
+      // ② 权限先于一切状态 / 轮次检查（§6.1）：成员表照读（与主状态无关），无权者在任何状态下都是 403，不借 409 泄露状态。
+      //   重建计划不证明操作人权限（R2 备注 6），所以这里单独核：普通开始修复 = 操作人是可操作的在册开发；零人代办 = admin。
+      const members = await dbAllAsync(
+        `SELECT id, user_id, removed_at, dev_status FROM sys_issue_dev_assignees WHERE issue_id = ? AND removed_at IS NULL ORDER BY id ASC`, [issueId]);
+      const allUsers = await onlineFaultUsersMapInTxn([...members.map(m => m.user_id), ...(parsed.assigneeIds || [])]);   // 只按 users.id 建 Map（R2 备注 7）
+      const operableIds = OFR.listOperableUserIds(members, allUsers);
+      const zeroRequest = parsed.assigneeIds !== null;
+      if (!zeroRequest) {
+        if (!operableIds.includes(actor.id)) {
+          throw new SysTransitionError(403, 'ONLINE_FAULT_NOT_OPERABLE_DEV', '只有本单在册且可操作的开发可以开始修复');
+        }
+      } else if (actor.role !== 'admin') {
+        throw onlineFaultNotAuthorized();
+      }
+      // ③ 轮次：主状态须为线上异常、fault_id 须是本单唯一未结束轮（否则 409 ONLINE_FAULT_ROUND_STALE）
+      const round = await onlineFaultLockedRoundInTxn(issueId, row, parsed.faultId);
+      await onlineFaultAssertNoMismatchedStatementsInTxn(round);   // [#252 R2-V·647 M-2] 错配表态硬门：先于读本轮表态、任何写之前
+      // 零人代办只在可操作开发为零时可用（放在轮次核对之后：过期请求统一报 ROUND_STALE，前端据此刷新）
+      if (zeroRequest && operableIds.length > 0) throw onlineFaultFixAssigneeInvalid();
+      // [R2c 修复批 2·M-1] 在册成员里有任何 pending（不分账号是否可操作）一律 409，先于任何写入：重建函数只复读「实际要重建」的成员，
+      //   停用 / viewer 账号若仍挂着 pending 会被 skip_inoperable 直接跳过、把旧轮 pending 遗留进新一轮。线上异常态的在册成员本就都是完成态
+      //   （P17 恒真：线上异常单无 pending 在册），出现 pending 说明名单在登记之后被改过——提示联系管理员核查（与下方 409 提示语一致）。重建函数里的原复读检查保留作纵深。
+      if (members.some(m => m.dev_status === 'pending')) {
+        throw new SysTransitionError(409, 'ONLINE_FAULT_ROSTER_INVALID', '开发名单存在待定成员，请联系管理员核查');
+      }
+      // ④ 本轮全部表态（含已撤回的；计划函数按 fault_id 做轮次硬门）
+      const statements = await dbAllAsync(
+        `SELECT id, user_id, note, withdrawn_at, fault_id FROM sys_issue_online_fault_statements WHERE fault_id = ? ORDER BY id ASC`, [round.id]);
+      // ⑤⑥ 重建计划。零人代办的前置自查（名单去重 / 逐人账号可操作 / 不得已在册含 excused）就在计划函数里，先于任何写入。
+      //   计划失败：名单问题 409；表态说明不合规（NO_CODE_REASON_INVALID，R2 备注 13）与一切异常 500，都不回传内部详情。
+      let plan;
+      try {
+        plan = OFR.planOnlineFaultRebuild({
+          members, users: allUsers, statements, triggerUserId: actor.id,
+          zeroPersonAssignees: zeroRequest ? parsed.assigneeIds : undefined, faultSeq: round.seq, faultId: round.id,
+        });
+      } catch (planErr) {
+        throw new SysTransitionError(500, 'ONLINE_FAULT_PLAN_FAILED', '开始修复计划生成失败，请联系管理员');
+      }
+      if (!plan.ok) {
+        if (plan.code === 'ONLINE_FAULT_ASSIGNEE_INVALID') throw onlineFaultFixAssigneeInvalid();
+        if (plan.code === 'ONLINE_FAULT_NO_CODE_REASON_INVALID') throw new SysTransitionError(500, plan.code, '开始修复失败：他人表态内容不符合要求，请联系管理员');
+        throw new SysTransitionError(500, 'ONLINE_FAULT_PLAN_FAILED', '开始修复计划生成失败，请联系管理员');
+      }
+      // ⑦ 目标状态与守卫。边表里 fix 边恰 1 条；DEV 族不唯一时规则模块抛普通 Error → 转 500，不回传详情（R2 备注 1）。
+      let target;
+      try {
+        const fixEdges = OFR.onlineFaultEdgesForAction('online_fault_fix');
+        if (fixEdges.length !== 1) throw new Error('fix edge count');
+        target = OFR.resolveOnlineFaultEdgeTarget(fixEdges[0], row.type);
+      } catch (edgeErr) {
+        throw new SysTransitionError(500, 'ONLINE_FAULT_TARGET_UNRESOLVED', '开始修复的目标状态无法确定，请联系管理员');
+      }
+      const analysis = await onlineFaultRosterAnalysisInTxn(issueId);
+      onlineFaultGuard('online_fault_fix', row.type, ONLINE_FAULT_STATUS, target, analysis);
+      // 主更新（§4.7 第 1 步）：状态机 UPDATE 三件套（WHERE 带旧状态 + changes===1 否则 409 GATE_INVARIANT）。清字段逐列对照重开（§4.7 表），
+      //   不动 reopen_count / reopened_at / closed_at / first_submitted_at / dev_estimated_first_at / dev_estimated_at_on_release。
+      const upd = await dbRunAsync(
+        `UPDATE sys_issues SET status = ?, fault_fix_count = fault_fix_count + 1,
+           accepted_at = NULL, released_at = NULL, release_id = NULL, online_source = NULL,
+           post_release_acceptance = NULL, post_accepted_at = NULL, post_derive_issue_id = NULL,
+           dev_estimated_at = NULL, scheduled_start = NULL, gate_deferred_at = NULL,
+           eta_overrun_reason_code = NULL, eta_overrun_reason_note = NULL,
+           completion_overrun_reason_code = NULL, completion_overrun_reason_note = NULL,
+           ${SYS_CLEAR_FEASIBILITY_FIELDS_SQL.join(', ')},
+           updated_at = datetime('now','localtime')
+         WHERE id = ? AND status = ?`,
+        [target, issueId, ONLINE_FAULT_STATUS]);
+      if (!upd || upd.changes !== 1) throw new SysTransitionError(409, 'GATE_INVARIANT', '迭代单状态已变更，请刷新重试');
+      // ⑧ 重读主表真实行（含授权六列判据所需全部投影 + 三个轮次计数列）。新一轮 round_no = computeDevRoundNo(重读行)：
+      //   fault_fix_count 已在上面 + 1，**不再另外 + 1**（§7.3，verify-sys-round-no-static 不登记 online_fault_fix 分支）。
+      const reread = await dbGetAsync(
+        `SELECT id, status, assigned_to, return_count, reopen_count, fault_fix_count,
+                fast_release_auth_at, fast_release_revoked_at, fast_release_consumed_at, released_at, online_source, reopened_at
+           FROM sys_issues WHERE id = ?`, [issueId]);
+      if (!reread || reread.status !== target) throw new SysTransitionError(500, 'ONLINE_FAULT_FIX_REREAD_INVARIANT', '开始修复后主表状态与预期不一致，请联系管理员');
+      const faultFixRoundNo = computeDevRoundNo(reread);
+      // ⑨ 先行上线授权终结（第六个终结事件，不照抄 case 'void'：清掉 released_at / online_source 之后，残留授权才会重新变成「活跃」，所以按重读行判定）。
+      //   三组都必须能完成开始修复（不报 500 拒绝）：残留已过期 → 超时收回内核；残留可消费 → 内联清六列 + 终结履历 + 清执行人集合；无授权 → 不动。
+      if (isActiveFastReleaseAuth(reread)) {
+        const fixNowRow = await dbGetAsync(`SELECT datetime('now','localtime') AS n`);
+        const fixFastReleaseNowStr = fixNowRow && fixNowRow.n;
+        if (!fixFastReleaseNowStr) throw new SysTransitionError(500, 'FAST_RELEASE_NOW_QUERY_FAILED', '获取服务器时间失败（内部错误）');
+        if (!isConsumableFastReleaseAuth(reread, fixFastReleaseNowStr)) {
+          await terminateExpiredFastReleaseAuthInTxn(issueId, actor, 'online_fault_fix', fixFastReleaseNowStr);
+        } else {
+          const clearAuth = await dbRunAsync(
+            `UPDATE sys_issues SET ${SYS_CLEAR_FAST_RELEASE_AUTH_FIELDS_SQL.join(', ')}, updated_at = datetime('now','localtime')
+               WHERE id = ? AND ${FAST_RELEASE_ACTIVE_AUTH_WHERE_SQL}`,
+            [issueId]);
+          if (!clearAuth || clearAuth.changes !== 1) {
+            throw new SysTransitionError(500, 'ONLINE_FAULT_FIX_FAST_RELEASE_INVARIANT', '开始修复时终结先行上线授权失败（活跃授权判定与 WHERE 层判据不一致，内部错误）');
+          }
+          await dbRunAsync(
+            `INSERT INTO sys_issue_timeline (issue_id, event_type, summary, action_code, operator_id, operator_name)
+             VALUES (?, 'note', ?, 'fast_release_auth_terminated', ?, ?)`,
+            [issueId, '直上授权已失效（线上异常开始修复）', Number(actor.id) || null, actor.name || null]);
+          await clearFastReleaseRosterOnTermination(issueId, actor, '线上异常开始修复');
+        }
+      }
+      // ⑩ 花名册重建（规则 1-5 + 撤回触发人旧表态，全在重建函数里，按计划执行）
+      const rebuilt = await rebuildDevRosterForNewRoundInTxn({
+        issueId, roundNo: faultFixRoundNo, trigger: 'online_fault_fix', actor, faultId: round.id, faultSeq: round.seq, plan });
+      // ⑪⑫ 零人代办：新开发以新一轮 pending 入册（事件原因「线上异常第 N 轮开始修复」），再统一选代表（偏好新入册名单）；
+      //   普通开始修复：重建数 > 0 时照旧选代表（与引擎打回 / 重开同）。addOrReaddMembers 对已在册的人静默跳过，所以必须核实际入册人数。
+      let addedUserIds = [];
+      if (plan.zeroPerson) {
+        const wanted = plan.newAssignees.map(a => a.userId);
+        const added = await addOrReaddMembers(issueId, wanted, actor.id, faultFixRoundNo, `线上异常第${round.seq}轮开始修复`);
+        addedUserIds = added.addedUserIds;
+        if (added.addedUserIds.length !== wanted.length || added.skipped.length > 0) {
+          throw new SysTransitionError(500, 'ONLINE_FAULT_ASSIGNEE_RESULT_INVALID', '零人代办的实际入册结果与名单不一致，已回滚，请联系管理员');
+        }
+        await electRepresentative(issueId, { preferUserIds: addedUserIds });
+      } else if (rebuilt.rebuiltCount > 0) {
+        await electRepresentative(issueId);
+      }
+      if (SYS_TEST_HOOKS_ENABLED && __testHooks.onlineFaultFixBeforePostcheckHook) {
+        await __testHooks.onlineFaultFixBeforePostcheckHook({ issueId, faultId: round.id, seq: round.seq, zeroPerson: plan.zeroPerson });
+      }
+      // ⑬ 后置条件：用库内重读的在册行与主表 assigned_to 构造输入（校验落库结果，不校验意图）。不满足整体回滚、409。
+      const liveRows = await dbAllAsync(
+        `SELECT id, user_id, removed_at, dev_status, round_no FROM sys_issue_dev_assignees WHERE issue_id = ? AND removed_at IS NULL ORDER BY id ASC`, [issueId]);
+      const liveUsers = await onlineFaultUsersMapInTxn(liveRows.map(r => r.user_id));
+      // [R2c 修复批 2·M-2] 「本轮 pending」还须是本轮新建的实例：round_no 必须等于本次算出的 faultFixRoundNo（旧轮 / NULL 的 pending 不算数）。
+      //   零人代办的新入册成员与代表也从这份集合里取（规则模块的后置条件吃的就是它），所以一并受 round_no 约束。
+      const pendingNow = liveRows.filter(r => r.dev_status === 'pending' && Number(r.round_no) === faultFixRoundNo
+        && OFR.isOperableDev(r, liveUsers.get(r.user_id) || null));
+      const repRow = await dbGetAsync(`SELECT assigned_to FROM sys_issues WHERE id = ?`, [issueId]);
+      const actualPlan = {
+        ok: true, zeroPerson: plan.zeroPerson, faultSeq: round.seq, triggerUserId: actor.id,
+        dispositions: pendingNow.map(r => ({ userId: r.user_id, action: 'rebuild_pending' })),
+        newAssignees: pendingNow.filter(r => addedUserIds.includes(r.user_id)).map(r => ({ userId: r.user_id, action: 'enroll_pending' })),
+      };
+      const repUserId = repRow && repRow.assigned_to != null ? Number(repRow.assigned_to) : null;
+      const post = OFR.checkRebuildPostconditions(actualPlan, {
+        triggerIsDev: !zeroRequest, zeroPerson: plan.zeroPerson, representativeUserId: repUserId });
+      if (!post.ok) throw new SysTransitionError(409, post.code, '开始修复后的开发名单不满足条件，已回滚，请刷新后重试');
+      // [R2c 修复批 1·LOW-3] 代表（主表 assigned_to）必须是正整数、且是本单在册（removed_at IS NULL）行的 user_id：规则模块的后置条件只在零人代办时核
+      //   代表，普通开始修复靠「选代表」自己保证；这里按落库结果再核一次，防代表悬空 / 指向已移出的人。同一后置条件错误码，整体回滚。
+      if (!Number.isInteger(repUserId) || repUserId < 1 || !liveRows.some(r => Number(r.user_id) === repUserId)) {
+        throw new SysTransitionError(409, 'ONLINE_FAULT_POSTCONDITION_FAILED', '开始修复后的开发名单不满足条件，已回滚，请刷新后重试');
+      }
+      // 提交前再断言授权已失活（§4.7 第 4 步）：用新查询读出的主表行，不沿用上面的重读行
+      const authAfter = await dbGetAsync(
+        `SELECT fast_release_auth_at, fast_release_revoked_at, fast_release_consumed_at, released_at, online_source, reopened_at FROM sys_issues WHERE id = ?`, [issueId]);
+      if (!authAfter || isActiveFastReleaseAuth(authAfter)) {
+        throw new SysTransitionError(500, 'ONLINE_FAULT_FIX_FAST_RELEASE_INVARIANT', '开始修复后先行上线授权仍然活跃，已回滚，请联系管理员');
+      }
+      // ⑭ 异常轮结案
+      const closed = await dbRunAsync(
+        `UPDATE sys_issue_online_faults SET outcome = 'fix_started', outcome_by = ?, outcome_by_name = ?, outcome_note = ?, closed_at = datetime('now','localtime')
+         WHERE id = ? AND outcome IS NULL`, [actor.id, actor.name, parsed.note, round.id]);
+      if (!closed || closed.changes !== 1) throw new SysTransitionError(409, 'GATE_INVARIANT', '异常轮已被结束，请刷新重试');
+      // ⑮ 履历：撤回表态不另立事件，只在这条 payload 里（§9）；round_no 列照引擎惯例不写（NULL）
+      const assigneeNames = plan.zeroPerson
+        ? addedUserIds.map(uid => { const u = allUsers.get(uid); return { user_id: uid, user_name: (u && (u.display_name || u.username)) || `user#${uid}` }; })
+        : [];
+      const fixSummary = `开始修复线上异常（第 ${round.seq} 轮）` + (parsed.note ? `：${holdNoteSummary(parsed.note)}` : '')
+        + (plan.zeroPerson ? `；指定开发：${assigneeNames.map(a => a.user_name).join('、')}` : '');
+      const payload = {
+        fault_id: round.id, seq: round.seq, note: parsed.note,
+        withdrawn_statement_ids: rebuilt.withdrawnStatementIds, no_code_members: rebuilt.noCodeMembers, zero_person: plan.zeroPerson,
+      };
+      if (plan.zeroPerson) payload.assignees = assigneeNames;
+      await dbRunAsync(
+        `INSERT INTO sys_issue_timeline (issue_id, event_type, from_status, to_status, summary, action_code, operator_id, operator_name, payload_json)
+         VALUES (?, 'status_change', ?, ?, ?, 'online_fault_fix', ?, ?, ?)`,
+        [issueId, ONLINE_FAULT_STATUS, target, fixSummary, actor.id, actor.name, JSON.stringify(payload)]);
+      await sysCommit();
+      return {
+        ok: true, id: issueId, status: target, round_no: faultFixRoundNo, fault_id: round.id, seq: round.seq,
+        withdrawn_statement_ids: rebuilt.withdrawnStatementIds,
+        no_code_member_ids: rebuilt.noCodeMembers.map(m => m.user_id),
+        added_user_ids: addedUserIds,
+      };
+    } catch (txErr) {
+      try { await sysRollback(); } catch (_) { /* ignore */ }
+      throw txErr;
+    }
+  }
+
+  router.post('/sys-issues/:id/online-fault/fix', authenticateToken, requireSysSchemaReady, sysIdGuard, async (req, res) => {
+    const id = parsePositiveId(req.params.id);
+    const parsed = parseOnlineFaultFixBody(req.body);
+    if (!parsed.ok) return onlineFaultInvalid(res, parsed.message);
+    try {
+      const out = await sysStartOnlineFaultFix(id, parsed, sysActor(req));
+      // [D5] 零人代办的新开发提交后加群（best-effort、绝不抛；无群时首查即返回）。提交已完成，这里失败只记日志、不影响响应。
+      if (out.added_user_ids.length > 0) {
+        try {
+          if (SYS_TEST_HOOKS_ENABLED && __testHooks.onlineFaultFixChatAddHook) await __testHooks.onlineFaultFixChatAddHook(id, out.added_user_ids.slice());
+          await syncSysChatAddDevs(id, out.added_user_ids);
+        }
+        catch (chatErr) { logger.warn(`[sys-chat-sync] 迭代单 #${id} 开始修复后加群异常（不影响开始修复）：${chatErr && chatErr.message}`); }
+      }
+      logger.info(`用户 ${req.user.username} 对迭代单 #${id} 的线上异常第 ${out.seq} 轮开始修复${out.added_user_ids.length ? '（零人代办）' : ''}`);
+      return res.json(out);
+    } catch (err) { return sendSysTransitionError(res, err); }
+  });
+
+  // 登记截图下载（§6.4）：读锁与 C2 写锁同源；权限 = 本单附件可读（sysCanReadIssueAttachments，共享函数不改）∨ 建单人本人；
+  //   归属只认 附件.issue_id = 本单 ∧ 附件所属异常轮.issue_id = 本单（旧轮已结束的截图仍可下载，不挂主状态门）。
+  router.get('/sys-issues/:id/online-fault-attachments/:attId/download', authenticateToken, requireSysSchemaReady, async (req, res) => {
+    const id = parsePositiveId(req.params.id), attId = parsePositiveId(req.params.attId);
+    if (!id || !attId) return res.status(400).json({ error: '无效的 ID', code: 'INVALID_SYS_ISSUE_ID' });
+    let readRelease;
+    try {
+      try { readRelease = await sysTxnMutex.acquire(5000); }
+      catch (_) { throw new SysTransitionError(503, 'SYS_BUSY', '系统繁忙，请稍后重试'); }
+      const row = await dbGetAsync('SELECT id, type, status, created_by, intake_liaison_id, release_id, release_assignee_id FROM sys_issues WHERE id = ?', [id]);
+      if (!row) return res.status(404).json({ error: '迭代单不存在', code: 'SYS_ISSUE_NOT_FOUND' });
+      const actor = sysActor(req);
+      const isCreator = Number(row.created_by) === Number(actor.id) && Number(actor.id) > 0;
+      if (!(isCreator || await sysCanReadIssueAttachments(row, actor))) return res.status(403).json({ error: '无权下载此附件', code: 'NOT_AUTHORIZED_TO_VIEW' });
+      const att = await dbGetAsync(
+        `SELECT a.id, a.file_name, a.original_name FROM sys_issue_online_fault_attachments a
+         JOIN sys_issue_online_faults f ON f.id = a.fault_id AND f.issue_id = a.issue_id
+         WHERE a.id = ? AND a.issue_id = ?`, [attId, id]);
+      if (!att) return res.status(404).json({ error: '登记截图不存在', code: 'ONLINE_FAULT_ATTACHMENT_NOT_FOUND' });
+      const sysBase = path.resolve(SYS_UPLOAD_BASE), absPath = path.resolve(UPLOAD_DIR, att.file_name);
+      if (!(absPath === sysBase || absPath.startsWith(sysBase + path.sep))) {
+        return res.status(403).json({ error: '非法文件路径', code: 'ILLEGAL_FILE_PATH' });
+      }
+      if (!fs.existsSync(absPath)) return res.status(404).json({ error: '文件已丢失', code: 'FILE_NOT_FOUND' });
+      return res.download(absPath, att.original_name || path.basename(absPath));
+    } catch (err) {
+      if (err instanceof SysTransitionError) return sendSysTransitionError(res, err);
+      logger.error('[系统迭代] 登记截图下载失败:', err && err.message);
+      return res.status(500).json({ error: '登记截图下载失败' });
+    } finally {
+      if (readRelease) readRelease();
+    }
+  });
+
   // ── 组 B（bug 先行上线授权，方案 v1.3 §3.1）：授权 / 撤销两个自定义端点 ──────────────────
   //   权限 = requireAdmin，**与既有 /accept 端点同一 helper**（server.js:4061 定义，`req.user.role !==
   //   'admin'` 即 403）——B2 拍板"与既有 accept 验收权限同源 helper"，此处直接挂同一个中间件函数，
@@ -13681,14 +15004,15 @@ module.exports = (deps) => {
   const SYS_OA_ALLOWED_STATUSES = {
     // 191 号审 M（同型第三次·终版口径=受理后全部非终态+已上线·逐状态对照 ALLOWED_STATUSES 核出不手拼）：+待验证
     // ⚠️ 「待对接测试」不在集合内——见上方 [S12...D 项收口] 注释，刻意排除非遗漏。
-    feature: ['待指派', '开发中', '待验证', '待上线', '已上线', '已暂缓'],
-    improvement: ['待指派', '开发中', '待验证', '待上线', '已上线', '已暂缓'],
+    // [#252 R2e·方案 §9 :417] 四类集合都加「线上异常」（与「已上线」同等对待：线上异常单从已上线登记而来，仍可补填 / 纠错 OA 号）。
+    feature: ['待指派', '开发中', '待验证', '待上线', '已上线', '线上异常', '已暂缓'],
+    improvement: ['待指派', '开发中', '待验证', '待上线', '已上线', '线上异常', '已暂缓'],
     // ⚠️ bug 集合仍无「已暂缓」——但理由已变（bug暂缓方案 20260803 v0.4 §4.4）：BUG_FLOW_STATUSES **现在
     //   确实有**「已暂缓」态（本方案新增，见 transitions.js bug 状态集注释），旧理由"暂缓有意省略"已失效。
     //   不纳入的真实理由=**bug 结构性不进 OA 守卫**：assertSysDevCommitmentOaGuard 首行 type guard 对
     //   bug 直接 return（bug 从不校验该守卫），暂缓期补号对 bug 没有实际用途。数组值本身不动——这是
     //   §4.4 的负向断言之一，若未来有人把「已暂缓」加进本集合，需先回看方案 §4.4 确认口径未变。
-    bug: ['待处理', '处理中', '待验证', '待上线', '已上线'],
+    bug: ['待处理', '处理中', '待验证', '待上线', '已上线', '线上异常'],
     // 2026-09-07 S1a 主会话 J 判断：config OA 流入·集合=improvement 替换状态名——config 单来源本就是
     //   OA 流入（方案 v1.6 §18.1），OA 号应可设，按"improvement 流复制 + 状态名替换"原则登记：
     //   improvement 集合 ['待指派','开发中',...] 把 待指派→待处理、开发中→处理中，其余四态（待验证/
@@ -13697,7 +15021,7 @@ module.exports = (deps) => {
     //   **指派前须有 OA 号**的必填校验（oa_exempt=1 放行同规则），此前"config 不强制要求指派前必须
     //   有号"的表述已随本次改动作废。本集合管的是 set-oa-number 端点的**可填窗口**，与指派前必填
     //   校验是两件正交的事——可填窗口本身不变。
-    config: ['待处理', '处理中', '待验证', '待上线', '已上线', '已暂缓'],
+    config: ['待处理', '处理中', '待验证', '待上线', '已上线', '线上异常', '已暂缓'],
   };
   router.post('/sys-issues/:id/set-oa-number', authenticateToken, requireSysSchemaReady, requireAdmin, async (req, res) => {
     const id = parsePositiveId(req.params.id);
@@ -14707,7 +16031,7 @@ module.exports = (deps) => {
   });
 
   // ── DELETE /sys-issues/:id：物理删除迭代单（admin 专用·不可逆·2026-07-07）──────────
-  //   场景：清理测试/脏单。物理删除（非 void 软删）——sys_issues 主表 + **八张 issue_id 子表**全清 + 附件磁盘文件。
+  //   场景：清理测试/脏单。物理删除（非 void 软删）——sys_issues 主表 + **十一张 issue_id 子表**（原八张 + R2e 线上异常三张）全清 + 附件磁盘文件。
   //   ⚠️ 原文写"admin **单人**清理"是单 admin 时代的化石（生产实为 6 个 active admin）；
   //     "三张子表"同样是化石（C0 后带 issue_id 的子表已达 6 张，先行上线两步化 S1 起再加 1 张=7 张）
   //     ——均已按事实更正。
@@ -14754,7 +16078,7 @@ module.exports = (deps) => {
       //   所有 sys 写路径（建单/派生/挂批次/传附件）都走同一模块级全局锁（见本文件 sysBeginImmediate 注释），
       //   持锁期间无写路径能插入，把「读到无派生/无批次 + 附件清单」与「删除」收进同一持锁窗口 → TOCTOU 窗口归零
       //   （否则读后删前可能被插入派生子单/挂 release_id → 悬空母单；或被传新附件 → 删库不删盘的孤儿文件）。
-      let atts = [], holdNoteAtts = [];
+      let atts = [], holdNoteAtts = [], onlineFaultAtts = [];   // [#252 R2e] +线上异常截图附件清单（提交后删盘文件）
       let titleForLog = '';
       await sysBeginImmediate();
       try {
@@ -14813,6 +16137,14 @@ module.exports = (deps) => {
         //   逐字同款）。
         const fastReleaseExecRows = await dbAllAsync(
           `SELECT * FROM sys_fast_release_executors WHERE issue_id = ? ORDER BY id`, [id]);
+        // [#252 R2e·方案 §7.5 F5] 线上异常三张子表整行快照（SELECT * 同口径、ORDER BY id）+ 截图附件清单（供提交后删文件）。
+        //   第 9–11 张 issue_id 子表（此前已有八张）：读 / 审计 INSERT / 下方 DELETE 三处与 DDL / ALTER / KEY_COLS 逐张对齐。
+        const onlineFaultRows = await dbAllAsync(
+          `SELECT * FROM sys_issue_online_faults WHERE issue_id = ? ORDER BY id`, [id]);
+        const onlineFaultStatementRows = await dbAllAsync(
+          `SELECT * FROM sys_issue_online_fault_statements WHERE issue_id = ? ORDER BY id`, [id]);
+        onlineFaultAtts = await dbAllAsync(
+          `SELECT * FROM sys_issue_online_fault_attachments WHERE issue_id = ? ORDER BY id`, [id]);
 
         // 审计行先落库：写失败 → 抛 → 外层 catch rollback → 业务行一条不删（"删了但没记"被结构性排除）。
         await dbRunAsync(
@@ -14825,8 +16157,10 @@ module.exports = (deps) => {
               issue_json, timeline_json, attachments_json,
               dev_assignees_json, dev_commits_json, dev_events_json, release_snapshots_json,
               fast_release_executors_json,
+              online_fault_count, online_faults_json, online_fault_statement_count, online_fault_statements_json,
+              online_fault_attachment_count, online_fault_attachments_json,
               operator_id, operator_name, reason, deleted_at)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, datetime('now','localtime'))`,
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, datetime('now','localtime'))`,
           [id, row.type, row.status, row.title, row.created_by, row.created_at,
            row.derive_root_id, row.derive_seq,
            atts.length, timelineRows.length, holdNoteAtts.length, JSON.stringify(holdNoteAtts),
@@ -14836,9 +16170,12 @@ module.exports = (deps) => {
            JSON.stringify(devAssigneeRows), JSON.stringify(devCommitRows),
            JSON.stringify(devEventRows), JSON.stringify(releaseSnapshotRows),
            JSON.stringify(fastReleaseExecRows),
+           onlineFaultRows.length, JSON.stringify(onlineFaultRows),
+           onlineFaultStatementRows.length, JSON.stringify(onlineFaultStatementRows),
+           onlineFaultAtts.length, JSON.stringify(onlineFaultAtts),
            actor.id, actor.name, reason]);
 
-        // 删**全部八张** issue_id 子表，再删主表。
+        // 删**全部十一张** issue_id 子表（R2e 起，原八张 + 线上异常三张），再删主表。
         //   ⚠️ **顺序按依赖从叶子到根**（收口审 MED）：`dev_commits`/`dev_events` 通过 `dev_assignee_id`
         //   引用 `dev_assignees`，故先删前两者。当前 `PRAGMA foreign_keys` 未开启，顺序不影响执行；
         //   但一旦将来开启，反过来的顺序会直接违反外键约束 —— 让顺序与真实依赖一致是零成本的未来兼容。
@@ -14858,7 +16195,16 @@ module.exports = (deps) => {
         await dbRunAsync('DELETE FROM sys_issue_dev_assignees WHERE issue_id = ?', [id]);
         await dbRunAsync('DELETE FROM sys_issue_attachments WHERE issue_id = ?', [id]);
         await dbRunAsync('DELETE FROM sys_issue_hold_note_attachments WHERE issue_id = ?', [id]);
+        //   [#252 R2e] 线上异常三张表：表态与截图（叶）先删，异常轮次后删（表间无外键、不开 foreign_keys，顺序只为与依赖方向一致）。
+        await dbRunAsync('DELETE FROM sys_issue_online_fault_statements WHERE issue_id = ?', [id]);
+        await dbRunAsync('DELETE FROM sys_issue_online_fault_attachments WHERE issue_id = ?', [id]);
+        await dbRunAsync('DELETE FROM sys_issue_online_faults WHERE issue_id = ?', [id]);
         await dbRunAsync('DELETE FROM sys_issue_timeline WHERE issue_id = ?', [id]);
+        //   [#252 R2e] 测试钩子（仅 SYS_TEST_HOOKS=1 生效）：子表已删、主表 DELETE 之前调用 ({ issueId })。测试用它在同事务内先把主行删掉，
+        //   使下面的主表 DELETE 命中 0 行 → 走 409 SYS_ISSUE_DELETE_CONFLICT 回滚，证明「删除失败时三张表、审计行、截图文件都原样还在」。勿当死代码删除。
+        if (SYS_TEST_HOOKS_ENABLED && __testHooks.deleteBeforeMainDeleteHook) {
+          await __testHooks.deleteBeforeMainDeleteHook({ issueId: id });
+        }
         const del = await dbRunAsync('DELETE FROM sys_issues WHERE id = ?', [id]);
         if (!del || del.changes !== 1) {
           await sysRollback();
@@ -14882,7 +16228,7 @@ module.exports = (deps) => {
       //     故 codex 原议「在 catch 里记 warn」抓不到——改为按返回值判定：返回 false（含"文件本就不存在"这类既有脏态
       //     与"删除受阻"）时记一条带 issue id 的 warn，给 admin 留人工核对线索（不改接口 200 语义）。
       let fileDelFailed = 0;
-      for (const a of atts.concat(holdNoteAtts)) {
+      for (const a of atts.concat(holdNoteAtts, onlineFaultAtts)) {   // [#252 R2e] +线上异常截图（file_name 同为相对 UPLOAD_DIR 的路径）
         if (!safeDeleteFileSync(a.file_name, UPLOAD_DIR)) {
           fileDelFailed++;
           logger.warn(`[系统迭代] 物理删除 #${id} 附件文件未删除（可能已不存在或删除受阻，留待人工核对）：${a.file_name}`);
@@ -14893,7 +16239,7 @@ module.exports = (deps) => {
       //   ⚠️ reason 是管理员自由输入，进日志前**单行化 + 截断**（codex C2a 审 LOW）：换行会把一条日志
       //   撕成多行、破坏按行 grep，也让日志可被输入内容"伪造成多条记录"。审计表存完整原文，日志只求可读。
       const reasonForLog = reason.replace(/[\r\n\t]+/g, ' ').slice(0, 120);
-      logger.info(`用户 ${req.user.username} 物理删除迭代单 #${id}（${titleForLog}）+ ${atts.length + holdNoteAtts.length} 个附件${fileDelFailed ? `（其中 ${fileDelFailed} 个文件未删除，见 warn）` : ''}·原因：${reasonForLog}`);
+      logger.info(`用户 ${req.user.username} 物理删除迭代单 #${id}（${titleForLog}）+ ${atts.length + holdNoteAtts.length + onlineFaultAtts.length} 个附件${fileDelFailed ? `（其中 ${fileDelFailed} 个文件未删除，见 warn）` : ''}·原因：${reasonForLog}`);
       return res.json({ ok: true, id });
     } catch (err) {
       if (err instanceof SysTransitionError) return sendSysTransitionError(res, err);   // SYS_BUSY 等保 503
@@ -21161,7 +22507,9 @@ module.exports = (deps) => {
   //   （用 hasOwnProperty 判断，天然兼容"列表 SELECT 没有这些列"的情形，不需要按调用方传参再分叉一次）。
   const SYS_AUDIT_TEXT_MASK_COLS = ['issue_title', 'operator_name', 'reason'];
   const SYS_AUDIT_SNAPSHOT_JSON_COLS = ['issue_json', 'timeline_json', 'attachments_json',
-    'dev_assignees_json', 'dev_commits_json', 'dev_events_json', 'release_snapshots_json', 'hold_note_attachments_json'];
+    'dev_assignees_json', 'dev_commits_json', 'dev_events_json', 'release_snapshots_json', 'hold_note_attachments_json',
+    // #252 线上异常（方案 v1.6 §7.5）：三张新子表快照（含症状描述 / 表态说明等自由文本，列表端点不读，详情逐列脱敏手机号）
+    'online_faults_json', 'online_fault_statements_json', 'online_fault_attachments_json'];
   function serializeAuditRow(row, { withSnapshots } = {}) {
     const out = { ...row };
     for (const col of SYS_AUDIT_TEXT_MASK_COLS) {
@@ -21468,7 +22816,8 @@ module.exports = (deps) => {
   //   通知建单人：待验证/待上线/已上线（G8，开发完成→建单人验收/上线闭环）。
   //   [F3 收窄，2026-07-06 用户拍板] 通知报障人：待验证/待上线/已上线——**去掉「处理中」**（方案 §5.2 sendable 表逐字；
   //   与旧 ④b-1「受理后活跃态」口径不同，用户可感知变化，批3 报告单列确认）；排 待处理[未受理无进展]/已拒绝/已作废[终态"正在跟进"矛盾卡片]。
-  const SYS_NOTIFY_DEV_STATUSES = ['处理中'];
+  //   [#252 R2e·方案 §9 :418] developer 通道三个变体都加「线上异常」（只加开发通道；creator / requester / relay / intake 不动）。
+  const SYS_NOTIFY_DEV_STATUSES = ['处理中', '线上异常'];
   const SYS_NOTIFY_RELAY_STATUSES = ['待处理'];
   const SYS_NOTIFY_CREATOR_STATUSES = ['待验证', '待上线', '已上线'];
   const SYS_NOTIFY_REQUESTER_STATUSES = ['待验证', '待上线', '已上线'];
@@ -21480,13 +22829,13 @@ module.exports = (deps) => {
   //   与 bug 流分开（bug 开发态='处理中'，变更流='开发中'）。channel×type 精确取，后端权威、前端镜像。
   //   developer：开发中/待验证（指派/改派/打回后开发在干活或待验证回合）；
   //   creator/requester：待验证/待上线/已上线（开发完成→建单人验收/需求方进展-上线闭环，同 bug creator/requester 口径）。
-  const SYS_NOTIFY_DEV_STATUSES_CHANGE = ['开发中', '待验证'];
+  const SYS_NOTIFY_DEV_STATUSES_CHANGE = ['开发中', '待验证', '线上异常'];   // [#252 R2e] +线上异常
   const SYS_NOTIFY_CREATOR_STATUSES_CHANGE = ['待验证', '待上线', '已上线'];
   const SYS_NOTIFY_REQUESTER_STATUSES_CHANGE = ['待验证', '待上线', '已上线'];
   // [S1a·config 流激活 方案 v1.0 §4] config 手动通知状态白名单——开发侧显式给出（处理中/待验证，同变更流
   //   *_CHANGE 的"开发在干活或待验证回合"口径，仅态名替换）；建单人/需求方复用既有 *_CHANGE 常量
   //   （不新造一份同值常量）；relay 通道禁用（config 无对接人 path B 概念，同变更流口径）。
-  const SYS_NOTIFY_DEV_STATUSES_CONFIG = ['处理中', '待验证'];
+  const SYS_NOTIFY_DEV_STATUSES_CONFIG = ['处理中', '待验证', '线上异常'];   // [#252 R2e] +线上异常
   // 按 type + 通道取可发状态白名单（bug 用原常量，变更流/config 用 *_CHANGE；未知 type 返空=一律不可发，默认拒绝）。
   function sysNotifyStatusesFor(type, channel) {
     if (type === 'bug') {
@@ -22862,6 +24211,7 @@ module.exports = (deps) => {
     // 生产分支才会读取，导出对象本身在任意环境下都存在（供 verify 判空/赋值），不代表生效。
     __testHooks,
     computeDeliveryRev,   // 供 verify 直调核对四处调用点同源（B.5 静态守卫依据之一）。
+    computeDevRoundNo,    // [#252 R1b 修复批] 供 verify-sys-multidev-members.js 直调数值对照与缺键报错（636 M-4）。
     // [codex 278 号审 M-4] notify-liaison-test 外呼超时时长——生产默认 8 分钟（NOTIFY_SEND_TIMEOUT_MS
     //   闭包变量），仅供 verify 测试改成几十毫秒以自动化覆盖"超时命中"这条高风险分支；不暴露为端点
     //   可传参（超时策略是服务端配置，不应由请求方控制）。
@@ -22898,6 +24248,10 @@ module.exports = (deps) => {
     SYS_TIMELINE_KEY_COLS,
     SYS_ATTACHMENTS_KEY_COLS,
     SYS_HOLD_NOTE_ATTACHMENTS_KEY_COLS,
+    // #252 线上异常三张新表锚点（verify-sys-schema / verify-sys-online-fault-schema require 真实逻辑，RC-L2 防复刻漂移）
+    SYS_ONLINE_FAULTS_KEY_COLS,
+    SYS_ONLINE_FAULT_STATEMENTS_KEY_COLS,
+    SYS_ONLINE_FAULT_ATTACHMENTS_KEY_COLS,
     sysCanReadIssueAttachments,
     sysProjectHoldNoteTimeline,
     SYS_DEV_ASSIGNEES_KEY_COLS,   // 通知改造 C1a 新表锚点（C0 起追加 dev_status 四态 4 列）
@@ -23092,6 +24446,8 @@ module.exports = (deps) => {
     // S2（bug暂缓方案 §4.5/§4.5b/§5.2）：hold 授权 + roster 冻结 + reassign 状态级排除（verify 直调真实逻辑，RC-L2 防复刻漂移）
     assertBugHoldActor,
     assertRosterNotFrozen,
+    readOnlineFaultFreezeFlagsInTxn,       // [#252 R2a] 名单冻结的线上异常两判据标志（verify-sys-online-fault-flow.js 直调）
+    rebuildDevRosterForNewRoundInTxn,      // [#252 R2a] return / reopen 开新一轮的花名册重建（verify-sys-online-fault-flow.js 直调入参形态断言）
     MEMBER_ACTION_STATUS_EXCLUDE,
     memberActionAuthoritativeStatuses,     // §4.5b：verify-sys-meta.js [6] authoritative 计算改消费此函数（族门-状态级排除，双向同源）
     DEV_ASSIGNEES_SELECT_COLS,

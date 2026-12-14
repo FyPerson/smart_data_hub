@@ -47,8 +47,10 @@ const authenticateToken = (req, res, next) => {
 };
 const requireAdmin = (req, res, next) => (req.user && req.user.role === 'admin') ? next() : res.status(403).json({ error: '需要 admin' });
 
+// [#252 R1b 修复批] error 记录下来：S-R1b-A 断言缺键时 logger.error 写了缺失列名与单 id（其余场景不读它）。
+const loggedErrors = [];
 const mod = require('../routes/sys-iteration')({
-  logger: { info: noop, warn: noop, error: noop, debug: noop },
+  logger: { info: noop, warn: noop, error: (...a) => { loggedErrors.push(a.map(String).join(' ')); }, debug: noop },
   db, dbRunAsync: runFI, dbGetAsync: get, dbAllAsync: all,
   authenticateToken, requireAdmin,
   ...require('./_sys-attach-test-deps'),
@@ -1520,6 +1522,117 @@ async function main() {
 
     await selfCertifyProbes('M2-repUnchanged');
     ok('M2 负例：reassign 仅新增协作成员、代表未实变（repChanged=false）→ dev 侧五列（含 notify_message_key/notify_error）保持不变 + requester_/creator_/relay_/release_assignee_ 四组前缀列（共 20 列）不受影响（防修复误清零/误扩散回归）');
+  }
+
+  // ══════════════════════════════════════════════════════════════════════
+  // S-R1b-A（#252 R1b 修复批·codex 636 M-4 / 方案 §9 P3）：computeDevRoundNo 数值对照 + 缺键严格报错
+  //   静态守卫（verify-sys-round-no-static.js）只能保证「公式只写在这一处、调用点形态合规」，防不了函数体里加号改减号、
+  //   漏一项；这里直调真实函数做数值对照，并核缺键 / null 两种空值的不同处置。
+  // ══════════════════════════════════════════════════════════════════════
+  {
+    const f = I.computeDevRoundNo;
+    assert.strictEqual(typeof f, 'function', 'S-R1b-A：_internals 导出 computeDevRoundNo');
+    assert.strictEqual(f({ return_count: 2, reopen_count: 3, fault_fix_count: 4 }), 10, 'S-R1b-A：{2,3,4} → 2+3+4+1 = 10（三项都进公式、没有哪项被减或漏）');
+    assert.strictEqual(f({ return_count: 0, reopen_count: 0, fault_fix_count: 0 }), 1, 'S-R1b-A：全 0 → 1');
+    assert.strictEqual(f({ return_count: 1, reopen_count: 0, fault_fix_count: 0 }), 2, 'S-R1b-A：只有 return_count=1 → 2');
+    assert.strictEqual(f({ return_count: 0, reopen_count: 1, fault_fix_count: 0 }), 2, 'S-R1b-A：只有 reopen_count=1 → 2');
+    assert.strictEqual(f({ return_count: 0, reopen_count: 0, fault_fix_count: 1 }), 2, 'S-R1b-A：只有 fault_fix_count=1 → 2（第三项确实进公式）');
+    assert.strictEqual(f({ return_count: null, reopen_count: null, fault_fix_count: null }), 1, 'S-R1b-A：三键都在但值为 null → 按 0 处理 → 1（缺键与 null 是两回事）');
+    assert.strictEqual(f({ return_count: 2, reopen_count: undefined, fault_fix_count: 'x' }), 3, 'S-R1b-A：键在、值 undefined / 非数 → 按 0（2+0+0+1 = 3）');
+    for (const miss of ['return_count', 'reopen_count', 'fault_fix_count']) {
+      const row = { id: 4242, return_count: 2, reopen_count: 3, fault_fix_count: 4 };
+      delete row[miss];
+      const before = loggedErrors.length;
+      let err = null;
+      try { f(row); } catch (e) { err = e; }
+      assert.ok(err, `S-R1b-A：缺 ${miss} 必须抛错（不得静默当 0 少算一项）`);
+      assert.strictEqual(err.code, 'ROUND_NO_INVARIANT', `S-R1b-A：缺 ${miss} → 与 assertValidRoundNo 同码 ROUND_NO_INVARIANT，实得 ${err.code}`);
+      assert.strictEqual(err.httpStatus, 500, `S-R1b-A：缺 ${miss} → 500，实得 ${err.httpStatus}`);
+      assert.ok(err.message.includes(miss) && err.message.includes('4242'), `S-R1b-A：错误信息点名缺失列与单 id，实得 ${err.message}`);
+      assert.strictEqual(loggedErrors.length, before + 1, `S-R1b-A：缺 ${miss} → logger.error 恰记一条`);
+      assert.ok(loggedErrors[loggedErrors.length - 1].includes(miss) && loggedErrors[loggedErrors.length - 1].includes('4242'), 'S-R1b-A：日志同样点名缺失列与单 id');
+    }
+    assert.throws(() => f({ id: 1 }), (e) => e.code === 'ROUND_NO_INVARIANT' && /return_count/.test(e.message) && /reopen_count/.test(e.message) && /fault_fix_count/.test(e.message), 'S-R1b-A：三键全缺 → 一条错误点名三列');
+    assert.throws(() => f(null), (e) => e.code === 'ROUND_NO_INVARIANT', 'S-R1b-A：row 为 null 同样走 INVARIANT 错误（不抛 TypeError）');
+    // 继承性质：sqlite 行对象的列是自有属性（hasOwnProperty 不误报）——真实 SELECT 取一行核对
+    const realRow = await get('SELECT id, return_count, reopen_count, fault_fix_count FROM sys_issues LIMIT 1');
+    assert.ok(realRow, 'S-R1b-A：前置——库里至少有一张单');
+    assert.strictEqual(typeof f(realRow), 'number', 'S-R1b-A：sqlite3 行对象直接喂 computeDevRoundNo 不报缺键');
+    ok('S-R1b-A：computeDevRoundNo 数值对照（{2,3,4}→10、逐项只一项为 1→2、null / 非数按 0）+ 缺任一键抛 ROUND_NO_INVARIANT(500)、点名列与单 id、logger.error 一条 + sqlite 行对象不误报');
+  }
+
+  // ══════════════════════════════════════════════════════════════════════
+  // S-R1b-B（codex 636 M-4）：fault_fix_count > 0 的存量单经真实端点走成员新增 / 打回 / 重开，新成员 round_no 全等期望
+  //   R2 之前没有任何业务路径写 fault_fix_count，所以直接 UPDATE 造数（R2 起由「线上异常→修复」动作写它）。
+  //   取值用 R=1 / O=2 / F=4 三个互不相同的数：任一项被漏、被重复或被换成别的列，期望值都对不上。
+  // ══════════════════════════════════════════════════════════════════════
+  {
+    const roundOf = async (issueId, userId) => {
+      const rows = await all(`SELECT id, round_no FROM sys_issue_dev_assignees WHERE issue_id = ? AND user_id = ? AND removed_at IS NULL`, [issueId, userId]);
+      assert.strictEqual(rows.length, 1, `S-R1b-B：单 ${issueId} 用户 ${userId} 应恰有一行在册成员，实得 ${rows.length}`);
+      return rows[0].round_no;
+    };
+    // codex 638 L-4：实例更替断言——操作前记下旧实例 id；操作后旧行必须软删（removed_at 非空）且完成态原样保留，
+    //   新行是另一个 id、dev_status='pending'、round_no 全等期望。只看「在册那一行的 round_no」会在「原地改行」
+    //   （没软删旧实例、直接把旧行改成新轮次）的实现下仍然绿。
+    const assertReplaced = async (tag, issueId, userId, oldId, oldDevStatus, expectedRound) => {
+      const oldRow = await get('SELECT id, removed_at, dev_status FROM sys_issue_dev_assignees WHERE id = ?', [oldId]);
+      assert.ok(oldRow, `${tag}：旧实例行 ${oldId} 应仍在表里（软删不物理删）`);
+      assert.ok(oldRow.removed_at !== null && oldRow.removed_at !== undefined && String(oldRow.removed_at).length > 0, `${tag}：旧实例 removed_at 应非空（软删），实得 ${JSON.stringify(oldRow.removed_at)}`);
+      assert.strictEqual(oldRow.dev_status, oldDevStatus, `${tag}：旧实例完成态应原样保留为 ${oldDevStatus}，实得 ${oldRow.dev_status}`);
+      const live = await all('SELECT id, dev_status, round_no FROM sys_issue_dev_assignees WHERE issue_id = ? AND user_id = ? AND removed_at IS NULL', [issueId, userId]);
+      assert.strictEqual(live.length, 1, `${tag}：在册行应恰 1 条，实得 ${live.length}`);
+      assert.notStrictEqual(live[0].id, oldId, `${tag}：新在册行的 id 应不同于旧实例 ${oldId}`);
+      assert.strictEqual(live[0].dev_status, 'pending', `${tag}：新实例 dev_status 应为 pending，实得 ${live[0].dev_status}`);
+      assert.strictEqual(live[0].round_no, expectedRound, `${tag}：新实例 round_no 应为 ${expectedRound}，实得 ${live[0].round_no}`);
+    };
+    // ① 加成员：currentRoundNo = 1+2+4+1 = 8；对照组 F=0 → 1+2+0+1 = 4
+    const idF = await mkIssue('feature', '开发中');
+    await mkMember(idF, 5, '开发甲', 'pending');
+    await run(`UPDATE sys_issues SET return_count = 1, reopen_count = 2, fault_fix_count = 4 WHERE id = ?`, [idF]);
+    let r = await call('POST', `/api/sys-issues/${idF}/dev-assignees`, adminTok, { user_ids: [6] });
+    assert.strictEqual(r.status, 200, `S-R1b-B①：加成员应 200，实得 ${r.status} ${JSON.stringify(r.body)}`);
+    assert.strictEqual(await roundOf(idF, 6), 8, 'S-R1b-B①：F=4 的单加成员 → round_no = 1+2+4+1 = 8');
+    const idC = await mkIssue('feature', '开发中');
+    await mkMember(idC, 5, '开发甲', 'pending');
+    await run(`UPDATE sys_issues SET return_count = 1, reopen_count = 2 WHERE id = ?`, [idC]);
+    r = await call('POST', `/api/sys-issues/${idC}/dev-assignees`, adminTok, { user_ids: [6] });
+    assert.strictEqual(r.status, 200, `S-R1b-B①对照：加成员应 200，实得 ${r.status}`);
+    assert.strictEqual(await roundOf(idC, 6), 4, 'S-R1b-B①对照：F=0 的同构单 → round_no = 1+2+0+1 = 4（与上面差恰为 F）');
+    ok('S-R1b-B①：fault_fix_count=4 的存量单加成员 → 新成员 round_no=8（对照组 F=0 → 4）');
+
+    // ② 打回：快照 R=1/O=2/F=4 → 新轮次 = 快照轮次 + 1 = 9；return_count 自增为 2
+    const idR = await mkIssue('feature', '开发中');
+    await mkMember(idR, 5, '开发甲', 'pending');
+    r = await call('POST', `/api/sys-issues/${idR}/submit`, devTok(5), { mode: 'no_code', no_code_reason: '完成（占位理由）', self_tested: true, test_env_deployed: true });
+    assert.strictEqual(r.status, 200, `S-R1b-B②：submit 应 200，实得 ${r.status} ${JSON.stringify(r.body)}`);
+    assert.strictEqual(r.body.main_status, '待验证', 'S-R1b-B②：唯一在册开发完成 → 待验证');
+    await run(`UPDATE sys_issues SET return_count = 1, reopen_count = 2, fault_fix_count = 4 WHERE id = ?`, [idR]);
+    const oldIdR = (await get('SELECT id FROM sys_issue_dev_assignees WHERE issue_id = ? AND user_id = 5 AND removed_at IS NULL', [idR])).id;
+    const oldStatusR = (await get('SELECT dev_status FROM sys_issue_dev_assignees WHERE id = ?', [oldIdR])).dev_status;
+    assert.strictEqual(oldStatusR, 'no_code', 'S-R1b-B②：打回前旧实例应是 no_code 完成态（submit 的结果）');
+    r = await call('POST', `/api/sys-issues/${idR}/return`, adminTok, { reason: 'R1b 修复批：F>0 单打回' });
+    assert.strictEqual(r.status, 200, `S-R1b-B②：return 应 200，实得 ${r.status} ${JSON.stringify(r.body)}`);
+    let row = await get('SELECT return_count, reopen_count, fault_fix_count FROM sys_issues WHERE id = ?', [idR]);
+    assert.deepStrictEqual({ ...row }, { return_count: 2, reopen_count: 2, fault_fix_count: 4 }, 'S-R1b-B②：打回只自增 return_count，其余两列不动');
+    assert.strictEqual(await roundOf(idR, 5), 9, 'S-R1b-B②：打回后自动重开的新一轮 round_no = 快照轮次(1+2+4+1) + 1 = 9（含 F）');
+    await assertReplaced('S-R1b-B②', idR, 5, oldIdR, 'no_code', 9);
+    ok('S-R1b-B②：fault_fix_count=4 的存量单打回 → return_count 自增、重开成员 round_no=9（快照轮次 8 + 1，含 F）');
+
+    // ③ 重开：已关闭单，快照 R=1/O=2/F=4 → 新轮次 9；reopen_count 自增为 3
+    const idO = await mkIssue('feature', '待指派');
+    await mkMember(idO, 5, '开发甲', 'no_code');
+    await run(`UPDATE sys_issues SET status='已关闭', assigned_to=5, assigned_to_name='开发甲', assigned_at=datetime('now','localtime'),
+               accepted_at='2026-07-01 10:00', closed_at='2026-07-02 10:00', dev_estimated_at='2026-06-25 10:00',
+               return_count = 1, reopen_count = 2, fault_fix_count = 4 WHERE id=?`, [idO]);
+    const oldIdO = (await get('SELECT id FROM sys_issue_dev_assignees WHERE issue_id = ? AND user_id = 5 AND removed_at IS NULL', [idO])).id;
+    r = await call('POST', `/api/sys-issues/${idO}/reopen`, adminTok, { reason: 'R1b 修复批：F>0 单重开' });
+    assert.strictEqual(r.status, 200, `S-R1b-B③：reopen 应 200，实得 ${r.status} ${JSON.stringify(r.body)}`);
+    row = await get('SELECT return_count, reopen_count, fault_fix_count FROM sys_issues WHERE id = ?', [idO]);
+    assert.deepStrictEqual({ ...row }, { return_count: 1, reopen_count: 3, fault_fix_count: 4 }, 'S-R1b-B③：重开只自增 reopen_count，其余两列不动');
+    assert.strictEqual(await roundOf(idO, 5), 9, 'S-R1b-B③：重开后自动重开的新一轮 round_no = 快照轮次(1+2+4+1) + 1 = 9（含 F）');
+    await assertReplaced('S-R1b-B③', idO, 5, oldIdO, 'no_code', 9);
+    ok('S-R1b-B③：fault_fix_count=4 的存量单重开 → reopen_count 自增、重开成员 round_no=9（快照轮次 8 + 1，含 F）');
   }
 
   server.close();

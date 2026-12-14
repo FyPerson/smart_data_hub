@@ -1203,7 +1203,7 @@ check('[C9-fix2 M3] 验收弹窗直翻预告改**条件式**文案（不再是"�
     assert.ok(condIdx >= 0 && condIdx < promiseIdx,
         `[M3] 承诺分句必须位于条件前提之后（前提被删只剩承诺=回退到原句式），前提位置=${condIdx} 承诺位置=${promiseIdx}`);
 });
-check('[M3] 详情页「上线方式」kv：四分支字典 + 仅已上线单渲染 + 前端不自行判定来源', () => {
+check('[M3] 详情页「上线方式」kv：四分支字典 + 单上 online_source_kind 只在已上线时非空、线上异常期间改读快照（siOnlineSourceDisplay 第二分支）+ 前端不自行判定来源', () => {
     // ① 字典常量存在且四个 key/文案逐字对齐后端 deriveOnlineSourceKind 的四分支
     //   [SB2·2026-08-13] 3→4：组 B 直上新增 authorized_fastlane→「先行上线」（后端 ②b 分支与前端词条
     //   同 commit 落地，本守卫的"两边对账"职责由计数+逐 key 枚举共同承载——计数基线随分支演进更新）。
@@ -1216,8 +1216,13 @@ check('[M3] 详情页「上线方式」kv：四分支字典 + 仅已上线单渲
     const dictKeys = dictMatch[1].split(',').filter(s => s.trim()).length;
     assert.strictEqual(dictKeys, 4, `SI_ONLINE_SOURCE_LABEL 应恰 4 个分支（与后端四分支一一对应；多出第 5 个说明后端加了分支而两边未对账），实际 ${dictKeys}`);
     // ② kv 渲染：以 online_source_kind 非空为门（后端对非已上线单恒返 null ⇒ 等价于"仅已上线单渲染"）
-    assert.ok(/\$\{iss\.online_source_kind \? `<div class="u-kv-item"><label>上线方式<\/label>/.test(src),
-        '「上线方式」kv 应由 iss.online_source_kind 非空门控——不适用时整行不渲染（同工期 kv K3 三态门控 / 列表页 bug 行「留空≠未定级」同一判断标准）');
+    //   （「仅已上线单渲染」的准确含义：单上的 online_source_kind 只在已上线时非空；线上异常 / 暂缓期间改读未结束轮快照。）
+    //   [#252 R3a] 门控改由 siOnlineSourceDisplay(iss) 的返回值承担：其第一分支仍是 iss.online_source_kind 非空
+    //   （下方第二条断言钉死该分支原文），线上异常期间才另读未结束轮快照（verify-sys-online-fault-ui-static.js 六例覆盖）。
+    assert.ok(/\$\{siOnlineSourceDisplay\(iss\) \? `<div class="u-kv-item"><label>上线方式<\/label>/.test(src),
+        '「上线方式」kv 应由 siOnlineSourceDisplay(iss) 返回值非空门控——不适用时整行不渲染（同工期 kv K3 三态门控 / 列表页 bug 行「留空≠未定级」同一判断标准）');
+    assert.ok(/function siOnlineSourceDisplay\(iss\) \{\s*\n\s*if \(!iss\) return '';\s*\n\s*if \(iss\.online_source_kind\) return /.test(src),
+        '[#252 R3a] siOnlineSourceDisplay 的第一分支须是 iss.online_source_kind 非空即按字典返回（已上线单口径不变；快照只在它为空时才读）');
     assert.ok(/SI_ONLINE_SOURCE_LABEL\[iss\.online_source_kind\] \|\| iss\.online_source_kind/.test(src),
         '未知 kind 应兜底显示原始 key（宁可露出英文标识让人发现漏改，也不静默显示空白/错误分类）');
     // ③ ⭐ 前端**不得自行判定「上线方式」展示来源**：不得把原始 online_source 列**值比较到 kind 字面量**重算三/四分支
@@ -1291,10 +1296,11 @@ check('[M4] ★对照组：注入一个用未白名单变量名（如 row.）写
 check('[M3] 后端契约：deriveOnlineSourceKind 对非「已上线」单恒返 null（前端 kv 门控的前提）', () => {
     const indexJsPath = path.join(__dirname, '..', 'routes', 'sys-iteration', 'index.js');
     const indexJsSrc = fs.readFileSync(indexJsPath, 'utf8');
-    // 前端只判 online_source_kind 非空、不另判 status，其正确性完全依赖后端这一行——跨文件钉死，
+    // 前端第一分支只判单上 online_source_kind 非空、不另判 status，其正确性依赖后端这一行——跨文件钉死，
     //   否则后端哪天去掉这个 early return，前端会给「待验证」单也渲染出一行「上线方式」。
+    //   （线上异常 / 暂缓期间单上 kind 为 null，改走 siOnlineSourceDisplay 第二分支读未结束轮快照，该分支不依赖这一行。）
     assert.ok(/function deriveOnlineSourceKind\(row\) \{\s*\n\s*if \(!row \|\| row\.status !== SYS_ONLINE_STATUS\) return null;/.test(indexJsSrc),
-        '[M3] deriveOnlineSourceKind 首行须对非「已上线」单 return null——前端「上线方式」kv 只判该字段非空、不另判 status，这一行就是"仅已上线单渲染"的唯一保证');
+        '[M3] deriveOnlineSourceKind 首行须对非「已上线」单 return null——前端「上线方式」kv 只判该字段非空、不另判 status，这一行保证单上 online_source_kind 只在已上线时非空（线上异常期间的展示走快照分支，另见 verify-sys-online-fault-ui-static.js）');
     assert.ok(/online_source_kind/.test(indexJsSrc), '[M3] 后端须以 online_source_kind 键名下发（前端按此键读取）');
 });
 
@@ -1335,8 +1341,10 @@ check('后端 isSysCoordinator 仅由附件读 helper 消费，三读入口共�
     const readHelper = indexJsSrc.slice(helpers[0].body.start, helpers[0].body.end);
     assert.ok(/isSysCoordinator\(actor, row\.type\) \|\| isBoundLiaisonOrAdmin\(actor, row\)/.test(readHelper),
         '唯一协调判据须在共用读 helper 中，保持[13]+绑定本人');
-    assert.strictEqual((indexJsSrc.match(/sysCanReadIssueAttachments\(/g) || []).length, 4,
-        'helper 定义1+详情/既有下载/备注下载各1；不得给写路径新增长出读放行');
+    // #252 线上异常 R2b（2026-12-13）：4→5，新增的读入口是「登记截图下载」GET /sys-issues/:id/online-fault-attachments/:attId/download
+    //   （方案 v1.6 §6.4：权限 = 本函数 ∨ 建单人本人，本函数不改）。仍是只读下载，不是写路径。
+    assert.strictEqual((indexJsSrc.match(/sysCanReadIssueAttachments\(/g) || []).length, 5,
+        'helper 定义1+详情/既有下载/备注下载/登记截图下载各1；不得给写路径新增长出读放行');
 });
 check('前端 isSiBoundLiaison 判据存在且 per-issue 操作权已断开白名单（isSiIntakeLiaison 仅存 release 级+读路径 8 消费点）', () => {
     assert.ok(/function isSiBoundLiaison\(iss\)/.test(src), '应定义 isSiBoundLiaison(iss) per-issue 绑单镜像判据');
@@ -3516,9 +3524,10 @@ check('[A] index.js edit_in_revision INSERT 落 payload_json（JSON.stringify({ 
                     // [#83·S2 续做] 尾部随附件三码登记后延长——锚点更新为含附件三码的完整现状；变异只摘掉
                     // 本条对照组关心的 dev_submit_done/dev_no_code 两码，附件三码保留不动（不是本条变异对象）。
                     // [#208·2026-11-09] 尾部再随暂缓备注三码延长，锚点同步；变异仍只摘 dev_submit_done/dev_no_code。
-                    const before = "'dev_withdraw', 'release_overdue_reason', 'dev_submit_done', 'dev_no_code', 'attachment_added', 'attachment_replaced', 'attachment_removed', 'hold_note', 'hold_note_edit', 'hold_note_void']);";
+                    // [#252 R2b 修复批 1·2026-12-13] 尾部再随线上异常表态码 online_fault_statement 延长，锚点同步；变异仍只摘 dev_submit_done/dev_no_code。
+                    const before = "'dev_withdraw', 'release_overdue_reason', 'dev_submit_done', 'dev_no_code', 'attachment_added', 'attachment_replaced', 'attachment_removed', 'hold_note', 'hold_note_edit', 'hold_note_void', 'online_fault_statement']);";
                     assert.ok(src.includes(before), '变异替换未命中原文——SI_TL_NOTE_OWN_LABEL_CODES 尾部文本已漂移，需同步本条变异对照组');
-                    const mutated = src.replace(before, "'dev_withdraw', 'release_overdue_reason', 'attachment_added', 'attachment_replaced', 'attachment_removed', 'hold_note', 'hold_note_edit', 'hold_note_void']);");
+                    const mutated = src.replace(before, "'dev_withdraw', 'release_overdue_reason', 'attachment_added', 'attachment_replaced', 'attachment_removed', 'hold_note', 'hold_note_edit', 'hold_note_void', 'online_fault_statement']);");
                     const noteOwnMutatedRaw = (mutated.match(new RegExp('const SI_TL_NOTE_OWN_LABEL_CODES = new Set\\(\\[[\\s\\S]*?\\]\\);')) || [''])[0];
                     assert.ok(noteOwnMutatedRaw, '变异后仍应能提取到 SI_TL_NOTE_OWN_LABEL_CODES Set 字面量本体（否则本条对照组自身失效）');
                     const noteOwnMutated = stripComments(noteOwnMutatedRaw);

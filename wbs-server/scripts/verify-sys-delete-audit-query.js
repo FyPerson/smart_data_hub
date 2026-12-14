@@ -178,6 +178,10 @@ async function main() {
     const P_DEV_COMMIT = '13800000009';
     const P_DEV_EVENT = '13800000010';
     const P_HOLD_NOTE_ATTACHMENT = '13800000011';
+    // #252 线上异常 R1a：三份新快照列（删除端点写入在 R2，此处直接把带手机号的 JSON 写进审计行，走详情端点出口层验脱敏）
+    const P_ONLINE_FAULT = '13800000012';
+    const P_ONLINE_FAULT_STATEMENT = '19900000024';
+    const P_ONLINE_FAULT_ATTACHMENT = '13800000014';
     // 专用 admin token：display_name 里带手机号，才能测 operator_name 脱敏（不用全局 adminTok，
     //   避免污染其他组对 operator_name 的假设）。
     const maskingAdminTok = jwt.sign({ id: 1, username: 'admin', display_name: `管理员${P_OPERATOR}`, role: 'admin' }, SECRET);
@@ -211,6 +215,12 @@ async function main() {
     assert.strictEqual(dr.status, 200, `删除应 200, got ${dr.status} ${JSON.stringify(dr.body)}`);
     const auditRow = await get('SELECT id FROM sys_issue_delete_audit WHERE issue_id=?', [id]);
     assert.ok(auditRow, '前置：审计行已生成');
+    // #252：删除端点此时还不写这三列（恒为默认 '[]'）；直接 UPDATE 成带手机号的快照，验详情响应层逐列脱敏。
+    await run(`UPDATE sys_issue_delete_audit SET online_faults_json = ?, online_fault_statements_json = ?, online_fault_attachments_json = ? WHERE id = ?`,
+      [JSON.stringify([{ id: 1, symptom: `登录白屏，请联系 ${P_ONLINE_FAULT}` }]),
+        JSON.stringify([{ id: 1, note: `我这边的问题，电话 ${P_ONLINE_FAULT_STATEMENT}` }]),
+        JSON.stringify([{ id: 1, original_name: `截图_${P_ONLINE_FAULT_ATTACHMENT}.png` }]),
+        auditRow.id]);
 
     const detail = await call('GET', `/api/sys-issue-delete-audit/${auditRow.id}`, adminTok);
     assert.strictEqual(detail.status, 200, `查详情应 200, got ${detail.status}`);
@@ -229,6 +239,9 @@ async function main() {
       { label: 'dev_commits_json', respField: 'dev_commits_json', phone: P_DEV_COMMIT },
       { label: 'dev_events_json', respField: 'dev_events_json', phone: P_DEV_EVENT },
       { label: 'hold_note_attachments_json', respField: 'hold_note_attachments_json', phone: P_HOLD_NOTE_ATTACHMENT },
+      { label: 'online_faults_json', respField: 'online_faults_json', phone: P_ONLINE_FAULT },
+      { label: 'online_fault_statements_json', respField: 'online_fault_statements_json', phone: P_ONLINE_FAULT_STATEMENT },
+      { label: 'online_fault_attachments_json', respField: 'online_fault_attachments_json', phone: P_ONLINE_FAULT_ATTACHMENT },
     ];
     for (const { label, respField, phone } of FIELD_CASES) {
       const val = String(d[respField] == null ? '' : d[respField]);
@@ -241,13 +254,16 @@ async function main() {
 
     // 库内原文完好：直接查表，绕过响应序列化，全部相应列应保留原文手机号。
     const rawRow = await get(`SELECT issue_title, operator_name, reason, issue_json, timeline_json,
-        attachments_json, dev_assignees_json, dev_commits_json, dev_events_json, hold_note_attachments_json
+        attachments_json, dev_assignees_json, dev_commits_json, dev_events_json, hold_note_attachments_json,
+        online_faults_json, online_fault_statements_json, online_fault_attachments_json
       FROM sys_issue_delete_audit WHERE id=?`, [auditRow.id]);
     const RAW_FIELD_MAP = {
       issue_title: P_TITLE, operator_name: P_OPERATOR, reason: P_REASON,
       issue_json: [P_REQ_PHONE, P_DESCRIPTION], timeline_json: P_TIMELINE, attachments_json: P_ATTACHMENT,
       dev_assignees_json: P_DEV_ASSIGNEE, dev_commits_json: P_DEV_COMMIT, dev_events_json: P_DEV_EVENT,
       hold_note_attachments_json: P_HOLD_NOTE_ATTACHMENT,
+      online_faults_json: P_ONLINE_FAULT, online_fault_statements_json: P_ONLINE_FAULT_STATEMENT,
+      online_fault_attachments_json: P_ONLINE_FAULT_ATTACHMENT,
     };
     for (const [col, phones] of Object.entries(RAW_FIELD_MAP)) {
       const val = String(rawRow[col] == null ? '' : rawRow[col]);
@@ -290,7 +306,7 @@ async function main() {
       assert.strictEqual(parsedSep.related_correction_no, '12345678901234567890', '解析后 20 位 OA 号应原样保留（防误伤）');
     }
 
-    ok('[M] 逐字段脱敏：title/operator_name/reason + issue_json(双号)/timeline/attachments/dev_assignees/dev_commits/dev_events 共 11 处手机号（含备注附件），响应层全脱敏、库内原文全完好 + 分隔符格式（-键值整值标准化/空格自由文本保留分隔符）+ 20 位 OA 号防误伤负例');
+    ok('[M] 逐字段脱敏：title/operator_name/reason + issue_json(双号)/timeline/attachments/dev_assignees/dev_commits/dev_events/备注附件/#252 线上异常三份快照 共 14 处手机号，响应层全脱敏、库内原文全完好 + 分隔符格式（-键值整值标准化/空格自由文本保留分隔符）+ 20 位 OA 号防误伤负例');
   }
 
   // ═══ [MN] 数字型 phone 键：issue_json 内某手机号字段是 JSON 数字（非字符串） ═══

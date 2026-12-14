@@ -219,18 +219,20 @@ function countSelectPlaceholders(block) {
   return raw + extra;
 }
 const selectBlockQMarks = countSelectPlaceholders(selectBlock);
-// [「待我处理」全角色卡·方案 §3.1 selectParams 冻结口径·唯一权威口径] **恰 5 个**（历经 2 → 4 → 5）——
+// [「待我处理」全角色卡·方案 §3.1 selectParams 冻结口径·唯一权威口径] **恰 6 个**（历经 2 → 4 → 5 → 6（R2e））——
 //   my_dev_pending（裸 ? 绑 uid）/ is_my_intake_liaison（裸 ? 绑 uid）插在 fast_release_my_pending 之后；
 //   2026-08-27 分支⑨ 新增 my_release_exec_pending（裸 ? 绑 uid）位于 release 派生列组末尾。
 //   ⚠️ 同组另三列（release_exec_count/planned_date/created_by）均为纯子
 //   查询**不带占位符**，只有 my_release_exec_pending 需要绑 uid——加 release 侧列时先确认是否真需要 ?，
 //   不需要就不该动这个数字。
-must(selectBlockQMarks === 5, `列表 SELECT 列表部分（WHERE 之前）应恰含 5 个 ? 占位符（fast_release_active_auth 经 FAST_RELEASE_CONSUMABLE_AUTH_WHERE_SQL 引用内嵌的 nowStr + fast_release_my_pending 裸 ? 的 uid + my_dev_pending 裸 ? 的 uid + is_my_intake_liaison 裸 ? 的 uid + my_release_exec_pending 裸 ? 的 uid），实得 ${selectBlockQMarks}——多出/缺失的 ? 会与 selectParams 数组顺序错位`);
+//   [#252 R2e·2026-12-13] 5 → 6：新增 my_online_fault_pending（裸 ? 绑 uid，位于 my_release_exec_pending 之后，线上异常「待我处理」，
+//   方案 §9 F16）。这是登记新列的占位符，不是放宽守卫——计数仍是精确全等；index.js buildSysIssuesListSelect 的 selectParams 同批改 6 个。
+must(selectBlockQMarks === 6, `列表 SELECT 列表部分（WHERE 之前）应恰含 6 个 ? 占位符（fast_release_active_auth 经 FAST_RELEASE_CONSUMABLE_AUTH_WHERE_SQL 引用内嵌的 nowStr + fast_release_my_pending 裸 ? 的 uid + my_dev_pending 裸 ? 的 uid + is_my_intake_liaison 裸 ? 的 uid + my_release_exec_pending 裸 ? 的 uid + my_online_fault_pending 裸 ? 的 uid），实得 ${selectBlockQMarks}——多出/缺失的 ? 会与 selectParams 数组顺序错位`);
 // 对照组（[S-fix2] 管线级重写·预筛三轮 S-fix LOW-1：原「selectBlock 副本拼接后 (N+1)!==1」是构造上的
 //   恒真式且不经被测管线——对照组槽位上出现"断言永远成立"正是 guard-gotchas 要防的形态）：把带 ? 的
 //   注入体前置到 ROUTES 切片副本后**重跑同一条提取管线**（stripSqlLineComments→stripComments→
-//   findOuterBoundary→切块→推导式计数），断言得 6（基线 5 + 注入 1 个裸 ?）——同时注入体里另藏一个
-//   **注释内的 ?**（/* ? */），若管线的注释剥离失效会计得 7 同样判红，一组对照双向证明
+//   findOuterBoundary→切块→推导式计数），断言得 7（基线 6 + 注入 1 个裸 ?；R2e 前为 6 = 基线 5 + 1）——同时注入体里另藏一个
+//   **注释内的 ?**（/* ? */），若管线的注释剥离失效会计得 8（基线 6 + 真 ? 1 + 注释内假 ? 1）而判红，一组对照双向证明
 //   "计数经真实管线且注释不计入"。
 {
   const mutatedSlice = '/* ? */ (?) ' + ROUTES.slice(listSelStart, listSelStart + SELECT_SCAN_UPPER_BOUND);
@@ -239,7 +241,7 @@ must(selectBlockQMarks === 5, `列表 SELECT 列表部分（WHERE 之前）应�
   must(!boundary2.wentNegative && boundary2.index > 0, '★对照组前置：注入后管线边界扫描仍应可定位且深度非负（注入体 (?) 括号自平衡）');
   const block2 = stripped2.slice(0, boundary2.index);
   const fakeQMarks = countSelectPlaceholders(block2);
-  must(fakeQMarks === 6, `★对照组（管线级）：注入 1 个真裸 ?（注释内另藏 1 个假 ?）后重跑同一条提取管线（含常量引用推导）应恰计 6 个（基线 5 + 注入 1），实得 ${fakeQMarks}——≠6 说明判据恒真、管线未被经过、或注释剥离失效`);
+  must(fakeQMarks === 7, `★对照组（管线级）：注入 1 个真裸 ?（注释内另藏 1 个假 ?）后重跑同一条提取管线（含常量引用推导）应恰计 7 个（基线 6 + 注入 1），实得 ${fakeQMarks}——≠7 说明判据恒真、管线未被经过、或注释剥离失效`);
 }
 
 // ── 对拍 ────────────────────────────────────────────────────────

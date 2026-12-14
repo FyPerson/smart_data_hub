@@ -8,7 +8,7 @@
 //   [3] is_my_intake_liaison：intake_liaison_id=me→1 / 他人→0 / NULL→0
 //   [4] NaN uid 退化：admin 角色但 JWT id 非数字 → 两列均 0/false，请求不报错（200）
 //   [5] 参数边界两层：① 结构层——直调 _internals.buildSysIssuesListQuery 传彼此不同的哨兵值，断言
-//       bindParams 恰为 [nowStr,uid,uid,uid,...whereParams]逐项、且 sql 的 ? 计数 === bindParams.length
+//       bindParams 恰为 [nowStr,uid×5（R2e 起；此前 uid×4）,...whereParams]逐项、且 sql 的 ? 计数 === bindParams.length
 //       （457-H2 冻结，禁用源码正则/运行结果反推代替）；② 行为层——真实带筛选请求，断言筛选生效且
 //       WHERE 参数未被新增 SELECT 参数吞掉/错移
 //   [6] 跨用户正反例：同一单，开发本人查得 1，另一用户（visibility 理由独立于开发身份=admin 全量可见）
@@ -99,6 +99,9 @@ async function addRoster(issueId, userId, userName, devStatus, removed) {
 function findItem(body, id) { return (body.items || []).find((x) => x.id === id); }
 
 async function main() {
+  // [#252 R2e] 列表 SELECT 新增 my_online_fault_pending 要 JOIN users（账号可操作判定）；本脚本是内存库独立夹具、没有 users 表，
+  //   补一张只含判定所需列的最小 users 表（生产 / testEnv 实例都有真 users 表）。不插用户行：本脚本所有断言不涉及线上异常单。
+  await run(`CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY, username TEXT, display_name TEXT, role TEXT, status TEXT)`);
   mod.initSchema();
   await waitReady();
 
@@ -186,8 +189,10 @@ async function main() {
     // [分支⑨ 2026-08-27] 新增 my_release_exec_pending 绑 uid，位于 release 派生列组末尾 ⇒ SELECT 段
     //   由 4 参变 5 参（nowStr + uid×4），WHERE 段两参不变。同组另三列（release_exec_count/
     //   planned_date/created_by）是纯子查询不带占位符，故只 +1（rep_issue_id 已随去重拆除移除）。
-    assert.deepStrictEqual(bindParams, ['__NOW__', '__UID__', '__UID__', '__UID__', '__UID__', '__W1__', '__W2__'],
-      `[5-结构] bindParams 应恰为 [__NOW__,__UID__,__UID__,__UID__,__UID__,__W1__,__W2__]（完整顺序逐项），实得 ${JSON.stringify(bindParams)}`);
+    // [#252 R2e·2026-12-13] 新增 my_online_fault_pending 绑 uid（位于 my_release_exec_pending 之后）⇒ SELECT 段由 5 参变 6 参
+    //   （nowStr + uid×5），WHERE 段两参不变。这是登记新列，不是放宽守卫：顺序与个数仍逐项全等断言。
+    assert.deepStrictEqual(bindParams, ['__NOW__', '__UID__', '__UID__', '__UID__', '__UID__', '__UID__', '__W1__', '__W2__'],
+      `[5-结构] bindParams 应恰为 [__NOW__,__UID__×5,__W1__,__W2__]（完整顺序逐项），实得 ${JSON.stringify(bindParams)}`);
     // [codex 466 MED-2] ? 计数须语法感知：剥掉 SQL 行注释（-- 到行尾）与单引号字符串后再数——
     //   否则将来注释/字符串里出现问号会误报，且"真实占位符增减"与"注释问号增减"可互相抵消成假绿。
     // [codex 467 MED-3] 占位符计数用 SQLite 词法状态机（非正则模拟）：正则版"先剥注释"会把字符串

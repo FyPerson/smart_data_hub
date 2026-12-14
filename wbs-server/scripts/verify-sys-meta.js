@@ -389,7 +389,13 @@ async function main() {
   //   （而非误落进 RELEASE 或其他族）——直接钉死这条本次改动的核心事实，不完全依赖上面的通用循环。
   assert.strictEqual(SF.familyOfStatus('bug', '已关闭'), 'NONRELEASE_TERMINAL', '[C6] bug「已关闭」应归 NONRELEASE_TERMINAL 族（与 feature/improvement 一致）');
   assert.ok(SF.getFamilyStatuses('bug', 'NONRELEASE_TERMINAL').includes('已关闭'), '[C6] bug NONRELEASE_TERMINAL 族含「已关闭」');
-  ok('[7] ⭐ 基础族并集双向集合断言（方案附录 B·C4 收口恢复严格相等，豁免已删除）：feature/improvement/bug 三类型的全体基础族（INTAKE/D_PRE/DEV/LIAISON_TEST/VERIFY/RELEASE/NONRELEASE_TERMINAL）并集与 ALLOWED_STATUSES 双向严格集合相等（feature 含「待对接测试」/improvement·bug 不含）+ 两两不相交 + familyOfStatus 全覆盖，bug「已关闭」精确落 NONRELEASE_TERMINAL 族');
+  // [#252 R1c·方案 §8] 精确锚点：新增基础族 ONLINE_FAULT 后，四类的「线上异常」都精确落该族（不被 RELEASE / 终态族吞掉）——
+  //   上方通用循环只证并集相等与两两不相交，不证「线上异常」归哪一族；本条补钉这一事实。
+  for (const type of Object.keys(T.ALLOWED_STATUSES)) {
+    assert.strictEqual(SF.familyOfStatus(type, '线上异常'), 'ONLINE_FAULT', `[#252] ${type}「线上异常」应精确归属 ONLINE_FAULT 族`);
+    assert.deepStrictEqual(SF.getFamilyStatuses(type, 'ONLINE_FAULT'), ['线上异常'], `[#252] ${type} 的 ONLINE_FAULT 族应恰为 ['线上异常']`);
+  }
+  ok('[7] ⭐ 基础族并集双向集合断言（方案附录 B·C4 收口恢复严格相等，豁免已删除）：feature/improvement/bug 三类型的全体基础族（INTAKE/D_PRE/DEV/LIAISON_TEST/VERIFY/RELEASE/ONLINE_FAULT/NONRELEASE_TERMINAL）并集与 ALLOWED_STATUSES 双向严格集合相等（feature 含「待对接测试」/improvement·bug 不含）+ 两两不相交 + familyOfStatus 全覆盖，bug「已关闭」精确落 NONRELEASE_TERMINAL 族');
 
   console.log(`\n[全部通过] ${passed}/${passed} ✓ 系统迭代 meta + 状态机常量枚举同步验证通过`);
   console.log(`  覆盖：meta 结构 + M-4 不泄露内部 guard + 枚举同步(timelineEvent ⊆ DDL CHECK 12-M4) + 变更流完整 + findTransition/resolveToStatus + [C6]基础族并集双向集合断言重跑（bug 补已关闭终态）`);

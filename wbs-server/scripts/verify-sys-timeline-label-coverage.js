@@ -902,7 +902,7 @@ function extractSetLiteralStrings(text, constName) {
 //   EXPECTED_INSERT_SITE_COUNT 定义处上方旧注释，已随本次改为正式登记而删除，不留过期指令）；
 //   Sys_Iteration.html 已同步三处登记（SI_TL_LABEL/SI_TL_CLS/SI_TL_NOTE_OWN_LABEL_CODES，S2 首批），
 //   本文件同步补登记（两处必须逐字同步，见下方 [预筛 MED-5] 双向核对断言）。
-const NOTE_OWN_LABEL_ACTION_CODES = new Set(['assign_overdue_eta', 'fast_release_authorize', 'fast_release_revoke', 'fast_release_staged', 'fast_release_exec_confirm', 'fast_release_roster_added', 'fast_release_roster_removed', 'fast_release_roster_cleared', 'post_release_accept_pass', 'post_release_accept_fail', 'eta_auto_from_deadline', 'eta_auto_sla', 'completion_overrun_reason', 'fast_release_auth_expired', 'release_info_edit', 'release_deleted', 'dev_withdraw', 'release_overdue_reason', 'dev_submit_done', 'dev_no_code', 'attachment_added', 'attachment_replaced', 'attachment_removed', 'hold_note', 'hold_note_edit', 'hold_note_void']);   // [#208] +3 暂缓备注码
+const NOTE_OWN_LABEL_ACTION_CODES = new Set(['assign_overdue_eta', 'fast_release_authorize', 'fast_release_revoke', 'fast_release_staged', 'fast_release_exec_confirm', 'fast_release_roster_added', 'fast_release_roster_removed', 'fast_release_roster_cleared', 'post_release_accept_pass', 'post_release_accept_fail', 'eta_auto_from_deadline', 'eta_auto_sla', 'completion_overrun_reason', 'fast_release_auth_expired', 'release_info_edit', 'release_deleted', 'dev_withdraw', 'release_overdue_reason', 'dev_submit_done', 'dev_no_code', 'attachment_added', 'attachment_replaced', 'attachment_removed', 'hold_note', 'hold_note_edit', 'hold_note_void', 'online_fault_statement']);   // [#208] +3 暂缓备注码；[#252 R2b 修复批 1] +1 线上异常表态（独立徽章，方案 §9）
 function computeDisplayKey(eventType, actionCode, releaseScopeKeySet) {
   const hasActionCode = actionCode !== null && actionCode !== undefined && actionCode !== '';
   if (eventType === 'status_change' || eventType === 'release') return hasActionCode ? actionCode : eventType;
@@ -1165,7 +1165,21 @@ ok(`SI_TL_RELEASE_SCOPE_LABEL 解析到 ${releaseScopeKeys.size} 个 key（\u226
 //   hold_note / hold_note_edit / hold_note_void，方案 docs/local/系统迭代/暂缓备注_方案_20261109_v1.1.md
 //   §4.1–4.2）。三码已登记进 SI_TL_LABEL / SI_TL_CLS / SI_TL_NOTE_OWN_LABEL_CODES 与本文件
 //   NOTE_OWN_LABEL_ACTION_CODES。
-const EXPECTED_INSERT_SITE_COUNT = 64;
+// [#252 线上异常 R2b·2026-12-13] 64→68：新增四个字面量 INSERT 写点（方案 v1.6 §4.2–§4.5、矩阵 2.13）——
+//   登记（status_change / online_fault_report）、表态（note / online_fault_statement）、自动排除（status_change /
+//   online_fault_excluded，写在表态事务里）、取消（status_change / online_fault_cancel）。三个 status_change 码按
+//   computeDisplayKey 规则以 action_code 为 key，已登记进 Sys_Iteration.html 的 SI_TL_LABEL / SI_TL_CLS（措辞同
+//   online-fault-rules.js 的 ONLINE_FAULT_TIMELINE_LABELS）；表态码是 note 型，R2b 首版曾刻意落回通用 'note'，
+//   修复批 1（方案 §9 要求登记 / 表态 / 自动排除各有中文标签）改为独立徽章：已登记进 NOTE_OWN_LABEL_ACTION_CODES（本文件）+
+//   Sys_Iteration.html 的 SI_TL_LABEL（表态排除，与 online-fault-rules ONLINE_FAULT_TIMELINE_LABELS 同名）/ SI_TL_CLS / SI_TL_NOTE_OWN_LABEL_CODES（双向核对断言保证两份集合相等），
+//   display key 即 online_fault_statement 本身；SI_TL_HIDABLE_CODES 未动（表态履历不提供隐藏）。
+// [#252 线上异常 R2c·2026-12-13] 68→70：开始修复专用事务（sysStartOnlineFaultFix）新增两个字面量 INSERT 写点（方案 v1.6 §4.6 / §4.7 / §9）——
+//   ① status_change / online_fault_fix（主履历，payload 带 fault_id / seq / 撤回表态 id / no_code 成员 / 零人代办名单；撤回表态不另立事件）；
+//   ② note / fast_release_auth_terminated（先行上线授权「可消费」分支的终结留痕，逐字照撤回提交端点同写法；该码早已登记标签，不新增码）。
+//   派单预期 +1，实得 +2：第二个写点来自 §4.7 第 3 步「可消费：写 fast_release_auth_terminated 履历」，方案要求该分支在本事务内自写，不能复用引擎写点。
+//   online_fault_fix 是 status_change 型，display key = action_code，已登记进 Sys_Iteration.html 的 SI_TL_LABEL（开始修复）/ SI_TL_CLS；
+//   「撤回表态」不是时间线事件（只在 online_fault_fix 的 payload 里），所以没有它自己的写点。
+const EXPECTED_INSERT_SITE_COUNT = 70;
 const sites = locateRealInsertSites(indexSrc);
 if (sites.length !== EXPECTED_INSERT_SITE_COUNT) {
   fail(

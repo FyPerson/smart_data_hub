@@ -28,7 +28,8 @@ async function main(){
    ['owner-account-not-bound','vm','C3 account ownership',simple('return Number.isSafeInteger(id) && id > 0 && currentUser && Number(currentUser.id) === id ? id : 0;','return Number.isSafeInteger(id) && id > 0 ? id : 0;')],
    ['close-reset-missing','vm','C3 picker reset lifecycle',fn('siCloseModal',"'hold-note'","'removed-hold-note'")],
    ['audit-section-missing','vm','C3 audit snapshot section',simple("['hold_note_attachments_json', '暂缓备注附件快照']","['missing_note_snapshot', '暂缓备注附件快照']")],
-   ['busy-message-generic','browser','L-605-1 browser busy download',simple("res.status === 503 ? '系统繁忙，请稍后重试' : '下载失败，请刷新后重试'","res.status === 503 ? '下载失败' : '下载失败，请刷新后重试'")],
+   // #252 R3b 起线上异常截图下载 siDownloadOnlineFaultShot 照抄了同一句 503 文案，整页不再唯一 → 限定到暂缓备注下载函数体内
+   ['busy-message-generic','browser','L-605-1 browser busy download',fn('siDownloadHoldNoteAtt',"res.status === 503 ? '系统繁忙，请稍后重试' : '下载失败，请刷新后重试'","res.status === 503 ? '下载失败' : '下载失败，请刷新后重试'")],
    ['late-toast-guard-missing','browser','C3 browser busy and late instance',simple('if (siModalInstanceSeq !== myInstance || siHoldNoteOwnerId() !== owner || Number(siOpenId) !== myIssue) return false;','if (siHoldNoteOwnerId() !== owner || Number(siOpenId) !== myIssue) return false;')],
    ['busy-controls-enabled','browser','C3 browser busy and late instance',simple("root.dataset.busy = '1'; controls.forEach(el => { el.disabled = true; });","root.dataset.busy = '1';")],
    ['busy-paste-accepted','browser','C3 browser busy and late instance',simple('if (key === \'hold-note\' && document.querySelector(\'#siHoldNoteExisting[data-busy="1"]\')) return 0;','// mutation: paste accepted while submitting')],

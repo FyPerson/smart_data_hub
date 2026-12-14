@@ -75,9 +75,10 @@ console.log('\n═══ [C2-S] 矩阵可静态断言面：siIssueDisplayNo 系�
   const CONSUMER_CHECKS = [
     ['行1 列表单号列 + 行2 血缘徽章', 'renderSysIterationRows', 'siIssueDisplayNo(', 2],
     ['行3 已派生#N 徽章', 'siPostAcceptFlagHtml', 'siIssueDisplayNo(', 2],
-    ['行4 详情标题', 'siRenderDrawer', 'siIssueDisplayNo(iss)', 1],
+    // [#252 R3-V 修复批 5·2026-12-14] 详情渲染代码已移入内部函数 siRenderDrawerBody（siRenderDrawer 只剩代际外壳），两行改抽 Body
+    ['行4 详情标题', 'siRenderDrawerBody', 'siIssueDisplayNo(iss)', 1],
     ['行5 派生链区块', 'siDeriveFamilyBlockHtml', 'siIssueDisplayNo(', 2],
-    ['行5 补验收 kv「已派生#N」', 'siRenderDrawer', 'siIssueDisplayNo(postDeriveRow', 1],
+    ['行5 补验收 kv「已派生#N」', 'siRenderDrawerBody', 'siIssueDisplayNo(postDeriveRow', 1],
     // [S13 收口 LOW-1 同步] siMatchSearch/siIsExactSearchMatch 的子编号解析已抽到 siMatchDisplayNoEqual
     //   单点实现——SI_DISPLAY_NO_SEARCH_RE 的真实消费点现在在这个共用 helper 里，不再直接内联在
     //   siMatchSearch 函数体内，检查点须跟着改，否则本条会对着一个"字面量已经不在这里"的旧位置误判红。
@@ -113,9 +114,11 @@ console.log('\n═══ [C2-S] 矩阵可静态断言面：siIssueDisplayNo 系�
   //   （这里=用了该 helper 拼弹窗标题），就会打红一个自己没改过的文件。查"我改了谁"不够，还要查
   //   "我加入了哪些被别人计数的类别"。
   const byIdCalls = [...clean.matchAll(/siIssueDisplayNoById\(/g)].length;
-  assert.strictEqual(byIdCalls, 22, `[C2-S③] siIssueDisplayNoById 全文匹配应恰 22 处（1 处定义 + 19 处弹窗标题 + 2 处批次成员展示；2026-09-26 新增 siModalClose 归档表单），实抓 ${byIdCalls}——数量变化需人工核实消费点`);
+  //   [#252 R3b 校准 22→27 / 19→24] 线上异常五个动作弹窗（登记 / 表态 / 开始修复 / 开始修复并指定开发 / 取消）标题沿用
+  //   `siModal('…… ' + siIssueDisplayNoById(iss.id), …)` 范式，各 +1 个消费点（共 +5，全是弹窗标题，批次成员展示不变）。
+  assert.strictEqual(byIdCalls, 27, `[C2-S③] siIssueDisplayNoById 全文匹配应恰 27 处（1 处定义 + 24 处弹窗标题 + 2 处批次成员展示；2026-09-26 新增 siModalClose 归档表单；#252 R3b 新增线上异常五个动作弹窗），实抓 ${byIdCalls}——数量变化需人工核实消费点`);
   const modalTitleCalls = [...clean.matchAll(/siModal\([^;]*?siIssueDisplayNoById\(/gs)].length;
-  assert.strictEqual(modalTitleCalls, 19, `[C2-S③] siModal(...) 调用中直接含 siIssueDisplayNoById(...) 的应恰 19 处（2026-09-26 新增 siModalClose 归档表单），实抓 ${modalTitleCalls}`);
+  assert.strictEqual(modalTitleCalls, 24, `[C2-S③] siModal(...) 调用中直接含 siIssueDisplayNoById(...) 的应恰 24 处（2026-09-26 新增 siModalClose 归档表单；#252 R3b 新增线上异常五个动作弹窗），实抓 ${modalTitleCalls}`);
   // [408-M3①] 补删除任务弹窗——此前两条断言都只扫 siIssueDisplayNoById，漏了 siDeleteIssue（:5654 一带）
   // 的删除任务弹窗标题：它走的是 siIssueDisplayNo(iss) **直接传对象**分支（siDetail.issue 现成在手，
   // 不需要像其余弹窗那样只有 issueId 时退化查 siList），不含 "ById" 字样，两条既有正则完全扫不到它——
@@ -137,7 +140,11 @@ console.log('\n═══ [C2-S] 矩阵可静态断言面：siIssueDisplayNo 系�
   const deleteModalCalls = [...deleteIssueBodyClean.matchAll(/siModal\([^;]*?siIssueDisplayNo\(iss\)/gs)].length;
   assert.strictEqual(deleteModalCalls, 1, `[C2-S③] siDeleteIssue 函数体内（非全文，函数作用域限定）siModal(...) 调用中直接含 siIssueDisplayNo(iss)（非 ById 变体——已持有 issue 对象走直传分支）的应恰 1 处，实抓 ${deleteModalCalls}——此前 verify 断言未覆盖这一处，是矩阵验收表"15+2=17"与"全文18处"对不上号的根因`);
   assert.ok(/siModal\(\s*'删除任务 '\s*\+\s*siIssueDisplayNo\(iss\)/.test(deleteIssueBodyClean), `[C2-S③] siDeleteIssue 的弹窗标题应精确是 '删除任务 ' + siIssueDisplayNo(iss) 字面量拼接（不只证数量，证内容确实是这个标题字符串），函数体片段：${deleteIssueBodyClean.slice(0, 300)}`);
-  ok(`[C2-S③] 矩阵行6 弹窗标题：真实总数 17 处（${modalTitleCalls} 处经 siIssueDisplayNoById 的 siModal 标题 + ${deleteModalCalls} 处经 siIssueDisplayNo(iss) 直调的删除任务弹窗，判定域限定在 siDeleteIssue 函数体内且标题内容已核对）；另有 2 处 siIssueDisplayNoById 消费点是批次成员行降级展示（非弹窗，语义属矩阵行13范畴，不计入本行）；siIssueDisplayNoById 全文 ${byIdCalls} 处（1 定义+18 消费=16 弹窗+2 批次成员，2026-09-07 校准：siModalReturn 新增标题消费点 +1）自身计数保持不变`);
+  //   成功文案里的数字全部由上面的变量派生（与 :118 / :120 的基线同源），基线再校准时这行不会留旧数。
+  const modalTitleTotal = modalTitleCalls + deleteModalCalls;
+  const byIdConsumers = byIdCalls - 1;                     // 去掉 1 处函数定义
+  const batchMemberCalls = byIdConsumers - modalTitleCalls;  // 其余消费点 = 批次成员行降级展示
+  ok(`[C2-S③] 矩阵行6 弹窗标题：真实总数 ${modalTitleTotal} 处（${modalTitleCalls} 处经 siIssueDisplayNoById 的 siModal 标题 + ${deleteModalCalls} 处经 siIssueDisplayNo(iss) 直调的删除任务弹窗，判定域限定在 siDeleteIssue 函数体内且标题内容已核对）；另有 ${batchMemberCalls} 处 siIssueDisplayNoById 消费点是批次成员行降级展示（非弹窗，语义属矩阵行13范畴，不计入本行）；siIssueDisplayNoById 全文 ${byIdCalls} 处（1 定义 + ${byIdConsumers} 消费 = ${modalTitleCalls} 弹窗 + ${batchMemberCalls} 批次成员；校准历史见上方注释）`);
 
   // ④ 树形/灰显/命中高亮/子编号标签的 CSS class 与其 JS 渲染端 class 拼接均存在（静态双向核对：样式
   //   定义了但没人挂 class、或挂了 class 但没定义样式，两种半成品都要拦）。

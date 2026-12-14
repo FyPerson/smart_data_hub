@@ -1,6 +1,10 @@
 // scripts/backfill-sys-dev-assignee-round.js — D 组件①：sys_issue_dev_assignees.round_no 存量回填
 //   （2026-08-12·二轮预筛 MED-1/MED-2 收口重做①②两级算法·codex 355 三轮插入批 M1 修同秒边界）
 //
+// ⚠️ 历史一次性工具（#252 R1b 修复批登记）：#252 R1b 起开发轮次 = return_count + reopen_count + fault_fix_count + 1
+//   （共用函数 routes/sys-iteration/index.js computeDevRoundNo），本脚本内仍是 return_count + reopen_count + 1 两项公式，
+//   勿对含修复次数（fault_fix_count > 0）的新数据重跑。本脚本公式未改、未重新运行。
+//
 // 背景：round_no 是 D 组件①新增列（ALTER 追加，见 routes/sys-iteration/index.js runSysMigration），
 //   服务端全部 7 个 INSERT INTO sys_issue_dev_assignees 写点已同步写入（路径 A 写侧物化）。但 ALTER 前
 //   已存在的存量行该列天然为 NULL——本脚本对这些存量行做一次性历史回填，不影响任何在线写路径。

@@ -115,8 +115,9 @@ function extractCollabFns() {
 
 // S6：同上，Sys_Iteration.html 的 siOverdueRule + siStatusDisplay（后者用于验证"状态列出改名值、
 //   超时列按原始值命中分支"这条方案明文要求的双态断言）。返回 { rule, statusDisplay } 或 null。
-function extractSiFns() {
-  const html = readPageIfExists(PAGE_MAP.sysIssue);
+function extractSiFns(htmlOverride) {
+  // [#252 R3a] htmlOverride：供内存变异对照（不改磁盘）把改过的页面源码喂给同一个提取器。
+  const html = (typeof htmlOverride === 'string') ? htmlOverride : readPageIfExists(PAGE_MAP.sysIssue);
   if (!html) return null;
   const s1 = html.indexOf('function siLocalDatePrefix');
   const s2 = html.indexOf('function siDatePrefixDiffDays');
@@ -532,7 +533,25 @@ const SI_OVERDUE_MATRIX = SI_FNS ? [
   // 预筛 C6c L-1：未知状态兜底样例（脏值/尚未落地的状态如「待验收」config 流 TODO，理论可达）——
   //   deadline 非空且合法，兜底输出须为「—」而非「未设时限」（后者会假陈述"没设时限"）。
   { label: '未知状态兜底（脏值，deadline 非空合法）', row: { status: '未知状态X', deadline: '2026-08-10' }, expectOverdue: '—', expectDuration: '' },
+  // [#252 R3a·方案 D6 / R0 矩阵 3.4] 「线上异常」与「已上线」同分支（按 released_at 完成判，不并入进行中名单）：
+  //   与上方「已上线」样例同输入、同期望，另加脏值 / 空值两格；下方 SI_PARITY 再逐输入对拍「线上异常」与「已上线」输出全等。
+  { label: '线上异常 超时上线（released_at 日>deadline 日，与已上线同输入）', row: { status: '线上异常', deadline: '2026-08-10', released_at: '2026-08-15' }, expectOverdue: '超时', expectDuration: '5 天' },
+  { label: '线上异常 按时上线（与已上线同输入）', row: { status: '线上异常', deadline: '2026-08-20', released_at: '2026-08-12' }, expectOverdue: '未超时', expectDuration: '' },
+  { label: '线上异常 deadline 已过但 released_at 在期限内→未超时（不当进行中判，now 晚于 deadline 也不报「进行中已超期」）', row: { status: '线上异常', deadline: '2026-08-10', released_at: '2026-08-10' }, expectOverdue: '未超时', expectDuration: '' },
+  { label: '线上异常 released_at 脏值→无完成时间（与已上线同）', row: { status: '线上异常', deadline: '2026-08-10', released_at: '2026-99-99' }, expectOverdue: '无完成时间', expectDuration: '' },
+  { label: '线上异常 released_at 空→无完成时间（非「未上线关闭」，该分支只属已关闭）', row: { status: '线上异常', deadline: '2026-08-10', released_at: null }, expectOverdue: '无完成时间', expectDuration: '' },
 ] : [];
+// 「线上异常」与「已上线」逐输入输出全等对拍（同 released_at / deadline 组合，含边界）。
+const SI_PARITY_INPUTS = [
+  { deadline: '2026-08-10', released_at: '2026-08-15' },
+  { deadline: '2026-08-20', released_at: '2026-08-12' },
+  { deadline: '2026-08-10', released_at: '2026-08-10' },
+  { deadline: '2026-08-10', released_at: '2026-99-99' },
+  { deadline: '2026-08-10', released_at: null },
+  { deadline: '2026-08-10', released_at: '2026-08-10 09:30:00' },
+  { deadline: null, released_at: '2026-08-10' },
+  { deadline: '2026-13-40', released_at: '2026-08-10' },
+];
 console.log('');
 
 // 三页矩阵的统一自爆闸：任一页已出现接入信号但其矩阵仍为空 → 判红（H3/M5 同款纪律，不因拆成三段
@@ -578,6 +597,28 @@ console.log('');
     if (sample.expectStatusDisplay !== undefined) {
       const gotDisplay = SI_FNS.statusDisplay(sample.row.status);
       must(gotDisplay === sample.expectStatusDisplay, `超时列样例「${sample.label}」：状态列 siStatusDisplay 输出改名值（实得 "${gotDisplay}"，期望 "${sample.expectStatusDisplay}"；超时列上方已断言按原始值 "${sample.row.status}" 命中分支）`);
+    }
+  }
+  // [#252 R3a] 「线上异常」与「已上线」输出全等对拍 + 内存变异对照。
+  if (SI_FNS) {
+    for (const inp of SI_PARITY_INPUTS) {
+      const a = SI_FNS.rule(Object.assign({ status: '已上线' }, inp), SI_NOW);
+      const b = SI_FNS.rule(Object.assign({ status: '线上异常' }, inp), SI_NOW);
+      must(JSON.stringify(a) === JSON.stringify(b), `超时列对拍「线上异常」≡「已上线」（deadline=${inp.deadline} released_at=${inp.released_at}）：已上线=${JSON.stringify(a)} 线上异常=${JSON.stringify(b)}`);
+    }
+    const siHtmlReal = readPageIfExists(PAGE_MAP.sysIssue);
+    const siBranchRe = /status === '已上线' \|\| status === '线上异常' \|\| status === '已关闭'/;
+    must(siBranchRe.test(siHtmlReal.replace(/\r\n/g, '\n')), '超时列：siOverdueRule 完成分支源码含「已上线 || 线上异常 || 已关闭」（变异对照的锚点存在）');
+    must(!/SI_UNFINISHED = \[[^\]]*线上异常/.test(siHtmlReal), '超时列：「线上异常」未并入 SI_UNFINISHED（上线后发现问题不等于重新进行中）');
+    // 内存变异：把「线上异常」从完成分支去掉（不改磁盘）→ 同提取器求值，对拍必须判红（线上异常落到兜底「—」）。
+    const mutatedHtml = siHtmlReal.replace("status === '已上线' || status === '线上异常' || status === '已关闭'", "status === '已上线' || status === '已关闭'");
+    must(mutatedHtml !== siHtmlReal, '超时列变异：内存替换确实改动了源码');
+    const mutFns = extractSiFns(mutatedHtml);
+    must(!!mutFns, '超时列变异：变异后的源码仍可提取编译（变异只去一个分支条件）');
+    if (mutFns) {
+      const mA = mutFns.rule({ status: '已上线', deadline: '2026-08-10', released_at: '2026-08-15' }, SI_NOW);
+      const mB = mutFns.rule({ status: '线上异常', deadline: '2026-08-10', released_at: '2026-08-15' }, SI_NOW);
+      must(JSON.stringify(mA) !== JSON.stringify(mB) && mB.overdue === '—', `超时列变异对照：去掉「线上异常」分支后对拍样例判红（已上线=${JSON.stringify(mA)} 线上异常=${JSON.stringify(mB)}）——证明上方对拍/矩阵对该分支有判别力`);
     }
   }
 }
