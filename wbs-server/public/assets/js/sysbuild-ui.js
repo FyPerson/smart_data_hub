@@ -593,6 +593,25 @@
         event.preventDefault();
         notice('正在提交，请稍候。');
     }, true);
+    // 下拉菜单（测试环境 / 流转规则 / 更多，都是 details.sbui-project-more）点菜单以外任意处或按 Esc 收起（用户 12-14 定）。
+    //   点菜单里面不收；从菜单里打开的弹窗（dialog）里操作也不收。
+    function closeMenus(except) {
+        for (const menu of document.querySelectorAll('#sysbuildApp details.sbui-project-more[open]')) {
+            if (!except || !menu.contains(except)) menu.open = false;
+        }
+    }
+    document.addEventListener('click', (event) => {
+        if (!(event.target instanceof Element) || event.target.closest('dialog')) return;
+        closeMenus(event.target);
+    }, true);
+    document.addEventListener('keydown', (event) => {
+        if (event.key !== 'Escape' || document.querySelector('dialog[open]')) return;
+        // 398 L-1：焦点在将被收起的菜单内容里时，移回该菜单的入口（summary），不让焦点留在隐藏的控件上。
+        const active = document.activeElement;
+        const holder = active && active.closest ? active.closest('#sysbuildApp details.sbui-project-more[open]') : null;
+        closeMenus(null);
+        if (holder && active !== holder.querySelector(':scope > summary')) holder.querySelector(':scope > summary')?.focus();
+    });
     window.addEventListener('beforeunload', (event) => {
         if (drawerBusy()) {
             event.preventDefault();

@@ -46,6 +46,29 @@ function defineCases(T) {
         await visit(pm,base+'&tab=overview');
         await pm.getByRole('heading',{name:s.dev.name+' · 进行中',exact:true}).waitFor();
         assert.equal(await pm.locator('.sbui-chain-stat').count(),6);
+        // 用户 12-14：顶部下拉菜单点菜单以外任意处或按 Esc 收起，点菜单里面不收。
+        const guide=pm.locator('details.sbui-project-more').filter({has:pm.locator('summary',{hasText:'流转规则'})});
+        const isOpen=()=>guide.evaluate(el=>el.open);
+        await guide.locator('summary').click();
+        assert.equal(await isOpen(),true);
+        await guide.locator('.sbui-flow-help strong').click();
+        assert.equal(await isOpen(),true);
+        await pm.getByRole('heading',{name:s.dev.name+' · 进行中',exact:true}).click();
+        assert.equal(await isOpen(),false);
+        await guide.locator('summary').click();
+        assert.equal(await isOpen(),true);
+        await pm.keyboard.press('Escape');
+        assert.equal(await isOpen(),false);
+        // 399 L-1：焦点在菜单内控件上时按 Esc，菜单收起且焦点回到该菜单的 summary。
+        //   用头部「更多」（内有按钮）；「测试环境」菜单在页面已有测试环境条时会自行收起并滚动定位，不适合这里。
+        const headMore=pm.locator('header.sbui-project-header details.sbui-project-more').filter({has:pm.locator(':scope > summary',{hasText:'更多'})});
+        await headMore.locator(':scope > summary').click();
+        const inner=headMore.locator('button, a').first();
+        await inner.focus();
+        assert.equal(await inner.evaluate(el=>document.activeElement===el),true);
+        await pm.keyboard.press('Escape');
+        assert.equal(await headMore.evaluate(el=>el.open),false);
+        assert.equal(await headMore.locator(':scope > summary').evaluate(el=>document.activeElement===el),true);
         await button(pm,'新增任务').click();
         const form=dialog(pm);
         assert.equal(await field(form,'node_id').inputValue(),String(s.dev.id));
@@ -53,9 +76,34 @@ function defineCases(T) {
         assert.equal(await field(form,'node_id').locator('option[value="'+s.milestone.id+'"]').count(),0);
         const title='开发待办_'+T.suffix;
         await field(form,'title').fill(title);
-        assert.ok(await field(form,'notify_next').isChecked());
-        await field(form,'notify_next').uncheck();
-        const added=await submit(pm,form,'/nodes/'+s.dev.id+'/tasks',201);
+        // 用户 12-14：去掉「钉钉通知下一位处理人」复选框，提交后不自动发钉钉。
+        assert.equal(await field(form,'notify_next').count(),0);
+        // 398 L-3：保存后不得自动发通知，只提示去通知区发送。PM 自建任务时下一位就是本人，服务端 next_notify 为空，
+        //   所以在响应里注入一条 next_notify（旧代码见到它会立即请求 notify-pm），再断言请求次数为 0、出现提示。
+        let pmNotified=0;
+        const countPm=async handler=>{ pmNotified++; await handler.fulfill({json:{ok:false,deliveries:[{outcome:'failed'}]}}); };
+        const createPath='**/api/sysbuild/nodes/'+s.dev.id+'/tasks';
+        const inject=async handler=>{
+            if (handler.request().method()!=='POST') return handler.continue();
+            const response=await handler.fetch();
+            const json=await response.json();
+            json.next_notify=[{kind:'triage',task_id:json.task.id,round_id:null,recipients:[{user_id:people.pm.id,name:'PM'}]}];
+            await handler.fulfill({response,json});
+        };
+        await pm.route('**/api/sysbuild/tasks/*/notify-pm',countPm);
+        await pm.route(createPath,inject);
+        let added;
+        try {
+            added=await submit(pm,form,'/nodes/'+s.dev.id+'/tasks',201);
+            // 399 L-3：确认注入命中（页面拿到的响应确含注入的 next_notify），否则下面「0 次请求」可能只是本来就无可通知。
+            assert.deepEqual(added.body.next_notify.map(n=>[n.kind,n.task_id]),[['triage',added.body.task.id]]);
+            await step(pm).getByRole('heading',{name:'待 PM 处理',exact:true}).waitFor();
+            await pm.locator('#sbuiNotice').getByText('需要提醒下一位处理人时，请在通知区发送钉钉通知',{exact:false}).waitFor();
+            assert.equal(pmNotified,0);
+        } finally {
+            await pm.unroute(createPath,inject);
+            await pm.unroute('**/api/sysbuild/tasks/*/notify-pm',countPm);
+        }
         assert.equal(Object.hasOwn(added.sent,'assignee_user_id'),false);
         const id=added.body.task.id;
         await step(pm).getByRole('heading',{name:'待 PM 处理',exact:true}).waitFor();
@@ -68,6 +116,12 @@ function defineCases(T) {
         await pm.keyboard.press('Escape');
         await pm.locator('.sbui-drawer').waitFor({state:'hidden'});
         assert.equal(new URL(pm.url()).hash,route(s.pid,s.dev.id));
+        // 用户 12-14：点整行任意处（这里点编号格，不是链接）同样打开抽屉。
+        await pm.locator('.sbui-task-results').getByRole('row').filter({hasText:title}).getByRole('cell',{name:'#'+id,exact:true}).click();
+        await step(pm).waitFor();
+        assert.equal(new URLSearchParams(new URL(pm.url()).hash.slice(1)).get('work_task'),String(id));
+        await pm.keyboard.press('Escape');
+        await pm.locator('.sbui-drawer').waitFor({state:'hidden'});
         await pm.locator('[data-filter="dev"]').click();
         assert.equal(await titleLink(pm,title).count(),0);
         await pm.locator('[data-filter="mine"]').click();
@@ -83,6 +137,14 @@ function defineCases(T) {
         await s.call('POST','/tasks/'+done.task.id+'/judge',{expected_rev:done.task.rev,disposition:'next'});
         await visit(pm,base+'&tab=plan&task_list=1');
         await pm.locator('.sbui-task-results summary').filter({hasText:'已结束（1）'}).waitFor();
+        // 398 M-2：已结束分组的表格嵌在折叠里，点整行（编号格）同样打开抽屉。
+        const endedFold=pm.locator('.sbui-task-results details').filter({has:pm.locator('summary',{hasText:'已结束（1）'})});
+        if (!(await endedFold.evaluate(el=>el.open))) await endedFold.locator('summary').click();
+        await endedFold.getByRole('row').filter({hasText:'终态折叠'}).getByRole('cell',{name:'#'+done.task.id,exact:true}).click();
+        await pm.locator('.sbui-drawer').waitFor();
+        assert.equal(new URLSearchParams(new URL(pm.url()).hash.slice(1)).get('work_task'),String(done.task.id));
+        await pm.keyboard.press('Escape');
+        await pm.locator('.sbui-drawer').waitFor({state:'hidden'});
         const cols=await pm.locator('.sbui-task-results thead').first().getByRole('columnheader').allTextContents();
         assert.deepEqual(cols,['编号','类型','标题','所属阶段','状态','当前负责','工时','计划完成','操作']);
         await pm.getByText('范围与工期汇总',{exact:true}).click();
@@ -154,7 +216,7 @@ function defineCases(T) {
             await preview(pm,'待开发评估');
         }
         async function save(page,task,action,state) {
-            await field(step(page),'notify_next').uncheck();
+            assert.equal(await field(step(page),'notify_next').count(),0);
             const {body,sent}=await submit(page,step(page),'/tasks/'+task.id+'/'+action);
             assert.equal(sent.expected_rev,task.rev);
             assert.equal(body.task.rev,task.rev+1);
@@ -219,7 +281,6 @@ function defineCases(T) {
             await open(demand.page,pending);
             await choose(demand.page,'decision','dev');
             await preview(demand.page,'拍板即批准');
-            await field(step(demand.page),'notify_next').uncheck();
             const decision=await submit(demand.page,step(demand.page),'/task-confirm-rounds/'+pending.current_round.id+'/arbitrate');
             assert.equal(decision.body.task.handle_status,'todo');
             assert.equal(decision.body.task.scope_impact,'increase');
@@ -235,22 +296,23 @@ function defineCases(T) {
             assert.equal(await button(step(pm),'提交初判').count(),0);
             assert.equal((await s.call('GET','/tasks/'+stale.id)).task.rev,changed.task.rev);
 
-            const message=await create('通知失败提示_'+T.suffix);
+            // 用户 12-14：提交后不自动发钉钉（原用例验证自动发送失败的提示），改为验证不发、只提示去通知区手动发送。
+            const message=await create('提交后不自动通知_'+T.suffix);
             await judge(message);
             const path='**/tasks/'+message.id+'/notify-assess';
             let sent=0;
-            const fail=async handler=>{
+            const count=async handler=>{
                 sent++;
                 await handler.fulfill({json:{ok:false,deliveries:[{outcome:'failed'}]}});
             };
-            await pm.route(path,fail);
+            await pm.route(path,count);
             try {
-                assert.ok(await field(step(pm),'notify_next').isChecked());
+                assert.equal(await field(step(pm),'notify_next').count(),0);
                 await submit(pm,step(pm),'/tasks/'+message.id+'/judge');
-                await pm.locator('#sbuiNotice').getByText(/钉钉通知未确认/).waitFor();
-                assert.equal(sent,1);
+                await pm.locator('#sbuiNotice').getByText('需要提醒下一位处理人时，请在通知区发送钉钉通知',{exact:false}).waitFor();
                 await step(pm).getByRole('heading',{name:'待开发评估',exact:true}).waitFor();
-            } finally { await pm.unroute(path,fail); }
+                assert.equal(sent,0);
+            } finally { await pm.unroute(path,count); }
         } finally {
             await worker.context.close();
             await demand.context.close();

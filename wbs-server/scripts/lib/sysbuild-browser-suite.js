@@ -759,6 +759,30 @@ async function run(options) {
                 assert.notStrictEqual(changed.delegate.delegation_id, party.delegate.delegation_id);
             });
         }],
+        ['开发方负责人任职与授权合成一行', async (page) => {
+            // 用户 12-14：同一人的开发方负责人任职与授权合成一行，操作只留「结束负责人任职」；换过人的历史每次任职一行。
+            const pid = await project('开发方一行显示_' + suffix);
+            await assignParty(pid, 'dev', '一行显示开发方', people.member);
+            const before = (await api(people.pm, 'GET', '/projects/' + pid)).parties.find((row) => row.side === 'dev');
+            await api(people.pm, 'PUT', '/parties/' + before.id + '/people', {
+                leader_user_id: people.outsider.id, representative_user_id: people.outsider.id,
+                expected_appointment_id: before.owner.appointment_id, expected_delegation_id: before.delegate.delegation_id, reason: '浏览器检查：更换开发方负责人',
+            });
+            const after = (await api(people.pm, 'GET', '/projects/' + pid)).parties.find((row) => row.side === 'dev');
+            await visit(page, '#project=' + pid + '&tab=members');
+            const panel = page.locator('section.sbui-panel').filter({ has: page.getByRole('heading', { name: '开发方 · 一行显示开发方', exact: true }) });
+            const rows = panel.locator('table').first().locator('tbody tr');
+            await rows.first().waitFor();
+            assert.deepStrictEqual(await rows.locator('td:first-child').allTextContents(),
+                ['开发方负责人 #' + before.owner.appointment_id, '开发方负责人 #' + after.owner.appointment_id]);
+            const former = rows.filter({ has: page.getByRole('cell', { name: '开发方负责人 #' + before.owner.appointment_id, exact: true }) });
+            await former.getByRole('cell', { name: '已结束', exact: true }).waitFor();
+            const current = rows.filter({ has: page.getByRole('cell', { name: '开发方负责人 #' + after.owner.appointment_id, exact: true }) });
+            await current.getByRole('cell', { name: people.outsider.display_name, exact: true }).waitFor();
+            assert.strictEqual(await current.getByRole('button', { name: '结束负责人任职', exact: true }).count(), 1);
+            assert.strictEqual(await panel.getByRole('button', { name: '撤销负责人资格', exact: true }).count(), 0);
+            assert.strictEqual(await panel.getByText('开发方负责人授权', { exact: false }).count(), 0);
+        }],
         ['旧链接遵守项目可见性', async (page) => {
             const pid = await project('旧链接访问检查_' + suffix);
             await visit(page, '?project=' + pid + '&invitation=1');
@@ -889,7 +913,15 @@ async function run(options) {
             await dialog.waitFor({ state: 'hidden' });
             await visit(page, '#project=' + pid + '&tab=plan&node=' + range.id);
             await named('需求文档').getByText('文档已齐备', { exact: true }).waitFor();
-            await page.getByRole('button', { name: '自建必做材料卡片', exact: true }).click();
+            // 用户 12-14：自建按钮放在必做事项标题行右侧，不再作为一格与必做卡片平行摆放；点按钮不展开 / 收起必做事项（399 L-2）。
+            const mustFold = page.locator('details.sbui-must-fold');
+            const createCard = mustFold.locator(':scope > summary').getByRole('button', { name: '＋ 自建必做材料', exact: true });
+            assert.strictEqual(await createCard.count(), 1);
+            assert.strictEqual(await page.locator('.sbui-stage-cards button', { hasText: '自建必做材料' }).count(), 0);
+            const foldOpen = await mustFold.evaluate((el) => el.open);
+            await createCard.click();
+            await dialog.locator('[name="name"]').waitFor();
+            assert.strictEqual(await mustFold.evaluate((el) => el.open), foldOpen, '点自建按钮不应展开或收起必做事项');
             await dialog.locator('[name="name"]').fill('部门自建材料卡');
             await dialog.getByRole('button', { name: '建立卡片', exact: true }).click();
             const custom = named('部门自建材料卡');

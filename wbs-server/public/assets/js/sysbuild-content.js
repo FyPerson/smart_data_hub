@@ -2535,13 +2535,17 @@
             if (!cardKey) makeCardClickable(panel, { project: detail.project.id, tab: 'plan', node: node.id, card: card.key });
             panels.push(panel);
         }
-        if (!cardKey && data.nodes.find((item) => item.id === node.id)?.actions.create_card) panels.push(A.command('自建必做材料卡片', (cc) => {
+        return panels;
+    }
+    // 用户 12-14 定：「自建必做材料」不再作为一格和必做卡片平行摆放，收成一个小按钮，放在阶段页「必做事项」区域右上角（sysbuild-plan.js）。
+    function createCardButton(node, data, c) {
+        if (!data.nodes.find((item) => item.id === node.id)?.actions.create_card) return null;
+        return A.command('＋ 自建必做材料', (cc) => {
             A.dialog('自建必做材料卡片', [{ name: 'name', label: '材料名称', max: 100, required: true }], async (value, lease) => {
                 await A.request('/nodes/' + node.id + '/material-cards', { method: 'POST', body: { name: value.name } }, lease);
                 await A.render();
             }, '建立卡片', cc);
-        }, '', c));
-        return panels;
+        }, 'sbui-btn-xs', c);
     }
 
     function stageCardTitle(node, materials, key) {
@@ -2622,6 +2626,7 @@
     }
     A.registerTab('materials', '材料版本', materialsTab);
     A.stageCardView = stageCardView;
+    A.createCardButton = createCardButton;
     A.stageCardTitle = stageCardTitle;
     A.stageCardDetail = stageCardDetail;
 }());

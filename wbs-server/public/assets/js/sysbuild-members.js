@@ -370,11 +370,20 @@
             const appointments = detail.appointments.filter((row) => row.party_id === party.id);
             const delegations = detail.delegations.filter((row) => row.party_id === party.id);
             if (party.side === 'dev') {
-                // F17：任职行与授权行都显示（原来有授权就整体隐藏任职行及其「结束任职」按钮）；按钮显隐各按本行服务端 actions。
+                // 用户 12-14 定：开发方只设一名负责人，指定时同一人同时建任职与授权（授权挂在该任职下），合成一行显示，
+                //   操作只留「结束负责人任职」（服务端结束任职时连带撤销其下授权）。配不上对的授权（早期「任职一人、授权另一人」）仍单独成行、保留撤销按钮。
+                const paired = new Set();
+                const appointmentRows = appointments.map((row) => {
+                    const own = delegations.filter((d) => d.appointment_id === row.id && d.member_id === row.member_id);
+                    for (const d of own) paired.add(d.id);
+                    const cell = historyCell(row, 'ended_at', 'end_reason');
+                    if (row.status === 'active' && own.length && !own.some((d) => d.status === 'active')) cell.appendChild(A.hint('负责人授权已撤销'));
+                    return ['开发方负责人 #' + row.id, row.name, statusText(row.status), cell,
+                        historyAction(row.actions.end, '结束负责人任职', '/appointments/' + row.id + '/end', c)];
+                });
                 part.appendChild(A.table(['角色记录', '姓名', '状态', '生效 / 结束时间', '操作'], [
-                    ...appointments.map((row) => ['开发方负责人任职 #' + row.id, row.name, statusText(row.status), historyCell(row, 'ended_at', 'end_reason'),
-                        historyAction(row.actions.end, '结束负责人任职', '/appointments/' + row.id + '/end', c)]),
-                    ...delegations.map((row) => ['开发方负责人授权 #' + row.id, row.name, statusText(row.status), historyCell(row, 'revoked_at', 'revoke_reason'),
+                    ...appointmentRows,
+                    ...delegations.filter((row) => !paired.has(row.id)).map((row) => ['开发方负责人授权 #' + row.id, row.name, statusText(row.status), historyCell(row, 'revoked_at', 'revoke_reason'),
                         historyAction(row.actions.revoke, '撤销负责人资格', '/delegations/' + row.id + '/revoke', c)]),
                 ]));
             } else {

@@ -57,7 +57,6 @@
         };
         setTimeout(tick,0);
     }
-    const notifyField = {name:'notify_next',type:'checkbox',label:'钉钉通知下一位处理人',value:true,full:true};
     function noticeRoute(task,kind,roundId) {
         if (kind==='confirm') return '/task-confirm-rounds/'+roundId+'/notify';
         const paths={triage:'notify-pm',assess:'notify-assess',lead_assess:'notify-lead-assess',
@@ -65,35 +64,24 @@
         return endpoint(task)+'/'+paths[kind];
     }
 
-    async function sendNext(result,checked,c) {
-        if (!checked) return '';
-        if (!result.next_notify?.length) return '本次没有需要通知的人';
-        for (const notice of result.next_notify) {
-            const body={expected_rev:result.task.rev};
-            if (notice.kind==='triage') body.kind='triage';
-            try {
-                const sent=await A.request(noticeRoute(result.task,notice.kind,notice.round_id),{method:'POST',body},c);
-                if (!sent.ok || deliveryNeedsAttention(deliveriesOf(sent))) return '操作已保存，钉钉通知未确认，请在通知区查看。';
-            } catch (error) {
-                if (error?.stale || error?.name==='AbortError') throw error;
-                return '操作已保存，钉钉通知未确认，请在通知区查看。';
-            }
-        }
-        return '已通知下一位处理人。';
+    // 用户 2026-12-14 定：去掉「钉钉通知下一位处理人」复选框，提交后不再自动发钉钉，统一在抽屉通知区手动发送。
+    //   服务端仍返回 next_notify（下一步有可通知的人），页面据此提示去通知区发送。
+    function nextHint(result) {
+        return result.next_notify?.length ? '已保存。需要提醒下一位处理人时，请在通知区发送钉钉通知。' : '';
     }
 
     function openNewTask(detail,options,defaultStage,lease) {
         A.dialog('新增任务',[
             {name:'node_id',label:'所属阶段',options,value:defaultStage,required:true,full:true},
             {name:'title',label:'任务标题',required:true,max:100,full:true},textField('body','任务内容',4000),evidence,
-            {name:'planned_on',label:'计划完成日',type:'date'},notifyField,
+            {name:'planned_on',label:'计划完成日',type:'date'},
         ],async(v,c)=>{
             const attachment_ids=await A.stageFiles(detail.project.id,v.files,c);
             const result=await write('/nodes/'+A.id(v.node_id)+'/tasks',{
                 title:v.title,body:v.body || null,attachment_ids,planned_on:v.planned_on || null,
             },c);
             if (!result) return;
-            const message=await sendNext(result,v.notify_next,c);
+            const message=nextHint(result);
             A.assertCurrent(c);
             A.closeDialog();
             A.navigate(taskHref(detail.project.id,result.task.node_id,result.task.id));
@@ -140,6 +128,26 @@
         setTimeout(()=>A.releaseUrl(a.href),1000);
     }
 
+    // 任务表整行可点（用户 12-08 定，7e109c5f 加入，#268 F3 重写任务表时丢失，12-14 用户要求恢复）：
+    //   点行内任意处打开任务，行内链接 / 按钮仍各自生效；拖选文字、带修饰键的点击不打开。
+    //   不改行的 role、不加 tab 停靠：行仍是表格行（套件按 row 定位），键盘走行内标题链接与「处理 / 查看」链接。
+    function taskRows(wrap,targets) {
+        wrap.querySelectorAll('tbody tr').forEach((tr,index)=>{
+            const params=targets[index];
+            if (!params) return;
+            tr.classList.add('sbui-row-link');
+            tr.addEventListener('click',ev=>{
+                if (ev.defaultPrevented || ev.button!==0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
+                // 398 M-2：只认本行内的交互元素（已结束任务表嵌在 details 折叠里，沿祖先查会命中表外的 details）。
+                const hit=ev.target.closest('a, button, input, select, textarea, summary, details');
+                if (hit && tr.contains(hit)) return;
+                const selectedText=window.getSelection && window.getSelection().toString();
+                if (selectedText && selectedText.trim()) return;
+                A.navigate(params);
+            });
+        });
+        return wrap;
+    }
     function taskPanel(detail,node,data,c,params=new URLSearchParams()) {
         const scope=data.tasks.filter(t=>!node || t.node_id===node.id);
         const project=detail.project.id;
@@ -176,9 +184,11 @@
         A.append(controls,[type,personFilter,search,A.button('导出',()=>exportTasks(visible(),all)),add]);
         const renderRows=tasks=>{
             const headings=['编号','类型','标题',...(all?['所属阶段']:[]),'状态','当前负责','工时','计划完成','操作'];
-            return A.table(headings,tasks.map(task=>{
+            const targets=[];
+            return taskRows(A.table(headings,tasks.map(task=>{
                 const target=all?{project,tab:'plan',task_list:1,work_task:task.id}:taskHref(project,node.id,task.id);
                 if (selected) target.filter=selected;
+                targets.push(target);
                 const title=A.link(task.title,target,'sbui-item-title sbui-chain-title');
                 const subject=A.append(A.el('div','sbui-chain-subject'),[
                     title,task.scope_impact==='increase'?A.tag('范围增加'):null,
@@ -193,7 +203,7 @@
                 return ['#'+task.id,typeNames[task.kind] || '—',subject,...(all?[task.node_name]:[]),badge,
                     task.step.holder_names.join('、') || '—',task.work_hours==null?'—':task.work_hours+' h',
                     task.planned_on || '—',A.link(canAct?'处理':'查看',target,'sbui-btn-xs')];
-            }));
+            })),targets);
         };
         function refresh() {
             for (const card of stats.children) card.setAttribute('aria-pressed',String(card.dataset.filter===selected));
@@ -322,7 +332,6 @@
         defs.push(textField(note,judge?'说明或答复':assess?'评估理由':review?'复核理由或分歧说明':'拍板意见',500));
         if (review) defs.push({...evidence,label:'复核凭据截图（选填）',accept:'image/*'});
         if (task.by_proxy) defs.push(proxyReason());
-        defs.push(notifyField);
         const preview=A.el('p','sbui-destination');
         preview.setAttribute('aria-live','polite');
         let generation=0;
@@ -338,7 +347,7 @@
             if (review && ['adopt','keep'].includes(v.decision) && v.files.length) {
                 payload.attachment_ids=await A.stageFiles(task.project_id,v.files,cc);
             }
-            await transition(task,action.replace('_','-'),payload,v.notify_next,cc);
+            await transition(task,action.replace('_','-'),payload,cc);
         },submitLabels[action],c);
         form.classList.add('sbui-chain-form');
         const save=form.querySelector('[type=submit]');
@@ -425,18 +434,19 @@
             }
         }
         form.addEventListener('input',event=>{
-            if (![note,'proxy_reason','files','notify_next'].includes(event.target.name)) update();
+            if (![note,'proxy_reason','files'].includes(event.target.name)) update();
         });
         update();
         return form;
     }
-    async function transition(task,action,body,checked,c) {
+    // hint=false：撤销任务、提出人编辑、管理员更正这类原先就不带通知的操作，保存后不提示去通知区。
+    async function transition(task,action,body,c,hint=true) {
         const url=action==='decide' || action==='arbitrate' || action==='withdraw-round'
             ? '/task-confirm-rounds/'+task.current_round.id+'/'+(action==='withdraw-round'?'withdraw':action)
             : endpoint(task)+'/'+action;
         const saved=await write(url,{...body,expected_rev:task.rev},c);
         if (!saved) return;
-        const message=await sendNext(saved,checked,c);
+        const message=hint ? nextHint(saved) : '';
         if (A.valid(c)) await A.renderThenNotice(c,message || '已保存。');
     }
 
@@ -454,7 +464,7 @@
                 {name:'actual_delay_days',label:'实际顺延（累计天数）',type:'number',min:0,value:task.actual_delay_days});
         }
         if (self && task.proxy_submission) fields.push({...evidence,name:'proof',label:'开发方意见截图',required:true,accept:'image/*'});
-        fields.push(evidence,notifyField);
+        fields.push(evidence);
         const title=self?'提交自测':direct?'PM 直接完成':'提交验收结论';
         const submit=async(v,cc)=>{
             const body={text:v.text || null};
@@ -467,7 +477,7 @@
             }
             if (v.proof) body.proxy_attachment_ids=await A.stageFiles(task.project_id,v.proof,cc);
             body.attachment_ids=await A.stageFiles(task.project_id,v.files,cc);
-            await transition(task,action,body,v.notify_next,cc);
+            await transition(task,action,body,cc);
         };
         const form=dialog ? A.dialog(title,fields,submit,'确认直接完成',A.reserveDialog(c)) : A.form(fields,submit,title,c);
         if (self) form.elements.text.minLength=5;
@@ -496,7 +506,7 @@
         const fields=[
             {...select('decision','表态',[['agree','同意'],['object','不同意']]),required:true,full:true},
             textField('text','意见（不同意时必填）',500),
-            ...(vote.by_proxy?[proxyReason()]:[]),notifyField,
+            ...(vote.by_proxy?[proxyReason()]:[]),
         ];
         const form=A.form(fields,async(v,cc)=>{
             const body={party_id:vote.party_id,decision:v.decision,text:v.text || null};
@@ -504,7 +514,7 @@
                 body.expected_delegation_id=vote.responsible_delegation_id;
                 body.proxy_reason=v.proxy_reason;
             }
-            await transition(task,'decide',body,v.notify_next,cc);
+            await transition(task,'decide',body,cc);
         },vote.by_proxy?'管理员代办此步':'提交表态',c);
         const save=form.querySelector('[type=submit]');
         const preview=A.el('span','sbui-destination');
@@ -547,11 +557,10 @@
         const {task,assignees}=data;
         const actions=task.actions;
         const buttons=[];
-        function dialog(label,action,defs,bodyFor,send=true) {
+        function dialog(label,action,defs,bodyFor,hint=true) {
             buttons.push(cmd(label,()=>{
-                const fields=send?[...defs,notifyField]:defs;
-                const f=A.dialog(label,fields,async(v,cc)=>{
-                    await transition(task,action,bodyFor(v),v.notify_next,cc);
+                const f=A.dialog(label,defs,async(v,cc)=>{
+                    await transition(task,action,bodyFor(v),cc,hint);
                 },label,A.reserveDialog(c));
                 const branch=f.elements.namedItem('reason');
                 if (branch?.tagName==='SELECT' || action==='assign') {
@@ -590,7 +599,7 @@
         sent:'已发送',failed:'发送失败',error:'发送失败',skipped:'无需发送',already_sent:'已通知',in_flight:'发送中',
         conflict:'状态已变化',gone:'记录已失效',confirm_changed:'负责人已变更',pending:'等待发送',
     };
-    // 发送结果的判定只此一处：通知区点发送（sendNotice）与建任务后的附带通知（openNewTask）共用
+    // 发送结果的判定只此一处：通知区点发送（sendNotice）
     const deliveriesOf=res=>(res && (res.deliveries || (res.delivery ? [res.delivery] : []))) || [];
     const deliveryNeedsAttention=deliveries=>deliveries.some(d=>['failed','error','skipped','conflict','gone','confirm_changed'].includes(d.outcome));
     // 补充方案 F7：发过的点「重新通知」直接带 force_resend 发送，不再弹确认框（照系统迭代）

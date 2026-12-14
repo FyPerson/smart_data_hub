@@ -647,13 +647,21 @@
                     devStartHint(n),
                 ]);
                 const cards = A.stageCardView(detail, n, materials, packages, initiationDraft, c);
-                const must = A.append(A.el('div','sbui-stage-cards'),cards);
+                // 用户 12-14：「自建必做材料」按钮放在必做事项标题行右侧（收起时也看得到，399 L-2），不再与必做卡片平行摆放。
+                const createCard = A.createCardButton(n, materials, c);
+                const must = cards.length ? A.append(A.el('div','sbui-stage-cards'),cards) : A.hint('本阶段暂无必做事项。');
                 const hasTasks = workData.tasks.some(t=>t.node_id===n.id);
                 const mustFold = A.disclosure('必做事项 · '+stageDoneCards+' / '+stageReqCards.length,must);
                 mustFold.classList.add('sbui-must-fold');
+                if (createCard) {
+                    // 按钮在 summary 里：拦住默认动作，点按钮只开新建对话框，不展开 / 收起必做事项。
+                    createCard.classList.add('sbui-must-add');
+                    createCard.addEventListener('click', (event) => event.preventDefault());
+                    mustFold.querySelector(':scope > summary').appendChild(createCard);
+                }
                 mustFold.open = !hasTasks || params.has('card');
                 A.append(host,[stage,
-                    cards.length ? mustFold : null,
+                    cards.length || createCard ? mustFold : null,
                     selected ? A.work.taskPanel(detail,n,workData,c,params) : null,
                     selected && isTestEnvStage(n) ? testEnvBar(detail,testEnvData,c) : null,
                     reportPanel(detail,n,registration,sourceEntries,c),
