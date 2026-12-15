@@ -401,6 +401,21 @@
         .si-rg-mrm:hover { text-decoration: underline; }
         .si-rg-none { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 12px; color: #374151; }
         .si-rg-acts { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+        /* [#142 吸顶 2026-12-15 用户定] 详情「关联单据」拆成两块：组信息与组按钮（#siRelGroupSection.si-rg-stick，吸顶）
+           + 成员列表（#siRelGroupMembers.si-rg-members，随正文滚动）。吸顶头与操作栏 #siDActions 都是 #siDBody 的直接子元素：
+           头部 top:0；操作栏紧贴其下，top = 头部高度（siRgStickSync 写进 --si-rg-stick-h），中间的派生链照常滚走。
+           吸顶后 si-drawer-body 上内边距 18px 会透出滚上去的内容：头部用两层向上平移的白色阴影盖住（不用 ::before 白布——
+           白布盖不到头部圆角外侧，吸顶后圆角处会露出底下的字；阴影随圆角形状、连圆角外侧一起盖住，第二层把第一层自己的圆角顶到可视区外；
+           阴影也不计入区块 scrollWidth）。阴影向上伸 26px，头部上方留 26px 空白，未吸顶时阴影只盖空白、不盖上一块的边框
+           （12-15 用户截图：操作栏的白布 18px > 区块下间距 14px，盖住了关联单据区块的下边框）。 */
+        .si-drawer-body > .si-rg-stick { position: sticky; top: 0; z-index: 5; margin-top: 26px; box-shadow: 0 -18px 0 0 #fff, 0 -26px 0 0 #fff; }
+        .si-drawer-body > .si-rg-stick:first-child { margin-top: 0; }
+        /* 没有成员区时头部四角都是圆角、吸顶后下面紧贴操作栏：再加一层向下 8px 的白色阴影补住下方两个圆角外侧
+           （未吸顶时只落在与操作栏之间的空白里；有成员区时头部底边是直角，不加，免得压住成员区顶部）。 */
+        .si-drawer-body > .si-rg-stick:not(.si-rg-has-members) { box-shadow: 0 -18px 0 0 #fff, 0 -26px 0 0 #fff, 0 8px 0 0 #fff; }
+        .si-rg-stick .si-rg-line:last-child { margin-bottom: 0; }
+        .si-rg-stick.si-rg-has-members { margin-bottom: 0; border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+        .si-rg-members { border-top: 0; border-top-left-radius: 0; border-top-right-radius: 0; padding-top: 6px; }
         .si-rg-hint { color: #92400e; font-size: 11px; }
         /* [#142 观察反馈 2026-12-15] 关联组三个选择弹层（新建 / 加入单据 / 加入已有关联组）的选项行。
            共享层 .u-form-group label{display:block;font-weight:600} 与 .u-form-group input{width:100%} 会命中弹层里的选项 label 与单选框
@@ -585,6 +600,15 @@
            padding(20px 24px) 设计；本页自有 si-drawer-body padding=18px 22px → 条件覆盖遮布尺寸
            （同上 align-items 条件覆盖范式；sticky top 共享 0 无需覆盖）。 */
         .unified-page .si-drawer-body > .u-action-bar-sticky::before { top: -18px; height: 18px; left: -22px; right: -22px; }
+        /* [#142 吸顶 2026-12-15] 上方至少留 18px 空白，遮布不再盖住上一块（派生链、关联单据成员列表）的下边框；
+           有关联单据吸顶头时，操作栏贴在它下面，自己的遮布关掉（头部已盖住上内边距，再开会盖住头部底部的按钮）。 */
+        .unified-page .si-drawer-body > .u-action-bar-sticky { margin-top: 18px; }
+        .unified-page .si-drawer-body > .u-action-bar-sticky:first-child { margin-top: 0; }
+        /* 有吸顶头时操作栏「始终可见」（2026-12-15 用户定，672 号审查 H）：成员多或派生链长、操作栏的正常位置在抽屉下方看不到时，
+           先贴在抽屉底部（bottom:-18px 抵掉正文下内边距，贴到可视区底边）；滚到它的位置后随内容上移，再贴在吸顶头下面。顺序不变。
+           上下各一道淡阴影：贴底时与上方滚动内容分开，贴顶时与下方内容分开。 */
+        .unified-page .si-drawer-body > .si-rg-stick ~ .u-action-bar-sticky { top: var(--si-rg-stick-h, 0px); bottom: -18px; box-shadow: 0 2px 6px -4px rgba(0,0,0,0.18), 0 -2px 6px -4px rgba(0,0,0,0.18); }
+        .unified-page .si-drawer-body > .si-rg-stick ~ .u-action-bar-sticky::before { display: none; }
         .si-gate-hint { font-size: 11px; color: #b45309; background: #fffbeb; border: 1px solid #fde68a; border-radius: 6px; padding: 4px 9px; width: 100%; }
 
         /* 弹框（结构风险件，禁改） */
@@ -3557,7 +3581,7 @@
         const curId = Number(siSafeIdAttr(cur && cur.id));
         if (!rg) {
             if (!can.start) return '';
-            return `<div class="si-rg-box" id="siRelGroupSection"><div class="si-rg-none"><span>关联单据：无</span>`
+            return `<div class="si-rg-box si-rg-stick" id="siRelGroupSection"><div class="si-rg-none"><span>关联单据：无</span>`
                 + `<button type="button" class="u-btn-secondary u-btn-sm" data-rg-act="start-create" onclick="siRelGroupOpenCreate(${curId})">新建关联组</button>`
                 + `<button type="button" class="u-btn-secondary u-btn-sm" data-rg-act="start-join" onclick="siRelGroupOpenJoin(${curId})">加入已有关联组</button></div></div>`;
         }
@@ -3586,9 +3610,30 @@
         const acts = (can.add ? btn('add', `siRelGroupOpenAdd(${gid})`, '加入单据') : '')
             + (can.remove_current ? btn('leave', `siRelGroupOpenLeave(${gid}, ${curId})`, '把本单移出') : '')
             + (can.manage ? btn('rename', `siRelGroupOpenRename(${gid})`, '改组名') + btn('dissolve', `siRelGroupOpenDissolve(${gid})`, '解散本组') : '');
-        return `<div class="si-rg-box" id="siRelGroupSection"><div class="si-rg-line"><span class="si-rg-pill">关联组</span><span class="si-rg-name">${esc(rg.name)}</span>`
+        // [#142 吸顶 2026-12-15 用户定] 组信息与组按钮放吸顶头 #siRelGroupSection；成员列表放紧随其后的 #siRelGroupMembers，随正文滚动。
+        //   是否有成员区按布尔判（不拿成员 HTML 当条件：徽章守卫会把它判成徽章标记流进 class 属性）。
+        const hasMembers = members.length > 0 || cur.status === '已作废';
+        const memberHtml = rows + voidNote;
+        return `<div class="si-rg-box si-rg-stick${hasMembers ? ' si-rg-has-members' : ''}" id="siRelGroupSection"><div class="si-rg-line"><span class="si-rg-pill">关联组</span><span class="si-rg-name">${esc(rg.name)}</span>`
             + siRelGroupProgHtml(rg) + (sumHtml ? `<span class="si-rg-sum">${sumHtml}</span>` : '') + `</div>`
-            + rows + voidNote + (acts ? `<div class="si-rg-acts">${acts}</div>` : '') + `</div>`;
+            + (acts ? `<div class="si-rg-acts">${acts}</div>` : '') + `</div>`
+            + (hasMembers ? `<div class="si-rg-box si-rg-members" id="siRelGroupMembers">${memberHtml}</div>` : '');
+    }
+    // [#142 吸顶 2026-12-15] 吸顶头高度同步：把 #siRelGroupSection 的高度写到 #siDBody 的 --si-rg-stick-h（CSS 里操作栏 top 取它）。
+    //   观察器只盯当前这一个头部；每次重渲先断开旧的。没有头部时去掉变量（CSS 规则本身也只在有头部时生效）。
+    const siRgStickRO = (typeof ResizeObserver === 'function') ? new ResizeObserver(() => siRgStickApply()) : null;
+    function siRgStickApply() {
+        const body = document.getElementById('siDBody');
+        if (!body) return;
+        const head = document.getElementById('siRelGroupSection');
+        if (head && head.parentElement === body) body.style.setProperty('--si-rg-stick-h', head.offsetHeight + 'px');
+        else body.style.removeProperty('--si-rg-stick-h');
+    }
+    function siRgStickSync() {
+        if (siRgStickRO) siRgStickRO.disconnect();
+        siRgStickApply();
+        const head = document.getElementById('siRelGroupSection');
+        if (siRgStickRO && head) siRgStickRO.observe(head);
     }
     // 候选单（纯函数，可单测）：排除作废单、已在组里的（行上有 rel_group_id）、与当前单同族的。
     //   每一行各自可选（含派生单）；同一族被点选多行时由服务端换成族根去重。
@@ -4767,6 +4812,8 @@
 
         // 操作区（填充 body 顶部的 #siDActions 占位）
         siRenderActions(iss);
+        // [#142 吸顶 2026-12-15] 关联单据吸顶头的高度写进 --si-rg-stick-h，操作栏据此贴在它下面；头部换行、改宽度时由观察器跟着改。
+        siRgStickSync();
         // 附件融入：详情页重渲后异步加载图片缩略图（authFetch 鉴权 blob→objectURL·不能直接 <img src>）。
         siLoadAttThumbs();
         return false;

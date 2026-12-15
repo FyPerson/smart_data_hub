@@ -162,6 +162,8 @@ function readWidths() {
 function readRgBlock() {
     const sec = document.getElementById('siRelGroupSection');
     if (!sec) return null;
+    // [#142 吸顶 2026-12-15] 成员行与作废提示在紧随其后的 #siRelGroupMembers（随正文滚动），组信息与组按钮在吸顶头 #siRelGroupSection
+    const mem = document.getElementById('siRelGroupMembers');
     const txt = (el) => (el ? el.textContent : null);
     const chain = document.querySelector('#siDBody .si-chain');
     return {
@@ -170,7 +172,7 @@ function readRgBlock() {
         prog: txt(sec.querySelector('.si-rg-prog')),
         barSegs: sec.querySelector('.si-rg-bar') ? sec.querySelectorAll('.si-rg-bar i').length : 0,
         sum: txt(sec.querySelector('.si-rg-sum')),
-        rows: [...sec.querySelectorAll('.si-rg-mrow')].map((r) => ({
+        rows: [...(mem ? mem.querySelectorAll('.si-rg-mrow') : [])].map((r) => ({
             cur: r.classList.contains('cur'),
             no: txt(r.querySelector('b')),
             title: txt(r.querySelector('.si-rg-mtitle')),
@@ -182,7 +184,9 @@ function readRgBlock() {
             curMark: !!r.querySelector('.si-rg-mcur'),
             hasChainClass: r.classList.contains('si-chain-row'),
         })),
-        voidNote: txt(sec.querySelector('.si-rg-voidnote')),
+        voidNote: txt(mem ? mem.querySelector('.si-rg-voidnote') : null),
+        memInHead: sec.querySelectorAll('.si-rg-mrow, .si-rg-voidnote').length,
+        memAfterHead: !mem || sec.nextElementSibling === mem,
         acts: [...sec.querySelectorAll('[data-rg-act]')].map((b) => b.getAttribute('data-rg-act')),
         actLabels: [...sec.querySelectorAll('[data-rg-act]')].map((b) => b.textContent),
         noneText: txt(sec.querySelector('.si-rg-none span')),
@@ -190,6 +194,37 @@ function readRgBlock() {
         usesChainClass: sec.classList.contains('si-chain') || sec.querySelectorAll('.si-chain-row').length > 0,
         sw: sec.scrollWidth, cw: sec.clientWidth,
     };
+}
+// [2026-12-15 吸顶] 详情抽屉吸顶测量：未吸顶时操作栏与上一块（成员区，没有成员区时是吸顶头）的留白；撑长正文滚到底后吸顶头与操作栏的位置。
+//   只测布局：临时塞一个 3000px 的占位块，量完移除并滚回顶部。
+async function readStick() {
+    const body = document.getElementById('siDBody');
+    const head = document.getElementById('siRelGroupSection');
+    const mem = document.getElementById('siRelGroupMembers');
+    const bar = document.getElementById('siDActions');
+    if (!head || !bar) return { error: 'missing', head: !!head, mem: !!mem, bar: !!bar };
+    const frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const pad = parseFloat(getComputedStyle(body).paddingTop);
+    const above = mem || head;
+    body.scrollTop = 0; await frame();
+    const barBefore = getComputedStyle(bar, '::before').display;
+    const gapBelowMem = Math.round(bar.getBoundingClientRect().top - above.getBoundingClientRect().bottom);
+    // 吸顶头的白色阴影向上伸 26px：头部前面有别的块（提醒条等）时，两者之间的留白须 ≥ 26px，阴影才不盖住那块的下边框
+    const prev = head.previousElementSibling;
+    const gapAboveHead = prev ? Math.round(head.getBoundingClientRect().top - prev.getBoundingClientRect().bottom) : null;
+    const headShadow = getComputedStyle(head).boxShadow;
+    const headPos = getComputedStyle(head).position, barPos = getComputedStyle(bar).position;
+    const varH = body.style.getPropertyValue('--si-rg-stick-h');
+    const pad2 = document.createElement('div'); pad2.style.height = '3000px'; body.appendChild(pad2);
+    body.scrollTop = body.scrollHeight; await frame();
+    const b = body.getBoundingClientRect(), h = head.getBoundingClientRect(), a = bar.getBoundingClientRect();
+    const hit = document.elementFromPoint(h.left + 4, h.top + 4);
+    const out = { hasMem: !!mem, scrolled: body.scrollTop > 0, pad, barBefore, gapBelowMem, gapAboveHead, headShadow, headPos, barPos, varH, headH: Math.round(h.height),
+        headTop: Math.round(h.top - b.top), barTop: Math.round(a.top - b.top), headBottom: Math.round(h.bottom - b.top),
+        barH: Math.round(a.height), barKids: bar.children.length, memGone: !mem || mem.getBoundingClientRect().bottom <= h.bottom + 1,
+        hitHead: !!hit && head.contains(hit) };
+    pad2.remove(); body.scrollTop = 0;
+    return out;
 }
 async function openDetail(page, id) {
     await page.evaluate((x) => siOpenDrawer(x), id);
@@ -280,6 +315,17 @@ async function shotDrawer(page, name) {
     await page.waitForFunction(() => { const r = document.getElementById('siDrawer').getBoundingClientRect(); return r.right <= window.innerWidth + 1 && r.left >= 0; }, null, { timeout: 5000 });
     fs.mkdirSync(dir, { recursive: true });
     await page.locator('#siDrawer').screenshot({ path: `${dir}/${name}` });
+}
+// [2026-12-15 吸顶] 抽屉吸顶截图：未滚动一张，撑长正文后滚下 400px 一张，拍完移除占位并滚回顶部
+async function shotStick(page, prefix) {
+    const i = process.argv.indexOf('--shot-dir');
+    const dir = (i >= 0 && process.argv[i + 1]) || process.env.RGL_SHOT_DIR;
+    if (!dir) return;
+    await shotDrawer(page, prefix + '-top.png');
+    await page.evaluate(() => { const b = document.getElementById('siDBody'); const p = document.createElement('div'); p.id = '__shotPad'; p.style.height = '1500px'; b.appendChild(p); b.scrollTop = 400; });
+    await page.waitForTimeout(100);
+    await shotDrawer(page, prefix + '-scrolled.png');
+    await page.evaluate(() => { const p = document.getElementById('__shotPad'); if (p) p.remove(); document.getElementById('siDBody').scrollTop = 0; });
 }
 // 一个组内：标题行紧贴成员上方，成员连续，成员之间没有别的行或标题行；返回错误说明（空串 = 通过）
 function adjacencyProblem(seq, headTag, memberLabels) {
@@ -840,10 +886,11 @@ function adjacencyProblem(seq, headTag, memberLabels) {
         must(!!b1 && b1.rows.filter((r) => r.cur).length === 1 && b1.rows[0].curMark === true && b1.rows.slice(1).every((r) => r.curMark === false), '[D1] 只有当前单带「（当前单）」标记');
         must(!!b1 && b1.aboveChain === true, '[D1] 区块在「派生链」区块上面');
         must(!!b1 && b1.usesChainClass === false && b1.rows.every((r) => r.hasChainClass === false), '[D1] 区块与成员行没有复用 .si-chain / .si-chain-row 类名（另起类名）');
+        must(!!b1 && b1.memInHead === 0 && b1.memAfterHead === true, `[D1] 成员行不在吸顶头里，成员区紧跟在吸顶头后面（2026-12-15 吸顶拆分），实得 ${J(b1 && { memInHead: b1.memInHead, memAfterHead: b1.memAfterHead })}`);
         must(!!b1 && b1.barSegs === 4, `[D1] 进度条 4 段，实得 ${b1 && b1.barSegs}`);
         await shotDrawer(page, 'rel-group-detail-block.png');
         // 点「查看」跳到同组另一张：区块仍在，当前单换成它
-        await page.click(`#siRelGroupSection .si-rg-mrow:has(b:text-is("${dno('cb1')}")) .si-rg-mgo`);
+        await page.click(`#siRelGroupMembers .si-rg-mrow:has(b:text-is("${dno('cb1')}")) .si-rg-mgo`);
         await page.waitForFunction((x) => siDetail && siDetail.issue && Number(siDetail.issue.id) === x && !document.getElementById('siDBody').textContent.includes('加载中'), LABEL.cb1, { timeout: 10000 });
         const b1b = await page.evaluate(readRgBlock);
         must(!!b1b && b1b.name === NAME_GA && J(b1b.rows.map((r) => [r.no, r.cur, r.go])) === J([[dno('ca1'), false, true], [`#${LABEL.ca1}_1`, false, true], [dno('cb1'), true, false], [dno('cc1'), false, true]]),
@@ -892,12 +939,33 @@ function adjacencyProblem(seq, headTag, memberLabels) {
         await pgD.evaluate(() => siCloseDrawer());
         await openDetail(pgD, LABEL.dvf);
         must(await pgD.evaluate(() => document.getElementById('siRelGroupSection') === null), '[D2] ⭐ 同一账号在组外单上（start 为假）：整块不存在');
+        // [2026-12-15 吸顶·672 号审查 M] 没有关联单据区块时操作栏照旧：白布开着、top=0、不贴底；前面有块时白布只盖空白。只测布局：在操作栏前插一块带边框的占位。
+        const noHead = await pgD.evaluate(async () => {
+            const body = document.getElementById('siDBody'), bar = document.getElementById('siDActions');
+            if (!bar) return { error: 'missing' };
+            const blk = document.createElement('div'); blk.className = 'si-chain'; blk.textContent = '前一块占位'; body.insertBefore(blk, bar);
+            body.scrollTop = 0; await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+            const cs = getComputedStyle(bar), bf = getComputedStyle(bar, '::before');
+            const out = { prevIsBlk: bar.previousElementSibling === blk, before: bf.display, beforeH: bf.height, top: cs.top, bottom: cs.bottom,
+                gap: Math.round(bar.getBoundingClientRect().top - blk.getBoundingClientRect().bottom), barEmpty: bar.children.length === 0 };
+            blk.remove();
+            return out;
+        });
+        must(!noHead.error && noHead.prevIsBlk && noHead.before !== 'none' && noHead.top === '0px' && noHead.bottom === 'auto' && noHead.gap >= parseFloat(noHead.beforeH),
+            `[D2] ⭐ 无关联单据区块：操作栏白布照常开着、top=0、不贴底，白布（高 ${noHead.beforeH}）只盖与上一块之间的空白，实得 ${J(noHead)}`);
         await pgD.context().close();
 
         // ── [D3] 新建关联组 ──
         console.log('\n── [D3] 新建关联组 ──');
         await setSearch(page, `rgl-w1-${RUN_TAG}`);   // 列表筛到只剩 w1：候选必须不受它影响
         await openDetail(page, LABEL.w1);
+        // [2026-12-15 吸顶] 「关联单据：无」也吸顶：未吸顶时操作栏遮布不盖住它的下边框，滚到底时它和操作栏都贴在顶部
+        const st0 = await page.evaluate(readStick);
+        must(!st0.error && st0.hasMem === false && st0.headPos === 'sticky' && st0.barKids > 0 && st0.gapBelowMem >= 18 && st0.barBefore === 'none',
+            `[D3] ⭐ 关联单据：无——未吸顶时操作栏与它之间留白 ≥ 18px、操作栏遮布关闭（不盖下边框），实得 ${J(st0)}`);
+        must(st0.scrolled && Math.abs(st0.headTop - st0.pad) <= 1 && st0.hitHead && st0.varH === st0.headH + 'px' && Math.abs(st0.barTop - st0.headBottom) <= 1,
+            `[D3] ⭐ 关联单据：无——滚到底时它贴在抽屉正文顶部、操作栏紧贴其下，实得 ${J(st0)}`);
+        await shotStick(page, 'rel-group-none');
         await page.click('#siRelGroupSection [data-rg-act="start-create"]');
         await waitModal(page, true);
         const cands = await page.evaluate(() => [...document.querySelectorAll('#siMBody .si-rg-cand')].map((c) => ({ id: Number(c.value), text: c.closest('label').textContent })));
@@ -1029,7 +1097,7 @@ function adjacencyProblem(seq, headTag, memberLabels) {
         await page.check(`.si-rg-cand[value="${LABEL.x1}"]`);
         await page.click('#siMConfirm');
         await waitModal(page, false);
-        await waitBlock((n) => document.querySelectorAll('#siRelGroupSection .si-rg-mrow').length === n, 6);
+        await waitBlock((n) => document.querySelectorAll('#siRelGroupMembers .si-rg-mrow').length === n, 6);
         const d4b = await page.evaluate(readRgBlock);
         must(d4b.rows.length === 6 && d4b.rows.some((r) => r.no === dno('x1')) && d4b.prog === '1/6 已完成', `[D4] ⭐ 加入单据成功：成员 6 行含 x1，进度「1/6 已完成」，实得 ${J([d4b.rows.length, d4b.prog])}`);
         await resetUi(page);
@@ -1047,7 +1115,7 @@ function adjacencyProblem(seq, headTag, memberLabels) {
         must(J(await members(GC)) === J([LABEL.dc1, LABEL.dc2, LABEL.ad1].sort((a, b) => a - b)),
             '[D4] 库里 GC 的成员（按族根）恰为 dc1 dc2 ad1');
         // 派生单随原单一起归组：读刷新后的详情区块（成员按夹具写死 4 行：dc1 dc2 ad1 ad1_1），再核接口层 ad1d 的 rel_group_id
-        await waitBlock((n) => [...document.querySelectorAll('#siRelGroupSection .si-rg-mrow b')].some((b) => b.textContent === n), dno('ad1'));
+        await waitBlock((n) => [...document.querySelectorAll('#siRelGroupMembers .si-rg-mrow b')].some((b) => b.textContent === n), dno('ad1'));
         const d4c = await page.evaluate(readRgBlock);
         const d4cNos = d4c ? d4c.rows.map((r) => r.no) : [];
         must(!!d4c && d4cNos.length === 4 && d4cNos.includes(dno('ad1')) && d4cNos.includes(`#${LABEL.ad1}_1`),
@@ -1171,7 +1239,7 @@ function adjacencyProblem(seq, headTag, memberLabels) {
         must(J(m2.rows.map((r) => [r.no, r.rm, r.main])) === J([[dno('w1'), true, true], [dno('w2'), false, false], [dno('w3'), true, false], [`#${LABEL.w3}_1`, false, false]]) && J(m2.acts) === J(['add', 'leave', 'rename', 'dissolve']),
             `[D6m] ⭐ 管理员在 w2 的详情里：「移出」只在别的族的原单行上（w1、w3），当前单 w2 与派生单 w3d 没有；下方四个按钮不变，实得 ${J([m2.rows.map((r) => [r.no, r.rm, r.main]), m2.acts])}`);
         await shotDrawer(page, 'rel-group-detail-main.png');
-        await page.click(`#siRelGroupSection .si-rg-mrm[data-rg-rm="${LABEL.w3}"]`);
+        await page.click(`#siRelGroupMembers .si-rg-mrm[data-rg-rm="${LABEL.w3}"]`);
         await waitModal(page, true);
         const mi2 = await modalInfo();
         must(mi2.body.includes(`${dno('w3')}「RGL-w3-${RUN_TAG}」`) && mi2.body.includes('整族（原单及其派生单）') && mi2.btn === '确定移出', `[D6m] 成员行「移出」的确认框写明移出的是哪张单与整族，按钮「确定移出」，实得 ${J(mi2)}`);
@@ -1179,12 +1247,12 @@ function adjacencyProblem(seq, headTag, memberLabels) {
         await page.click('#siMConfirm');
         await waitModal(page, false);
         await waitToast(page, '已移出关联组');
-        await waitBlock((n) => document.querySelectorAll('#siRelGroupSection .si-rg-mrow').length === n, 2);
+        await waitBlock((n) => document.querySelectorAll('#siRelGroupMembers .si-rg-mrow').length === n, 2);
         const m3 = await page.evaluate(readRgBlock);
         must((await curId()) === LABEL.w2 && m3.name === NAME_NEW && J(m3.rows.map((r) => [r.no, r.cur])) === J([[dno('w1'), false], [dno('w2'), true]]),
             `[D6m] ⭐ 在 w2 的详情里把 w3 移出：详情仍是 w2，区块原地刷新成 w1 w2 两行，实得 ${J([await curId(), m3.rows.map((r) => [r.no, r.cur])])}`);
         // 移出主单：二次确认，取消不动；确认后整组解散
-        await page.click(`#siRelGroupSection .si-rg-mrm[data-rg-rm="${LABEL.w1}"]`);
+        await page.click(`#siRelGroupMembers .si-rg-mrm[data-rg-rm="${LABEL.w1}"]`);
         await waitModal(page, true);
         const mi3 = await modalInfo();
         must(mi3.body.includes('主单') && mi3.body.includes('整组解散') && mi3.body.includes(NAME_NEW) && mi3.body.includes('未作废的有 2 张') && mi3.body.includes('需要重新新建关联组') && mi3.btn === '移出并解散',
@@ -1346,10 +1414,66 @@ function adjacencyProblem(seq, headTag, memberLabels) {
         console.log('\n── [D9] 1280 宽详情抽屉 ──');
         await setViewport(page, 1280, 900);
         await openDetail(page, LABEL.cb1);
-        const w9 = await page.evaluate(() => { const d = document.getElementById('siDrawer'); const s = document.getElementById('siRelGroupSection'); return { dsw: d.scrollWidth, dcw: d.clientWidth, ssw: s.scrollWidth, scw: s.clientWidth, docsw: document.documentElement.scrollWidth }; });
-        must(w9.dsw <= w9.dcw && w9.ssw <= w9.scw && w9.docsw <= 1280, `[D9] ⭐ 1280 宽：抽屉 scrollWidth ${w9.dsw} ≤ clientWidth ${w9.dcw}，区块 ${w9.ssw} ≤ ${w9.scw}，页面 ${w9.docsw} ≤ 1280`);
+        // [2026-12-15 吸顶] 区块拆成吸顶头 + 成员区，两块各量一次；另加量抽屉正文 #siDBody（真正的滚动容器）。
+        const w9 = await page.evaluate(() => {
+            const d = document.getElementById('siDrawer'); const b = document.getElementById('siDBody');
+            const s = document.getElementById('siRelGroupSection'); const m = document.getElementById('siRelGroupMembers');
+            return { dsw: d.scrollWidth, dcw: d.clientWidth, bsw: b.scrollWidth, bcw: b.clientWidth, ssw: s.scrollWidth, scw: s.clientWidth, msw: m ? m.scrollWidth : -1, mcw: m ? m.clientWidth : -1, docsw: document.documentElement.scrollWidth };
+        });
+        must(w9.dsw <= w9.dcw && w9.bsw <= w9.bcw && w9.ssw <= w9.scw && w9.msw >= 0 && w9.msw <= w9.mcw && w9.docsw <= 1280,
+            `[D9] ⭐ 1280 宽：抽屉 scrollWidth ${w9.dsw} ≤ clientWidth ${w9.dcw}，抽屉正文 ${w9.bsw} ≤ ${w9.bcw}，吸顶头 ${w9.ssw} ≤ ${w9.scw}，成员区 ${w9.msw} ≤ ${w9.mcw}，页面 ${w9.docsw} ≤ 1280`);
         await resetUi(page);
         await setViewport(page, 1440, 900);
+
+        // ── [D10] 吸顶（2026-12-15 用户定）：组信息与组按钮、操作栏下滑时始终可见；未吸顶时操作栏的白色遮布不盖住上一块的下边框 ──
+        console.log('\n── [D10] 关联单据吸顶 ──');
+        await openDetail(page, LABEL.cb1);
+        const stick = await page.evaluate(readStick);
+        must(!stick.error && stick.headPos === 'sticky' && stick.barPos === 'sticky', `[D10] 吸顶头与操作栏都是 sticky，实得 ${J(stick)}`);
+        must(stick.barKids > 0 && stick.barH > 0 && stick.hasMem === true, `[D10] 本例操作栏有按钮、有成员区（否则吸顶断言无意义），实得 ${J(stick)}`);
+        must(stick.gapBelowMem >= 18 && stick.barBefore === 'none' && (stick.gapAboveHead === null || stick.gapAboveHead >= 26) && /-26px/.test(stick.headShadow),`[D10] ⭐ 未吸顶：成员区下沿到操作栏留白 ≥ 18px、有吸顶头时操作栏遮布关闭（不盖上一块下边框），实得 ${J(stick)}`);
+        must(stick.scrolled && Math.abs(stick.headTop - stick.pad) <= 1 && stick.hitHead && stick.memGone, `[D10] ⭐ 滚到底：组信息贴在抽屉正文顶部可见、成员列表已滚走，实得 ${J(stick)}`);
+        must(stick.varH === stick.headH + 'px' && Math.abs(stick.barTop - stick.headBottom) <= 1, `[D10] ⭐ 滚到底：操作栏紧贴组信息下方（--si-rg-stick-h = 头部高度），实得 ${J(stick)}`);
+        await shotStick(page, 'rel-group-members');
+        // [D10b] 672 号审查 H：成员多或派生链长时，操作栏的正常位置在抽屉下方——先贴在抽屉底部，滚过后贴在组信息下方，全程可见。
+        //   只测布局：在成员区末尾塞 1500px 占位（模拟长成员列表），逐个滚动位置量，量完移除。
+        const long = await page.evaluate(async () => {
+            const body = document.getElementById('siDBody'), head = document.getElementById('siRelGroupSection');
+            const mem = document.getElementById('siRelGroupMembers'), bar = document.getElementById('siDActions');
+            if (!head || !mem || !bar) return { error: 'missing' };
+            const frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+            const sp = document.createElement('div'); sp.style.height = '1500px'; mem.appendChild(sp);
+            const tail = document.createElement('div'); tail.style.height = '1500px'; body.appendChild(tail);
+            const samples = [];
+            const max = body.scrollHeight - body.clientHeight;
+            for (const y of [0, 40, 300, 800, 1300, 1700, max]) {
+                body.scrollTop = y; await frame();
+                const b = body.getBoundingClientRect(), h = head.getBoundingClientRect(), a = bar.getBoundingClientRect();
+                samples.push({ y: body.scrollTop, headTop: Math.round(h.top - b.top), headBottom: Math.round(h.bottom - b.top),
+                    barTop: Math.round(a.top - b.top), barBottom: Math.round(a.bottom - b.top), bodyH: Math.round(b.height),
+                    barVisible: a.top >= h.bottom - 1 && a.bottom <= b.bottom + 1, headVisible: h.top >= b.top - 1 && h.bottom <= b.bottom + 1 });
+            }
+            sp.remove(); tail.remove(); body.scrollTop = 0;
+            return { samples, pad: parseFloat(getComputedStyle(body).paddingTop) };
+        });
+        must(!long.error && long.samples.every((p) => p.barVisible && p.headVisible), `[D10b] ⭐ 长成员列表：每个滚动位置组信息与操作栏都完整可见、操作栏不压组信息，实得 ${J(long)}`);
+        must(!long.error && Math.abs(long.samples[0].barBottom - long.samples[0].bodyH) <= 1, `[D10b] ⭐ 长成员列表、未滚动：操作栏贴在抽屉底边（正常位置在下方看不到），实得 ${J(long.samples && long.samples[0])}`);
+        must(!long.error && long.samples.filter((p) => p.y >= 40).every((p) => Math.abs(p.headTop - long.pad) <= 1), `[D10b] 长成员列表：滚动后组信息始终贴在正文顶部，实得 ${J(long)}`);
+        const lastS = !long.error && long.samples[long.samples.length - 1];
+        must(lastS && Math.abs(lastS.barTop - lastS.headBottom) <= 1, `[D10b] ⭐ 长成员列表、滚到底：操作栏贴在组信息下方，实得 ${J(lastS)}`);
+        // [D10c] 672 号审查 M：提醒条在关联单据前面时，头部白色阴影（向上 26px）不盖住提醒条下边框。只测布局：在头部前插一条提醒条样式的块。
+        const alertGap = await page.evaluate(async () => {
+            const body = document.getElementById('siDBody'), head = document.getElementById('siRelGroupSection');
+            if (!head) return { error: 'missing' };
+            const al = document.createElement('div'); al.className = 'si-notify-alert'; al.textContent = '提醒条占位'; body.insertBefore(al, body.firstChild);
+            body.scrollTop = 0; await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+            const prevIsAlert = head.previousElementSibling === al;
+            const gap = Math.round(head.getBoundingClientRect().top - al.getBoundingClientRect().bottom);
+            al.remove();
+            return { prevIsAlert, gap };
+        });
+        must(alertGap.prevIsAlert === true && alertGap.gap >= 26, `[D10c] ⭐ 提醒条在关联单据前面：两者之间留白 ≥ 26px（头部白色阴影向上 26px，只盖空白），实得 ${J(alertGap)}`);
+        await resetUi(page);
 
         // ── [P] 纯函数 ──
         console.log('\n── [P] 页面纯函数（C4）──');
