@@ -133,7 +133,12 @@ module.exports = (deps) => {
     'sys_release_audit',
     // ← #252 线上异常（方案 20261212 v1.6 §7.5）：异常轮 / 表态 / 登记截图附件三张新表。同 sys_issue_delete_audit 先例
     //   进硬清单：表不在就让整个 sys 写入口 503，不放行一个登记不了异常轮的状态机。
-    'sys_issue_online_faults', 'sys_issue_online_fault_statements', 'sys_issue_online_fault_attachments'];
+    'sys_issue_online_faults', 'sys_issue_online_fault_statements', 'sys_issue_online_fault_attachments',
+    // REL-GROUP-BEGIN
+    // ← #142 关联组（方案 v1.3 §五）：组表 / 成员表。同 #252 先例进硬清单：表不在就让整个 sys 写入口 503，
+    //   不放行一个归不了组、删单守卫查不到成员的写入口。
+    'sys_issue_rel_groups', 'sys_issue_rel_group_members'];
+    // REL-GROUP-END
 
   // readiness 复查是"启动期就绪 status-only 抽样"——挑代表性关键不变量列（三侧通知 status 锚点/质量计数/
   //   来源/血缘批次/config 生效时刻），不做全字段全量校验（那是 verify-sys-schema.js 的职责，对齐 corrections
@@ -289,6 +294,11 @@ module.exports = (deps) => {
     'note', 'created_at', 'withdrawn_at', 'withdrawn_reason'];
   const SYS_ONLINE_FAULT_ATTACHMENTS_KEY_COLS = ['issue_id', 'fault_id', 'file_name', 'original_name', 'file_size',
     'mime_type', 'uploaded_by', 'uploaded_by_name', 'created_at'];
+  // REL-GROUP-BEGIN（#142 关联组·方案 v1.3 §五：两张一次性建全的新表，全部非 id 列进入就绪复查，同 #208 / #252 口径）
+  const SYS_REL_GROUPS_KEY_COLS = ['name', 'created_by', 'created_by_name', 'created_at', 'updated_at',
+    'dissolved_at', 'dissolved_by', 'dissolved_by_name', 'main_root_issue_id'];
+  const SYS_REL_GROUP_MEMBERS_KEY_COLS = ['group_id', 'root_issue_id', 'added_by', 'added_by_name', 'added_at'];
+  // REL-GROUP-END
   // ← 通知改造 C1a 新表锚点（bug流通知改造_方案_20260703_v1.5.md §4.1）。sys_issue_dev_assignees 是**一次性
   //   CREATE TABLE（无 ALTER 路径）**——要么整表建全要么不存在，故 readiness 用"结构全列在"模型（非 sys_issues 那种
   //   ALTER 演进表的抽样锚点）：缺任一结构列=建表未完整→[2] 判 ready=false。**列集 = [1c] 迁移依赖全列（SELECT+INSERT
@@ -1145,6 +1155,47 @@ module.exports = (deps) => {
       db.run(`CREATE INDEX IF NOT EXISTS idx_sys_online_fault_attach_issue_fault
         ON sys_issue_online_fault_attachments(issue_id, fault_id, id)`, recordSysErr('idx_sys_online_fault_attach_issue_fault'));
 
+      // REL-GROUP-BEGIN
+      // ── #142 关联组（方案 20261214 v1.3 §五）──────────────────────────────────────────────────────────
+      //   两张**全新表**，CREATE TABLE IF NOT EXISTS 一次建全约束（SQLite 已建表无法补 CHECK）；sys_issues 不加列。
+      //   ⚠️ 两张表都不写外键：本库从未开启 PRAGMA foreign_keys（同 #252 §7.2）；引用完整性靠「事务内校验 + 只读探针
+      //   scripts/probe-sys-rel-group-invariants.js」。成员只落在派生族的族根上（行内 root_issue_id = 族根编号）。
+      //   组名：去空白后 1–30 字（按字符数；换行由写端点拒绝，DB 层只兜长度）；解散三列同空同非空。
+      db.run(`CREATE TABLE IF NOT EXISTS sys_issue_rel_groups (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL CHECK (length(trim(name)) BETWEEN 1 AND 30),
+        created_by INTEGER NOT NULL,
+        created_by_name TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        dissolved_at TEXT,
+        dissolved_by INTEGER,
+        dissolved_by_name TEXT,
+        -- 主单（2026-12-15 用户定）：建组时从哪张单的详情发起，就记那张单的族根编号；可空（建组时没指明）。建好后不改，解散后留作记录。
+        --   排在表尾（表级 CHECK 之前），与下方给已建过这张表的开发库补列的 ALTER 追加序一致。
+        main_root_issue_id INTEGER,
+        CHECK ((dissolved_at IS NULL AND dissolved_by IS NULL AND dissolved_by_name IS NULL)
+          OR (dissolved_at IS NOT NULL AND dissolved_by IS NOT NULL AND dissolved_by_name IS NOT NULL))
+      )`, recordSysErr('sys_issue_rel_groups'));
+      //   未解散的组之间组名不重复（解散后的组名可被新组再用）。⚠️ 就绪复查（runSysMigration [2c]）按
+      //   PRAGMA index_list + sqlite_master 核对本索引：unique=1、partial=1、列恰为 [name]、WHERE 谓词确为 dissolved_at IS NULL。
+      db.run(`CREATE UNIQUE INDEX IF NOT EXISTS uq_sys_rel_group_name_active
+        ON sys_issue_rel_groups(name) WHERE dissolved_at IS NULL`, recordSysErr('uq_sys_rel_group_name_active'));
+      db.run(`CREATE TABLE IF NOT EXISTS sys_issue_rel_group_members (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        group_id INTEGER NOT NULL,
+        root_issue_id INTEGER NOT NULL,
+        added_by INTEGER NOT NULL,
+        added_by_name TEXT NOT NULL,
+        added_at TEXT NOT NULL
+      )`, recordSysErr('sys_issue_rel_group_members'));
+      //   一张单（族根）最多在一个组里：具名唯一索引（非部分），写端点按报错里的列名区分冲突来源。
+      db.run(`CREATE UNIQUE INDEX IF NOT EXISTS uq_sys_rel_group_member_root
+        ON sys_issue_rel_group_members(root_issue_id)`, recordSysErr('uq_sys_rel_group_member_root'));
+      db.run(`CREATE INDEX IF NOT EXISTS idx_sys_rel_group_member_group
+        ON sys_issue_rel_group_members(group_id)`, recordSysErr('idx_sys_rel_group_member_group'));
+      // REL-GROUP-END
+
       // ── 2.5 sys_issue_dev_assignees（多开发协作子表，通知改造 Commit C1a，
       //   bug流通知改造_方案_20260703_v1.5.md §4.1，内容 v1.6 定稿）──────────
       //   主开发 assigned_to（DRI，写在 sys_issues）+ 协作开发（本表 is_primary=0）；
@@ -1795,6 +1846,11 @@ module.exports = (deps) => {
       ];
       await alterAddMissingCols('sys_issues', BUG_FLOW_ISSUE_COLS, 'bug 流 Commit ①');
       await alterAddMissingCols('sys_releases', [['release_type', 'TEXT']], 'bug 流 Commit ①·批次类型隔离 [审:L1]');
+      // REL-GROUP-BEGIN
+      // #142 关联组·主单列（2026-12-15）：这张表还没上过生产，首次上线时上面的 CREATE 已带这一列；这里只给
+      //   已经建过这张表的开发库（线库、由它拍快照的测试库）补列。该列在 SYS_REL_GROUPS_KEY_COLS 里，须排在下方关键列复查之前。
+      await alterAddMissingCols('sys_issue_rel_groups', [['main_root_issue_id', 'INTEGER']], '#142 关联组·主单');
+      // REL-GROUP-END
 
       // [1a-2] ⭐ 通知改造 Commit C1a（bug流通知改造_方案_20260703_v1.5.md §4.1/§4.2/§2.3，内容 v1.6 定稿）：
       //   sys_issues 已上线表演进——补 11 列（relay 通知 7 + requester byPhone 快照 2 + 上线编排
@@ -2627,6 +2683,11 @@ module.exports = (deps) => {
         ['sys_issue_online_faults', SYS_ONLINE_FAULTS_KEY_COLS],
         ['sys_issue_online_fault_statements', SYS_ONLINE_FAULT_STATEMENTS_KEY_COLS],
         ['sys_issue_online_fault_attachments', SYS_ONLINE_FAULT_ATTACHMENTS_KEY_COLS],
+        // REL-GROUP-BEGIN
+        // ← #142 关联组（方案 v1.3 §五）：两张一次性建全的新表，全部非 id 列进复查（同 #252 口径）。
+        ['sys_issue_rel_groups', SYS_REL_GROUPS_KEY_COLS],
+        ['sys_issue_rel_group_members', SYS_REL_GROUP_MEMBERS_KEY_COLS],
+        // REL-GROUP-END
       ];
       for (const [tbl, keyCols] of checks) {
         const cols = await new Promise((resolve, reject) => {
@@ -2662,6 +2723,23 @@ module.exports = (deps) => {
           return;
         }
       }
+
+      // REL-GROUP-BEGIN
+      // [2c] #142 关联组：两个唯一性结构的索引核对（方案 v1.3 §五）。列在不代表唯一性在：同 [2b] 的理由。
+      {
+        let relIdxProblems;
+        try {
+          relIdxProblems = await checkSysRelGroupIndexStructure();
+        } catch (idxErr) {
+          relIdxProblems = [`索引结构核对失败：${idxErr && idxErr.message}`];
+        }
+        if (relIdxProblems.length > 0) {
+          SYS_SCHEMA_STATE.error = `关联组索引结构不符：${relIdxProblems.join('；')}`;
+          logger.error(`[系统迭代 C1] 🚫 ${SYS_SCHEMA_STATE.error} → sys-* 写入口将返 503`);
+          return;
+        }
+      }
+      // REL-GROUP-END
 
       // [3] 迁移主体全部就位 → 记下"可以 ready"，但**先不置位**。
       //   ⚠️ ready 必须等 finally [F] 的受理门收口跑完才置（见 [F] 末尾）：
@@ -10718,7 +10796,12 @@ module.exports = (deps) => {
         //   辅助六列在函数内删除，不下发。
         deriveHoldDisplay(r);
       }
-      res.json({ items: rows, total: rows.length });
+      // REL-GROUP-BEGIN
+      // #142 关联组读侧：主查询之后一条不带用户入参的查询取「族根 → 组」映射与各组汇总，给行补 rel_group_id；
+      //   当前结果里没有任何组时响应与此前逐字相同（不带 rel_groups），详见 relGroupAttachToListRows。
+      const relGroupsOut = await relGroupAttachToListRows(rows);
+      res.json(relGroupsOut ? { items: rows, total: rows.length, rel_groups: relGroupsOut } : { items: rows, total: rows.length });
+      // REL-GROUP-END
     } catch (err) {
       logger.error('[系统迭代] 列表查询失败:', err && err.message);
       res.status(500).json({ error: (err && err.message) || '列表查询失败' });
@@ -11415,7 +11498,11 @@ module.exports = (deps) => {
       const onlineFaultBlock = buildOnlineFaultDetail({
         row, actor: onlineFaultActor, ...onlineFaultRows, usersMap: onlineFaultUsers, canReadShots: onlineFaultCanReadShots,
       });
-      res.json({ online_fault: onlineFaultBlock, issue: row, timeline: sysProjectHoldNoteTimeline(timeline, canSeeAttachmentList), hold_note_attachments: canSeeAttachmentList ? holdNoteAttachments : [], attachments: outAttachments, specAttachments: outSpecAttachments, hasSpecAttachment: outSpecAttachments.length > 0, origin_issue: originIssue, derived_issues: derivedIssues, derive_family: deriveFamily, related_correction: relatedCorrection, dev_assignees: devAssignees, dev_commits: devCommits, no_code_records: noCodeRecords, bug_cause_records: bugCauseRecords, release_brief: canSeeReleaseBrief ? releaseBrief : null, fast_release_executors: fastReleaseExecutors, fast_release_exec_progress: fastReleaseExecProgress });
+      // REL-GROUP-BEGIN
+      // #142 关联组读侧：读门全部通过之后补 rel_group / rel_group_can（每次成功响应都有；计算出错走下方 catch 的内部异常路径，不吞成 null）。
+      const relGroupDetail = await relGroupBuildDetail(row, sysActor(req));
+      res.json({ online_fault: onlineFaultBlock, issue: row, timeline: sysProjectHoldNoteTimeline(timeline, canSeeAttachmentList), hold_note_attachments: canSeeAttachmentList ? holdNoteAttachments : [], attachments: outAttachments, specAttachments: outSpecAttachments, hasSpecAttachment: outSpecAttachments.length > 0, origin_issue: originIssue, derived_issues: derivedIssues, derive_family: deriveFamily, related_correction: relatedCorrection, dev_assignees: devAssignees, dev_commits: devCommits, no_code_records: noCodeRecords, bug_cause_records: bugCauseRecords, release_brief: canSeeReleaseBrief ? releaseBrief : null, fast_release_executors: fastReleaseExecutors, fast_release_exec_progress: fastReleaseExecProgress, rel_group: relGroupDetail.rel_group, rel_group_can: relGroupDetail.rel_group_can });
+      // REL-GROUP-END
     } catch (err) {
       // [B·B.5·2026-09-09 方案 v1.5，C3b·L2 复用既有 helper 订正] 详情端 SysTransitionError 从固定 500
       // 改为按 status 透传——锁超时（503 SYS_BUSY）等须让前端拿到可操作信息而非"未知详情查询失败"。
@@ -16093,6 +16180,20 @@ module.exports = (deps) => {
         if (derived) { await sysRollback(); return res.status(409).json({ error: '该单已派生出子单，不可删除（请先处理派生链）', code: 'SYS_ISSUE_HAS_DERIVED' }); }
         // 守卫②：已挂上线批次（release_id 非空）→ 删除会破坏批次成员一致性，拒删。
         if (row.release_id) { await sysRollback(); return res.status(409).json({ error: '该单已加入上线批次，不可删除', code: 'SYS_ISSUE_IN_RELEASE' }); }
+        // REL-GROUP-BEGIN
+        // 守卫③（#142 关联组·方案 v1.3 §6.4）：被删的单在成员表里有行（它是组内的族根）→ 拒删，提示先移出。与上面两道同一把锁、
+        //   守卫读的就是成员表本身，所以删除成功时成员表里必无这张单的行——成员表**不进**上面的删除审计六处清单。
+        //   派生单本身不是成员行，不受本守卫影响。LEFT JOIN：组行缺失的脏成员行同样拦（宁拦勿放），组名缺失时用组编号。
+        const relGroupHit = await dbGetAsync(
+          `SELECT m.group_id AS rel_gid, g.name AS rel_gname
+             FROM sys_issue_rel_group_members m LEFT JOIN sys_issue_rel_groups g ON g.id = m.group_id
+            WHERE m.root_issue_id = ?`, [id]);
+        if (relGroupHit) {
+          await sysRollback();
+          const relGroupLabel = relGroupHit.rel_gname != null ? relGroupHit.rel_gname : `编号 ${relGroupHit.rel_gid}`;
+          return res.status(409).json({ error: `该单在关联组里，不可删除（先把本单移出关联组「${relGroupLabel}」）`, code: 'SYS_ISSUE_IN_REL_GROUP' });
+        }
+        // REL-GROUP-END
 
         // 附件磁盘文件清单：持锁后读，与下方 DELETE 处于同一持锁窗口（防读后删前被传新附件 → 只删库不删盘）。
         //   C2a：由 `SELECT file_name` 扩为 **`SELECT *`**（原只取 file_name 供磁盘删除）——同一次查询两用：
@@ -16247,6 +16348,594 @@ module.exports = (deps) => {
       return res.status(500).json({ error: (err && err.message) || '删除失败' });
     }
   });
+
+  // REL-GROUP-BEGIN
+  // ============================================================
+  // #142 单据关联组·写端点与读侧共用函数（方案 docs/local/系统迭代/系统迭代_关联组_方案_20261214_v1.3.md §四、§五、§6.1、§6.3）
+  // ============================================================
+  //   关联组 = 一批有名字的迭代单。成员行只落在**派生族的族根**上（族根 = derive_root_id 非空时取它，否则取自身编号）；
+  //   选中派生单时实际加入的是它的族根，整族跟随。本标记区间含写端点，也含读侧（列表 / 详情字段，C2）共用的函数
+  //   （如 relGroupBuildDetail、relGroupAttachToListRows）。
+  //   ⚠️ 取舍口径（用户 12-14 定 D6）：不做过深的边界判定、不做故障注入类设计；方案没写的不加。
+  //
+  //   「作废」在本模块的表示 = sys_issues.status === '已作废'（不可恢复终态，无出边）。依据：状态机 transitions.js 的
+  //   action 'void' 一律 to:'已作废'（四类单各一条）；列表默认 `status != '已作废'` 过滤（本文件 GET /sys-issues 的 where）；
+  //   FAST_RELEASE_TERMINAL_STATUSES 含 '已作废'。本模块没有单独的作废标记列。
+  const REL_GROUP_VOID_STATUS = '已作废';
+  const REL_GROUP_NAME_MAX = 30;
+  const REL_GROUP_MEMBER_MAX = 20;
+
+  const relGroupErr = (httpStatus, code, message) => new SysTransitionError(httpStatus, code, message);
+
+  // 组名：字符串，去首尾空白后按字符数（码点）1–30，不含控制字符（C0、DEL 与 C1，即 U+0000–U+001F、U+007F–U+009F，含 \r \n U+0000 与换行符 U+0085）与行分隔符 U+2028 / U+2029；
+  //   落库存去空白后的值。不合法返回 null。（U+0000 必须在这里拦：JS 按整串计长度会放行，SQLite length() 在首个空字符处停，表上 CHECK 会判失败成 500。）
+  function relGroupNormalizeName(raw) {
+    if (typeof raw !== 'string') return null;
+    const v = raw.trim();
+    const len = Array.from(v).length;
+    if (len < 1 || len > REL_GROUP_NAME_MAX) return null;
+    if (/[\u0000-\u001f\u007f-\u009f\u{2028}\u{2029}]/u.test(v)) return null;
+    return v;
+  }
+
+  // issue_ids：数组（至少 minCount 个）、元素都是正整数。返回按点选顺序去重后的数组；不合法返回 null。
+  //   元素数上限沿用 SYS_BATCH_ISSUE_MAX（同上线单加 / 移单的防超大数组），避免锁内逐张读库被一个超大数组拖住。
+  function relGroupParseIssueIds(raw, minCount) {
+    if (!Array.isArray(raw) || raw.length < minCount || raw.length > SYS_BATCH_ISSUE_MAX) return null;
+    for (const x of raw) if (typeof x !== 'number' || !Number.isSafeInteger(x) || x <= 0) return null;
+    return [...new Set(raw)];
+  }
+
+  // 判据①·单的操作权：管理员，或该单（按族根判，传族根那一行）有资格的绑定对接人。
+  //   C2 的详情能力位（start / remove_current）复用本函数。
+  async function relGroupCanOperateIssue(actor, rootRow) {
+    return isBoundLiaisonEligibleOrAdmin(actor, rootRow);
+  }
+
+  // 判据②·组的管理权：管理员；或调用者仍有对接资格，且是组内至少一个**未作废**成员（成员行指向的族根那张单）的绑定对接人。
+  //   绑定关系与是否作废都按族根那张单判，不看族里的派生单；组不存在或已解散时非管理员为否；
+  //   成员行指向的单据不存在时该行不参与（JOIN 不到）。C2 的详情能力位（add / manage）复用本函数。
+  async function relGroupCanManage(actor, groupId) {
+    if (actor && actor.role === 'admin') return true;
+    const gid = parsePositiveId(groupId);
+    if (!gid) return false;
+    const g = await dbGetAsync('SELECT id, dissolved_at FROM sys_issue_rel_groups WHERE id = ?', [gid]);
+    if (!g || g.dissolved_at) return false;
+    const roots = await dbAllAsync(
+      `SELECT i.id, i.intake_liaison_id
+         FROM sys_issue_rel_group_members m JOIN sys_issues i ON i.id = m.root_issue_id
+        WHERE m.group_id = ? AND i.status != ?
+        ORDER BY m.id`, [gid, REL_GROUP_VOID_STATUS]);
+    for (const r of roots) {
+      if (await isBoundLiaisonEligibleOrAdmin(actor, r)) return true;
+    }
+    return false;
+  }
+
+  // 锁内重读点选的单与它们的族根（去重前的逐张结果，保持点选顺序）。row / rootRow 读不到时为 null。
+  async function relGroupLoadPicks(rawIds) {
+    const SEL = 'SELECT id, status, derive_root_id, derive_seq, intake_liaison_id FROM sys_issues WHERE id = ?';
+    const picks = [];
+    for (const rawId of rawIds) {
+      const row = await dbGetAsync(SEL, [rawId]);
+      let rootId = null;
+      let rootRow = null;
+      if (row) {
+        rootId = row.derive_root_id != null ? Number(row.derive_root_id) : Number(row.id);
+        rootRow = rootId === Number(row.id) ? row : await dbGetAsync(SEL, [rootId]);
+      }
+      picks.push({ rawId, row: row || null, rootId, rootRow: rootRow || null });
+    }
+    return picks;
+  }
+
+  // 族根去重（保持点选顺序）。只收读得到族根行的。
+  function relGroupRootsOf(picks) {
+    const seen = new Set();
+    const roots = [];
+    for (const p of picks) {
+      if (p.rootId == null || !p.rootRow || seen.has(p.rootId)) continue;
+      seen.add(p.rootId);
+      roots.push({ id: p.rootId, row: p.rootRow });
+    }
+    return roots;
+  }
+
+  // 判权·逐张：非管理员对每一张点选的单（按它的族根）都必须有操作权；单不存在、族根不存在、没权限一律 403，
+  //   提示里只带调用者自己传入的编号。管理员直接过（资源是否存在由后面的「资源」一步报）。
+  async function relGroupAssertOperablePicks(actor, picks) {
+    if (actor.role === 'admin') return;
+    for (const p of picks) {
+      const okOp = !!(p.row && p.rootRow) && await relGroupCanOperateIssue(actor, p.rootRow);
+      if (!okOp) throw relGroupErr(403, 'REL_GROUP_NOT_AUTHORIZED', `无权操作 #${p.rawId}`);
+    }
+  }
+
+  // 资源·单据存在（管理员与通过判权的普通用户都会走到这里；但普通用户若有单据不存在，在判权一步已被拒成无权，
+  //   所以只有管理员可能收到「单据不存在」的错误）：指出是哪一张。
+  function relGroupAssertPicksExist(picks) {
+    for (const p of picks) {
+      if (!p.row) throw relGroupErr(404, 'REL_GROUP_ISSUE_NOT_FOUND', `迭代单 #${p.rawId} 不存在`);
+      if (!p.rootRow) throw relGroupErr(404, 'REL_GROUP_ISSUE_NOT_FOUND', `迭代单 #${p.rawId} 的原单 #${p.rootId} 不存在`);
+    }
+  }
+
+  // 冲突①·作废（只在建组、加成员时查）：被点选的单已作废，或它的族根已作废。族里没被点选的作废派生单随族跟随，不拦。
+  function relGroupAssertNotVoided(picks) {
+    for (const p of picks) {
+      if (p.row.status === REL_GROUP_VOID_STATUS || p.rootRow.status === REL_GROUP_VOID_STATUS) {
+        throw relGroupErr(409, 'REL_GROUP_ISSUE_VOIDED', `${sysDeriveNumbering.sysIssueDisplayNo(p.row)} 已作废（或它的原单已作废），不能加入关联组`);
+      }
+    }
+  }
+
+  // 冲突②·已在关联组：族根在成员表里已有行（含目标就是它已在的那个组）。提示含那张单的编号与所在组的组名，不含该组其他成员。
+  async function relGroupAssertNotInAnyGroup(picks, roots) {
+    for (const r of roots) {
+      const hit = await dbGetAsync(
+        `SELECT m.group_id AS rel_gid, g.name AS rel_gname
+           FROM sys_issue_rel_group_members m LEFT JOIN sys_issue_rel_groups g ON g.id = m.group_id
+          WHERE m.root_issue_id = ?`, [r.id]);
+      if (!hit) continue;
+      const pick = picks.find(p => p.rootId === r.id);
+      const shown = pick ? sysDeriveNumbering.sysIssueDisplayNo(pick.row) : `#${r.id}`;
+      const viaRoot = pick && Number(pick.row.id) !== r.id ? `（原单 #${r.id}）` : '';
+      const gname = hit.rel_gname != null ? `「${hit.rel_gname}」` : `（编号 ${hit.rel_gid}）`;
+      throw relGroupErr(409, 'REL_GROUP_ALREADY_IN_GROUP', `${shown}${viaRoot} 已在关联组${gname}里`);
+    }
+  }
+
+  async function relGroupAssertNameFree(name, exceptGroupId) {
+    const hit = exceptGroupId
+      ? await dbGetAsync('SELECT id FROM sys_issue_rel_groups WHERE name = ? AND dissolved_at IS NULL AND id != ?', [name, exceptGroupId])
+      : await dbGetAsync('SELECT id FROM sys_issue_rel_groups WHERE name = ? AND dissolved_at IS NULL', [name]);
+    if (hit) throw relGroupErr(409, 'REL_GROUP_NAME_TAKEN', `已有未解散的关联组叫「${name}」`);
+  }
+
+  async function relGroupInsertMembers(gid, rootIds, actor) {
+    for (const rootId of rootIds) {
+      await dbRunAsync(
+        `INSERT INTO sys_issue_rel_group_members (group_id, root_issue_id, added_by, added_by_name, added_at)
+         VALUES (?, ?, ?, ?, datetime('now','localtime'))`,
+        [gid, rootId, actor.id, actor.name]);
+    }
+  }
+
+  // 提交前按最终组状态核一次成员数：未解散的组 2–20，已解散的组 0；不符 → 抛内部异常（外层整体回滚）。
+  async function relGroupAssertFinalState(gid) {
+    const g = await dbGetAsync('SELECT id, dissolved_at FROM sys_issue_rel_groups WHERE id = ?', [gid]);
+    const c = await dbGetAsync('SELECT COUNT(*) AS n FROM sys_issue_rel_group_members WHERE group_id = ?', [gid]);
+    const n = Number(c && c.n);
+    const good = !!g && (g.dissolved_at ? n === 0 : (n >= 2 && n <= REL_GROUP_MEMBER_MAX));
+    if (!good) {
+      throw relGroupErr(500, 'REL_GROUP_INVARIANT_FAILED', `关联组 #${gid} 最终成员数 ${n} 与组状态不符（内部异常，已回滚）`);
+    }
+  }
+
+  // 时间线：加入 / 移出各写一行（在成员，即族根那张单上），与成员变更同一事务。**整个关联组只有这一条
+  //   INSERT INTO sys_issue_timeline**（写入点只增加 1 处）；action_code 是下面分支里的字面量赋值，不从请求取。
+  //   kind = 'join' → rel_group_join；kind = 'leave' → rel_group_leave（摘要按原因：manual=移出，其余=已解散）。
+  //   reason：manual / dissolved / auto_dissolved / main_removed（主单被移出、整组随之解散时其余成员用）。payload_json 放组编号、组名、原因。
+  //   只给单据仍然存在的成员写；派生单的时间线不写；改组名不写。
+  async function relGroupWriteTimeline(issueId, kind, groupId, groupName, reason, actor) {
+    const exists = await dbGetAsync('SELECT id FROM sys_issues WHERE id = ?', [issueId]);
+    if (!exists) return false;
+    let actionCode;
+    let summary;
+    if (kind === 'join') {
+      actionCode = 'rel_group_join';
+      summary = `加入关联组「${groupName}」`;
+    } else {
+      actionCode = 'rel_group_leave';
+      summary = reason === 'manual' ? `移出关联组「${groupName}」` : `关联组「${groupName}」已解散`;
+    }
+    await dbRunAsync(
+      `INSERT INTO sys_issue_timeline (issue_id, event_type, summary, action_code, operator_id, operator_name, payload_json)
+       VALUES (?, 'note', ?, ?, ?, ?, ?)`,
+      [issueId, summary, actionCode, Number(actor.id) || null, actor.name || null,
+        JSON.stringify({ rel_group_id: groupId, rel_group_name: groupName, reason })]
+    );
+    return true;
+  }
+
+  // 唯一性最终交给唯一约束：按报错里的列名区分冲突来源（族根唯一 → 已在关联组；组名部分唯一索引 → 组名重复），
+  //   其他约束异常返回 null（外层按内部异常报）。
+  function relGroupMapConstraintError(err) {
+    if (!err || err.code !== 'SQLITE_CONSTRAINT') return null;
+    const msg = String(err.message || '');
+    if (!/UNIQUE constraint failed/i.test(msg)) return null;
+    if (msg.includes('sys_issue_rel_group_members.root_issue_id')) {
+      return relGroupErr(409, 'REL_GROUP_ALREADY_IN_GROUP', '有单据已在关联组里（并发写入冲突），请刷新后重试');
+    }
+    if (msg.includes('sys_issue_rel_groups.name')) {
+      return relGroupErr(409, 'REL_GROUP_NAME_TAKEN', '已有未解散的关联组使用该组名（并发写入冲突），请刷新后重试');
+    }
+    return null;
+  }
+
+  // 事务外壳：sysBeginImmediate → work() → sysCommit；任一步失败整体 sysRollback。
+  //   业务拒绝（SysTransitionError）原样报出错误码；约束冲突按索引分报；**其余异常一律按内部异常 500**，不吞成 403 / 409。
+  async function relGroupRunTx(res, work) {
+    try {
+      await sysBeginImmediate();
+      let result;
+      try {
+        result = await work();
+        await sysCommit();
+      } catch (txErr) {
+        try { await sysRollback(); } catch (_) { /* ignore */ }
+        throw txErr;
+      }
+      return res.json(result);
+    } catch (err) {
+      if (err instanceof SysTransitionError) return sendSysTransitionError(res, err);   // 含 SYS_BUSY 503
+      const mapped = relGroupMapConstraintError(err);
+      if (mapped) return sendSysTransitionError(res, mapped);
+      logger.error('[系统迭代] 关联组写操作失败:', err && err.message);
+      return res.status(500).json({ error: '关联组操作失败（内部异常）', code: 'REL_GROUP_INTERNAL_ERROR' });
+    }
+  }
+
+  const relGroupNoPermission = (gid) => relGroupErr(403, 'REL_GROUP_NOT_AUTHORIZED', `无权操作关联组 #${gid}`);
+
+  // 路径编号：组编号 / 单据编号不合法 → 400。返回 null 表示已回 400。
+  function relGroupPathGid(req, res) {
+    const gid = parsePositiveId(req.params.gid);
+    if (!gid) { res.status(400).json({ error: '无效的关联组编号', code: 'REL_GROUP_ID_INVALID' }); return null; }
+    return gid;
+  }
+
+  // ── POST /sys-rel-groups：建组（对被加入的每张单都有操作权）──
+  router.post('/sys-rel-groups', authenticateToken, requireSysSchemaReady, async (req, res) => {
+    const body = req.body || {};
+    const name = relGroupNormalizeName(body.name);
+    if (name === null) return res.status(400).json({ error: `组名须为 1 到 ${REL_GROUP_NAME_MAX} 个字符，且不含换行`, code: 'REL_GROUP_NAME_INVALID' });
+    const rawIds = relGroupParseIssueIds(body.issue_ids, 2);
+    if (!rawIds) return res.status(400).json({ error: 'issue_ids 须为至少 2 个正整数的数组', code: 'REL_GROUP_ISSUE_IDS_INVALID' });
+    // 主单（可选）：从哪张单的详情发起建组，页面就把那张单的编号放在 main_issue_id；必须是 issue_ids 里的一张。落库时换成它的族根。
+    const mainRaw = body.main_issue_id;
+    const hasMain = mainRaw !== undefined && mainRaw !== null;
+    if (hasMain && !(typeof mainRaw === 'number' && Number.isSafeInteger(mainRaw) && mainRaw > 0 && rawIds.includes(mainRaw))) {
+      return res.status(400).json({ error: 'main_issue_id 须为 issue_ids 里的一个编号', code: 'REL_GROUP_MAIN_INVALID' });
+    }
+    const actor = sysActor(req);
+    return relGroupRunTx(res, async () => {
+      const picks = await relGroupLoadPicks(rawIds);
+      await relGroupAssertOperablePicks(actor, picks);            // 判权（逐张）
+      relGroupAssertPicksExist(picks);                            // 资源
+      relGroupAssertNotVoided(picks);                             // 冲突：作废
+      const roots = relGroupRootsOf(picks);
+      await relGroupAssertNotInAnyGroup(picks, roots);            // 冲突：已在关联组
+      if (roots.length < 2) throw relGroupErr(409, 'REL_GROUP_TOO_FEW', '所选单据换成原单并去重后不足 2 张（同一族的单据只算一个成员）');
+      if (roots.length > REL_GROUP_MEMBER_MAX) throw relGroupErr(409, 'REL_GROUP_TOO_MANY', `一个关联组最多 ${REL_GROUP_MEMBER_MAX} 个成员（按原单计）`);
+      await relGroupAssertNameFree(name, null);                   // 冲突：组名重复
+      const mainRootId = hasMain ? picks.find(p => p.rawId === mainRaw).rootId : null;   // 走到这里每张点选的单与族根都读得到
+      const ins = await dbRunAsync(
+        `INSERT INTO sys_issue_rel_groups (name, created_by, created_by_name, created_at, updated_at, main_root_issue_id)
+         VALUES (?, ?, ?, datetime('now','localtime'), datetime('now','localtime'), ?)`, [name, actor.id, actor.name, mainRootId]);
+      const gid = ins.lastID;
+      await relGroupInsertMembers(gid, roots.map(r => r.id), actor);
+      for (const r of roots) await relGroupWriteTimeline(r.id, 'join', gid, name, 'manual', actor);
+      await relGroupAssertFinalState(gid);
+      return { id: gid, name, dissolved: false };
+    });
+  });
+
+  // ── POST /sys-rel-groups/:gid/members：加成员（对目标组有管理权，且对被加入的每张单都有操作权）──
+  router.post('/sys-rel-groups/:gid/members', authenticateToken, requireSysSchemaReady, async (req, res) => {
+    const gid = relGroupPathGid(req, res);
+    if (!gid) return undefined;
+    const rawIds = relGroupParseIssueIds((req.body || {}).issue_ids, 1);
+    if (!rawIds) return res.status(400).json({ error: 'issue_ids 须为至少 1 个正整数的数组', code: 'REL_GROUP_ISSUE_IDS_INVALID' });
+    const actor = sysActor(req);
+    return relGroupRunTx(res, async () => {
+      const group = await dbGetAsync('SELECT id, name, dissolved_at FROM sys_issue_rel_groups WHERE id = ?', [gid]);
+      if (!(await relGroupCanManage(actor, gid))) throw relGroupNoPermission(gid);   // 判权：组（非管理员对组不存在 / 已解散一并为否）
+      const picks = await relGroupLoadPicks(rawIds);
+      await relGroupAssertOperablePicks(actor, picks);                                // 判权：逐张
+      if (!group) throw relGroupErr(404, 'REL_GROUP_NOT_FOUND', `关联组 #${gid} 不存在`);   // 资源（只有管理员走到这里）
+      if (group.dissolved_at) throw relGroupErr(409, 'REL_GROUP_DISSOLVED', `关联组「${group.name}」已解散`);
+      relGroupAssertPicksExist(picks);
+      relGroupAssertNotVoided(picks);                                                 // 冲突：作废
+      const roots = relGroupRootsOf(picks);
+      await relGroupAssertNotInAnyGroup(picks, roots);                                // 冲突：已在关联组（含目标就是它已在的这个组）
+      if (roots.length < 1) throw relGroupErr(409, 'REL_GROUP_TOO_FEW', '所选单据换成原单并去重后为空');
+      const cur = await dbGetAsync('SELECT COUNT(*) AS n FROM sys_issue_rel_group_members WHERE group_id = ?', [gid]);
+      if (Number(cur.n) + roots.length > REL_GROUP_MEMBER_MAX) {
+        throw relGroupErr(409, 'REL_GROUP_TOO_MANY', `一个关联组最多 ${REL_GROUP_MEMBER_MAX} 个成员（按原单计）`);
+      }
+      await relGroupInsertMembers(gid, roots.map(r => r.id), actor);
+      for (const r of roots) await relGroupWriteTimeline(r.id, 'join', gid, group.name, 'manual', actor);
+      await relGroupAssertFinalState(gid);
+      return { id: gid, name: group.name, dissolved: false };
+    });
+  });
+
+  // ── DELETE /sys-rel-groups/:gid/members/:issueId：移出（对被移出那张单有操作权，且该单确实在指定的未解散组里；剩 1 个成员时同事务解散）。
+  //   被移出的是主单（按族根比）时整组解散，非管理员另需组的管理权。作废、删除主单不触发解散（删除本来就被「在关联组里不可删除」拦住）──
+  router.delete('/sys-rel-groups/:gid/members/:issueId', authenticateToken, requireSysSchemaReady, async (req, res) => {
+    const gid = relGroupPathGid(req, res);
+    if (!gid) return undefined;
+    const issueId = parsePositiveId(req.params.issueId);
+    if (!issueId) return res.status(400).json({ error: '无效的迭代单 ID', code: 'INVALID_SYS_ISSUE_ID' });
+    const actor = sysActor(req);
+    return relGroupRunTx(res, async () => {
+      const group = await dbGetAsync('SELECT id, name, dissolved_at, main_root_issue_id FROM sys_issue_rel_groups WHERE id = ?', [gid]);
+      const pick = (await relGroupLoadPicks([issueId]))[0];
+      const member = (group && pick.rootId != null)
+        ? await dbGetAsync('SELECT id FROM sys_issue_rel_group_members WHERE group_id = ? AND root_issue_id = ?', [gid, pick.rootId])
+        : null;
+      // 被移出的是不是本组主单（按族根比）。移出主单 = 整组解散（2026-12-15 用户定），所以对它多要一道组的管理权，与「解散」同一判据。
+      const isMain = !!group && !!member && group.main_root_issue_id != null && Number(group.main_root_issue_id) === pick.rootId;
+      if (actor.role !== 'admin') {   // 判权：单在指定的未解散组里，且对该单（按族根）有操作权；其余一律 403
+        const okOp = !!group && !group.dissolved_at && !!pick.row && !!pick.rootRow && !!member
+          && await relGroupCanOperateIssue(actor, pick.rootRow)
+          && (!isMain || await relGroupCanManage(actor, gid));
+        if (!okOp) throw relGroupNoPermission(gid);
+      }
+      if (!group) throw relGroupErr(404, 'REL_GROUP_NOT_FOUND', `关联组 #${gid} 不存在`);   // 资源（只有管理员走到这里）
+      if (group.dissolved_at) throw relGroupErr(409, 'REL_GROUP_DISSOLVED', `关联组「${group.name}」已解散`);
+      relGroupAssertPicksExist([pick]);
+      if (!member) throw relGroupErr(409, 'REL_GROUP_MEMBER_NOT_IN_GROUP', `#${issueId} 不在关联组「${group.name}」里`);
+      let dissolved = false;
+      if (isMain) {   // 移出主单：同一事务里整组解散。主单的时间线写「移出」，其余成员写「已解散」（原因 main_removed）
+        const all = await dbAllAsync('SELECT root_issue_id FROM sys_issue_rel_group_members WHERE group_id = ? ORDER BY id', [gid]);
+        await dbRunAsync('DELETE FROM sys_issue_rel_group_members WHERE group_id = ?', [gid]);
+        const updMain = await dbRunAsync(
+          `UPDATE sys_issue_rel_groups
+              SET dissolved_at = datetime('now','localtime'), dissolved_by = ?, dissolved_by_name = ?, updated_at = datetime('now','localtime')
+            WHERE id = ? AND dissolved_at IS NULL`, [actor.id, actor.name, gid]);
+        if (!updMain || updMain.changes !== 1) throw relGroupErr(500, 'REL_GROUP_INVARIANT_FAILED', `关联组 #${gid} 解散未命中（内部异常，已回滚）`);
+        for (const m of all) {
+          const rid = Number(m.root_issue_id);
+          await relGroupWriteTimeline(rid, 'leave', gid, group.name, rid === pick.rootId ? 'manual' : 'main_removed', actor);
+        }
+        dissolved = true;
+      } else {
+        await dbRunAsync('DELETE FROM sys_issue_rel_group_members WHERE group_id = ? AND root_issue_id = ?', [gid, pick.rootId]);
+        await relGroupWriteTimeline(pick.rootId, 'leave', gid, group.name, 'manual', actor);
+      }
+      const left = dissolved ? [] : await dbAllAsync('SELECT root_issue_id FROM sys_issue_rel_group_members WHERE group_id = ? ORDER BY id', [gid]);
+      if (left.length === 1) {   // 只剩 1 个成员：同一事务里自动解散（删掉剩下那一行、写解散三列）
+        await dbRunAsync('DELETE FROM sys_issue_rel_group_members WHERE group_id = ?', [gid]);
+        const upd = await dbRunAsync(
+          `UPDATE sys_issue_rel_groups
+              SET dissolved_at = datetime('now','localtime'), dissolved_by = ?, dissolved_by_name = ?, updated_at = datetime('now','localtime')
+            WHERE id = ? AND dissolved_at IS NULL`, [actor.id, actor.name, gid]);
+        if (!upd || upd.changes !== 1) throw relGroupErr(500, 'REL_GROUP_INVARIANT_FAILED', `关联组 #${gid} 自动解散未命中（内部异常，已回滚）`);
+        await relGroupWriteTimeline(Number(left[0].root_issue_id), 'leave', gid, group.name, 'auto_dissolved', actor);
+        dissolved = true;
+      }
+      await relGroupAssertFinalState(gid);
+      return { id: gid, name: group.name, dissolved };
+    });
+  });
+
+  // ── PATCH /sys-rel-groups/:gid：改组名（对目标组有管理权）──
+  router.patch('/sys-rel-groups/:gid', authenticateToken, requireSysSchemaReady, async (req, res) => {
+    const gid = relGroupPathGid(req, res);
+    if (!gid) return undefined;
+    const name = relGroupNormalizeName((req.body || {}).name);
+    if (name === null) return res.status(400).json({ error: `组名须为 1 到 ${REL_GROUP_NAME_MAX} 个字符，且不含换行`, code: 'REL_GROUP_NAME_INVALID' });
+    const actor = sysActor(req);
+    return relGroupRunTx(res, async () => {
+      const group = await dbGetAsync('SELECT id, name, dissolved_at FROM sys_issue_rel_groups WHERE id = ?', [gid]);
+      if (!(await relGroupCanManage(actor, gid))) throw relGroupNoPermission(gid);
+      if (!group) throw relGroupErr(404, 'REL_GROUP_NOT_FOUND', `关联组 #${gid} 不存在`);
+      if (group.dissolved_at) throw relGroupErr(409, 'REL_GROUP_DISSOLVED', `关联组「${group.name}」已解散`);
+      if (name !== group.name) {   // 新名与原名相同直接成功，不动库
+        await relGroupAssertNameFree(name, gid);
+        await dbRunAsync(`UPDATE sys_issue_rel_groups SET name = ?, updated_at = datetime('now','localtime') WHERE id = ?`, [name, gid]);
+      }
+      await relGroupAssertFinalState(gid);
+      return { id: gid, name, dissolved: false };
+    });
+  });
+
+  // ── DELETE /sys-rel-groups/:gid：解散（对目标组有管理权）。按组编号删掉全部成员行、写解散三列；不要求成员数，
+  //   成员指向的单据不存在时也能解散（只给仍然存在的成员写时间线）──
+  router.delete('/sys-rel-groups/:gid', authenticateToken, requireSysSchemaReady, async (req, res) => {
+    const gid = relGroupPathGid(req, res);
+    if (!gid) return undefined;
+    const actor = sysActor(req);
+    return relGroupRunTx(res, async () => {
+      const group = await dbGetAsync('SELECT id, name, dissolved_at FROM sys_issue_rel_groups WHERE id = ?', [gid]);
+      if (!(await relGroupCanManage(actor, gid))) throw relGroupNoPermission(gid);
+      if (!group) throw relGroupErr(404, 'REL_GROUP_NOT_FOUND', `关联组 #${gid} 不存在`);
+      if (group.dissolved_at) throw relGroupErr(409, 'REL_GROUP_DISSOLVED', `关联组「${group.name}」已解散`);
+      const members = await dbAllAsync('SELECT root_issue_id FROM sys_issue_rel_group_members WHERE group_id = ? ORDER BY id', [gid]);
+      await dbRunAsync('DELETE FROM sys_issue_rel_group_members WHERE group_id = ?', [gid]);
+      const upd = await dbRunAsync(
+        `UPDATE sys_issue_rel_groups
+            SET dissolved_at = datetime('now','localtime'), dissolved_by = ?, dissolved_by_name = ?, updated_at = datetime('now','localtime')
+          WHERE id = ? AND dissolved_at IS NULL`, [actor.id, actor.name, gid]);
+      if (!upd || upd.changes !== 1) throw relGroupErr(500, 'REL_GROUP_INVARIANT_FAILED', `关联组 #${gid} 解散未命中（内部异常，已回滚）`);
+      for (const m of members) await relGroupWriteTimeline(Number(m.root_issue_id), 'leave', gid, group.name, 'dissolved', actor);
+      await relGroupAssertFinalState(gid);
+      return { id: gid, name: group.name, dissolved: true };
+    });
+  });
+
+  // ============================================================
+  // #142 关联组·读侧（C2，方案 v1.3 §4.3、§6.2）：列表 `rel_group_id` / `rel_groups`、详情 `rel_group` / `rel_group_can`。
+  //   ⚠️ 读侧所有统计都把成员表与单据表连接后再算：成员行指向的单据不存在时该行不参与（不报错）。
+  //   一张单在不在组里、在哪个组，只看成员记录与组是否解散，**不看作废**；作废只影响三个数、各状态张数、涉及系统与 members 清单。
+  //   状态值依据：已拒绝 / 已上线 / 已关闭 / 已作废 都是各类型状态集里的字面量（transitions.js BUG_FLOW_STATUSES 等：
+  //   主流程含已上线、已关闭，旁路态 已拒绝、已作废）；作废沿用本段的 REL_GROUP_VOID_STATUS。
+  // ============================================================
+  const REL_GROUP_REJECTED_STATUS = '已拒绝';
+  const REL_GROUP_DONE_STATUSES = ['已上线', '已关闭'];
+
+  // 一条查询取回所有未解散组的「成员族根 → 整族单据」。不带用户入参（onlyGid 只在详情里由库里取出的组编号传入）。
+  //   整族 = 编号等于族根、或 derive_root_id 等于族根的单据；成员族根那张单必须存在（JOIN 不到的成员行不参与）。
+  //   返回 { rootToGroup: Map<族根编号, 组编号>, groups: Map<组编号, { id, name, rows: [...] }> }，rows 按单据编号升序（含已作废的单）。
+  async function relGroupLoadSnapshot(onlyGid) {
+    const params = [];
+    let gidSql = '';
+    if (onlyGid != null) { gidSql = ' AND g.id = ?'; params.push(onlyGid); }
+    const rows = await dbAllAsync(
+      `SELECT g.id AS rg_gid, g.name AS rg_gname, g.main_root_issue_id AS rg_main, m.root_issue_id AS rg_root,
+              r.intake_liaison_id AS rg_root_liaison,
+              i.id AS rg_issue_id, i.derive_root_id AS rg_issue_root, i.derive_seq AS rg_issue_seq,
+              i.title AS rg_title, i.system_name AS rg_system, i.status AS rg_status
+         FROM sys_issue_rel_groups g
+         JOIN sys_issue_rel_group_members m ON m.group_id = g.id
+         JOIN sys_issues r ON r.id = m.root_issue_id
+         JOIN sys_issues i ON i.id = m.root_issue_id OR i.derive_root_id = m.root_issue_id
+        WHERE g.dissolved_at IS NULL${gidSql}
+        ORDER BY g.id, i.id`, params);
+    const rootToGroup = new Map();
+    const groups = new Map();
+    for (const r of rows) {
+      const gid = Number(r.rg_gid);
+      rootToGroup.set(Number(r.rg_root), gid);
+      // main = 主单的族根编号（没有主单为 null）；root_liaison = 该行所属族根那张单的绑定对接人，只供详情算「能不能移出」，不进响应。
+      if (!groups.has(gid)) groups.set(gid, { id: gid, name: r.rg_gname, main: r.rg_main == null ? null : Number(r.rg_main), rows: [] });
+      groups.get(gid).rows.push({
+        id: Number(r.rg_issue_id), root: Number(r.rg_root), root_liaison: r.rg_root_liaison,
+        derive_root_id: r.rg_issue_root == null ? null : Number(r.rg_issue_root),
+        derive_seq: r.rg_issue_seq == null ? null : Number(r.rg_issue_seq),
+        title: r.rg_title, system_name: r.rg_system, status: r.rg_status,
+      });
+    }
+    return { rootToGroup, groups };
+  }
+
+  // 汇总（列表与详情共用同一个函数）：三个数都不含已作废的单；member_count = 范围内未作废张数；total = member_count 去掉已拒绝的；
+  //   done = 计入 total 的单里已上线 / 已关闭的张数。status_counts 只列张数大于 0 的状态（按 member_count 的范围），键序 = 状态在
+  //   「按单据编号升序遍历」中首次出现的先后（后端没有跨类型统一的状态顺序常量：各类型状态集不同，见 transitions.js ALLOWED_STATUSES）；
+  //   systems = 范围内未作废单据的系统名去重、去空值，同样按首次出现。
+  function relGroupSummarize(entry) {
+    const live = entry.rows.filter(r => r.status !== REL_GROUP_VOID_STATUS);
+    const counted = live.filter(r => r.status !== REL_GROUP_REJECTED_STATUS);
+    const status_counts = {};
+    const systems = [];
+    for (const r of live) {
+      status_counts[r.status] = (status_counts[r.status] || 0) + 1;
+      if (r.system_name != null && String(r.system_name) !== '' && !systems.includes(r.system_name)) systems.push(r.system_name);
+    }
+    return {
+      id: entry.id, name: entry.name,
+      main_issue_id: entry.main == null ? null : entry.main,
+      member_count: live.length,
+      total: counted.length,
+      done: counted.filter(r => REL_GROUP_DONE_STATUSES.includes(r.status)).length,
+      status_counts,
+      systems,
+      live,
+    };
+  }
+
+  // 列表：给每行补 rel_group_id，返回顶层 rel_groups（当前结果行里出现过的组、按组编号升序）；当前结果里没有任何组时返回 null（调用方不带该键）。
+  async function relGroupAttachToListRows(rows) {
+    const snap = await relGroupLoadSnapshot(null);
+    if (snap.groups.size === 0) return null;
+    const seen = new Set();
+    for (const r of rows) {
+      const rootId = r.derive_root_id != null ? Number(r.derive_root_id) : Number(r.id);
+      const gid = snap.rootToGroup.get(rootId);
+      if (gid === undefined || !snap.groups.has(gid)) continue;
+      r.rel_group_id = gid;
+      seen.add(gid);
+    }
+    if (seen.size === 0) return null;
+    return [...seen].sort((a, b) => a - b).map((gid) => {
+      const s = relGroupSummarize(snap.groups.get(gid));
+      return { id: s.id, name: s.name, member_count: s.member_count, total: s.total, done: s.done, status_counts: s.status_counts, systems: s.systems, main_issue_id: s.main_issue_id };
+    });
+  }
+
+  // 详情：{ rel_group, rel_group_can }。两个字段每次成功响应都有；计算出错直接抛出（外层按内部异常失败，不吞成 null）。
+  //   rel_group_can 调用 C1 的两个判据函数（relGroupCanOperateIssue / relGroupCanManage），不另写一份。
+  async function relGroupBuildDetail(row, actor) {
+    const rootId = row.derive_root_id != null ? Number(row.derive_root_id) : Number(row.id);
+    const rootRow = rootId === Number(row.id)
+      ? row
+      : await dbGetAsync('SELECT id, status, intake_liaison_id FROM sys_issues WHERE id = ?', [rootId]);
+    const member = await dbGetAsync(
+      `SELECT m.group_id AS rg_gid FROM sys_issue_rel_group_members m
+         JOIN sys_issue_rel_groups g ON g.id = m.group_id AND g.dissolved_at IS NULL
+        WHERE m.root_issue_id = ?`, [rootId]);
+    let entry = null;
+    if (member) {
+      const snap = await relGroupLoadSnapshot(Number(member.rg_gid));
+      // 两次读取之间本族可能已被移出该组（组本身还在）：只有快照里本族根仍归这个组才用它，否则按不在组处理（codex 663 中 1）。
+      entry = snap.rootToGroup.get(rootId) === Number(member.rg_gid) ? (snap.groups.get(Number(member.rg_gid)) || null) : null;
+    }
+    const canOperate = rootRow ? await relGroupCanOperateIssue(actor, rootRow) : false;
+    if (!entry) {
+      const start = !!(canOperate && rootRow && row.status !== REL_GROUP_VOID_STATUS && rootRow.status !== REL_GROUP_VOID_STATUS);
+      return { rel_group: null, rel_group_can: { start, add: false, remove_current: false, manage: false } };
+    }
+    const s = relGroupSummarize(entry);
+    const canManage = await relGroupCanManage(actor, entry.id);
+    // 每个成员（按族根）能不能被当前用户移出：与移出端点同一判据——对那张族根单有操作权；它是主单时另需组的管理权（移出主单 = 解散）。
+    const canRemoveByRoot = new Map();
+    for (const r of s.live) {
+      if (canRemoveByRoot.has(r.root)) continue;
+      const okOp = await relGroupCanOperateIssue(actor, { id: r.root, intake_liaison_id: r.root_liaison });
+      canRemoveByRoot.set(r.root, !!(okOp && (r.root !== s.main_issue_id || canManage)));
+    }
+    const members = s.live.slice().sort((a, b) =>
+      (a.root - b.root) || ((a.derive_seq == null ? 0 : a.derive_seq) - (b.derive_seq == null ? 0 : b.derive_seq)) || (a.id - b.id))
+      .map(r => ({ id: r.id, derive_root_id: r.derive_root_id, derive_seq: r.derive_seq, title: r.title, system_name: r.system_name, status: r.status,
+        is_main: r.root === s.main_issue_id, can_remove: canRemoveByRoot.get(r.root) === true }));
+    return {
+      rel_group: { id: s.id, name: s.name, member_count: s.member_count, total: s.total, done: s.done, status_counts: s.status_counts, members, main_issue_id: s.main_issue_id },
+      rel_group_can: { start: false, add: !!canManage, remove_current: !!(canOperate && (rootId !== s.main_issue_id || canManage)), manage: !!canManage },
+    };
+  }
+
+  // 就绪复查·索引结构（runSysMigration [2c]，照 checkSysOnlineFaultIndexStructure 的思路）：
+  //   - 组表：unique=1 的索引总数恰为 1，它 partial=1、列恰为 [name]、WHERE 谓词规范化后确为 `dissolved_at is null`
+  //     （空白 / 大小写 / 末尾分号不敏感；加括号等语义等价写法保守判未就绪）；
+  //   - 成员表：unique=1 的索引总数恰为 1，它 partial=0、列恰为 [root_issue_id]。
+  //   任何多余的唯一索引（如 UNIQUE(group_id)）都会误拦合法行，同样判未就绪。返回 problem 字符串数组（空 = 就位）。
+  async function checkSysRelGroupIndexStructure() {
+    const dbAll = (sql, params) => new Promise((resolve, reject) => {
+      db.all(sql, params || [], (err, rows) => err ? reject(err) : resolve(rows || []));
+    });
+    const problems = [];
+    const listUniqueIndexes = async (table) => {
+      const idxRows = await dbAll(`PRAGMA index_list('${table}')`);
+      const out = [];
+      for (const r of idxRows) {
+        if (Number(r.unique) !== 1) continue;
+        const info = await dbAll(`PRAGMA index_info('${String(r.name).replace(/'/g, "''")}')`);
+        const cols = info.slice().sort((a, b) => a.seqno - b.seqno).map(x => x.name);
+        out.push({ name: r.name, partial: Number(r.partial) === 1, cols });
+      }
+      return out;
+    };
+    const sameCols = (a, b) => a.length === b.length && a.every((c, i) => c === b[i]);
+
+    const groupUniq = await listUniqueIndexes('sys_issue_rel_groups');
+    if (groupUniq.length !== 1) {
+      problems.push(`sys_issue_rel_groups 上唯一索引应恰 1 个（部分唯一索引 name WHERE dissolved_at IS NULL），实有 ${groupUniq.length} 个：${groupUniq.map(i => `${i.name}[${i.cols.join(',')}]`).join('；') || '（无）'}`);
+    }
+    for (const idx of groupUniq) {
+      if (!sameCols(idx.cols, ['name'])) { problems.push(`sys_issue_rel_groups 的唯一索引 ${idx.name} 列应为 [name]，实为 [${idx.cols.join(', ')}]`); continue; }
+      if (!idx.partial) { problems.push(`sys_issue_rel_groups 的 (name) 唯一索引 ${idx.name} 不是部分索引（缺少 WHERE dissolved_at IS NULL，会让解散后的组名无法再用）`); continue; }
+      const sqlRows = await dbAll(`SELECT sql FROM sqlite_master WHERE type='index' AND name=?`, [idx.name]);
+      const sqlText = (sqlRows[0] && sqlRows[0].sql) || '';
+      const m = /\bWHERE\b([\s\S]*)$/i.exec(sqlText);
+      const actual = m ? m[1] : '';
+      if (normalizeSysSqlFragment(actual) !== 'dissolved_at is null') {
+        problems.push(`sys_issue_rel_groups 的 (name) 唯一索引 ${idx.name} WHERE 谓词不是 dissolved_at IS NULL（实际「${actual.trim()}」）`);
+      }
+    }
+
+    const memberUniq = await listUniqueIndexes('sys_issue_rel_group_members');
+    if (memberUniq.length !== 1) {
+      problems.push(`sys_issue_rel_group_members 上唯一索引应恰 1 个（root_issue_id），实有 ${memberUniq.length} 个：${memberUniq.map(i => `${i.name}[${i.cols.join(',')}]`).join('；') || '（无）'}`);
+    }
+    for (const idx of memberUniq) {
+      if (!sameCols(idx.cols, ['root_issue_id'])) problems.push(`sys_issue_rel_group_members 的唯一索引 ${idx.name} 列应为 [root_issue_id]，实为 [${idx.cols.join(', ')}]`);
+      else if (idx.partial) problems.push(`sys_issue_rel_group_members 的 (root_issue_id) 唯一索引 ${idx.name} 是部分索引：一张单最多在一个未解散的组里的保证会被洞穿`);
+    }
+    return problems;
+  }
+  // REL-GROUP-END
 
   // ── GET /sys-issue-delete-audit：物删审计查询入口（角色权限重构 C4·F9，172 号对抗审）─────────────
   //   背景：C2a 建了 sys_issue_delete_audit（删前整行+子表快照+reason），但对抗审 172 号指出它**零查询面**——
@@ -24252,6 +24941,14 @@ module.exports = (deps) => {
     SYS_ONLINE_FAULTS_KEY_COLS,
     SYS_ONLINE_FAULT_STATEMENTS_KEY_COLS,
     SYS_ONLINE_FAULT_ATTACHMENTS_KEY_COLS,
+    // REL-GROUP-BEGIN
+    // #142 关联组：两张新表锚点 + 两个判据函数（C2 详情能力位复用；verify-sys-rel-group / -static require 真实逻辑，RC-L2 防复刻漂移）
+    SYS_REL_GROUPS_KEY_COLS,
+    SYS_REL_GROUP_MEMBERS_KEY_COLS,
+    relGroupCanOperateIssue,
+    relGroupCanManage,
+    relGroupMapConstraintError,   // 约束冲突报错 → 业务错误码的映射（verify-sys-rel-group [S] 喂真实约束报错对象直测）
+    // REL-GROUP-END
     sysCanReadIssueAttachments,
     sysProjectHoldNoteTimeline,
     SYS_DEV_ASSIGNEES_KEY_COLS,   // 通知改造 C1a 新表锚点（C0 起追加 dev_status 四态 4 列）

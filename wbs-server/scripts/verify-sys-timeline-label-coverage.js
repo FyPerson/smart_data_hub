@@ -1179,7 +1179,10 @@ ok(`SI_TL_RELEASE_SCOPE_LABEL 解析到 ${releaseScopeKeys.size} 个 key（\u226
 //   派单预期 +1，实得 +2：第二个写点来自 §4.7 第 3 步「可消费：写 fast_release_auth_terminated 履历」，方案要求该分支在本事务内自写，不能复用引擎写点。
 //   online_fault_fix 是 status_change 型，display key = action_code，已登记进 Sys_Iteration.html 的 SI_TL_LABEL（开始修复）/ SI_TL_CLS；
 //   「撤回表态」不是时间线事件（只在 online_fault_fix 的 payload 里），所以没有它自己的写点。
-const EXPECTED_INSERT_SITE_COUNT = 70;
+// [#142 关联组 C1·2026-12-14] 70→71：关联组加入 / 移出共用**一个**内部函数 relGroupWriteTimeline、里面**一条** INSERT（方案 v1.3 §6.3；
+//   event_type='note'，action_code 为 rel_group_join / rel_group_leave，函数体内字面量赋值给标识符 actionCode，本文件的
+//   resolveIdentifierLiterals 在所属函数体内解析得到两个字面量）。净 +1。两码不登记专属徽章，显示为通用「备注」徽章（display key = note，已在标签表里）。
+const EXPECTED_INSERT_SITE_COUNT = 71;
 const sites = locateRealInsertSites(indexSrc);
 if (sites.length !== EXPECTED_INSERT_SITE_COUNT) {
   fail(

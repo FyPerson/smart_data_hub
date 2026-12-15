@@ -20,6 +20,7 @@
  * 未登记：verify-issue-lite-void-migration.js / verify-periodic-push.js（没有 ready，按各自现有分类处理）；verify-issue-notify-v1740.js（纯函数、无 I/O）/ test-collab-resume.js（直接调启动器、不经 test-env）落「其他」类，须 Tier-1 零命中。
  */
 const MIGRATED = Object.freeze({
+    'verify-sys-rel-group.js': Object.freeze({}), // #142 关联组 C1：写侧接口验证，经 test-env 先 ready、库在进程私有临时目录
     'test-sys-overdue-hold-playwright.js': Object.freeze({}), // 超期自动暂缓 C4：备注天数（页面时钟固定）/ 恢复按钮矩阵 / 在册开发端到端恢复，经 test-env 自起实例
     'test-sys-hold-note-playwright.js': Object.freeze({}), // #208 C3：test-env 实例身份先行
     'test-sys-online-fault-playwright.js': Object.freeze({}), // #252 R3b：线上异常详情页动作 / 提示条 / 409，经 test-env 自起实例（夹具直连实例库）
@@ -127,6 +128,7 @@ const MIGRATED = Object.freeze({
     'test-statistics-efficiency-e2e.js': Object.freeze({}),
     'test-sys-eta-overrun-reason-playwright.js': Object.freeze({}),
     'test-sys-derive-numbering-playwright.js': Object.freeze({}),
+    'test-sys-rel-group-playwright.js': Object.freeze({}),   // #142 关联组 C3：列表前端，经 test-env 自起实例
     'test-sys-perdev-done-playwright.js': Object.freeze({}),
     // S4d-4（12）：D-F 类——系统迭代粘贴 / 估时生成 / 缺陷暂缓 / 对接人测试 / 上线管理 / 验收凭证 / 提交撤回 / 上线后验收失败备注 / 待我处理 / 快速通道，快捷日志，附件归档前端
     'test-sys-paste-playwright.js': Object.freeze({}),

@@ -22,6 +22,10 @@
  *      siList/siActiveStat，siActiveType 从 'all' 切到 'bug' 两次运行，非当前类型的卡计数应逐字不变）；
  *      已作废行不计入；siMatchSearch/siMatchStatFilter 逐行真被调用（wiring spy，非重新验证这两个函数
  *      自身的正确性——那部分已有 S1[59]/S2[⑫]覆盖，这里只证"siRenderTypeCards 确实把它们接上了"）。
+ *      2026-12-15（#142 关联组）：搜索判定现为与列表共用的 siSearchHitFn()（单据命中 siMatchSearch，或所在组组名命中）；
+ *      沙箱拼入它与 siRelGroupNameHitIds/siRelGroupNameMatches 的生产实现，siMatchSearch 仍是计数桩；
+ *      静态断言核三环（.filter(searchHit) / const searchHit = siSearchHitFn() / siSearchHitFn 里调 siMatchSearch(i)），
+ *      另有真执行「组名命中时计入」与「不命中为 0」两条用例。
  *      另加一条静态基数表达式文本核对（不含 siActiveType/siVisibleTypeList 字面量）作为双保险——即使
  *      某个真执行用例的期望值恰好算对了，字面量层面仍不该出现这两个自指来源。
  *   ③ 接线四条：siRenderStats 末尾确实调用了 siRenderTypeCards（且在主渲染赋值之后，不是随手插在中间
@@ -130,8 +134,15 @@ console.log('— ② siRenderTypeCards 计数基数真执行：不随 siActiveTy
 // 沙箱工厂：真提取 siRenderTypeCards 函数体，注入受控 siList/siActiveType/siActiveStat/siTypeKeys/
 //   siMatchSearch/siMatchStatFilter（后两者可设为恒真桩或计数 spy），执行后返回容器 innerHTML 供解析。
 //   SI_TYPE_CARD_COLOR/esc/siTypeLabel 打桩为最简实现——本组不关心颜色/文案，只关心计数与 key 传递。
-function runTypeCardsSandbox({ siList, siActiveType, siActiveStat, typeKeys, matchSearchImpl, matchStatFilterImpl, currentUid }) {
+//   2026-12-15（#142 关联组）：类型卡计数的搜索判定改为与列表共用的 siSearchHitFn()（单据命中 siMatchSearch，或所在组的组名命中）。
+//   沙箱因此把 siSearchHitFn / siRelGroupNameHitIds / siRelGroupNameMatches 三个函数的**生产实现**原样拼入（不打桩），
+//   并新增可选入参 relGroups（默认 []，声明成 siRelGroups）与 activeSearch（默认 ''，声明成 siActiveSearch）；
+//   siMatchSearch 仍是计数桩，判定函数对每行先调它，所以「调用次数 = 已作废排除后的行数」的接线核对照旧成立。
+function runTypeCardsSandbox({ siList, siActiveType, siActiveStat, typeKeys, matchSearchImpl, matchStatFilterImpl, currentUid, relGroups, activeSearch }) {
     const fnRenderTypeCards = bodyOf('siRenderTypeCards');
+    const fnSearchHit = bodyOf('siSearchHitFn');
+    const fnGroupHitIds = bodyOf('siRelGroupNameHitIds');
+    const fnGroupNameMatches = bodyOf('siRelGroupNameMatches');
     const fnEsc = bodyOf('esc');                    // [S-fix3·codex 414 MED-3] 生产实现原样拼入，不再恒等打桩
     const fnJsAttr = bodyOf('siJsStringAttr');
     // [2026-08-27 二次拍板·去重拆除] ⑧⑨ 谓词注入**真实实现**（原代表快照三件套已随批次去重拆除，
@@ -142,6 +153,8 @@ function runTypeCardsSandbox({ siList, siActiveType, siActiveStat, typeKeys, mat
         let siActiveType = ${JSON.stringify(siActiveType)};
         let siActiveStat = ${JSON.stringify(siActiveStat)};
         const siList = ${JSON.stringify(siList)};
+        const siRelGroups = ${JSON.stringify(relGroups === undefined ? [] : relGroups)};
+        let siActiveSearch = ${JSON.stringify(activeSearch === undefined ? '' : activeSearch)};
         const SI_TYPE_CARD_COLOR = { __default__: { bg: '#fff', fg: '#000' } };
         // [S-fix3·codex 414 MED-3] esc/siJsStringAttr 用**生产实现**原样拼入（不再恒等打桩）：恒等桩
         //   产出 siSetTypeFilter("bug") 这种真实 HTML 属性里不成立的嵌套引号文本——桩与生产形态不同构
@@ -154,6 +167,9 @@ function runTypeCardsSandbox({ siList, siActiveType, siActiveStat, typeKeys, mat
         let __searchCalls = 0, __statCalls = [];
         function siMatchSearch(i) { __searchCalls++; return (${matchSearchImpl}).call(null, i); }
         function siMatchStatFilter(i, k) { __statCalls.push(k); return (${matchStatFilterImpl}).call(null, i, k); }
+        ${fnSearchHit}
+        ${fnGroupHitIds}
+        ${fnGroupNameMatches}
         function siCurrentUid() { return ${JSON.stringify(currentUid === undefined ? null : currentUid)}; }
         ${fnIsMyReleaseNeedsExecutor}
         ${fnIsMyReleaseExecPending}
@@ -232,6 +248,32 @@ function parseAllCards(html) {
         });
         assert.strictEqual(r.searchCalls, 3, `siMatchSearch 调用次数应为已作废排除后的 3 行，实得 ${r.searchCalls}`);
     });
+    // 2026-12-15 #142：搜索词命中关联组名时，该组成员计入类型卡（与列表同一个判定函数 siSearchHitFn）——真执行 + 对照
+    const GROUP_FIXTURE = [
+        { type: 'bug', status: '处理中', rel_group_id: 9 },
+        { type: 'bug', status: '处理中', rel_group_id: 9 },
+        { type: 'bug', status: '处理中' },
+    ];
+    check('搜索词命中关联组名时，该组成员计入类型卡（与列表同一个判定函数）：单据自身都不命中、组名含搜索词 → bug 卡恰计 2（两个组成员），组外那行不计', () => {
+        const r = runTypeCardsSandbox({
+            siList: GROUP_FIXTURE, siActiveType: 'all', siActiveStat: '', typeKeys: ['bug'],
+            matchSearchImpl: 'function(i){return false;}', matchStatFilterImpl: 'function(i,k){return true;}',
+            relGroups: [{ id: 9, name: '联调组' }], activeSearch: '联调',
+        });
+        const bug = parseAllCards(r.html).find(c => c.label === 'bug').n;
+        assert.strictEqual(bug, 2, `组名「联调组」命中搜索词「联调」时，两个组成员应计入 bug 卡（共 2），实得 ${bug}`);
+    });
+    check('对照：搜索词不命中组名（空搜索词 / 无关词）且单据自身不命中 → bug 卡计 0（证明上一条的 2 来自组名命中，不是恒计入）', () => {
+        for (const activeSearch of ['', '无关词']) {
+            const r = runTypeCardsSandbox({
+                siList: GROUP_FIXTURE, siActiveType: 'all', siActiveStat: '', typeKeys: ['bug'],
+                matchSearchImpl: 'function(i){return false;}', matchStatFilterImpl: 'function(i,k){return true;}',
+                relGroups: [{ id: 9, name: '联调组' }], activeSearch,
+            });
+            const bug = parseAllCards(r.html).find(c => c.label === 'bug').n;
+            assert.strictEqual(bug, 0, `搜索词=${JSON.stringify(activeSearch)} 不命中组名时 bug 卡应为 0，实得 ${bug}`);
+        }
+    });
     check('siMatchStatFilter 逐行真被调用且第二实参=当前 siActiveStat（wiring，非重测其自身逻辑）', () => {
         const r = runTypeCardsSandbox({
             siList: FIXTURE, siActiveType: 'all', siActiveStat: 'acceptance', typeKeys: ['bug', 'feature'],
@@ -295,7 +337,10 @@ function parseAllCards(html) {
         assert.ok(/^\s*tList\s*\.filter/.test(mCount[1]) || /=\s*tList\s*$/.test(mCount[1].split('.filter')[0] + ''),
             `const n = ... 的计数链应从 tList 起链（实得起点片段：${mCount[1].slice(0, 60)}）——从 siList 或其它集合起链即回归到"全量算再分桶"`);
         assert.ok(/已作废/.test(expr), '桶内计数应含已作废排除');
-        assert.ok(/siMatchSearch/.test(expr), '桶内计数应叠加 siMatchSearch');
+        // 2026-12-15（#142 C3 修订批 1）：搜索判定改成与列表共用的 siSearchHitFn()——三环一起核，缺哪一环就报哪一环
+        assert.ok(/\.filter\(searchHit\)/.test(expr), '桶内计数表达式里应有 .filter(searchHit)（搜索判定这一环断了：计数没有接上搜索判定函数）');
+        assert.ok(/const searchHit = siSearchHitFn\(\)/.test(body), 'siRenderTypeCards 函数体里应有 const searchHit = siSearchHitFn()（取判定函数这一环断了：没有用与列表共用的那份）');
+        assert.ok(/siMatchSearch\(i\)/.test(bodyOf('siSearchHitFn')), 'siSearchHitFn 函数体里应有对 siMatchSearch(i) 的调用（判定函数里单据自身命中这一环断了）');
         assert.ok(/siMatchStatFilter/.test(expr), '桶内计数应叠加 siMatchStatFilter（AND 状态组筛选）');
         // [2026-08-27 二次拍板·去重拆除] 代表快照机制已整体移除——负向钉住不得重新引入（重新出现
         //   即说明批次去重被悄悄加回，与"待办卡展示内容不去重"拍板相悖）。

@@ -271,6 +271,29 @@
            搜索词的那一行，家族广播带出的非命中同族成员不加，保持"高亮=精确匹配"的可读性）。 */
         #sysIterationListTable tbody tr.si-row-search-hit { background: #fef9c3; }
         #sysIterationListTable tbody tr.si-row-search-hit:hover { background: #fef08a; }
+        /* [#142 C3] 关联组：组标题行 + 成员行（样式取示例页 v0.2，类名 gd-* → si-rg-*）。分组是结构不是状态：
+           成员行左侧一条中性灰线、组尾一条分隔线，不用状态色也不用主色；进度条的绿取语义变量 --sem-done-fg，不新增色值。
+           标题行不可点、不折叠：<tr> 不带 onclick，单元格 colspan 占满；用 flex-wrap 排版，窄宽下折行而不撑出横向滚动。 */
+        #sysIterationListTable tbody tr.si-rg-member > td:first-child { box-shadow: inset 3px 0 0 #94a3b8; }
+        #sysIterationListTable tbody tr.si-rg-member.si-rg-last > td { border-bottom: 2px solid #cbd5e1; }
+        #sysIterationListTable tbody tr.si-rg-head { cursor: default; }
+        #sysIterationListTable tbody tr.si-rg-head:hover { background: transparent; }
+        #sysIterationListTable tbody tr.si-rg-head > td { background: #f8fafc; padding: 7px 12px; border-top: 2px solid #cbd5e1; box-shadow: inset 3px 0 0 #64748b; cursor: default; white-space: normal; }
+        .si-rg-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; }
+        .si-rg-pill { display: inline-block; font-size: 12px; font-weight: 600; color: #475569; background: #e2e8f0; border-radius: 4px; padding: 1px 7px; }
+        .si-rg-name { font-size: 13px; font-weight: 600; color: #0f172a; overflow-wrap: anywhere; }
+        .si-rg-name.si-rg-name-hit { background: #fef9c3; border-radius: 3px; padding: 0 3px; }
+        .si-rg-sys { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+        .si-rg-bar { display: inline-flex; gap: 2px; align-items: center; }
+        .si-rg-bar i { display: inline-block; width: 18px; height: 6px; border-radius: 2px; background: #e2e8f0; }
+        .si-rg-bar i.on { background: var(--sem-done-fg); }
+        .si-rg-bar.si-rg-bar-ratio { display: inline-block; width: 120px; height: 6px; border-radius: 2px; background: #e2e8f0; overflow: hidden; }
+        .si-rg-bar.si-rg-bar-ratio i { display: block; height: 6px; border-radius: 0; width: 0; }
+        .si-rg-prog { font-size: 12px; font-weight: 600; color: #334155; font-variant-numeric: tabular-nums; }
+        .si-rg-prog.si-rg-prog-none { font-weight: 400; color: #64748b; }
+        .si-rg-sum, .si-rg-count { font-size: 12px; color: #64748b; }
+        .si-rg-link { font-size: 12px; color: #b45309; background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; font-family: inherit; }
+        .si-rg-link:focus-visible { outline: 2px solid #b45309; outline-offset: 2px; }
         .si-muted { color: #9ca3af; }
         /* commit号两列 C3（20260803·D3/D13）：新增列的宽度约束——列表已 11 列贴着 1920，加 3 列必须省着用。
            si-commit-cell 用等宽字体（commit 编码是 hash/路径，等宽更好认）+ 不换行省纵向空间；
@@ -360,14 +383,38 @@
         /* [S13-b·B2·矩阵行5] 派生链区块——原「📌 基于 #N 迭代而来」「🔁 已衍生 N 个迭代需求」两行升级为此
            区块（版式思路参考 demo_派生单子编号_对比_20260813_v1.0.html 方案B「详情页派生链」，class 命名
            沿用本页 si- 前缀 + 页专属 CSS，不引入 demo 的无关样式）。 */
-        .si-chain { background: #fff; border: 1px solid #e5e7eb; border-radius: 8px; padding: 10px 14px; margin-bottom: 14px; }
+        .si-chain, .si-rg-box { background: #fff; border: 1px solid #e5e7eb; border-radius: 8px; padding: 10px 14px; margin-bottom: 14px; }
         .si-chain h4 { font-size: 13px; margin: 0 0 8px; color: #374151; }
-        .si-chain-row { display: flex; gap: 8px; align-items: center; padding: 6px 8px; border-radius: 6px; font-size: 12px; flex-wrap: wrap; }
-        .si-chain-row.cur { background: #f5f3ff; }
+        .si-chain-row, .si-rg-mrow { display: flex; gap: 8px; align-items: center; padding: 6px 8px; border-radius: 6px; font-size: 12px; flex-wrap: wrap; }
+        .si-chain-row.cur, .si-rg-mrow.cur { background: #f5f3ff; }
         .si-chain-pill { background: #f1f5f9; color: #475569; border-radius: 4px; padding: 1px 6px; font-size: 11px; white-space: nowrap; }
         .si-chain-reason { color: #9ca3af; font-size: 11px; flex-basis: 100%; padding-left: 8px; }
-        .si-chain-go { color: #2563eb; cursor: pointer; font-size: 11px; }
-        .si-chain-cur-mark { color: #7c3aed; font-size: 11px; font-weight: 600; }
+        .si-chain-go, .si-rg-mgo { color: #2563eb; cursor: pointer; font-size: 11px; }
+        .si-chain-cur-mark, .si-rg-mcur { color: #7c3aed; font-size: 11px; font-weight: 600; }
+        /* [#142 C4·方案 7.2] 详情「关联单据」区块：容器 .si-rg-box 与成员行 .si-rg-mrow 等另起类名，样式规则与派生链上面并列共用（不复用 .si-chain-row 类名）。 */
+        .si-rg-box .si-rg-line { margin-bottom: 8px; }
+        .si-rg-mtitle { flex: 1 1 140px; min-width: 0; overflow-wrap: anywhere; }
+        .si-rg-voidnote { color: #92400e; font-size: 12px; padding: 6px 8px; }
+        /* [#142 主单 2026-12-15] 主单标记（详情成员行与列表行共用）与成员行上的「移出」 */
+        .si-rg-maintag { display: inline-block; font-size: 11px; font-weight: 600; color: #92400e; background: #fef3c7; border-radius: 4px; padding: 0 6px; line-height: 18px; white-space: nowrap; }
+        .si-rg-mrm { color: #b91c1c; cursor: pointer; font-size: 11px; }
+        .si-rg-mrm:hover { text-decoration: underline; }
+        .si-rg-none { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 12px; color: #374151; }
+        .si-rg-acts { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+        .si-rg-hint { color: #92400e; font-size: 11px; }
+        /* [#142 观察反馈 2026-12-15] 关联组三个选择弹层（新建 / 加入单据 / 加入已有关联组）的选项行。
+           共享层 .u-form-group label{display:block;font-weight:600} 与 .u-form-group input{width:100%} 会命中弹层里的选项 label 与单选框
+           （实测单选框被撑满一行、组名掉到下一行），这里用带父类的选择器压过，行内自己排版。 */
+        .u-form-group label.si-rg-pick-row { display: flex; align-items: flex-start; gap: 8px; margin: 0; padding: 7px 8px; border-bottom: 1px solid #f1f5f9; border-radius: 6px; font-size: 13px; font-weight: 400; color: #334155; cursor: pointer; }
+        .u-form-group label.si-rg-pick-row:hover { background: #fffbeb; }
+        .u-form-group label.si-rg-pick-row:has(input:checked) { background: #fffbeb; box-shadow: inset 3px 0 0 #d97706; }
+        .u-form-group label.si-rg-pick-row input { flex: 0 0 auto; width: auto; margin: 3px 0 0; padding: 0; }
+        .si-rg-pick-main { flex: 1; min-width: 0; overflow-wrap: anywhere; line-height: 1.6; }
+        .si-rg-pick-no, .si-rg-pick-name { font-weight: 600; color: #0f172a; font-variant-numeric: tabular-nums; }
+        .si-rg-pick-meta { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 2px 0; }
+        .si-rg-pick-sub { display: block; font-size: 12px; color: #64748b; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .si-rg-pick-empty, .si-rg-pick-count { font-size: 12px; color: #64748b; }
+        .si-rg-pick-empty { padding: 14px 8px; }
         /* 角色权限重构 v2.1 §6（S5 通知手动化·D4）：技术负责人通知未发送/失败红条——独立于 si-gate-hint（那是
            动作引导，此处是"漏发不能只靠详情页被发现"这条不变量的可见信号），红色区分优先级。 */
         .si-notify-alert { background: #fef2f2; border: 1px solid #fecaca; border-radius: 8px; padding: 9px 13px; font-size: 12px; color: #b91c1c; font-weight: 600; margin-bottom: 14px; }
@@ -1063,6 +1110,10 @@
     let META_OK = false;             // meta 是否加载成功（失败降级只读）
     let siUsers = [];                // 可指派用户
     let siList = [];                 // 当前列表
+    // [#142 C3] 列表响应顶层 rel_groups（当前结果里出现过的关联组，每项 id/name/member_count/total/done/status_counts/systems；
+    //   响应里没有任何组时没有这个键，此处恒为 []）。与 siList 同一处赋值（siLoadList）、受同一个请求序号约束；
+    //   页面里 siList 只有「声明」与「siLoadList 成功赋值」两处写入，没有清空点，故本变量也只有这两处。
+    let siRelGroups = [];
     let siActiveType = 'all';        // 当前类型 tab
     let siActiveStat = '';           // 顶部统计卡筛选（''=全部）
     // N1（预筛 C6b）：变量名故意不用 siDateRange——同页有 <div id="siDateRange">，撞名会与元素的隐式
@@ -2150,7 +2201,28 @@
     // 当前类型 + 搜索下的可见单（统计卡基数 + 列表基数共用；再叠统计卡组过滤见 siVisibleList）
     function siVisibleTypeList() {
         const byType = siActiveType === 'all' ? siList : siList.filter(i => i.type === siActiveType);
-        return byType.filter(siMatchSearch);
+        // [#142 C3·方案 7.1 搜索] 搜索词命中关联组名时，该组当前已加载的成员行也留在结果里（只补「已在 siList 里」的行，
+        //   不补服务端没返回的单；类型/状态卡/日期等其他筛选照旧在后面叠加）。单据行自己的高亮仍只看 siMatchSearch（见行渲染），
+        //   组名命中的高亮只加在组标题行的组名上。没有搜索词或没有组名命中时，下面的过滤与原来逐字等价。
+        return byType.filter(siSearchHitFn());
+    }
+    // [#142 C3 修订批 1] 「单据命中搜索，或所在组的组名命中」——列表（siVisibleTypeList）与类型卡计数（siRenderTypeCards）共用的
+    //   唯一一份判定逻辑，判定函数先取一次组名命中集合再逐行用。禁止在别处再抄一份这个条件（类型卡漏掉组名命中成员即因此而起）。
+    //   行高亮不走这里：只有单据自己命中（siMatchSearch）才高亮，见行渲染。
+    function siSearchHitFn() {
+        const hitGroups = siRelGroupNameHitIds();
+        return (i) => siMatchSearch(i)
+            || (hitGroups.size > 0 && i.rel_group_id != null && hitGroups.has(Number(i.rel_group_id)));
+    }
+    // 搜索词是否命中某关联组的组名（siActiveSearch 已是小写、去首尾空白；组名按文本小写后做子串匹配，与标题搜索同口径）
+    function siRelGroupNameMatches(g) {
+        return !!siActiveSearch && String(g.name == null ? '' : g.name).toLowerCase().includes(siActiveSearch);
+    }
+    // 搜索词命中的关联组编号集合
+    function siRelGroupNameHitIds() {
+        const hit = new Set();
+        (siRelGroups || []).forEach((g) => { if (siRelGroupNameMatches(g)) hit.add(Number(g.id)); });
+        return hit;
     }
     function siMatchStatFilter(item, filterKey) {
         if (!filterKey) return true;
@@ -2295,6 +2367,7 @@
         if (seq !== siListSeq) return;                           // J：已有更新的请求发出，丢弃过时结果
         if (!r.ok) { siApiErr(r, '加载列表失败'); return; }
         siList = (r.data && r.data.items) || [];
+        siRelGroups = (r.data && r.data.rel_groups) || [];   // [#142 C3] 与 siList 同处赋值；失败分支在上面已 return，两者都保留上次成功的结果
         // F3：进排序前补派生字段——共享排序层（unify-helpers.js compareRow）只读 `item[field]`，无 accessor
         //   机制，必须是真实挂在行对象上的字段（见 siDevRosterSortValue 定义处注释）。逐行补一次，非渲染期
         //   现算，避免每次点表头排序都重新 JSON.parse 全表。
@@ -2424,14 +2497,16 @@
         // ⑧⑨ 批次去重已拆除（2026-08-27 二次拍板·逐张计入），本处不再需要按桶选代表——codex 481
         //   三轮 HIGH-2 的"卡上 0、点进去 1"口径分叉随代表机制一并消失：谓词纯按行判定，各桶计数与
         //   "切到该 tab 后的列表"天然逐字同源。
+        const searchHit = siSearchHitFn();   // 组名命中集合只算一次，逐类型卡复用
         box.innerHTML = keys.map((t) => {
             // [S-fix2·预筛三轮 LOW-1] hasOwnProperty 守门（同 siTypeClass :1459 既有范式）——裸方括号对
             //   原型键（constructor/toString）会取到函数、color.bg 渲染出 background:undefined。
             const color = Object.prototype.hasOwnProperty.call(SI_TYPE_CARD_COLOR, t) ? SI_TYPE_CARD_COLOR[t] : SI_TYPE_CARD_COLOR.__default__;
-            // 桶内基数 = 该 type 的全部单（与切到该 tab 后 siVisibleTypeList() 同源）。
+            // 桶内基数 = 该 type 的全部单（与切到该 tab 后 siVisibleTypeList() 同源）。搜索判定与列表共用 siSearchHitFn
+            //   （单据命中，或所在关联组的组名命中——#142 C3 修订批 1：不得只用 siMatchSearch，否则搜组名时卡上 0、点进去有行）。
             const tList = siList.filter(i => i.type === t);
             const n = tList.filter(i => i.status !== '已作废')
-                .filter(siMatchSearch)
+                .filter(searchHit)
                 .filter(i => siMatchStatFilter(i, siActiveStat)).length;
             const classes = ['u-stat-card'].concat(siActiveType === t ? ['active'] : []);
             // 图标——统一「标签」轮廓（呼应"类型=标签"这一概念），仅按类型换 stroke/bg 色（同 u-type-tag
@@ -2541,12 +2616,19 @@
     //   允许超页（超大族独占一页允许超页，决策表默认③）。返回页数组，每页已 flatten 为最终渲染行数组
     //   （attachPagination packPages 契约）——逐字同构 Data_Correction.html:956-965 packCorrectionPages，
     //   页边界只落块间，块内 root/子行渲染语义单元不拆页。纯函数、不读闭包外状态，独立可测（S13-c）。
+    //   [#142 C3·方案 7.1 分页] 关联组标题行（role==='relGroupHead'，不带单据对象）不计入每页条数：累计数 curN 只数
+    //   非标题行。判断写成行内条件、不调用新函数——本函数与 siClusterFamilyBlocks 一样被 verify-sys-derive-display 按
+    //   名字提取进沙箱，沙箱里没有别的函数。没有标题行时 curN 恒等于 cur.length，装箱结果与改前逐字相同。
+    //   页码条「共 N 条」（下方 siFamilyPager.countTotal）用同一个「不计标题行」口径；灰显补出的原单照原规则计。
     function siPackFamilyPages(blocks, pageSize) {
         const pages = [];
         let cur = [];
+        let curN = 0;
         blocks.forEach((rows) => {
-            if (cur.length > 0 && cur.length + rows.length > pageSize) { pages.push(cur); cur = []; }
+            const n = rows.filter((r) => r.role !== 'relGroupHead').length;
+            if (curN > 0 && curN + n > pageSize) { pages.push(cur); cur = []; curN = 0; }
             cur = cur.concat(rows);
+            curN += n;
         });
         if (cur.length || !pages.length) pages.push(cur);
         return pages;
@@ -2560,7 +2642,8 @@
         //   统计卡（siRenderStats 用 siVisibleTypeList，真命中口径、不含广播/补显）刻意不同源——这是决策表
         //   默认②"按行数装箱"+默认④"命中族整族带出"叠加的必然结果（树形完整性优先于计数精确一致），非
         //   遗漏对齐；未来若有人觉得"页码条数字和统计卡对不上"是 bug，先看这条注释。
-        countTotal: (blocks) => blocks.reduce((a, rows) => a + rows.length, 0),
+        //   [#142 C3] 关联组标题行不计入「共 N 条」（与 siPackFamilyPages 的装箱累计同一个「不计标题行」口径）。
+        countTotal: (blocks) => blocks.reduce((a, rows) => a + rows.filter((r) => r.role !== 'relGroupHead').length, 0),
     });
 
     // 外部入口保持原名 siRenderTable()，零改动既有调用点（siSetType/siLoadList）
@@ -2698,12 +2781,50 @@
         }
         return blocks.map((b) => b.rows);
     }
+    // [#142 C3·方案 7.1 聚类顺序] 关联组合并 + 插组标题行。在 siClusterFamilyBlocks（族建块、排序都已完成）之后调用，
+    //   所以点表头排序、搜索精确命中优先等既有顺序规则都先生效，这里只做三件事：
+    //   ① 带相同 rel_group_id 的族块并成一个大块，大块位置取其中排在最前的那个族块的位置，块内各族保持原相对顺序；
+    //   ② 在每个大块最前面插一行组标题行 { role:'relGroupHead', group, shown, openId }——独立行类型，**不带单据对象**
+    //      （所有遍历聚类结果的代码都要先判 role；导出取行见 siGetViewRows）；
+    //   ③ 给大块里的行标 inGroup / groupLast，供行渲染加成员行左线与组尾分隔线（只是样式类，不改逐字段渲染）。
+    //   没有任何组（siRelGroups 为空）或没有行带得上组时，原样返回入参数组（同一引用），行数与块序与改前逐字相同。
+    //   归组按族块里**第一个**能在 siRelGroups 里找到对应组的行的 rel_group_id 来定；整个族块都找不到对应组时该族块保持原样（服务端本来就不会给出这种行）。
+    //   shown = 本组当前显示的单据行数（不含灰显补出的原单 isContext、不含已作废单）；openId = 「看全组」要打开的第一张真实单据。
+    function siRelGroupMergeBlocks(blocks) {
+        if (!Array.isArray(siRelGroups) || !siRelGroups.length) return blocks;
+        const gmap = new Map(siRelGroups.map((g) => [Number(g.id), g]));
+        const out = [];
+        const bigByGid = new Map();
+        blocks.forEach((rows) => {
+            let gid = null;
+            for (const r of rows) {
+                const g = r.item ? r.item.rel_group_id : null;
+                if (g !== undefined && g !== null && gmap.has(Number(g))) { gid = Number(g); break; }
+            }
+            if (gid === null) { out.push(rows); return; }
+            let big = bigByGid.get(gid);
+            if (!big) { big = { gid, rows: [] }; bigByGid.set(gid, big); out.push(big); }   // 占住「排在最前的那个族块」的位置
+            big.rows = big.rows.concat(rows);
+        });
+        if (!bigByGid.size) return blocks;
+        return out.map((entry) => {
+            if (Array.isArray(entry)) return entry;
+            const memberRows = entry.rows;
+            const mainId = gmap.get(entry.gid).main_issue_id;   // [#142 主单] 主单那一行（按编号对上）标 relMain，行渲染在标题后加「主单」标记
+            memberRows.forEach((r, idx) => { r.inGroup = true; r.groupLast = (idx === memberRows.length - 1); r.relMain = mainId != null && Number(r.item.id) === Number(mainId); });
+            const real = memberRows.filter((r) => !r.isContext && r.item.status !== '已作废');
+            const firstReal = real[0] || memberRows.find((r) => !r.isContext) || memberRows[0];
+            const head = { role: 'relGroupHead', group: gmap.get(entry.gid), shown: real.length, openId: firstReal ? firstReal.item.id : null };
+            return [head].concat(memberRows);
+        });
+    }
     // attachTableSort 的 render 回调：忽略参数（generic flat 排序结果对家族树无效——族块序固定按代表行
     //   排序，与"整表 flat 排序后按顺序切片"不是一回事），读排序态做族级聚类，再把块数组交给独立分页器。
     function siBuildFamilyBlocks() {
         const items = siVisibleList();
         const state = sysIterationSorter.getState();
-        const blocks = siClusterFamilyBlocks(items, siList, state.sortBy, state.sortDir);
+        // [#142 C3] 聚类之后再按关联组合并、插标题行（siClusterFamilyBlocks 函数体不动）
+        const blocks = siRelGroupMergeBlocks(siClusterFamilyBlocks(items, siList, state.sortBy, state.sortDir));
         siFamilyPager.render(blocks);
     }
 
@@ -3351,6 +3472,372 @@
     function siShouldRenderConditionalCard(count, activeStat, cardKey) {
         return count > 0 || activeStat === cardKey;
     }
+    // [#142 C4·codex 664 低 2] 关联组「各状态张数」一段 HTML（列表标题行 siRelGroupHeadRowHtml 与详情区块标题行共用）。
+    //   入参 status_counts（接口给的对象，键序是「按单据编号升序、状态首次出现」，不是显示顺序）。做法：先按 siStatusDisplay 的显示名把张数加总
+    //   （待验证 2 + 待验收 3 都显示「待验收」→「待验收 5」），同一显示名取其中最靠前的 SI_STATUS_SORT_ORDER 位置，再按排序位排；
+    //   表里没有的状态排最后，彼此保持接口给的先后（Array.prototype.sort 稳定）。张数不大于 0 的状态不列。
+    function siRelGroupStatusSumHtml(statusCounts) {
+        const sc = statusCounts && typeof statusCounts === 'object' ? statusCounts : {};
+        const byName = new Map();
+        Object.keys(sc).forEach((k) => {
+            const n = Number(sc[k]);
+            if (!(n > 0)) return;
+            const name = siStatusDisplay(k);
+            const ord = Object.prototype.hasOwnProperty.call(SI_STATUS_SORT_ORDER, k) ? SI_STATUS_SORT_ORDER[k] : 99;
+            const cur = byName.get(name);
+            if (cur) { cur.n += n; if (ord < cur.ord) cur.ord = ord; } else byName.set(name, { name, n, ord });
+        });
+        return [...byName.values()].sort((a, b) => a.ord - b.ord).map((e) => `${esc(e.name)} ${e.n}`).join(' · ');
+    }
+    // 关联组进度一段 HTML（列表标题行与详情区块标题行共用）：total 为 0 写「暂无计入进度的单据」不画条；不超过 10 张分段条；超过 10 张定宽比例条。
+    function siRelGroupProgHtml(g) {
+        const total = Math.max(0, Number(g && g.total) || 0);
+        const done = Math.max(0, Math.min(total, Number(g && g.done) || 0));
+        if (total <= 0) return '<span class="si-rg-prog si-rg-prog-none">暂无计入进度的单据</span>';
+        const bar = total > 10
+            ? `<span class="si-rg-bar si-rg-bar-ratio"><i class="on" style="width:${Math.round(done * 100 / total)}%"></i></span>`
+            : `<span class="si-rg-bar">${Array.from({ length: total }, (_, n) => `<i${n < done ? ' class="on"' : ''}></i>`).join('')}</span>`;
+        return `${bar}<span class="si-rg-prog">${done}/${total} 已完成</span>`;
+    }
+    // [#142 C3·方案 7.1] 关联组标题行：{ role:'relGroupHead', group, shown, openId }，不带单据对象。
+    //   内容：组名、涉及系统徽章、进度条（一段一张，绿为完成；计入进度张数 > 10 时改定宽比例条）、「x/N 已完成」、各状态张数。
+    //   x=done、N=total；total 为 0 时不画进度条，写「暂无计入进度的单据」。各数字都是服务端按整组算的，不随列表筛选变化。
+    //   当前显示的本组单据行数 shown 小于 member_count 时，后面加「当前显示 M 张」与「看全组」（只传数字编号）。
+    //   不可点、不折叠：<tr> 不带 onclick，单元格 colspan 占满。
+    //   ⚠️ 组名按文本转义（esc 转 & < > " '）后**只放在元素内容里**，不进任何属性值、不进内联事件参数；data-rg-id 与
+    //   onclick 参数只放数字（siSafeIdAttr）。组名命中搜索词时只在组名元素上加高亮类（单据行的高亮仍按原规则）。
+    //   列数 17 与同函数「暂无数据」行一致（表头 17 个 th）。
+    function siRelGroupHeadRowHtml(h) {
+        const g = h.group || {};
+        const memberCount = Math.max(0, Number(g.member_count) || 0);
+        const sysTags = (Array.isArray(g.systems) ? g.systems : []).map((s) => {
+            const cls = siSysTagClass(s);
+            return `<span class="u-sys-tag${cls ? ' ' + cls : ''}">${esc(s)}</span>`;
+        }).join('');
+        const progHtml = siRelGroupProgHtml(g);
+        const sumHtml = siRelGroupStatusSumHtml(g.status_counts);   // 列表标题行与详情区块标题行共用，不写两份
+        const partial = h.shown < memberCount;
+        const seeAll = partial && h.openId != null && siSafeIdAttr(h.openId) !== ''
+            ? `<span class="si-rg-count">当前显示 ${h.shown} 张</span><button type="button" class="si-rg-link" onclick="siRelGroupSeeAll(${siSafeIdAttr(h.openId)})">看全组</button>`
+            : (partial ? `<span class="si-rg-count">当前显示 ${h.shown} 张</span>` : '');
+        const nameHit = siRelGroupNameMatches(g);
+        return `<tr class="si-rg-head" data-rg-id="${siSafeIdAttr(g.id)}"><td colspan="17"><div class="si-rg-line">`
+            + `<span class="si-rg-pill">关联组</span><span class="si-rg-name${nameHit ? ' si-rg-name-hit' : ''}">${esc(g.name)}</span>`
+            + (sysTags ? `<span class="si-rg-sys">${sysTags}</span>` : '')
+            + progHtml
+            + (sumHtml ? `<span class="si-rg-sum">${sumHtml}</span>` : '')
+            + seeAll
+            + `</div></td></tr>`;
+    }
+    // [#142 C4·codex 664 中 1] 抽屉会话核对——本批所有 await 之后用同一套判法，不出现第二种：
+    //   会话标识 = siDrawerSession（siOpenDrawer 同步赋值 siOpenId 之后、第一个 await 之前自增；关抽屉也自增）+ siOpenId。
+    //   只比 siOpenId 分不出「同一张单的两次抽屉会话」（关了再开同一张单），所以两个都核。
+    function siRgSession() { return { sess: siDrawerSession, id: siOpenId }; }
+    function siRgSessionLive(t) { return !!t && siDrawerSession === t.sess && siOpenId === t.id; }
+    // 「看全组」：打开本组当前显示的第一张真实单据的详情，并定位到详情里的「关联单据」区块（容器 id=siRelGroupSection，
+    //   由 siRenderDrawerBody 在被 await 的那条链里同步渲染，所以 await siOpenDrawer 返回时它已在页面里；不存在就只打开详情）。
+    //   参数只收数字编号。会话标识必须在调用 siOpenDrawer 之后、await 之前取——它同步建立新会话。
+    async function siRelGroupSeeAll(issueId) {
+        const id = Number(siSafeIdAttr(issueId));
+        if (!Number.isSafeInteger(id) || id <= 0) return;
+        const p = siOpenDrawer(id);
+        const t = siRgSession();
+        await p;
+        if (!siRgSessionLive(t)) return;   // 等待期间换了单、关了抽屉、或关了又重开同一张单：不再动当前抽屉
+        const sec = document.getElementById('siRelGroupSection');
+        if (sec && typeof sec.scrollIntoView === 'function') sec.scrollIntoView({ block: 'start' });
+    }
+    // ===== [#142 C4·方案 7.2/7.3] 详情「关联单据」区块 + 弹层 =====
+    // 区块 HTML：d = 详情响应（取 rel_group / rel_group_can），cur = 当前单 issue。显示条件只有 rel_group 非空；
+    //   rel_group 为空时只有 rel_group_can.start 为真才显示「关联单据：无」+ 两个入口，否则整块不显示。按钮只据 rel_group_can 四个布尔，不判角色。
+    //   组名、单据标题按文本转义后只放元素内容里；内联事件参数只传数字（siSafeIdAttr）。
+    function siRelGroupBlockHtml(d, cur) {
+        const rg = d && d.rel_group;
+        const can = (d && d.rel_group_can) || {};
+        const curId = Number(siSafeIdAttr(cur && cur.id));
+        if (!rg) {
+            if (!can.start) return '';
+            return `<div class="si-rg-box" id="siRelGroupSection"><div class="si-rg-none"><span>关联单据：无</span>`
+                + `<button type="button" class="u-btn-secondary u-btn-sm" data-rg-act="start-create" onclick="siRelGroupOpenCreate(${curId})">新建关联组</button>`
+                + `<button type="button" class="u-btn-secondary u-btn-sm" data-rg-act="start-join" onclick="siRelGroupOpenJoin(${curId})">加入已有关联组</button></div></div>`;
+        }
+        const gid = Number(siSafeIdAttr(rg.id));
+        const members = Array.isArray(rg.members) ? rg.members : [];
+        // [#142 主单 2026-12-15] 主单 = 建组时发起的那张单（按原单记）：标记只打在主单那一行（它的派生单不打）。
+        //   「移出」只出现在别的族的原单行上（当前单所在的族走下面的「把本单移出」），是否显示只看服务端给的 can_remove。
+        const curRoot = siRelGroupRootOf(cur);
+        const rows = members.map((m) => {
+            const isCur = Number(m.id) === Number(cur.id);
+            const sysCls = siSysTagClass(m.system_name);
+            const sysTag = m.system_name ? `<span class="u-sys-tag${sysCls ? ' ' + sysCls : ''}">${esc(m.system_name)}</span>` : '';
+            const statusBadge = `<span class="u-status-badge si-s-${siStatusClass(m.status)}">${esc(siStatusDisplay(m.status))}</span>`;
+            const mainTag = (rg.main_issue_id != null && Number(m.id) === Number(rg.main_issue_id)) ? `<span class="si-rg-maintag" title="本组从这张单发起；把主单移出，整组解散">主单</span>` : '';
+            const rm = (m.can_remove === true && m.derive_root_id == null && Number(m.id) !== curRoot)
+                ? `<a class="si-rg-mrm" data-rg-rm="${siSafeIdAttr(m.id)}" onclick="siRelGroupOpenRemoveMember(${gid}, ${siSafeIdAttr(m.id)})">移出</a>` : '';
+            const tail = isCur
+                ? `<span class="si-rg-mcur">（当前单）</span>`
+                : `<a class="si-rg-mgo" onclick="siOpenDrawer(${siSafeIdAttr(m.id)})">查看 →</a>`;
+            return `<div class="si-rg-mrow${isCur ? ' cur' : ''}"><b title="真实编号 #${siSafeIdAttr(m.id)}">${esc(siIssueDisplayNo(m))}</b>${mainTag}`
+                + `<span class="si-rg-mtitle">${esc(m.title || '')}</span>${sysTag}${statusBadge}${tail}${rm}</div>`;
+        }).join('');
+        const voidNote = cur.status === '已作废' ? '<div class="si-rg-voidnote">本单已作废，不计入本组</div>' : '';
+        const sumHtml = siRelGroupStatusSumHtml(rg.status_counts);
+        const btn = (act, fn, label) => `<button type="button" class="u-btn-secondary u-btn-sm" data-rg-act="${act}" onclick="${fn}">${label}</button>`;
+        const acts = (can.add ? btn('add', `siRelGroupOpenAdd(${gid})`, '加入单据') : '')
+            + (can.remove_current ? btn('leave', `siRelGroupOpenLeave(${gid}, ${curId})`, '把本单移出') : '')
+            + (can.manage ? btn('rename', `siRelGroupOpenRename(${gid})`, '改组名') + btn('dissolve', `siRelGroupOpenDissolve(${gid})`, '解散本组') : '');
+        return `<div class="si-rg-box" id="siRelGroupSection"><div class="si-rg-line"><span class="si-rg-pill">关联组</span><span class="si-rg-name">${esc(rg.name)}</span>`
+            + siRelGroupProgHtml(rg) + (sumHtml ? `<span class="si-rg-sum">${sumHtml}</span>` : '') + `</div>`
+            + rows + voidNote + (acts ? `<div class="si-rg-acts">${acts}</div>` : '') + `</div>`;
+    }
+    // 候选单（纯函数，可单测）：排除作废单、已在组里的（行上有 rel_group_id）、与当前单同族的。
+    //   每一行各自可选（含派生单）；同一族被点选多行时由服务端换成族根去重。
+    function siRelGroupRootOf(i) { return i.derive_root_id != null ? Number(i.derive_root_id) : Number(i.id); }
+    function siRelGroupCandidates(items, cur) {
+        const curRoot = siRelGroupRootOf(cur);
+        return (items || []).filter((i) => i.rel_group_id == null && i.status !== '已作废' && siRelGroupRootOf(i) !== curRoot);
+    }
+    function siRelGroupCandRowsHtml(cands) {
+        return cands.map((i) => {
+            const sysCls = siSysTagClass(i.system_name);
+            const sysTag = i.system_name ? ` <span class="u-sys-tag${sysCls ? ' ' + sysCls : ''}">${esc(i.system_name)}</span>` : '';
+            const hint = i.derive_root_id != null ? ` <span class="si-rg-hint">将连同原单 #${Number(i.derive_root_id)} 及其派生单一起加入</span>` : '';
+            return `<label class="si-rg-pick-row"><input type="checkbox" class="si-rg-cand" value="${Number(i.id)}" onchange="siRgPickUpdateCount()">`
+                + `<span class="si-rg-pick-main"><span class="si-rg-pick-no">${esc(siIssueDisplayNo(i))}</span> <span class="u-type-tag ${siTypeClass(i.type)}">${esc(siTypeLabel(i.type))}</span>${sysTag} ${esc(i.title)}${hint}</span></label>`;
+        }).join('');
+    }
+    // [#142 观察反馈 2026-12-15] 关联组三个选择弹层（新建 / 加入单据 / 加入已有关联组）共用的搜索。
+    //   搜索用的文字不放进 DOM 属性：打开弹层时按选项值记在 siRgPickKw（已转小写），筛选时按行内输入框的 value 查表。
+    //   多个词用空格隔开，全部命中才算。筛选只改行的显示，不动勾选：换搜索词后之前勾的还在，提交时照常带上，
+    //   下方「已勾选 N 项」把不在当前搜索结果里的也算进去并写明。张数不写「张」——成员按族算，勾一行可能进多张。
+    let siRgPickKw = new Map();
+    const SI_RG_PICK_EMPTY_HTML = '<div id="siRgPickEmpty" class="si-rg-pick-empty" style="display:none">没有匹配的结果</div>';
+    function siRgPickText(parts) { return parts.map((x) => String(x == null ? '' : x)).join(' ').toLowerCase(); }
+    function siRgCandKw(i) { return siRgPickText([siIssueDisplayNo(i), '#' + Number(i.id), i.title, i.system_name, siTypeLabel(i.type)]); }
+    // label / placeholder 是写死的文字；listHtml 是调用方拼好的滚动区（滚动区的内联样式留在各弹层函数里，由 verify-sys-modal-scroll-static 逐个登记）。
+    function siRgPickBoxHtml(label, placeholder, listHtml, withCount) {
+        return `<div class="u-form-group"><label>${label}</label>`
+            + `<input type="text" id="siRgPickSearch" placeholder="${placeholder}" oninput="siRgPickFilter()" autocomplete="off" style="margin-bottom:8px">`
+            + listHtml
+            + (withCount ? '<div id="siRgPickCount" class="si-rg-pick-count" style="margin-top:6px"></div>' : '')
+            + `</div>`;
+    }
+    function siRgPickFilter() {
+        const el = document.getElementById('siRgPickSearch');
+        const words = (el ? el.value || '' : '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+        let shown = 0;
+        document.querySelectorAll('#siRgPickList .si-rg-pick-row').forEach((row) => {
+            const inp = row.querySelector('input');
+            const text = siRgPickKw.get(inp ? String(inp.value) : '') || '';
+            const hit = words.every((w) => text.includes(w));
+            row.style.display = hit ? '' : 'none';
+            if (hit) shown++;
+        });
+        const empty = document.getElementById('siRgPickEmpty');
+        if (empty) empty.style.display = shown ? 'none' : '';
+        siRgPickUpdateCount();
+    }
+    function siRgPickUpdateCount() {
+        const box = document.getElementById('siRgPickCount');
+        if (!box) return;
+        const checked = [...document.querySelectorAll('#siRgPickList .si-rg-cand:checked')];
+        const hidden = checked.filter((c) => { const row = c.closest('.si-rg-pick-row'); return !!row && row.style.display === 'none'; }).length;
+        box.textContent = checked.length ? `已勾选 ${checked.length} 项` + (hidden ? `（其中 ${hidden} 项不在当前搜索结果里）` : '') : '';
+    }
+    // 「加入已有关联组」的一个选项：组名、成员张数、涉及系统、进度（与列表组标题行同一套数字），下面列出组内前 3 张单的编号与标题。
+    //   mem 是候选取数结果里属于这个组的未作废单据（按编号升序）。组名与标题只放在元素内容里，不进属性。
+    function siRelGroupPickRowHtml(g, mem) {
+        const sysTags = (Array.isArray(g.systems) ? g.systems : []).map((s) => {
+            const cls = siSysTagClass(s);
+            return `<span class="u-sys-tag${cls ? ' ' + cls : ''}">${esc(s)}</span>`;
+        }).join('');
+        const n = Math.max(0, Number(g.member_count) || 0);
+        const lines = mem.slice(0, 3).map((m) => `<span class="si-rg-pick-sub">${esc(siIssueDisplayNo(m))} ${esc(m.title || '')}</span>`).join('');
+        const more = mem.length > 3 ? `<span class="si-rg-pick-sub">…另有 ${mem.length - 3} 张</span>` : '';
+        return `<label class="si-rg-pick-row"><input type="radio" name="si-rg-pick" class="si-rg-pick" value="${Number(g.id)}">`
+            + `<span class="si-rg-pick-main"><span class="si-rg-pick-name">${esc(g.name)}</span>`
+            + `<span class="si-rg-pick-meta"><span class="si-rg-count">${n} 张</span>${sysTags}${siRelGroupProgHtml(g)}</span>${lines}${more}</span></label>`;
+    }
+    const SI_RG_NAME_FIELD = { k: 'gname', html: '<div class="u-form-group"><label>组名 <span class="u-req">*</span></label><input type="text" id="f_gname"><div class="u-hint">1 到 30 个字符，不含换行</div></div>' };
+    // 提交返回后的统一收尾（照搬 siModalAddToBatch 的成功 / 失败分支）：先核抽屉会话——不是发起时那一个就不动抽屉与弹层
+    //   （写入若已成功只提示一句，返回 false）；失败走 siApiErr 并留在弹层（返回 false）；成功提示后返回 true——
+    //   由 siModal 自己核弹层实例（siModalInstanceSeq）后关弹层并刷新列表与抽屉（siAfterAction），这里不重复做。
+    function siRelGroupAfterSubmit(t, rr, okMsg) {
+        if (!siRgSessionLive(t)) {
+            if (rr.ok) showToast(okMsg, 'success');
+            return false;
+        }
+        if (!rr.ok) { siApiErr(rr); return false; }
+        showToast(okMsg, 'success');
+        return true;
+    }
+    function siRgStartCtx(issueId) {
+        const id = Number(siSafeIdAttr(issueId));
+        if (!Number.isSafeInteger(id) || id <= 0) return null;
+        const cur = siDetail && siDetail.issue && Number(siDetail.issue.id) === id ? siDetail.issue : null;
+        if (!cur || siOpenId !== id) return null;
+        return { id, cur, t: siRgSession() };
+    }
+    // 当前单是派生单时，「新建关联组」「加入已有关联组」两个弹层最前面的整族说明（当前单自动计入提交，服务端换成族根，
+    //   原单与它的全部派生单一起进组；当前单同族被候选排除，候选行里的同款提示管不到它）。原单（derive_root_id 为空）不加。
+    //   文字固定，只插一个数值化后的原单编号。
+    function siRelGroupDeriveNoteFields(cur) {
+        if (!cur || cur.derive_root_id == null) return [];
+        const rootId = Number(cur.derive_root_id);
+        if (!Number.isSafeInteger(rootId) || rootId <= 0) return [];
+        return [note(`本单是派生单，将连同原单 #${rootId} 及其派生单一起加入。`)];
+    }
+    // 新建关联组：组名 + 候选多选（至少再选 1 张；当前单自动算在内）。候选打开时向列表接口另取一次不带筛选的数据。
+    async function siRelGroupOpenCreate(issueId) {
+        const c = siRgStartCtx(issueId); if (!c) return;
+        const r = await siApi('/sys-issues');
+        if (!siRgSessionLive(c.t)) return;
+        if (!r.ok) { siApiErr(r); return; }
+        const cands = siRelGroupCandidates((r.data && r.data.items) || [], c.cur);
+        if (!cands.length) { showToast('没有可选的单据', 'warning'); return; }
+        siRgPickKw = new Map(cands.map((i) => [String(Number(i.id)), siRgCandKw(i)]));
+        const listHtml = `<div id="siRgPickList" style="max-height:min(320px,45vh);overflow-y:auto;overscroll-behavior:contain">${siRelGroupCandRowsHtml(cands)}${SI_RG_PICK_EMPTY_HTML}</div>`;
+        // [#142 主单 2026-12-15] 从哪张单发起建组，哪张单就是主单（服务端按原单记）；提交时带上当前单编号。
+        const mainRoot = siRelGroupRootOf(c.cur);
+        const mainNote = note(c.cur.derive_root_id == null
+            ? `本单 #${c.id} 将作为这个关联组的主单。以后把主单移出，整组解散。`
+            : `本单的原单 #${mainRoot} 将作为这个关联组的主单。以后把主单移出，整组解散。`);
+        siModal('新建关联组', [...siRelGroupDeriveNoteFields(c.cur), mainNote, SI_RG_NAME_FIELD, { k: null, html: siRgPickBoxHtml('选择要关联的单据（本单自动计入，至少再选 1 张）', '搜索单号 / 标题 / 系统', listHtml, true) }], async (v) => {
+            const ids = [...document.querySelectorAll('.si-rg-cand:checked')].map((x) => parseInt(x.value, 10));
+            if (!ids.length) { showToast('请至少再选择一个单据', 'error'); return false; }
+            const rr = await siApi('/sys-rel-groups', { method: 'POST', body: { name: v.gname, issue_ids: [c.id].concat(ids), main_issue_id: c.id } });
+            return siRelGroupAfterSubmit(c.t, rr, '已新建关联组');
+        }, '新建');
+    }
+    // 加入单据（往本组加成员）：候选多选。
+    async function siRelGroupOpenAdd(groupId) {
+        const gid = Number(siSafeIdAttr(groupId));
+        const cur = siDetail && siDetail.issue;
+        if (!Number.isSafeInteger(gid) || gid <= 0 || !cur || !siOpenId) return;
+        const t = siRgSession();
+        const r = await siApi('/sys-issues');
+        if (!siRgSessionLive(t)) return;
+        if (!r.ok) { siApiErr(r); return; }
+        const cands = siRelGroupCandidates((r.data && r.data.items) || [], cur);
+        if (!cands.length) { showToast('没有可选的单据', 'warning'); return; }
+        siRgPickKw = new Map(cands.map((i) => [String(Number(i.id)), siRgCandKw(i)]));
+        const listHtml = `<div id="siRgPickList" style="max-height:min(320px,45vh);overflow-y:auto;overscroll-behavior:contain">${siRelGroupCandRowsHtml(cands)}${SI_RG_PICK_EMPTY_HTML}</div>`;
+        siModal('加入单据', [{ k: null, html: siRgPickBoxHtml('选择要加入本组的单据', '搜索单号 / 标题 / 系统', listHtml, true) }], async () => {
+            const ids = [...document.querySelectorAll('.si-rg-cand:checked')].map((x) => parseInt(x.value, 10));
+            if (!ids.length) { showToast('请至少选择一个单据', 'error'); return false; }
+            const rr = await siApi('/sys-rel-groups/' + gid + '/members', { method: 'POST', body: { issue_ids: ids } });
+            return siRelGroupAfterSubmit(t, rr, '已加入关联组');   // 成员按族算（勾原单会带上它的派生单），提示里不写张数
+        }, '加入');
+    }
+    // 加入已有关联组：单选一个组（来自候选取数响应里的 rel_groups）；提交 issue_ids 为当前单。
+    async function siRelGroupOpenJoin(issueId) {
+        const c = siRgStartCtx(issueId); if (!c) return;
+        const r = await siApi('/sys-issues');
+        if (!siRgSessionLive(c.t)) return;
+        if (!r.ok) { siApiErr(r); return; }
+        const groups = (r.data && Array.isArray(r.data.rel_groups)) ? r.data.rel_groups : [];
+        if (!groups.length) { showToast('没有可选的关联组', 'warning'); return; }
+        // 每个组的成员预览取自同一次取数结果（行上的 rel_group_id），不另发请求；作废单不列。
+        const memOf = new Map();
+        ((r.data && r.data.items) || []).forEach((i) => {
+            if (i.rel_group_id == null || i.status === '已作废') return;
+            const k = Number(i.rel_group_id);
+            if (!memOf.has(k)) memOf.set(k, []);
+            memOf.get(k).push(i);
+        });
+        memOf.forEach((arr) => arr.sort((a, b) => Number(a.id) - Number(b.id)));
+        const mem = (g) => memOf.get(Number(g.id)) || [];
+        siRgPickKw = new Map(groups.map((g) => [String(Number(g.id)), siRgPickText([g.name].concat(g.systems || [], mem(g).map((m) => `${siIssueDisplayNo(m)} #${Number(m.id)} ${m.title || ''}`)))]));
+        const listHtml = `<div id="siRgPickList" style="max-height:min(320px,45vh);overflow-y:auto;overscroll-behavior:contain">${groups.map((g) => siRelGroupPickRowHtml(g, mem(g))).join('')}${SI_RG_PICK_EMPTY_HTML}</div>`;
+        siModal('加入已有关联组', [...siRelGroupDeriveNoteFields(c.cur), { k: null, html: siRgPickBoxHtml('选择要加入的关联组', '搜索组名 / 组内单号 / 标题', listHtml, false) }], async () => {
+            const sel = document.querySelector('.si-rg-pick:checked');
+            if (!sel) { showToast('请选择一个关联组', 'error'); return false; }
+            const rr = await siApi('/sys-rel-groups/' + parseInt(sel.value, 10) + '/members', { method: 'POST', body: { issue_ids: [c.id] } });
+            return siRelGroupAfterSubmit(c.t, rr, '已加入关联组');
+        }, '加入');
+    }
+    // 改组名：输入框初值是现组名——用脚本给 value 属性赋值（DOM 属性），不拼进 HTML。
+    function siRelGroupOpenRename(groupId) {
+        const gid = Number(siSafeIdAttr(groupId));
+        const rg = siDetail && siDetail.rel_group;
+        if (!Number.isSafeInteger(gid) || gid <= 0 || !rg || Number(rg.id) !== gid || !siOpenId) return;
+        const t = siRgSession();
+        siModal('改组名', [SI_RG_NAME_FIELD], async (v) => {
+            const rr = await siApi('/sys-rel-groups/' + gid, { method: 'PATCH', body: { name: v.gname } });
+            return siRelGroupAfterSubmit(t, rr, '已改组名');
+        }, '保存');
+        const inp = document.getElementById('f_gname');
+        if (inp) inp.value = String(rg.name == null ? '' : rg.name);
+    }
+    // 把本单移出 / 解散本组：确认框（页面现有 siModal + note 的确认做法，不用原生 confirm），写明影响。
+    function siRelGroupOpenLeave(groupId, issueId) {
+        const gid = Number(siSafeIdAttr(groupId));
+        const iid = Number(siSafeIdAttr(issueId));
+        if (!Number.isSafeInteger(gid) || gid <= 0 || !Number.isSafeInteger(iid) || iid <= 0 || !siOpenId) return;
+        const t = siRgSession();
+        const rg = siDetail && siDetail.rel_group;
+        const cur = siDetail && siDetail.issue;
+        if (!rg || Number(rg.id) !== gid || !cur) return;
+        // [#142 主单 2026-12-15] 本单所在的族是主单：移出 = 整组解散，换一套确认文字。
+        //   本单是派生单时主单是它的原单，确认文字照实写（原单编号是数值，不用转义）。
+        if (rg.main_issue_id != null && Number(rg.main_issue_id) === siRelGroupRootOf(cur)) {
+            siRelGroupConfirmRemoveMain(t, gid, iid, rg, cur.derive_root_id == null ? '本单' : `本单的原单 #${siRelGroupRootOf(cur)}`);
+            return;
+        }
+        const mainId = rg.main_issue_id != null ? Number(rg.main_issue_id) : null;
+        siModal('把本单移出关联组', [note('移出的是本单所在的整族（原单及其派生单）；移出后本组只剩一个原单（含其派生单）时会自动解散。')], async () => {
+            const inst = siModalInstanceSeq;   // 发请求前记下本弹层的实例序号（此刻就是打开时那个）
+            const rr = await siApi('/sys-rel-groups/' + gid + '/members/' + iid, { method: 'DELETE' });
+            const dissolved = !!(rr.ok && rr.data && rr.data.dissolved);
+            const done = siRelGroupAfterSubmit(t, rr, dissolved ? '已移出，本组已自动解散' : '已移出关联组');
+            if (!done || dissolved || mainId === null) return done;
+            // [codex 671 中 1] 请求在途时本弹层已被关掉或换成别的弹层：不碰当前弹层，交回 siModal（它按同一个实例序号核对后直接返回）。
+            if (siModalInstanceSeq !== inst) return done;
+            // 本单已不在组里而组还在：详情换到主单，界面留在这个分组上。这里自己关弹层、刷新列表、换单，返回 false 让 siModal 不再重复收尾。
+            siCloseModal();
+            const instAfterClose = siModalInstanceSeq;
+            await siLoadList();
+            if (!siRgSessionLive(t)) return false;
+            // [codex 671 中 2] 刷新列表期间用户又开了弹层：不换单（新弹层是对着当前单开的），只照 siAfterAction 的做法刷新当前详情。
+            if (siModalInstanceSeq === instAfterClose) await siOpenDrawer(mainId);
+            else if (siOpenId) await siRenderDrawer(siOpenId);
+            return false;
+        }, '确定移出');
+    }
+    // 把组里别的单移出（成员行上的「移出」）：详情留在当前单，区块原地刷新。gid / mid 只收数字；标题等文字取自当前详情并转义。
+    function siRelGroupOpenRemoveMember(groupId, memberId) {
+        const gid = Number(siSafeIdAttr(groupId));
+        const mid = Number(siSafeIdAttr(memberId));
+        const rg = siDetail && siDetail.rel_group;
+        if (!Number.isSafeInteger(gid) || gid <= 0 || !Number.isSafeInteger(mid) || mid <= 0 || !rg || Number(rg.id) !== gid || !siOpenId) return;
+        const m = (Array.isArray(rg.members) ? rg.members : []).find((x) => Number(x.id) === mid);
+        if (!m) return;
+        const t = siRgSession();
+        const label = `${esc(siIssueDisplayNo(m))}「${esc(m.title || '')}」`;
+        if (rg.main_issue_id != null && Number(rg.main_issue_id) === mid) { siRelGroupConfirmRemoveMain(t, gid, mid, rg, label); return; }
+        siModal('把单据移出关联组', [note(`要移出的是 ${label}。移出的是它所在的整族（原单及其派生单）；移出后本组只剩一个原单（含其派生单）时会自动解散。`)], async () => {
+            const rr = await siApi('/sys-rel-groups/' + gid + '/members/' + mid, { method: 'DELETE' });
+            return siRelGroupAfterSubmit(t, rr, rr.ok && rr.data && rr.data.dissolved ? '已移出，本组已自动解散' : '已移出关联组');
+        }, '确定移出');
+    }
+    // 移出主单的二次确认（「把本单移出」与成员行「移出」共用）：写明整组解散、恢复只能重新建组。who 是已转义的文字。
+    //   张数取 member_count，它不含已作废的单，所以写成「未作废的有 N 张」（codex 671 低 2：全组作废时原写法会读成「0 张单据不再归为一组」）。
+    function siRelGroupConfirmRemoveMain(t, gid, issueId, rg, who) {
+        const n = Number(rg.member_count) || 0;
+        siModal('移出主单，整组解散', [note(`${who}是关联组「${esc(rg.name)}」的主单。<b>移出主单后，这个关联组整组解散</b>，组内单据不再归为一组（未作废的有 ${n} 张；单据本身不受影响）。<br>解散后不能撤回；要恢复，需要重新新建关联组。`)], async () => {
+            const rr = await siApi('/sys-rel-groups/' + gid + '/members/' + issueId, { method: 'DELETE' });
+            return siRelGroupAfterSubmit(t, rr, '已移出主单，关联组已解散');
+        }, '移出并解散');
+    }
+    function siRelGroupOpenDissolve(groupId) {
+        const gid = Number(siSafeIdAttr(groupId));
+        if (!Number.isSafeInteger(gid) || gid <= 0 || !siOpenId) return;
+        const t = siRgSession();
+        siModal('解散本组', [note('解散后各单据不受影响，只是不再归为一组。')], async () => {
+            const rr = await siApi('/sys-rel-groups/' + gid, { method: 'DELETE' });
+            return siRelGroupAfterSubmit(t, rr, '已解散关联组');
+        }, '确定解散');
+    }
     // [S13·§15.4] 入参从"平铺 item 数组"改为"族聚类后的行描述数组"（{item, role, isContext, isLast,
     //   rooted}，见 siClusterFamilyBlocks/siPackFamilyPages）——解构时把 item 仍绑到变量名 `i`，本函数
     //   体内其余逐字段渲染代码零改动（`i.xxx` 访问形态照旧，verify-sys-list-badge-fields.js 的字段消费
@@ -3364,7 +3851,11 @@
         // 血缘徽章「🔁基于#N」查直接父行用（矩阵行2：指向对象是派生单时用其子编号，根用 #根）——
         //   同 siPostAcceptFlagHtml 同款"已加载列表内查找"口径，查不到（siList 尚未含该行）原样回退真实 id。
         const byIdFull = new Map(siList.map((x) => [Number(x.id), x]));
-        tb.innerHTML = pageRows.map(({ item: i, role, isContext, isLast, rooted }) => {
+        tb.innerHTML = pageRows.map((pageRow) => {
+            // [#142 C3·方案 7.1 渲染函数] 关联组标题行是独立行类型（不带单据对象）：先判行类型，分支内才调用它的渲染函数；
+            //   其余逐字段渲染代码不动（verify-sys-derive-display 的沙箱只有六个真实函数、传入的都是带单据对象的行）。
+            if (pageRow.role === 'relGroupHead') return siRelGroupHeadRowHtml(pageRow);
+            const { item: i, role, isContext, isLast, rooted, inGroup, groupLast, relMain } = pageRow;
             const flags =
                 (i.scope_changed ? `<span class="si-flag scope">范围变更</span>` : '') +
                 // 打回徽章（2026-08-11 用户拍板）：return_count=验收打回（事前发现），恒显不做状态门控——
@@ -3416,6 +3907,9 @@
             if (isDerivedChild && rooted) trClasses.push('si-row-child');
             if (isLast && rooted) trClasses.push('si-row-last');
             if (isContext) trClasses.push('si-row-context');
+            // [#142 C3] 关联组成员行：左侧灰线；组内最后一行加组尾分隔线（只是样式类，无组时不出现）
+            if (inGroup) trClasses.push('si-rg-member');
+            if (groupLast) trClasses.push('si-rg-last');
             // [S13·§15.4 搜索命中高亮] 命中行加高亮类；家族广播带出的非命中同族成员不加（树形完整性优先
             // 展示、但只有真正命中搜索词的那一行才高亮，siMatchSearch 无搜索词时恒 true 不会误标全表）。
             if (siActiveSearch && siMatchSearch(i)) trClasses.push('si-row-search-hit');
@@ -3424,7 +3918,7 @@
                 <td><span class="u-type-tag ${siTypeClass(i.type)}">${esc(siTypeLabel(i.type))}</span></td>
                 <td>${siPriRiskCellHtml(i)}</td>
                 <td><span class="u-status-badge si-s-${siStatusClass(i.status)}">${esc(siStatusDisplay(i.status))}</span>${siReleaseScheduleBadgeHtml(i)}</td>
-                <td>${esc(i.title)}${lineage}${flags}</td>
+                <td>${esc(i.title)}${relMain ? ' <span class="si-rg-maintag" title="关联组的主单">主单</span>' : ''}${lineage}${flags}</td>
                 <td>${siSystemCellHtml(i)}</td>
                 <td>${siDevRosterCellHtml(i)}</td>
                 <td>${esc(i.created_by_name || '—')}</td>
@@ -4000,7 +4494,9 @@
         //   区块（siDeriveFamilyBlockHtml，数据源=详情端点新投影 r.data.derive_family，一次查询取全族，
         //   见 index.js 该端点注释）。r.data.origin_issue/derived_issues 两个旧字段后端仍保留投影（未删，
         //   未增负担），只是前端不再消费它们拼这两行——本次改动范围只动展示，不动数据契约。
-        let lineageHtml = siDeriveFamilyBlockHtml(r.data.derive_family, iss.id);
+        // [#142 C4·方案 7.2] 「关联单据」区块放在派生链上面；必须在本函数（被 await siOpenDrawer 等待的那条链）里同步渲染，
+        //   这样 `await siOpenDrawer(id)` 返回时 #siRelGroupSection 已在页面里（「看全组」据此定位；放进再下一层不被等待的异步调用会找不到且不报错）。
+        let lineageHtml = siRelGroupBlockHtml(r.data, iss) + siDeriveFamilyBlockHtml(r.data.derive_family, iss.id);
         // ⑤ 双描述展示（写读同源）：派生原因（建单人派生时填）+ 修复缺口说明（开发首提填）——仅有值时显示，纯复盘素材
         //   ⚠️ 与派生链区块内每行的 reason 小字不是一回事：区块内 reason 是**每个成员各自**的派生原因（供
         //   横向比较整条链"每一次为什么派生"），这两行是**当前单自己**的原因/缺口说明，独立信息，都保留。
@@ -13350,7 +13846,7 @@
         // deadlineEmpty「未设时限」语义不同——deadline 已非空且合法，输出「未设时限」是假陈述）
     }
 
-    // 18 列白名单（方案 §3.2.3 逐列拍板表）。抽成页面常量再传标识符给 attachExport。
+    // 19 列白名单（方案 §3.2.3 逐列拍板表 18 列 + #142 C4 的「关联组」列）。抽成页面常量再传标识符给 attachExport。
     //   敏感/内部字段（全部徽章派生字段、commit refs 三列、tech_lead_*、各 notify 列、blocked/
     //   scope_changed/reopen_count/return_count）恒不入列；oa_number 不入（193 号已决）。
     const SI_EXPORT_COLUMNS = [
@@ -13362,6 +13858,9 @@
         { key: 'title', label: '标题' },
         { key: 'system_name', label: '系统' },
         { key: 'module_name', label: '模块' },
+        // [#142 C4·方案 7.4] 「关联组」列放在「模块」之后（共 19 列）：值是行上的 rel_group_name（组名；不在组里为空串），
+        //   由 siGetViewRows 取行时按 rel_groups 挂上，这里不写引用页面变量的取值函数。
+        { key: 'rel_group_name', label: '关联组' },
         {
             // 预筛 C6 M-2：json_group_array 零命中时返回 '[]'（非 NULL）——旧实现只判 !r.dev_roster_names
             // 拦不住 '[]'，parse 后空数组走 map/filter/join 仍得 ''，与页面显示（siDevRosterCellHtml 空名单
@@ -13392,9 +13891,17 @@
     function siGetViewRows() {
         const items = siVisibleList();
         const state = sysIterationSorter.getState();
-        const blocks = siClusterFamilyBlocks(items, siList, state.sortBy, state.sortDir);
+        // [#142 C3·方案 7.4] 导出行序与页面一致（含按关联组合并后的顺序），但**不含组标题行**——标题行不带单据对象，
+        //   先判 role 再取 r.item。[#142 C4] 取行时把组名挂到行副本的 rel_group_name 上（在组里取 siRelGroups 里对应项的 name，不在组里为空串）；
+        //   用浅拷贝，不改 siList 里的行对象。
+        const blocks = siRelGroupMergeBlocks(siClusterFamilyBlocks(items, siList, state.sortBy, state.sortDir));
+        const gname = new Map((siRelGroups || []).map((g) => [Number(g.id), String(g.name == null ? '' : g.name)]));
         const rows = [];
-        blocks.forEach(blockRows => blockRows.forEach(r => rows.push(r.item)));
+        blocks.forEach(blockRows => blockRows.forEach(r => {
+            if (r.role === 'relGroupHead') return;
+            const gid = r.item.rel_group_id;
+            rows.push(Object.assign({}, r.item, { rel_group_name: (gid != null && gname.has(Number(gid))) ? gname.get(Number(gid)) : '' }));
+        }));
         return rows;
     }
 

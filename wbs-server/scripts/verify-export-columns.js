@@ -154,14 +154,22 @@ console.log('');
 // 当前均不存在（S5/S6 接入），故 PAGES 扫描到的 columns 数组预期为 0——这是如实反映现状，非漏测。
 const PAGES = [
   { file: 'Data_Correction.html', dataSource: () => CORR_FIELDS },
-  { file: 'Sys_Iteration.html', dataSource: () => SI_FIELDS },
+  // clientAttached（2026-12-14，#142 关联组 C4）：导出取行时由页面挂到行副本上的字段，不在列表 SELECT 里。
+  //   只对「无 value 列的 key」放行（deps 不放行），且每个登记另过三道硬门，见断言 1：页面源码里确有挂上它的那一处、
+  //   它不在 SELECT 字段集里（在了就删掉登记）、确有一列在用它（没有就删掉登记）。
+  //   登记值 = { fn, push, re }：挂接处 = 页面里指定函数（fn）的函数体内，**每一处**推入结果的写法（push）都是挂了该键的
+  //   行副本（re 匹配的代码形态），且至少一处；函数体里只要有一处推入的不是这个形态就不算（见 checkAttachSite）。
+  //   本门的范围（2026-12-14 codex 666 高 2 后写明）：只防「挂接被删掉、被移出该函数、或该函数里出现不带组名的推入」。
+  //   它按代码形态匹配，证明不了数据流——导出改接到别的取行函数、函数最后返回的不是 rows、函数体内字符串里的同形态文本，
+  //   它都看不出来。「关联组」列的值是否正确由浏览器套件 test-sys-rel-group-playwright.js 的 T8（真实下载导出文件、逐行比对）负责。
+  { file: 'Sys_Iteration.html', dataSource: () => SI_FIELDS, clientAttached: { rel_group_name: { fn: 'siGetViewRows', push: /\brows\.push\(/, re: /\brows\.push\(\s*Object\.assign\(\{\},\s*r\.item,\s*\{\s*rel_group_name:/ } } },
   { file: 'Data_Collab.html', dataSource: () => COLLAB_FIELDS },
 ];
 
 // H3 附加断言：接入页 columns 解析结果非空下限（entries ≥ 方案 §3.2 三模块列白名单拍板列数）——
 // 与 verify-export-content.js 测试 8 的 EXPECTED_COLUMN_COUNTS 同一份拍板表，两文件各自维护同一常量
 // 属预期重复（各 verify 脚本独立可跑，不互相 require）。
-const MIN_COLUMN_COUNTS = { 'Data_Correction.html': 19, 'Data_Collab.html': 17, 'Sys_Iteration.html': 18 };
+const MIN_COLUMN_COUNTS = { 'Data_Correction.html': 19, 'Data_Collab.html': 17, 'Sys_Iteration.html': 19 };   // Sys_Iteration 18→19：2026-12-14 #142 C4 加「关联组」列
 
 // ============================================================
 // 修2（预筛 C4c）：定位前遮罩——剥注释 + 字符串/模板字面量，同长度占位保行号/保偏移
@@ -357,6 +365,25 @@ function findBalancedEnd(src, openIdx, openCh, closeCh) {
     else if (c === ')' || c === ']' || c === '}') { depth--; if (depth === 0) return i; }
   }
   return -1;
+}
+
+// 挂接处判定（2026-12-14，#142 C4 修订批 1）：在已去注释的代码文本里找 `function <fn>(`，从它后面第一个 `{` 起按括号深度
+// 取到配对的 `}`（只取这一个函数体），再在函数体内匹配 spec.re。找不到函数、没有 `{`、括号不配对 → false。
+// 这样「别的函数里有同形态代码」「函数里只是赋给变量没推入结果」「注释里的示例」都不算。
+// 函数体内再过一道集合级条件（codex 666 高 2）：spec.push 匹配到的每一处推入都必须同时是 spec.re 的匹配，且至少一处——
+// 正确写法放进局部辅助函数、实际循环里推入的仍是原行，这种「有一处对、另一处不对」的也不算。
+function checkAttachSite(codeText, spec) {
+  if (!spec || typeof spec.fn !== 'string' || !(spec.re instanceof RegExp) || !(spec.push instanceof RegExp)) return false;
+  const head = new RegExp('function\\s+' + spec.fn.replace(/[$]/g, '\\$&') + '\\s*\\(').exec(codeText);
+  if (!head) return false;
+  const open = codeText.indexOf('{', head.index + head[0].length);
+  if (open < 0) return false;
+  const close = findBalancedEnd(codeText, open, '{', '}');
+  if (close < 0) return false;
+  const body = codeText.slice(open, close + 1);
+  const pushCount = (body.match(new RegExp(spec.push.source, 'g')) || []).length;
+  const attachedCount = (body.match(new RegExp(spec.re.source, 'g')) || []).length;
+  return attachedCount >= 1 && attachedCount === pushCount;
 }
 
 // 解析单个 columns 数组原文 → [{key,label,hasValue,deps:[...]}, ...]
@@ -637,12 +664,13 @@ console.log('');
 // ============================================================
 console.log('— 断言 1：无 value 列的 key + 全部 deps ⊆ 对应数据源字段集 —');
 
-function checkDepsSubset(entries, dataSourceFields, pageLabel) {
+function checkDepsSubset(entries, dataSourceFields, pageLabel, attachedKeys) {
   if (!dataSourceFields) return { violations: [`${pageLabel}：数据源字段集提取失败，跳过对拍`] };
+  const attached = attachedKeys || new Set();
   const violations = [];
   for (const e of entries) {
     if (!e.hasValue) {
-      if (e.key && !dataSourceFields.has(e.key)) violations.push(`${pageLabel}：无 value 列 key="${e.key}" 不在数据源字段集`);
+      if (e.key && !dataSourceFields.has(e.key) && !attached.has(e.key)) violations.push(`${pageLabel}：无 value 列 key="${e.key}" 不在数据源字段集`);
     }
     for (const d of e.deps) {
       if (!dataSourceFields.has(d)) violations.push(`${pageLabel}：列 key="${e.key}" 的 deps 含 "${d}" 不在数据源字段集`);
@@ -659,8 +687,16 @@ for (const p of PAGES) {
   if (!resolved) continue;
   for (const r of resolved) {
     const entries = parseColumnsEntries(r.columnsText);
-    const { violations } = checkDepsSubset(entries, p.dataSource(), p.file);
+    const attachedSpec = p.clientAttached || {};
+    const { violations } = checkDepsSubset(entries, p.dataSource(), p.file, new Set(Object.keys(attachedSpec)));
     must(violations.length === 0, `断言1：${p.file} columns 依赖字段全部 ⊆ 数据源${violations.length ? '——' + violations.join('; ') : ''}`);
+    // 取行时挂上的字段：每个登记过三道硬门（登记只增不放宽判据；任一不成立就该改登记，不是加新登记）
+    const codeOnly = stripComments(html);
+    for (const k of Object.keys(attachedSpec)) {
+      must(checkAttachSite(codeOnly, attachedSpec[k]), `断言1：${p.file} 取行时挂上的字段 "${k}" 在页面源码里确有挂接处（${attachedSpec[k].fn} 函数体内、每一处推入结果的都是挂了它的行副本）`);
+      must(!(p.dataSource() || new Set()).has(k), `断言1：${p.file} 取行时挂上的字段 "${k}" 不在列表 SELECT 字段集里（已在则删掉这条登记）`);
+      must(entries.some((e) => !e.hasValue && e.key === k), `断言1：${p.file} 取行时挂上的字段 "${k}" 确有一个无 value 列在用（没有则删掉这条登记）`);
+    }
   }
 }
 
@@ -673,6 +709,24 @@ for (const p of PAGES) {
   const goodEntries = parseColumnsEntries(`[{ key: 'x', label: 'X', deps: ['status'], value: r => r.status }]`);
   const { violations: v2 } = checkDepsSubset(goodEntries, CORR_FIELDS, '★对照组');
   must(v2.length === 0, '★对照组：deps 全部真实存在于数据源 → 不误报');
+  // 取行时挂上的字段（2026-12-14）：没登记的 key 照旧判红；登记了只放行无 value 列的 key；写进 deps 仍判红
+  const attachedEntries = parseColumnsEntries(`[{ key: 'zz_attached_only', label: 'Z' }]`);
+  must(checkDepsSubset(attachedEntries, CORR_FIELDS, '★对照组').violations.length === 1, '★对照组：无 value 列的 key 不在数据源、也没登记为取行时挂上 → 判红');
+  must(checkDepsSubset(attachedEntries, CORR_FIELDS, '★对照组', new Set(['zz_attached_only'])).violations.length === 0, '★对照组：登记为取行时挂上的 key → 放行');
+  const attachedAsDep = parseColumnsEntries(`[{ key: 'x', label: 'X', deps: ['zz_attached_only'], value: r => r.x }]`);
+  must(checkDepsSubset(attachedAsDep, CORR_FIELDS, '★对照组', new Set(['zz_attached_only'])).violations.length === 1, '★对照组：登记的字段写进 deps 仍判红（deps 不放行）');
+  // 挂接处判定 checkAttachSite（合成代码，不读页面）：函数体内推入结果的是挂了该键的行副本才算
+  const siteSpec = { fn: 'getRows', push: /\brows\.push\(/, re: /\brows\.push\(\s*Object\.assign\(\{\},\s*r\.item,\s*\{\s*rel_group_name:/ };
+  must(checkAttachSite(`function getRows() {\n  const rows = [];\n  const appendRow = r => rows.push(Object.assign({}, r.item, { rel_group_name: x }));\n  blocks.forEach(r => { rows.push(r.item); });\n  return rows;\n}`, siteSpec) === false,
+    '★对照组：正确挂接写在局部辅助函数里、实际循环推入的是 r.item → 判红（每一处推入都得是挂了组名的副本）');
+  must(checkAttachSite(`function getRows() {\n  const rows = [];\n  rows.push(Object.assign({}, r.item, { rel_group_name: x }));\n  return rows;\n}`, { fn: 'getRows', re: siteSpec.re }) === false,
+    '★对照组：登记缺 push 字段 → 判红（登记形态不全不放行）');
+  must(checkAttachSite(`function other() { return 1; }\nfunction getRows() {\n  const rows = [];\n  blocks.forEach(r => { rows.push(Object.assign({}, r.item, { rel_group_name: x })); });\n  return rows;\n}`, siteSpec) === true,
+    '★对照组：指定函数体里 rows.push(Object.assign({}, r.item, { rel_group_name: x })) → 通过');
+  must(checkAttachSite(`function getRows() {\n  const rows = [];\n  const row = Object.assign({}, r.item, { rel_group_name: x });\n  rows.push(r.item);\n  return rows;\n}`, siteSpec) === false,
+    '★对照组：函数体里只是把挂了组名的副本赋给变量、推入结果的是 r.item → 判红（挂了但没进结果）');
+  must(checkAttachSite(`function getRows() {\n  const rows = [];\n  rows.push(r.item);\n  return rows;\n}\nfunction elsewhere() {\n  rows.push(Object.assign({}, r.item, { rel_group_name: x }));\n}`, siteSpec) === false,
+    '★对照组：推入结构写对了但在另一个函数里、指定函数体里没有 → 判红');
 }
 console.log('');
 

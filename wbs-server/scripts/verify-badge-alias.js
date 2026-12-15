@@ -361,7 +361,8 @@ const PAGE_ALIAS_SPECS = [
         ],
         // [S13-b·B2] 3→4：siDeriveFamilyBlockHtml（矩阵行5 派生链区块，新渲染点）新增一处 siStatusClass
         //   调用（成员状态徽章，同列表行/详情头/批次成员三处既有站点同款用法），非漏登记/非误删旧站点。
-        renderGateCount: { siStatusClass: 4 },
+        //   4→5（2026-12-14，#142 关联组详情区块）：siRelGroupBlockHtml 的成员状态徽章新增一处 siStatusClass 调用，同上三处既有站点同款用法。
+        renderGateCount: { siStatusClass: 5 },
         rawConcatForbidden: [/si-s-\$\{(?!siStatusClass\()/],
     },
     {
@@ -3322,7 +3323,7 @@ const SECONDARY_FAMILY_SPECS = [
         mapConst: 'SI_TYPE_CLASS',
         expectedMap: { bug: 't-bug', feature: 't-feature', improvement: 't-improvement', config: 't-config' },
         gate: 'siTypeClass',
-        gateCount: 5,
+        gateCount: 6,   // 2026-12-14 #142 C4：5→6（新增「关联组」候选单行的类型标签 siRelGroupCandRowsHtml，与加入批次弹层同款）
         rawConcatForbidden: [/u-type-tag \$\{(?!siTypeClass\()/],   // MED-4 否定前瞻
         // 〔S5a-fix LOW-4〕后端类型枚举锚定：routes/sys-iteration/transitions.js 的 TRANSITIONS 键集。
         //   mode='subset'（不是 equal）是**实测得来**：该常量目前只有 feature/improvement/bug 三键，

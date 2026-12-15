@@ -2,7 +2,7 @@
  * verify-sys-modal-scroll-static.js
  *
  * 上线单管理体验优化 O2+O1（方案 20260824_v1.3 §3 O1/O2 · R-C1+R-C2+R-C3）：`.si-modal` 通用类三段
- * 固定布局（head/body/foot，仅 body 可滚）+ 内层 6 处固定高度滚动区改造（R-C1）+ head 动作位
+ * 固定布局（head/body/foot，仅 body 可滚）+ 内层 9 处固定高度滚动区改造（R-C1；原 6 处 + 2026-12-15 #142 关联组 3 处）+ head 动作位
  * `#siBatchHeadActions`「+ 新建上线单」上移改造（R-C2）+ 加单候选列表「所属系统」徽章 `.u-sys-tag`
  * （R-C3）后的结构不变量静态守卫。
  *
@@ -26,7 +26,7 @@
  *   ④ #siBatchBox 的宽高覆盖规则不得静默声明自己的 overflow（会绕开①的 flex 滚动模型）
  *   ⑤ #siFlowGuideBox 内联 display:flex;flex-direction:column（外层）与 overflow:hidden（body）
  *      仍原样保留（449 已独立复核背书"冗余但不冲突"，本条钉住这两处不被"顺手清理冗余"误删）
- *   ⑥ 内层 6 处固定高度滚动区（150/180/150/220/320/320px，按函数结构锚定位，非行号）均已改为
+ *   ⑥ 内层 9 处固定高度滚动区（150/180/150/220/320/320/320/320/320px，按函数结构锚定位，非行号）均已改为
  *      max-height:min(<原值>px,45vh) 且带 overscroll-behavior:contain（原始 px 值方案冻结"顺序不变"）
  *   ⑦ 范围边界：2 处**不在**本 commit §5 改动点清单内的 max-height 区域
  *      （.si-tl-release-json pre 静态 CSS 规则 150px／siOpenDeleteAuditDetail 内联 240px）
@@ -397,7 +397,7 @@ check('#siFlowGuideBox 的 body 内联仍含 overflow:hidden（红：被误删�
     assert.ok(/overflow:\s*hidden/.test(bodyMatch[0]), '#siFlowGuideBox 的 .si-modal-body 开标签应仍含内联 overflow:hidden');
 });
 
-console.log('— §⑥ 内层 6 处固定高度滚动区改造（按函数结构锚定位，非行号——契约 §3.3 硬约束）—');
+console.log('— §⑥ 内层 9 处固定高度滚动区改造（按函数结构锚定位，非行号——契约 §3.3 硬约束）—');
 const INNER_SCROLL_REGIONS = [
     { fn: 'siCollaboratorPickerHtml', px: 150, label: '开发成员多选（受理/建单等场景复用）' },
     { fn: 'siModalReassign', px: 180, label: '改派开发成员' },
@@ -405,6 +405,10 @@ const INNER_SCROLL_REGIONS = [
     { fn: 'siOpenEtaStats', px: 220, label: '期望对表统计未达标示例' },
     { fn: 'siExecutorPickerRender', px: 320, label: '执行人选人弹窗' },
     { fn: 'siModalAddToBatch', px: 320, label: '加入上线单候选列表' },
+    // 2026-12-15 #142 关联组：三个候选弹层的滚动区（写法与既有约定一致），逐点登记，总量断言同步改 9 / 10
+    { fn: 'siRelGroupOpenCreate', px: 320, label: '新建关联组候选单据' },
+    { fn: 'siRelGroupOpenAdd', px: 320, label: '关联组加入单据候选' },
+    { fn: 'siRelGroupOpenJoin', px: 320, label: '加入已有关联组的可选组' },
 ];
 for (const r of INNER_SCROLL_REGIONS) {
     check(`${r.fn}()「${r.label}」已改 max-height:min(${r.px}px,45vh) 且 overscroll-behavior:contain 在**同一 style 属性串**内（红：漏改／px 原值被动／两属性被拆到不同元素——codex 469 LOW-1：函数体内独立搜两词时"旧滚动区遗留+无关元素带 contain"会假绿，同串绑定后拆散即红）`, () => {
@@ -436,13 +440,14 @@ check('siOpenDeleteAuditDetail() 内联 max-height:240px（JSON pre 展示区，
 });
 
 // ═══ [S6 预筛提示 5/6/7 补强] 总量断言 + 规则唯一性 + body 对称 contain ═══
-check('总量断言：max-height:min( 全文恰 6 处（红：第 7 处清单外被批量套用——逐点清单护不住清单外·pattern_sweep 族）', () => {
+// 2026-12-15：6→9 / 7→10，原因 #142 关联组三个候选弹层的滚动区（siRelGroupOpenCreate / Add / Join，已在 INNER_SCROLL_REGIONS 逐点登记）
+check('总量断言：max-height:min( 全文恰 9 处（红：第 10 处清单外被批量套用——逐点清单护不住清单外·pattern_sweep 族）', () => {
     const n = (src.match(/max-height:\s*min\(/g) || []).length;
-    assert.strictEqual(n, 6, `max-height:min( 应恰 6 处，实得 ${n}`);
+    assert.strictEqual(n, 9, `max-height:min( 应恰 9 处，实得 ${n}`);
 });
-check('总量断言：overscroll-behavior 全文恰 7 处（六内层 + .si-modal-body 对称收口；红：漏加或多加）', () => {
+check('总量断言：overscroll-behavior 全文恰 10 处（九内层 + .si-modal-body 对称收口；红：漏加或多加）', () => {
     const n = (src.match(/overscroll-behavior/g) || []).length;
-    assert.strictEqual(n, 7, `overscroll-behavior 应恰 7 处，实得 ${n}`);
+    assert.strictEqual(n, 10, `overscroll-behavior 应恰 10 处，实得 ${n}`);
 });
 check('规则唯一性：.si-modal{ / .si-modal-body{ / #siBatchBox{ 各恰 1 条（红：后段出现第二条同名规则=双实现静默覆盖·extractCssRule 只取首个匹配拦不住）', () => {
     for (const sel of ['.si-modal ', '.si-modal-body ', '#siBatchBox ']) {

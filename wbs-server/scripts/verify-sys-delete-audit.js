@@ -118,7 +118,7 @@ const create = (extra) => call('POST', '/api/sys-issues', adminTok,
 //   建表 commit 补了 DELETE 级联，但本文件的残留计数口径没跟着扩，级联删得对不对**零测试覆盖**，
 //   违反 index.js DELETE 端点头部"⛔ 三件套契约"（快照读/DELETE/verify 残留断言必须同步）。现补齐第 7 项。
 async function bizRows(id) {
-  const [issue, tl, att, dev, commits, events, snaps, fastExec, holdNoteAtt, ofRound, ofStmt, ofAtt] = await Promise.all([
+  const [issue, tl, att, dev, commits, events, snaps, fastExec, holdNoteAtt, ofRound, ofStmt, ofAtt, relMember] = await Promise.all([
     get('SELECT COUNT(*) c FROM sys_issues WHERE id=?', [id]),
     get('SELECT COUNT(*) c FROM sys_issue_timeline WHERE issue_id=?', [id]),
     get('SELECT COUNT(*) c FROM sys_issue_attachments WHERE issue_id=?', [id]),
@@ -132,10 +132,13 @@ async function bizRows(id) {
     get('SELECT COUNT(*) c FROM sys_issue_online_faults WHERE issue_id=?', [id]),
     get('SELECT COUNT(*) c FROM sys_issue_online_fault_statements WHERE issue_id=?', [id]),
     get('SELECT COUNT(*) c FROM sys_issue_online_fault_attachments WHERE issue_id=?', [id]),
+    // [#142 关联组 C1·方案 v1.3 §6.4] 成员表按 root_issue_id 的残留计数：删单守卫第三道（组内族根拒删）保证删除成功时成员表里必无这张单的行；
+    //   成员表不进删除审计清单、不被级联删除，所以这里只断「残留为 0」，不断快照。本夹具的单不入组，期望恒 0。
+    get('SELECT COUNT(*) c FROM sys_issue_rel_group_members WHERE root_issue_id=?', [id]),
   ]);
   return { issue: issue.c, timeline: tl.c, att: att.c, dev: dev.c,
     commits: commits.c, events: events.c, snaps: snaps.c, fastExec: fastExec.c, holdNoteAtt: holdNoteAtt.c,
-    ofRound: ofRound.c, ofStmt: ofStmt.c, ofAtt: ofAtt.c };
+    ofRound: ofRound.c, ofStmt: ofStmt.c, ofAtt: ofAtt.c, relMember: relMember.c };
 }
 const auditCount = async (id) => (await get('SELECT COUNT(*) c FROM sys_issue_delete_audit WHERE issue_id=?', [id])).c;
 
@@ -370,7 +373,7 @@ async function main() {
   {
     const id = await makeRichIssue('V-reason 契约');
     const before = await bizRows(id);
-    assert.deepStrictEqual(before, { issue: 1, timeline: 4, att: 1, dev: 3, commits: 1, events: 1, snaps: 0, fastExec: 2, holdNoteAtt: 2, ofRound: 1, ofStmt: 2, ofAtt: 1 },
+    assert.deepStrictEqual(before, { issue: 1, timeline: 4, att: 1, dev: 3, commits: 1, events: 1, snaps: 0, fastExec: 2, holdNoteAtt: 2, ofRound: 1, ofStmt: 2, ofAtt: 1, relMember: 0 },
       '前置：单据 + 4 条 timeline + 普通附件 + 2 备注附件 + **3 行协作开发（含 1 软删历史行）** + commit + dev event' +
       ' + **线上异常 1 轮 / 2 表态 / 1 截图（#252 R2e）**' +
       ' + **2 行先行上线两步化执行人（含 1 软删历史行）** 各就位' +
@@ -408,7 +411,7 @@ async function main() {
     const r = await call('DELETE', '/api/sys-issues/' + id, admin2Tok, { reason: '清理测试脏单' });
     assert.strictEqual(r.status, 200, `删除 200（实际 ${r.status}：${JSON.stringify(r.body)}）`);
 
-    assert.deepStrictEqual(await bizRows(id), { issue: 0, timeline: 0, att: 0, dev: 0, commits: 0, events: 0, snaps: 0, fastExec: 0, holdNoteAtt: 0, ofRound: 0, ofStmt: 0, ofAtt: 0 },
+    assert.deepStrictEqual(await bizRows(id), { issue: 0, timeline: 0, att: 0, dev: 0, commits: 0, events: 0, snaps: 0, fastExec: 0, holdNoteAtt: 0, ofRound: 0, ofStmt: 0, ofAtt: 0, relMember: 0 },
       '⭐ **十一张 issue_id 子表全清**（对抗审 F7：dev_commits/dev_events 此前从不被删，留永久孤儿行；' +
       'fastExec=0 若 index.js 的 DELETE FROM sys_fast_release_executors 那行不存在，本条会红——若该行只删了' +
       '在册行、漏删软删历史行，fastExec 会残留 1 而非 0，同样会红：断言覆盖的是"全量"而非"当前代次"）');
