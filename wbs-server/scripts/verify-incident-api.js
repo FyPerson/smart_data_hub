@@ -575,8 +575,11 @@ async function cleanup() {
         && d.notifications.find((n) => n.slot === 'creator').status === 'not_sent' && d.notifications.find((n) => n.slot === 'creator').can_send === false, d.notifications);
       const rowDb = (await dbAll('SELECT notify_status, message_key, read_at FROM incident_notifications WHERE incident_id = ? AND recipient_id = ?', [id, U.d1]))[0];
       check('通知表写入 sent + message_key', rowDb && rowDb.notify_status === 'sent' && !!rowDb.message_key && rowDb.read_at === null, rowDb);
-      const evCount = (await dbAll('SELECT COUNT(*) AS c FROM incident_events WHERE incident_id = ?', [id]))[0].c;
-      check('通知不写事件、不改记录状态', evCount === 1 && d.incident.status === 'handling', evCount);
+      // [2026-12-16] 通知留痕：每次发送追加一条 action=notify 事件（状态不变），时间线显示「发送通知」
+      const nEv = d.events.filter((e) => e.action === 'notify');
+      check('通知写一条时间线事件、不改记录状态', nEv.length === 1 && d.incident.status === 'handling' && nEv[0].from_status === 'handling' && nEv[0].to_status === 'handling'
+        && nEv[0].action_label === '发送通知' && nEv[0].operator_id === U.a1 && nEv[0].by_super_admin === false
+        && nEv[0].note.startsWith('发给跟进人 ') && nEv[0].note.endsWith('：成功'), nEv);
       const again = await api('POST', `/api/incidents/${id}/notify`, T.a1, { recipient_id: U.d1 });
       check('重新通知 → 200，通知表仍只有一行', again.status === 200 && (await dbAll('SELECT COUNT(*) AS c FROM incident_notifications WHERE incident_id = ?', [id]))[0].c === 1);
       check('通知：跟进人发给建单人 → 200', (await api('POST', `/api/incidents/${id}/notify`, T.d1, { recipient_id: U.a1 })).status === 200);
@@ -584,16 +587,68 @@ async function cleanup() {
       check('通知：无关用户 → 403', (await api('POST', `/api/incidents/${id}/notify`, T.u1, { recipient_id: U.d1 })).status === 403);
       check('通知：其他管理员 → 403', (await api('POST', `/api/incidents/${id}/notify`, T.a2, { recipient_id: U.d1 })).status === 403);
       check('通知：平台管理员两行都可发', (await api('POST', `/api/incidents/${id}/notify`, T.sa, { recipient_id: U.d1 })).status === 200 && (await api('POST', `/api/incidents/${id}/notify`, T.sa, { recipient_id: U.a1 })).status === 200);
+      const notifyEvs = async () => (await detail(T.a1, id)).events.filter((e) => e.action === 'notify');
+      const evBefore = await notifyEvs();   // 5 条：两次建单人发跟进人、跟进人发建单人、平台管理员两行各一
+      {
+        const sa = evBefore.filter((e) => e.operator_id === SUPER_ID);
+        check('通知留痕：重发、互发、平台管理员代发各一条（共 5 条，重发不覆盖）', evBefore.length === 5, evBefore.map((e) => e.note));
+        check('通知留痕：平台管理员代发记代办（发给跟进人代建单人、发给建单人代跟进人）', sa.length === 2 && sa.every((e) => e.by_super_admin === true)
+          && sa[0].on_behalf_of_id === U.a1 && sa[1].on_behalf_of_id === U.d1, sa);
+      }
       check('通知：收件人不是当前跟进人或建单人 → 400', (await api('POST', `/api/incidents/${id}/notify`, T.a1, { recipient_id: U.u1 })).status === 400);
       check('通知：缺收件人 → 400', (await api('POST', `/api/incidents/${id}/notify`, T.a1, {})).status === 400);
       const rd = await api('GET', `/api/incidents/${id}/notify-read-status?recipient=${U.d1}`, T.a1);
       check('查询已读：替身无已读记录 → 200，read=false', rd.status === 200 && rd.body.read === false && rd.body.recipient === U.d1, rd.body);
       check('查询已读：recipient 缺失 → 400', (await api('GET', `/api/incidents/${id}/notify-read-status`, T.a1)).status === 400);
+      // [codex 故障记录 16 号 L-2] 放在全部被拒请求（403×4、400×2）与查询已读之后，按事件编号集合比较
+      {
+        const evNow = await notifyEvs();
+        check('通知留痕：被拒的发送（403/400）与查询已读都不写事件（事件编号集合不变）',
+          evNow.map((e) => e.id).join(',') === evBefore.map((e) => e.id).join(','), [evBefore.map((e) => e.id), evNow.map((e) => e.id)]);
+      }
       // 转交后「跟进人那一行」显示新跟进人，状态按新收件人算
       await act(T.d1, id, 'transfer', { handler_id: U.d3, reason: '换人' });
       const d2 = await detail(T.a1, id);
       const hs2 = d2.notifications.find((n) => n.slot === 'handler');
       check('转交后通知行的跟进人换成新跟进人、状态回到未发送', hs2.recipient_id === U.d3 && hs2.status === 'not_sent', hs2);
+      {
+        // [codex 故障记录 16 号 L-2] 逐条核：转交前发给原跟进人的 3 条事件，编号与全文在转交后原样保留，收件人是原跟进人
+        const key = (e) => `${e.id}|${e.note}`;
+        const toOld = evBefore.filter((e) => e.note.startsWith('发给跟进人 '));
+        const kept = d2.events.filter((e) => e.action === 'notify' && e.note.startsWith('发给跟进人 '));
+        const nowHandlerName = (hs2.recipient_name || '').trim();
+        check('转交后发给原跟进人的通知仍在时间线（用户 12-16 报的场景）：3 条编号与全文不变，且不是新跟进人',
+          toOld.length === 3 && kept.map(key).join('\n') === toOld.map(key).join('\n')
+          && (!nowHandlerName || kept.every((e) => !e.note.includes(`发给跟进人 ${nowHandlerName}：`))), [toOld.map(key), kept.map(key), nowHandlerName]);
+      }
+      // 发送失败也留痕：新跟进人没有手机号 → 502，时间线恰好追加一条「失败（原因）」（用户 12-16 定括号写法，一句只留一个冒号）
+      const evBeforeFail = await notifyEvs();
+      await dbRun('UPDATE users SET phone = NULL WHERE id = ?', [U.d3]);
+      const nf = await api('POST', `/api/incidents/${id}/notify`, T.a1, { recipient_id: U.d3 });
+      await dbRun('UPDATE users SET phone = ? WHERE id = ?', [`1380000${String(U.d3).padStart(4, '0').slice(-4)}`, U.d3]);
+      {
+        const evAfterFail = await notifyEvs();
+        const added = evAfterFail.filter((e) => !evBeforeFail.some((b) => b.id === e.id));
+        const failEv = added[0];
+        check('发送失败 → 502，时间线恰好追加一条「失败（原因）」，操作者为建单人、收件人为新跟进人',
+          nf.status === 502 && added.length === 1 && failEv.operator_id === U.a1 && failEv.by_super_admin === false
+          && failEv.note.startsWith('发给跟进人 ') && /：失败（[^）]*未绑定手机号[^）]*）$/.test(failEv.note) && (failEv.note.match(/：/g) || []).length === 1,
+          [nf.status, added.map((e) => e.note)]);
+      }
+      {
+        const { sanitizeAuditText, buildNotifyNote } = require('../routes/incident/notify');
+        const s = sanitizeAuditText('钉钉报错 13812345678 token=' + 'a'.repeat(40) + '\n第二行', 200);
+        check('留痕文本清洗：掩手机号、替换长 hash 串、去换行', s.includes('138****5678') && s.includes('[hash]') && !s.includes('\n') && !s.includes('13812345678'), s);
+        // [codex 故障记录 16 号 M-2] 钉钉真实提示自带全角冒号（server.js sendIssueDingtalkRaw「钉钉用户查询失败：」「重试取 token 失败：」）
+        const n1 = buildNotifyNote('handler', { id: 9, display_name: '张三' }, { ok: false, reason: 'network', body: { error: '钉钉用户查询失败：网络异常,请稍后手动重试' } });
+        const n2 = buildNotifyNote('handler', { id: 9, display_name: '张三' }, { ok: false, reason: 'network', body: { error: '重试取 token 失败：connect ECONNREFUSED 10.0.0.1:443' } });
+        const n3 = buildNotifyNote('creator', { id: 8, display_name: '李四' }, { ok: true, message_key: 'k' });
+        const n4 = buildNotifyNote('creator', { id: 8, display_name: '' }, { ok: false, reason: 'no_config' });
+        check('留痕文本：原因里的全角冒号换成逗号，整句只留一个冒号',
+          n1 === '发给跟进人 张三：失败（钉钉用户查询失败，网络异常,请稍后手动重试）' && (n1.match(/：/g) || []).length === 1, n1);
+        check('留痕文本：半角冒号（地址端口）原样保留', n2 === '发给跟进人 张三：失败（重试取 token 失败，connect ECONNREFUSED 10.0.0.1:443）', n2);
+        check('留痕文本：成功写法、无姓名回退 user#id、无提示回退 reason', n3 === '发给建单人 李四：成功' && n4 === '发给建单人 user#8：失败（no_config）', [n3, n4]);
+      }
       // 查已读只给建单人、当前跟进人、平台管理员
       check('查已读：转出的跟进人 → 403', (await api('GET', `/api/incidents/${id}/notify-read-status?recipient=${U.a1}`, T.d1)).status === 403);
       check('查已读：查看者（无关用户）→ 403', (await api('GET', `/api/incidents/${id}/notify-read-status?recipient=${U.a1}`, T.u1)).status === 403);

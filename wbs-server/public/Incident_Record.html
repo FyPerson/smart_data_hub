@@ -452,7 +452,7 @@
     const INC_TL_CLS = {
         register: 'inc-tl-amber', reply: 'inc-tl-blue', edit: 'inc-tl-rose', resolve: 'inc-tl-green', recur: 'inc-tl-red',
         fill_cause: 'inc-tl-teal', reject_cause: 'inc-tl-red', archive: 'inc-tl-green', archive_proxy: 'inc-tl-orange',
-        reopen: 'inc-tl-red', transfer: 'inc-tl-indigo', reassign: 'inc-tl-indigo', void: 'inc-tl-gray', remove_attachment: 'inc-tl-gray',
+        reopen: 'inc-tl-red', transfer: 'inc-tl-indigo', reassign: 'inc-tl-indigo', void: 'inc-tl-gray', remove_attachment: 'inc-tl-gray', notify: 'inc-tl-blue',
     };
     function actionLabel(code) { return (INC.meta && INC.meta.actions && INC.meta.actions[code] && INC.meta.actions[code].label) || code; }
 
@@ -552,7 +552,7 @@
         }).join('');
         if (!rows) return '';
         return `<div class="u-detail-section" id="incNotifySection"><h3>钉钉通知（手动触发）</h3>${rows}
-            <div class="u-hint">通知不会改变记录状态，也不写时间线；已归档、已作废的记录不能再发。</div></div>`;
+            <div class="u-hint">通知不会改变记录状态；每次发送（成功或失败）都记在时间线里。已归档、已作废的记录不能再发。</div></div>`;
     }
 
     // ---- 时间线 ----

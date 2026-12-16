@@ -2,11 +2,34 @@
 //   方案 SSOT = docs/local/故障记录/故障记录_方案_20261210_v3.0.md §五
 //   照数据开发模块 server.js 的 persistIssueLiteNotifyResult / N1 发送端点 / notify-read-status（约 9819-10050）改写成本模块的表：
 //   发送复用 sendIssueDingtalkRaw、平台地址复用 getSafePlatformBaseUrl、已读复用 dingtalkNotify.getReadStatus；
-//   通知状态存在 incident_notifications，按（记录、收件人）一行，不改记录状态、不写事件。
+//   通知状态存在 incident_notifications，按（记录、收件人）一行，不改记录状态；
+//   每次发送（成功或失败）另追加一条 action='notify' 的时间线事件（2026-12-16 起，见 recordNotifyEvent）。查询已读不写事件。
 'use strict';
 const R = require('./rules');
 const { issueSafeText } = require('../../utils/issue-notify');
 const { formatNotifyReadTime } = require('../../utils/notify-read-time');
+
+// 留痕文本清洗：照抄 routes/sys-iteration/index.js:23094-23120 的 maskPhoneDigits（自由文本分支）与 sanitizeAuditText。
+//   留痕长期保存，钉钉错误串可能夹带手机号、令牌片段；去控制字符、掩手机号、长 hash 串替换、截断。
+function maskPhoneDigits(s) {
+  return String(s == null ? '' : s).replace(/(?<!\d)(1[3-9]\d)([-\s]?)(\d{4})([-\s]?)(\d{4})(?!\d)/g,
+    (m, p1, sep1, mid, sep2, tail) => `${p1}${sep1}****${sep2}${tail}`);
+}
+function sanitizeAuditText(s, maxLen = 80) {
+  return maskPhoneDigits(s)
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/[a-f0-9]{32,}/gi, '[hash]')
+    .slice(0, maxLen);
+}
+
+// 留痕文本：「发给跟进人 张三：成功」/「发给跟进人 张三：失败（原因）」（用户 12-16 定括号写法）。
+//   原因里的全角冒号换成逗号，整句只在「收件人：结果」处留一个冒号——钉钉部分提示自带「…失败：…」
+//   （codex 故障记录 16 号 M-2）。半角冒号不动，免得改坏地址端口。导出供测试。
+function buildNotifyNote(slot, target, result) {
+  const who = sanitizeAuditText(target.display_name || `user#${target.id}`, 60);
+  const why = result.ok ? '' : `（${sanitizeAuditText((result.body && result.body.error) || result.reason || '未知原因', 120).replace(/：/g, '，')}）`;
+  return `发给${slot === 'handler' ? '跟进人' : '建单人'} ${who}：${result.ok ? '成功' : '失败'}${why}`;
+}
 
 // 一句要对方做的事：按收件人是建单人还是跟进人、再按当前状态
 const ASK = Object.freeze({
@@ -61,6 +84,34 @@ function createNotifyRoutes({ router, db, logger, deps, shared }) {
     ));
   }
 
+  // 每次发送另追加一条只增不改的时间线事件（2026-12-16 用户定，照系统迭代 recordSysNotifyTimeline：
+  //   routes/sys-iteration/index.js:23005-23035「对抗审 F8」）。通知表按（记录、收件人）一行、重发覆盖，
+  //   换跟进人后旧收件人那一行也不再显示，历史投递只有靠这条事件留下（谁、何时、发给谁、成没成）。
+  //   best-effort：留痕失败不影响「通知已发出」这个事实，也不改变接口返回，只记 warn。
+  //   平台管理员替别人发（不是该行的正常发送方）时记代办，口径同 rules.authorize。
+  async function recordNotifyEvent(ctx, result) {
+    const { inc, actor, slot, target } = ctx;
+    try {
+      const normal = slot === 'handler' ? { id: inc.creator_id, name: inc.creator_name } : { id: inc.handler_id, name: inc.handler_name };
+      const bySuper = actor.id !== normal.id;   // 能走到这里且不是正常发送方的只有平台管理员
+      const note = buildNotifyNote(slot, target, result);
+      const r = await db.withWriteTxn((q) => q.run(
+        `INSERT INTO incident_events (incident_id, action, operator_id, operator_name, by_super_admin, on_behalf_of_id, on_behalf_of_name, from_status, to_status, note)
+         SELECT id, 'notify', ?, ?, ?, ?, ?, status, status, ? FROM incidents WHERE id = ?`,
+        [actor.id, actor.name, bySuper ? 1 : 0, bySuper ? normal.id : null, bySuper ? normal.name : null, note, inc.id]
+      ));
+      // 主记录不在时 INSERT…SELECT 写入 0 行：留排查线索、如实返回 false（codex 故障记录 16 号 L-1，照系统迭代零命中处理）
+      if (!r || r.changes !== 1) {
+        logger.warn(`[incident] #${inc.id} 通知留痕未写入（命中 ${r ? r.changes : '?'} 行）: operator=${actor.id} recipient=${target.id} ok=${!!result.ok}`);
+        return false;
+      }
+      return true;
+    } catch (e) {
+      logger.warn(`[incident] #${inc.id} 通知留痕写入失败: ${(e && e.message) || e}`);
+      return false;
+    }
+  }
+
   // POST /incidents/:id/notify  body { recipient_id }
   router.post('/incidents/:id/notify', async (req, res) => {
     const attemptAt = new Date().toISOString();
@@ -92,9 +143,11 @@ function createNotifyRoutes({ router, db, logger, deps, shared }) {
       } catch (dbErr) {
         logger.error(`[incident] #${id} 通知${result.ok ? '已发送' : '失败'}但落库失败: ${dbErr.message}`);
         if (result.ok) {
+          await recordNotifyEvent(ctx, result);
           return res.json({ success: true, partial_success: true, persistence_ok: false, code: 'NOTIFY_SENT_STATE_NOT_SAVED', message_key: result.message_key, warning: '通知已发送，但状态记录失败，请勿重复发送' });
         }
       }
+      await recordNotifyEvent(ctx, result);
       if (result.ok) return res.json({ success: true, message_key: result.message_key });
       logger.warn(`[incident] #${id} 通知失败: ${result.reason}`);
       return res.status(502).json({ success: false, ...result.body });
@@ -162,4 +215,4 @@ function createNotifyRoutes({ router, db, logger, deps, shared }) {
   });
 }
 
-module.exports = { createNotifyRoutes, buildMarkdown };
+module.exports = { createNotifyRoutes, buildMarkdown, sanitizeAuditText, buildNotifyNote };

@@ -68,7 +68,7 @@ const TABLES = [
     uploaded_by_name TEXT NOT NULL,
     removed_at TEXT,
     created_at ${TS}`],
-  // 通知状态：按（记录、收件人）一行，不改记录状态、不写事件
+  // 通知状态：按（记录、收件人）一行保存最新状态，不改记录状态；每次手动发送另追加一条 action='notify' 时间线事件（2026-12-16 起，见 notify.js recordNotifyEvent）
   ['incident_notifications', `
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     incident_id INTEGER NOT NULL,

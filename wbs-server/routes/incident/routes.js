@@ -240,7 +240,7 @@ function createRoutes({ db, logger, UPLOAD_DIR, normalizeAttachmentExt, safeDele
       viewer: { id: actor.id, is_creator: actor.id === inc.creator_id, is_handler: actor.id === inc.handler_id, is_super_admin: actor.isSuper },
     };
   }
-  const EXTRA_ACTION_LABELS = { register: '登记', remove_attachment: '移除附件' };
+  const EXTRA_ACTION_LABELS = { register: '登记', remove_attachment: '移除附件', notify: '发送通知' };
 
   // ── GET /incidents/meta ──────────────────────────────────────────────────────────────────
   router.get('/incidents/meta', async (req, res) => {
