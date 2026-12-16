@@ -58,15 +58,15 @@ const COUNTERS = Object.freeze([
     name: 'endpoints',
     re: /\bapp\s*\.\s*(get|post|put|patch|delete|all|options|head)\s*\(/g,
     // 2026-11-10：C1d 迁出三个端点（207→204），C1e1 删除独立 DIM 验收（204→203）。
-    baseline: 149, // 2026-12-01 #121 C7d：退役两个无调用方的模型读接口（151→149）。
+    baseline: 117, // 2026-12-14 #196 J2：32 个协作端点移入 routes/data-collab（149→117）。
     meaning: 'app.<方法>( 形式的端点注册（空白 / 换行宽容，含 options / head）',
   }),
   // 基线提交 f9133118（#106 S13，2026-10-23）：48 = 代码 39 + 注释 9（含注释 9 处：第 346 1876 2006 2183 2625 2639 2688 2694 3008 行）；TEMP / VIRTUAL / 跨行写法为 0
   Object.freeze({
     name: 'createTable',
     re: /\bCREATE\s+(?:TEMP\s+|TEMPORARY\s+|VIRTUAL\s+)?TABLE\b/gi,
-    baseline: 43, // 2026-12-01 #121 C7d：移除旧任务四表和 task_tips 的启动建表。
-    meaning: 'CREATE [TEMP|TEMPORARY|VIRTUAL] TABLE（大小写不敏感，含注释 9 处）',
+    baseline: 32, // 2026-12-15 #196 J3：协作迁出 6 条建表语句和 5 处注释，43→32。
+    meaning: 'CREATE [TEMP|TEMPORARY|VIRTUAL] TABLE（大小写不敏感，含注释 4 处）',
   }),
   // 基线提交 f9133118（#106 S13，2026-10-23）：0
   Object.freeze({

@@ -47,10 +47,8 @@
 //   抢先命中——那样同一个路由端点里不同写入点会被分到不同的"局部变量名"当 scope，
 //   反而比行号更不稳定。改为只认**零缩进（行首）**的锚点，恰好排除了这类嵌套局部声明
 //   （已用 grep 实测确认：本仓路由处理函数体内所有嵌套 const 箭头函数均有缩进，不会误命中），
-//   拿到的就是路由/顶层函数本身。`app.listen(...)` 补进锚点方言：server.js:21088 那处写入点
-//   （启动崩溃恢复）不在任何 app.METHOD 路由或具名函数体内，而在 `app.listen(PORT, ..., () =>
-//   {...})` 的匿名回调里——是本仓唯一落在这个位置的写入点，补一个方言分支即可，无需引入更
-//   复杂的通用匿名函数追踪。
+//   拿到的就是路由/顶层函数本身。#196 J3：启动恢复的作用域转到 schema.js 的列首具名函数 startupTasks。
+//   继续识别 app.listen，避免遗漏退回平台的写入。
 //
 // 运行：node scripts/verify-collab-validation-status-coverage.js
 'use strict';
@@ -202,7 +200,7 @@ function discoverScanFiles() {
 }
 const SCAN_FILES = discoverScanFiles();
 
-const ROUTE_ANCHOR_RE = /^app\.(get|post|put|delete|patch|listen)\(\s*(?:['"]([^'"]+)['"])?/gm;
+const ROUTE_ANCHOR_RE = /^(?:app|router|routerAfterErr)\.(get|post|put|delete|patch|listen)\(\s*(?:['"]([^'"]+)['"])?/gm;
 const FN_ANCHOR_RE = /^(?:async\s+)?function\s+(\w+)\s*\(/gm;
 const CONST_FN_ANCHOR_RE = /^const\s+(\w+)\s*=\s*(?:async\s*)?\(/gm;
 
@@ -242,18 +240,19 @@ function scopeForIndex(anchors, index) {
 // 与 scope+ordinal 身份键正交叠加：身份键管"是不是这个站点"，anchor 管"内容层面看起来还是不是
 // 原来那个站点"——两者都错才会真正漏判。
 const WRITE_POINTS = [
-    { file: 'server.js', scope: 'POST /api/collab/requests/:id/submit', ordinal: 1, literal: 'queued', anchor: 'CONCURRENT_PRE_UPDATE', desc: '前置 UPDATE → SUBMITTED + 排队（提示行号 ~16194，非匹配键）' },
-    { file: 'server.js', scope: 'POST /api/collab/requests/:id/submit', ordinal: 2, literal: 'failed', anchor: '目标库密码解密失败', desc: '目标库密码解密失败（~16261）' },
-    { file: 'server.js', scope: 'POST /api/collab/requests/:id/submit', ordinal: 3, literal: 'failed', anchor: 'sanitizeSqlError(`连接业务库失败', desc: '目标库连接失败（~16288）' },
-    { file: 'server.js', scope: 'POST /api/collab/requests/:id/submit', ordinal: 4, literal: 'failed', anchor: '撞墙附件保留', desc: 'SMOKE_TEST_FAILED（smoke test 未通过，~16350）' },
-    { file: 'server.js', scope: 'POST /api/collab/requests/:id/submit', ordinal: 5, literal: 'failed', anchor: '提交失败: ', desc: 'activateNewVersion 未知异常兜底（~16523）' },
-    { file: 'server.js', scope: 'POST /api/collab/requests/:id/submit-export', ordinal: 1, literal: 'admin_closed', anchor: 'export_summary', desc: 'exporter 提交 → DONE（未走 smoke，~18678）' },
-    { file: 'server.js', scope: 'POST /api/collab/requests/:id/bypass', ordinal: 1, literal: 'bypassed', anchor: 'bypass_by_name', desc: 'admin 旁路放行（~19170）' },
+    // #196 J2：9 个路由写点在工厂内，启动恢复仍归入口的 listen。
+    { file: 'routes/data-collab/index.js', scope: 'POST /api/collab/requests/:id/submit', ordinal: 1, literal: 'queued', anchor: 'CONCURRENT_PRE_UPDATE', desc: '前置 UPDATE → SUBMITTED + 排队（提示行号 ~16194，非匹配键）' },
+    { file: 'routes/data-collab/index.js', scope: 'POST /api/collab/requests/:id/submit', ordinal: 2, literal: 'failed', anchor: '目标库密码解密失败', desc: '目标库密码解密失败（~16261）' },
+    { file: 'routes/data-collab/index.js', scope: 'POST /api/collab/requests/:id/submit', ordinal: 3, literal: 'failed', anchor: 'sanitizeSqlError(`连接业务库失败', desc: '目标库连接失败（~16288）' },
+    { file: 'routes/data-collab/index.js', scope: 'POST /api/collab/requests/:id/submit', ordinal: 4, literal: 'failed', anchor: '撞墙附件保留', desc: 'SMOKE_TEST_FAILED（smoke test 未通过，~16350）' },
+    { file: 'routes/data-collab/index.js', scope: 'POST /api/collab/requests/:id/submit', ordinal: 5, literal: 'failed', anchor: '提交失败: ', desc: 'activateNewVersion 未知异常兜底（~16523）' },
+    { file: 'routes/data-collab/index.js', scope: 'POST /api/collab/requests/:id/submit-export', ordinal: 1, literal: 'admin_closed', anchor: 'export_summary', desc: 'exporter 提交 → DONE（未走 smoke，~18678）' },
+    { file: 'routes/data-collab/index.js', scope: 'POST /api/collab/requests/:id/bypass', ordinal: 1, literal: 'bypassed', anchor: 'bypass_by_name', desc: 'admin 旁路放行（~19170）' },
     // R2 返工加长了本站点周边注释，原 anchor 'sql_validation_error = NULL' 与写入点行距超出
     // ±15 行窗口——改用离写入点更近的非注释代码文本（if 判断本身）作 anchor。
-    { file: 'server.js', scope: 'POST /api/collab/requests/:id/admin-fix', ordinal: 1, literal: null, anchor: "sql_validation_status !== 'external_skipped'", desc: '清空（allowNull，setClauses.push，external_skipped 时跳过）' },
-    { file: 'server.js', scope: 'POST /api/collab/requests/:id/admin-submit-on-behalf', ordinal: 1, literal: 'admin_closed', anchor: 'allowedStatesInWhere', desc: 'DONE 三元字面量分支（isDoneFix=false 时，~19989）' },
-    { file: 'server.js', scope: 'app.listen(startup)', ordinal: 1, literal: 'failed', anchor: '服务重启时校验流程被中断', desc: '启动崩溃恢复：running 超时判定为中断（~21088）' },
+    { file: 'routes/data-collab/index.js', scope: 'POST /api/collab/requests/:id/admin-fix', ordinal: 1, literal: null, anchor: "sql_validation_status !== 'external_skipped'", desc: '清空（allowNull，setClauses.push，external_skipped 时跳过）' },
+    { file: 'routes/data-collab/index.js', scope: 'POST /api/collab/requests/:id/admin-submit-on-behalf', ordinal: 1, literal: 'admin_closed', anchor: 'allowedStatesInWhere', desc: 'DONE 三元字面量分支（isDoneFix=false 时，~19989）' },
+    { file: 'routes/data-collab/schema.js', scope: 'function startupTasks', ordinal: 1, literal: 'failed', anchor: '服务重启时校验流程被中断', desc: '启动崩溃恢复：running 超时判定为中断' },
     // C2a：本站点改为按 validationMode 三元二选一（external_skip → 'external_skipped' /
     //   smoke → 'passed'）——一处写入点、多个合法值，用 literalSet 而非单值 literal 登记
     //   （见下方④判定分叉：先试单值 assert 实参解析，不行再试三元实参解析）。

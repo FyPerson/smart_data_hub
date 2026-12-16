@@ -74,9 +74,27 @@ function check(name, fn) {
   check('与脚本常量一致', () => assert.deepStrictEqual(backIds, READONLY_LEADER_IDS.map(String).sort()));
   // codex 60 L-1：抽 isReadonlyLeaderId helper 后，三入口改为调 helper（单一真相点）
   check('后端 helper isReadonlyLeaderId 定义存在', () => assert(/function isReadonlyLeaderId\s*\(/.test(serverSrc), '未找到 helper 定义'));
-  const callCount = (serverSrc.match(/isReadonlyLeaderId\s*\(/g) || []).length;
-  // 1 次定义 + 3 个写入口调用 = 至少 4 次出现
-  check('后端 3 入口均调 helper（含定义 ≥4 次出现）', () => assert(callCount >= 4, `仅 ${callCount} 处 isReadonlyLeaderId`));
+  // 名单和 helper 定义在平台。三条新路由必须各自调用同一个注入函数。
+  const { nodes } = require('./lib/collab-extract/route-source')(
+    fs.readFileSync(path.join(ROOT, 'routes', 'data-collab', 'index.js'), 'utf8'));
+  check('后端 3 入口均调 helper（含定义 ≥4 次出现）', () => {
+    assert(/const collab = createDataCollab\(\{[^}]*\bisReadonlyLeaderId\b/.test(serverSrc),'平台须注入只读领导判断函数');
+    assert(nodes.some(n=>n.declarations?.some(d=>d.init?.name==='deps' &&
+      d.id.properties?.some(p=>p.shorthand && p.key.name==='isReadonlyLeaderId'))),'工厂须取得只读领导判断函数');
+    function countCalls(node) {
+      if (!node || typeof node !== 'object') return 0;
+      let n = node.type === 'CallExpression' && node.callee.name === 'isReadonlyLeaderId' ? 1 : 0;
+      for (const child of Object.values(node)) n += countCalls(child);
+      return n;
+    }
+    for (const suffix of ['','/:id/forward-to-exporter','/:id/admin-direct-reassign']) {
+      const url = '/api/collab/requests' + suffix;
+      const route = nodes.filter(n => n.expression?.callee?.object?.name==='router' &&
+        n.expression.callee.property.name==='post' && n.expression.arguments[0]?.value===url);
+      assert.strictEqual(route.length,1,url+' 必须注册一次');
+      assert.strictEqual(countCalls(route[0]),1,url+' 应调用一次 isReadonlyLeaderId');
+    }
+  });
 
   // --- 2. 真实用户分类 ---
   console.log('\n[2] 真实用户分类（连本地业务库，需 --real-db <路径> 显式开启）');

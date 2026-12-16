@@ -1,0 +1,2140 @@
+{
+  "commit": "7cd51e561228f702ec9b124ced81a1288b1cf494",
+  "capturedAt": "2026-12-14T21:20:50.416+08:00",
+  "node": "v24.11.1",
+  "serverLF": "c40f007b805d8bf23cdefa986fdba09d129e4300284fe8279c047bbe390b86dc",
+  "serverDisk": "e7968f6e0f271c9a23c4f0a6b76a82a37135b5ced928e4113f8a1299b438aa9a",
+  "hint": "行号仅基线阅读提示；先精确匹配整行 text，再加相对 offset 并核边界 edge。接线点是同一段的附加操作，不二次占行。",
+  "segments": [
+    {
+      "stage": "J1",
+      "label": "开头库引入",
+      "kind": "原地保留",
+      "source": {
+        "file": "wbs-server/server.js",
+        "commit": "7cd51e561228f702ec9b124ced81a1288b1cf494",
+        "first": {
+          "text": "const express = require('express');",
+          "offset": 0,
+          "edge": "const express = require('express');"
+        },
+        "last": {
+          "text": "const packageJson = require('./package.json');",
+          "offset": 0,
+          "edge": "const packageJson = require('./package.json');"
+        },
+        "lineHint": [
+          1,
+          14
+        ],
+        "lfSha256": "f55f00bb11c4d795d7a6d17a5b0f1af3969e6eb60235faf6b017af2052dedad6"
+      },
+      "target": "wbs-server/server.js",
+      "where": "开头库引入",
+      "allowed": "无，原位保留",
+      "verify": "按上下文定位后逐字比较，含注释、空行与顺序",
+      "routes": [],
+      "id": "S01"
+    },
+    {
+      "stage": "J1",
+      "label": "协作与附件引入",
+      "kind": "结构适配",
+      "source": {
+        "file": "wbs-server/server.js",
+        "commit": "7cd51e561228f702ec9b124ced81a1288b1cf494",
+        "first": {
+          "text": "const dingtalkNotify = require('./utils/dingtalk-notify');",
+          "offset": 0,
+          "edge": "const dingtalkNotify = require('./utils/dingtalk-notify');"
+        },
+        "last": {
+          "text": "const SUBMIT_PASSTHRU_CODES = new Set(['EXTERNAL_SOURCE_REVOKED']);",
+          "offset": 0,
+          "edge": "const SUBMIT_PASSTHRU_CODES = new Set(['EXTERNAL_SOURCE_REVOKED']);"
+        },
+        "lineHint": [
+          15,
+          41
+        ],
+        "lfSha256": "ceb118bb114ea447289f1bdc7cebe2b3cb88a065866fa28749de193185bd8b22"
+      },
+      "target": "wbs-server/server.js",
+      "where": "文件前部",
+      "allowed": "旧声明中只收回未使用绑定，在 21 的引入之后取共享七名。J2 收回规则名、接路由工厂。J3 接 schema 工厂。Z1 收回 collabVersioning、assertSqlValidationStatus、VALIDATION_MODES、isRegisteredExternalSource、externalSourceSqlFilter 和只说明这些绑定的 C1、C2a 两行注释",
+      "verify": "核导入来源、无环、7→6、旧路径冒烟、未改其他模块",
+      "routes": [],
+      "id": "S02"
+    },
+    {
+      "stage": "J3",
+      "label": "状态区前界",
+      "kind": "原地保留",
+      "source": {
+        "file": "wbs-server/server.js",
+        "commit": "7cd51e561228f702ec9b124ced81a1288b1cf494",
+        "first": {
+          "text": "            code: 'QUICK_LOG_SCHEMA_INITIALIZING'",
+          "offset": 2,
+          "edge": "    }"
+        },
+        "last": {
+          "text": "// ── 取数质量双校验增强 schema readiness（方案 §3-§4.4 / §8b.2）────────────",
+          "offset": -1,
+          "edge": ""
+        },
+        "lineHint": [
+          323,
+          326
+        ],
+        "lfSha256": "2864f70149d80c7a79aaf5950479de71509b966d7461b29ca38a9f2347d60f89"
+      },
+      "target": "wbs-server/server.js",
+      "where": "状态区前界",
+      "allowed": "无，原位保留",
+      "verify": "按上下文定位后逐字比较，含注释、空行与顺序",
+      "routes": [],
+      "id": "S03"
+    },
+    {
+      "stage": "J3",
+      "label": "状态、七列和守门中间件",
+      "kind": "原样搬迁",
+      "source": {
+        "file": "wbs-server/server.js",
+        "commit": "7cd51e561228f702ec9b124ced81a1288b1cf494",
+        "first": {
+          "text": "// ── 取数质量双校验增强 schema readiness（方案 §3-§4.4 / §8b.2）────────────",
+          "offset": 0,
+          "edge": "// ── 取数质量双校验增强 schema readiness（方案 §3-§4.4 / §8b.2）────────────"
+        },
+        "last": {
+          "text": "// [#106 S3a] 主表初始化状态（只供 GET /api/health/ready 的 core 项读取，不被任何中间件使用）。语义：",
+          "offset": -2,
+          "edge": "}"
+        },
+        "lineHint": [
+          327,
+          357
+        ],
+        "lfSha256": "ed8518c508234910503efd7a350d211f501ea9cd76475e71942687140de04d52"
+      },
+      "target": "wbs-server/routes/data-collab/schema.js",
+      "where": "createCollabSchema 内一次，旧状态位置不留占位，路由工厂紧前创建实例",
+      "allowed": "只调整外壳、依赖解构及原处调用，保留体内原文和模板",
+      "verify": "定位目标一次，反查原段，核队列和调用顺序、单实例与状态成败",
+      "routes": [],
+      "id": "S04"
+    },
+    {
+      "stage": "J3",
+      "label": "平台 core 状态和记录函数",
+      "kind": "原地保留",
+      "source": {
+        "file": "wbs-server/server.js",
+        "commit": "7cd51e561228f702ec9b124ced81a1288b1cf494",
+        "first": {
+          "text": "// [#106 S3a] 主表初始化状态（只供 GET /api/health/ready 的 core 项读取，不被任何中间件使用）。语义：",
+          "offset": 0,
+          "edge": "// [#106 S3a] 主表初始化状态（只供 GET /api/health/ready 的 core 项读取，不被任何中间件使用）。语义："
+        },
+        "last": {
+          "text": "    recordCoreInitFailure(Object.assign(new Error(`core 结构不完整：${detail}`), { code: 'CORE_SCHEMA_INCOMPLETE' }));",
+          "offset": 1,
+          "edge": "}"
+        },
+        "lineHint": [
+          359,
+          386
+        ],
+        "lfSha256": "5ac719f4db3036fc30ba3c138acc287d4bd5beca281499367ccf4e2c5d1516ed"
+      },
+      "target": "wbs-server/server.js",
+      "where": "平台 core 状态和记录函数",
+      "allowed": "无，原位保留",
+      "verify": "按上下文定位后逐字比较，含注释、空行与顺序",
+      "routes": [],
+      "id": "S05"
+    },
+    {
+      "stage": "J3",
+      "label": "异步封装声明",
+      "kind": "原地保留",
+      "source": {
+        "file": "wbs-server/server.js",
+        "commit": "7cd51e561228f702ec9b124ced81a1288b1cf494",
+        "first": {
+          "text": "const dbRunAsync = (sql, params = []) => new Promise((resolve, reject) => {",
+          "offset": 0,
+          "edge": "const dbRunAsync = (sql, params = []) => new Promise((resolve, reject) => {"
+        },
+        "last": {
+          "text": " * 生成变更摘要",
+          "offset": -2,
+          "edge": ""
+        },
+        "lineHint": [
+          401,
+          421
+        ],
+        "lfSha256": "a3c7eb1df3647a12fc3e9e14433c74567667537fcd6788e8cdbae7ce776ebf10"
+      },
+      "target": "wbs-server/server.js",
+      "where": "异步封装声明",
+      "allowed": "无，原位保留",
+      "verify": "按上下文定位后逐字比较，含注释、空行与顺序",
+      "routes": [],
+      "id": "S06"
+    },
+    {
+      "stage": "J3",
+      "label": "打开库、initTable、数据修正顺序",
+      "kind": "原地保留",
+      "source": {
+        "file": "wbs-server/server.js",
+        "commit": "7cd51e561228f702ec9b124ced81a1288b1cf494",
+        "first": {
+          "text": "const db = new sqlite3.Database(DB_FILE, (err) => {",
+          "offset": 0,
+          "edge": "const db = new sqlite3.Database(DB_FILE, (err) => {"
+        },
+        "last": {
+          "text": "        correctionModule.initSchema();",
+          "offset": 0,
+          "edge": "        correctionModule.initSchema();"
+        },
+        "lineHint": [
+          713,
+          728
+        ],
+        "lfSha256": "c692cd89405f6d866f7aad016b37748f62cd43bc48785ae1a3ffb175ba58d19a"
+      },
+      "target": "wbs-server/server.js",
+      "where": "打开库、initTable、数据修正顺序",
+      "allowed": "无，原位保留",
+      "verify": "按上下文定位后逐字比较，含注释、空行与顺序",
+      "routes": [],
+      "id": "S07"
+    },
+    {
+      "stage": "J3",
+      "label": "排队外四表与索引",
+      "kind": "原样搬迁",
+      "source": {
+        "file": "wbs-server/server.js",
+        "commit": "7cd51e561228f702ec9b124ced81a1288b1cf494",
+        "first": {
+          "text": "    // ==================== 数据协作模块（v1.0.1 一阶段）====================",
+          "offset": 0,
+          "edge": "    // ==================== 数据协作模块（v1.0.1 一阶段）===================="
+        },
+        "last": {
+          "text": "    db.run(`CREATE INDEX IF NOT EXISTS idx_collab_logs_req ON collab_operation_logs(collab_request_id)`);",
+          "offset": 0,
+          "edge": "    db.run(`CREATE INDEX IF NOT EXISTS idx_collab_logs_req ON collab_operation_logs(collab_request_id)`);"
+        },
+        "lineHint": [
+          1733,
+          1805
+        ],
+        "lfSha256": "e32944a997360601d8969eb24ec78b582b2b2cb7c1afa8bf5ceb67be6cc5c481"
+      },
+      "target": "wbs-server/routes/data-collab/schema.js",
+      "where": "createBaseTables",
+      "allowed": "只调整外壳、依赖解构及原处调用，保留体内原文和模板",
+      "verify": "定位目标一次，反查原段，核队列和调用顺序、单实例与状态成败",
+      "routes": [],
+      "id": "S08"
+    },
+    {
+      "stage": "J3",
+      "label": "排队说明与 serialize 开口",
+      "kind": "原地保留",
+      "source": {
+        "file": "wbs-server/server.js",
+        "commit": "7cd51e561228f702ec9b124ced81a1288b1cf494",
+        "first": {
+          "text": "    db.run(`CREATE INDEX IF NOT EXISTS idx_collab_logs_req ON collab_operation_logs(collab_request_id)`);",
+          "offset": 1,
+          "edge": ""
+        },
+        "last": {
+          "text": "        const v2CollabRequestColumns = [",
+          "offset": -1,
+          "edge": "    db.serialize(() => {"
+        },
+        "lineHint": [
+          1806,
+          1813
+        ],
+        "lfSha256": "07079135c6dbd8f402ae837e46b4b44dd73538c3e3c4969a94aaa472369631ed"
+      },
+      "target": "wbs-server/server.js",
+      "where": "排队说明与 serialize 开口",
+      "allowed": "无，原位保留",
+      "verify": "按上下文定位后逐字比较，含注释、空行与顺序",
+      "routes": [],
+      "id": "S09"
+    },
+    {
+      "stage": "J3",
+      "label": "A 两表补列",
+      "kind": "原样搬迁",
+      "source": {
+        "file": "wbs-server/server.js",
+        "commit": "7cd51e561228f702ec9b124ced81a1288b1cf494",
+        "first": {
+          "text": "        const v2CollabRequestColumns = [",
+          "offset": 0,
+          "edge": "        const v2CollabRequestColumns = ["
+        },
+        "last": {
+          "text": "        safeAlterAddColumn('collab_attachments', 'status', \"TEXT DEFAULT 'active'\");",
+          "offset": 0,
+          "edge": "        safeAlterAddColumn('collab_attachments', 'status', \"TEXT DEFAULT 'active'\");"
+        },
+        "lineHint": [
+          1814,
+          1845
+        ],
+        "lfSha256": "92e8b4a92a1551880f9708f0aae34385a58108c9e037d1080c1365bd3205cca8"
+      },
+      "target": "wbs-server/routes/data-collab/schema.js",
+      "where": "alterPartA",
+      "allowed": "只调整外壳、依赖解构及原处调用，保留体内原文和模板",
+      "verify": "定位目标一次，反查原段，核队列和调用顺序、单实例与状态成败",
+      "routes": [],
+      "id": "S10"
+    },
+    {
+      "stage": "J3",
+      "label": "users 三列",
+      "kind": "原地保留",
+      "source": {
+        "file": "wbs-server/server.js",
+        "commit": "7cd51e561228f702ec9b124ced81a1288b1cf494",
+        "first": {
+          "text": "        safeAlterAddColumn('users', 'phone', 'TEXT');",
+          "offset": 0,
+          "edge": "        safeAlterAddColumn('users', 'phone', 'TEXT');"
+        },
+        "last": {
+          "text": "        safeAlterAddColumn('users', 'remark', \"TEXT NOT NULL DEFAULT ''\");",
+          "offset": 0,
+          "edge": "        safeAlterAddColumn('users', 'remark', \"TEXT NOT NULL DEFAULT ''\");"
+        },
+        "lineHint": [
+          1846,
+          1850
+        ],
+        "lfSha256": "5d3ad2bc34ffa02ba06c2f771a9ad94a9ca791a50696dc4be6ceb6ffec92a39c"
+      },
+      "target": "wbs-server/server.js",
+      "where": "users 三列",
+      "allowed": "无，原位保留",
+      "verify": "按上下文定位后逐字比较，含注释、空行与顺序",
+      "routes": [],
+      "id": "S11"
+    },
+    {
+      "stage": "J3",
+      "label": "B 版本与附件目录",
+      "kind": "原样搬迁",
+      "source": {
+        "file": "wbs-server/server.js",
+        "commit": "7cd51e561228f702ec9b124ced81a1288b1cf494",
+        "first": {
+          "text": "        safeAlterAddColumn('users', 'remark', \"TEXT NOT NULL DEFAULT ''\");",
+          "offset": 1,
+          "edge": ""
+        },
+        "last": {
+          "text": "        safeAlterAddColumn('collab_requests', 'attachment_dir', 'TEXT');",
+          "offset": 0,
+          "edge": "        safeAlterAddColumn('collab_requests', 'attachment_dir', 'TEXT');"
+        },
+        "lineHint": [
+          1851,
+          1863
+        ],
+        "lfSha256": "79f404b14191741733fe6aa3d6193f06ad143d90e0ca747e7b3a876b30ec2469"
+      },
+      "target": "wbs-server/routes/data-collab/schema.js",
+      "where": "alterPartB",
+      "allowed": "只调整外壳、依赖解构及原处调用，保留体内原文和模板",
+      "verify": "定位目标一次，反查原段，核队列和调用顺序、单实例与状态成败",
+      "routes": [],
+      "id": "S12"
+    },
+    {
+      "stage": "J3",
+      "label": "system_configs 建表及两端空行",
+      "kind": "原地保留",
+      "source": {
+        "file": "wbs-server/server.js",
+        "commit": "7cd51e561228f702ec9b124ced81a1288b1cf494",
+        "first": {
+          "text": "        safeAlterAddColumn('collab_requests', 'attachment_dir', 'TEXT');",
+          "offset": 1,
+          "edge": ""
+        },
+        "last": {
+          "text": "        db.run(`CREATE UNIQUE INDEX IF NOT EXISTS idx_collab_oa_no_unique ON collab_requests(oa_request_no) WHERE oa_request_no IS NOT NULL`);",
+          "offset": -1,
+          "edge": ""
+        },
+        "lineHint": [
+          1864,
+          1872
+        ],
+        "lfSha256": "46f61f4bed22b9bbdec5709495c6716abca48f80eaba624e037ea96b91775073"
+      },
+      "target": "wbs-server/server.js",
+      "where": "system_configs 建表及两端空行",
+      "allowed": "无，原位保留",
+      "verify": "按上下文定位后逐字比较，含注释、空行与顺序",
+      "routes": [],
+      "id": "S13"
+    },
+    {
+      "stage": "J3",
+      "label": "C 两表、列和索引",
+      "kind": "原样搬迁",
+      "source": {
+        "file": "wbs-server/server.js",
+        "commit": "7cd51e561228f702ec9b124ced81a1288b1cf494",
+        "first": {
+          "text": "        db.run(`CREATE UNIQUE INDEX IF NOT EXISTS idx_collab_oa_no_unique ON collab_requests(oa_request_no) WHERE oa_request_no IS NOT NULL`);",
+          "offset": 0,
+          "edge": "        db.run(`CREATE UNIQUE INDEX IF NOT EXISTS idx_collab_oa_no_unique ON collab_requests(oa_request_no) WHERE oa_request_no IS NOT NULL`);"
+        },
+        "last": {
+          "text": "        db.run(`CREATE INDEX IF NOT EXISTS idx_rr_request ON collab_return_record(collab_request_id)`);",
+          "offset": 0,
+          "edge": "        db.run(`CREATE INDEX IF NOT EXISTS idx_rr_request ON collab_return_record(collab_request_id)`);"
+        },
+        "lineHint": [
+          1873,
+          2103
+        ],
+        "lfSha256": "b96d2625c54fe35ccdcad6da2ad047bf3a79886053287fc07867c17b3b61ec63"
+      },
+      "target": "wbs-server/routes/data-collab/schema.js",
+      "where": "alterPartC",
+      "allowed": "只调整外壳、依赖解构及原处调用，保留体内原文和模板",
+      "verify": "定位目标一次，反查原段，核队列和调用顺序、单实例与状态成败",
+      "routes": [],
+      "id": "S14"
+    },
+    {
+      "stage": "J3",
+      "label": "健康检查位置",
+      "kind": "原地保留",
+      "source": {
+        "file": "wbs-server/server.js",
+        "commit": "7cd51e561228f702ec9b124ced81a1288b1cf494",
+        "first": {
+          "text": "        db.run(`CREATE INDEX IF NOT EXISTS idx_rr_request ON collab_return_record(collab_request_id)`);",
+          "offset": 1,
+          "edge": ""
+        },
+        "last": {
+          "text": "        // 健康检查放在 serialize 末尾，确保所有 ALTER/INDEX 都已串行执行完",
+          "offset": 0,
+          "edge": "        // 健康检查放在 serialize 末尾，确保所有 ALTER/INDEX 都已串行执行完"
+        },
+        "lineHint": [
+          2104,
+          2105
+        ],
+        "lfSha256": "435b7b5be7c7af8458f4bd1ca337939839f9f814d4c95d7b4713ce3a2aa83ba8"
+      },
+      "target": "wbs-server/server.js",
+      "where": "健康检查位置",
+      "allowed": "无，原位保留",
+      "verify": "按上下文定位后逐字比较，含注释、空行与顺序",
+      "routes": [],
+      "id": "S15"
+    },
+    {
+      "stage": "J3",
+      "label": "健康检查调用",
+      "kind": "结构适配",
+      "source": {
+        "file": "wbs-server/server.js",
+        "commit": "7cd51e561228f702ec9b124ced81a1288b1cf494",
+        "first": {
+          "text": "        verifyV2CollabSchema();",
+          "offset": 0,
+          "edge": "        verifyV2CollabSchema();"
+        },
+        "last": {
+          "text": "        verifyV2CollabSchema();",
+          "offset": 0,
+          "edge": "        verifyV2CollabSchema();"
+        },
+        "lineHint": [
+          2106,
+          2106
+        ],
+        "lfSha256": "664f0e22aec97c30de30a5469d8a42921ff3085b174909e4a12523d6b985dbf2"
+      },
+      "target": "wbs-server/server.js",
+      "where": "serialize 内 C 后",
+      "allowed": "仅改为 collabSchema.verify()",
+      "verify": "后接 SELECT 1，检查与加列同一串行窗口",
+      "routes": [],
+      "id": "S16"
+    },
+    {
+      "stage": "J3",
+      "label": "尾部查询、回调入口与 core 赋值",
+      "kind": "原地保留",
+      "source": {
+        "file": "wbs-server/server.js",
+        "commit": "7cd51e561228f702ec9b124ced81a1288b1cf494",
+        "first": {
+          "text": "        // ⭐ v1.80.1 hotfix：取数质量双校验迁移必须在 serialize 队列消耗完之后触发，",
+          "offset": 0,
+          "edge": "        // ⭐ v1.80.1 hotfix：取数质量双校验迁移必须在 serialize 队列消耗完之后触发，"
+        },
+        "last": {
+          "text": "            else if (CORE_INIT_STATE.error === null) CORE_INIT_STATE.ready = true;",
+          "offset": 0,
+          "edge": "            else if (CORE_INIT_STATE.error === null) CORE_INIT_STATE.ready = true;"
+        },
+        "lineHint": [
+          2107,
+          2117
+        ],
+        "lfSha256": "00d4029e125315f952ab7d26bf8a01da4bc04433e80cf2e844942dc912a8e172"
+      },
+      "target": "wbs-server/server.js",
+      "where": "尾部查询、回调入口与 core 赋值",
+      "allowed": "无，原位保留",
+      "verify": "按上下文定位后逐字比较，含注释、空行与顺序",
+      "routes": [],
+      "id": "S17"
+    },
+    {
+      "stage": "J3",
+      "label": "迁移触发含整个 catch",
+      "kind": "原样搬迁",
+      "source": {
+        "file": "wbs-server/server.js",
+        "commit": "7cd51e561228f702ec9b124ced81a1288b1cf494",
+        "first": {
+          "text": "            runCollabQualityDualCheckMigration().catch((e) => {",
+          "offset": 0,
+          "edge": "            runCollabQualityDualCheckMigration().catch((e) => {"
+        },
+        "last": {
+          "text": "                logger.error(`[取数质量双校验] 🚫 迁移异常：${e && e.message}`);",
+          "offset": 1,
+          "edge": "            });"
+        },
+        "lineHint": [
+          2118,
+          2122
+        ],
+        "lfSha256": "a2325cd2afb6540d17bb0c0ca87f0f460553913d5824c71809c1f0843bf7895c"
+      },
+      "target": "wbs-server/routes/data-collab/schema.js",
+      "where": "runDualCheckMigration 包装，原处同一尾回调内触发",
+      "allowed": "只调整外壳、依赖解构及原处调用，保留体内原文和模板",
+      "verify": "定位目标一次，反查原段，核队列和调用顺序、单实例与状态成败",
+      "routes": [],
+      "id": "S18"
+    },
+    {
+      "stage": "J3",
+      "label": "尾回调及外壳闭合",
+      "kind": "原地保留",
+      "source": {
+        "file": "wbs-server/server.js",
+        "commit": "7cd51e561228f702ec9b124ced81a1288b1cf494",
+        "first": {
+          "text": "                logger.error(`[取数质量双校验] 🚫 迁移异常：${e && e.message}`);",
+          "offset": 2,
+          "edge": "        });"
+        },
+        "last": {
+          "text": "// ── 取数质量双校验抽样验证非法值（codex Commit A 审 medium-2 兜底）─────────",
+          "offset": -3,
+          "edge": "}"
+        },
+        "lineHint": [
+          2123,
+          2126
+        ],
+        "lfSha256": "ab12804241d1385067aedd2160329c4651a8998120af9ac09bbac7876e56e4bf"
+      },
+      "target": "wbs-server/server.js",
+      "where": "尾回调及外壳闭合",
+      "allowed": "无，原位保留",
+      "verify": "按上下文定位后逐字比较，含注释、空行与顺序",
+      "routes": [],
+      "id": "S19"
+    },
+    {
+      "stage": "J3",
+      "label": "双校验抽样函数",
+      "kind": "原样搬迁",
+      "source": {
+        "file": "wbs-server/server.js",
+        "commit": "7cd51e561228f702ec9b124ced81a1288b1cf494",
+        "first": {
+          "text": "// ── 取数质量双校验抽样验证非法值（codex Commit A 审 medium-2 兜底）─────────",
+          "offset": 0,
+          "edge": "// ── 取数质量双校验抽样验证非法值（codex Commit A 审 medium-2 兜底）─────────"
+        },
+        "last": {
+          "text": "// ── 取数质量双校验增强 迁移（方案 §8b.2）─────────────────────────────────",
+          "offset": -1,
+          "edge": ""
+        },
+        "lineHint": [
+          2129,
+          2169
+        ],
+        "lfSha256": "e7d86ce691c4318abeed9cc07703e9d8834aea0e77a16b9d3cc5b727d6423315"
+      },
+      "target": "wbs-server/routes/data-collab/schema.js",
+      "where": "私有 detectIllegalDualCheckValues",
+      "allowed": "只调整外壳、依赖解构及原处调用，保留体内原文和模板",
+      "verify": "定位目标一次，反查原段，核队列和调用顺序、单实例与状态成败",
+      "routes": [],
+      "id": "S20"
+    },
+    {
+      "stage": "J3",
+      "label": "双校验迁移",
+      "kind": "原样搬迁",
+      "source": {
+        "file": "wbs-server/server.js",
+        "commit": "7cd51e561228f702ec9b124ced81a1288b1cf494",
+        "first": {
+          "text": "// ── 取数质量双校验增强 迁移（方案 §8b.2）─────────────────────────────────",
+          "offset": 0,
+          "edge": "// ── 取数质量双校验增强 迁移（方案 §8b.2）─────────────────────────────────"
+        },
+        "last": {
+          "text": "// v2.0 schema 启动后健康检查（codex 六审 M-6 配套）",
+          "offset": -1,
+          "edge": ""
+        },
+        "lineHint": [
+          2170,
+          2318
+        ],
+        "lfSha256": "7059a02ce31d01413f387606b0f8d7b07bd2fd7000647c4e6f94addad4ae19de"
+      },
+      "target": "wbs-server/routes/data-collab/schema.js",
+      "where": "私有 runCollabQualityDualCheckMigration",
+      "allowed": "只调整外壳、依赖解构及原处调用，保留体内原文和模板",
+      "verify": "定位目标一次，反查原段，核队列和调用顺序、单实例与状态成败",
+      "routes": [],
+      "id": "S21"
+    },
+    {
+      "stage": "J3",
+      "label": "健康检查",
+      "kind": "原样搬迁",
+      "source": {
+        "file": "wbs-server/server.js",
+        "commit": "7cd51e561228f702ec9b124ced81a1288b1cf494",
+        "first": {
+          "text": "// v2.0 schema 启动后健康检查（codex 六审 M-6 配套）",
+          "offset": 0,
+          "edge": "// v2.0 schema 启动后健康检查（codex 六审 M-6 配套）"
+        },
+        "last": {
+          "text": "// v2.0 ALTER TABLE 辅助函数（codex 六审 M-6：D1 的 () => {} 空回调会吞错）",
+          "offset": -2,
+          "edge": "}"
+        },
+        "lineHint": [
+          2319,
+          2476
+        ],
+        "lfSha256": "fc4c05f6446b78163d7d3dbe7f7a90e163641562d0f4d6d36479e9edb93e9ef3"
+      },
+      "target": "wbs-server/routes/data-collab/schema.js",
+      "where": "verifyV2CollabSchema，经 verify 别名调用",
+      "allowed": "只调整外壳、依赖解构及原处调用，保留体内原文和模板",
+      "verify": "定位目标一次，反查原段，核队列和调用顺序、单实例与状态成败",
+      "routes": [],
+      "id": "S22"
+    },
+    {
+      "stage": "J3",
+      "label": "safeAlterAddColumn 仍绑定原连接",
+      "kind": "原地保留",
+      "source": {
+        "file": "wbs-server/server.js",
+        "commit": "7cd51e561228f702ec9b124ced81a1288b1cf494",
+        "first": {
+          "text": "// v2.0 ALTER TABLE 辅助函数（codex 六审 M-6：D1 的 () => {} 空回调会吞错）",
+          "offset": 0,
+          "edge": "// v2.0 ALTER TABLE 辅助函数（codex 六审 M-6：D1 的 () => {} 空回调会吞错）"
+        },
+        "last": {
+          "text": "        recordCoreInitFailure(err);   // [#106 S3a] 只记日志后继续的失败，同时汇入 core 就绪状态（行为不变）",
+          "offset": 2,
+          "edge": "}"
+        },
+        "lineHint": [
+          2478,
+          2491
+        ],
+        "lfSha256": "61c8332500e477de89fc0e61a6b80962ca891d79ba4ca154001da3cf488d98f1"
+      },
+      "target": "wbs-server/server.js",
+      "where": "safeAlterAddColumn 仍绑定原连接",
+      "allowed": "无，原位保留",
+      "verify": "按上下文定位后逐字比较，含注释、空行与顺序",
+      "routes": [],
+      "id": "S23"
+    },
+    {
+      "stage": "J3",
+      "label": "就绪报告与 core",
+      "kind": "原地保留",
+      "source": {
+        "file": "wbs-server/server.js",
+        "commit": "7cd51e561228f702ec9b124ced81a1288b1cf494",
+        "first": {
+          "text": "const healthReady = require('./utils/health-ready');",
+          "offset": 0,
+          "edge": "const healthReady = require('./utils/health-ready');"
+        },
+        "last": {
+          "text": "            quick_log: () => healthReady.summarizeState(QUICK_LOG_SCHEMA_STATE),",
+          "offset": 0,
+          "edge": "            quick_log: () => healthReady.summarizeState(QUICK_LOG_SCHEMA_STATE),"
+        },
+        "lineHint": [
+          4084,
+          4095
+        ],
+        "lfSha256": "8f3c63f661d8b95875699cb1c7bc3aef1011c20fe7de09c56b791e885a2bf00b"
+      },
+      "target": "wbs-server/server.js",
+      "where": "就绪报告与 core",
+      "allowed": "无，原位保留",
+      "verify": "按上下文定位后逐字比较，含注释、空行与顺序",
+      "routes": [],
+      "id": "S24"
+    },
+    {
+      "stage": "J3",
+      "label": "就绪输出",
+      "kind": "结构适配",
+      "source": {
+        "file": "wbs-server/server.js",
+        "commit": "7cd51e561228f702ec9b124ced81a1288b1cf494",
+        "first": {
+          "text": "            collab_dualcheck: () => healthReady.summarizeState(COLLAB_QUALITY_DUALCHECK_SCHEMA_STATE),",
+          "offset": 0,
+          "edge": "            collab_dualcheck: () => healthReady.summarizeState(COLLAB_QUALITY_DUALCHECK_SCHEMA_STATE),"
+        },
+        "last": {
+          "text": "            collab_dualcheck: () => healthReady.summarizeState(COLLAB_QUALITY_DUALCHECK_SCHEMA_STATE),",
+          "offset": 0,
+          "edge": "            collab_dualcheck: () => healthReady.summarizeState(COLLAB_QUALITY_DUALCHECK_SCHEMA_STATE),"
+        },
+        "lineHint": [
+          4096,
+          4096
+        ],
+        "lfSha256": "386668c972e2434d57721df362e431fd998b3d7fe7bd3f7b7dd7b10113a51564"
+      },
+      "target": "wbs-server/server.js",
+      "where": "healthReady 的 collab_dualcheck",
+      "allowed": "仅改为读取该实例 getReadiness()，仍只 summarizeState 一次",
+      "verify": "成功和失败时接口与提交闸门一致，模块名不变",
+      "routes": [],
+      "id": "S25"
+    },
+    {
+      "stage": "J1",
+      "label": "共享引用 COLLAB_REQUESTER_DEPTS",
+      "kind": "原地保留",
+      "source": {
+        "file": "wbs-server/server.js",
+        "commit": "7cd51e561228f702ec9b124ced81a1288b1cf494",
+        "first": {
+          "text": "        if (!requester_dept || !COLLAB_REQUESTER_DEPTS.includes(requester_dept)) return res.status(400).json({ error: '无效或缺失的业务方部门' });",
+          "offset": 0,
+          "edge": "        if (!requester_dept || !COLLAB_REQUESTER_DEPTS.includes(requester_dept)) return res.status(400).json({ error: '无效或缺失的业务方部门' });"
+        },
+        "last": {
+          "text": "        if (!requester_dept || !COLLAB_REQUESTER_DEPTS.includes(requester_dept)) return res.status(400).json({ error: '无效或缺失的业务方部门' });",
+          "offset": 0,
+          "edge": "        if (!requester_dept || !COLLAB_REQUESTER_DEPTS.includes(requester_dept)) return res.status(400).json({ error: '无效或缺失的业务方部门' });"
+        },
+        "lineHint": [
+          7717,
+          7717
+        ],
+        "lfSha256": "0caf03d0f07e405a4d8208bc321e010b1186ae0333a52b8f0fda1ab055f71ab8"
+      },
+      "target": "wbs-server/server.js",
+      "where": "共享引用 COLLAB_REQUESTER_DEPTS",
+      "allowed": "无，原位保留",
+      "verify": "按上下文定位后逐字比较，含注释、空行与顺序",
+      "routes": [],
+      "id": "S26"
+    },
+    {
+      "stage": "J1",
+      "label": "共享引用 COLLAB_REQUESTER_DEPTS",
+      "kind": "原地保留",
+      "source": {
+        "file": "wbs-server/server.js",
+        "commit": "7cd51e561228f702ec9b124ced81a1288b1cf494",
+        "first": {
+          "text": "    if (requester_dept !== undefined) { if (!COLLAB_REQUESTER_DEPTS.includes(requester_dept)) return res.status(400).json({ error: '无效的业务方部门' }); pushField('requester_dept = ?', requester_dept, '业务方部门'); }",
+          "offset": 0,
+          "edge": "    if (requester_dept !== undefined) { if (!COLLAB_REQUESTER_DEPTS.includes(requester_dept)) return res.status(400).json({ error: '无效的业务方部门' }); pushField('requester_dept = ?', requester_dept, '业务方部门'); }"
+        },
+        "last": {
+          "text": "    if (requester_dept !== undefined) { if (!COLLAB_REQUESTER_DEPTS.includes(requester_dept)) return res.status(400).json({ error: '无效的业务方部门' }); pushField('requester_dept = ?', requester_dept, '业务方部门'); }",
+          "offset": 0,
+          "edge": "    if (requester_dept !== undefined) { if (!COLLAB_REQUESTER_DEPTS.includes(requester_dept)) return res.status(400).json({ error: '无效的业务方部门' }); pushField('requester_dept = ?', requester_dept, '业务方部门'); }"
+        },
+        "lineHint": [
+          7873,
+          7873
+        ],
+        "lfSha256": "ba55d644c4344c36deed317b86658238cd0fcd9f98d72aa262ae29ebb2a56d12"
+      },
+      "target": "wbs-server/server.js",
+      "where": "共享引用 COLLAB_REQUESTER_DEPTS",
+      "allowed": "无，原位保留",
+      "verify": "按上下文定位后逐字比较，含注释、空行与顺序",
+      "routes": [],
+      "id": "S27"
+    },
+    {
+      "stage": "J1",
+      "label": "共享引用 COLLAB_CHAT_ADMIN_ID、addRealChatMember",
+      "kind": "原地保留",
+      "source": {
+        "file": "wbs-server/server.js",
+        "commit": "7cd51e561228f702ec9b124ced81a1288b1cf494",
+        "first": {
+          "text": "        addRealChatMember(memberUserIds, issue.assigned_to);",
+          "offset": -1,
+          "edge": "        addRealChatMember(memberUserIds, COLLAB_CHAT_ADMIN_ID);"
+        },
+        "last": {
+          "text": "        addRealChatMember(memberUserIds, issue.assigned_to);",
+          "offset": -1,
+          "edge": "        addRealChatMember(memberUserIds, COLLAB_CHAT_ADMIN_ID);"
+        },
+        "lineHint": [
+          8853,
+          8853
+        ],
+        "lfSha256": "91902b797d7858d56910a82c85a6eaa031f23924a5afcc1bedefb7b8e7856bea"
+      },
+      "target": "wbs-server/server.js",
+      "where": "共享引用 COLLAB_CHAT_ADMIN_ID、addRealChatMember",
+      "allowed": "无，原位保留",
+      "verify": "按上下文定位后逐字比较，含注释、空行与顺序",
+      "routes": [],
+      "id": "S28"
+    },
+    {
+      "stage": "J1",
+      "label": "共享引用 addRealChatMember",
+      "kind": "原地保留",
+      "source": {
+        "file": "wbs-server/server.js",
+        "commit": "7cd51e561228f702ec9b124ced81a1288b1cf494",
+        "first": {
+          "text": "        addRealChatMember(memberUserIds, issue.assigned_to);",
+          "offset": 0,
+          "edge": "        addRealChatMember(memberUserIds, issue.assigned_to);"
+        },
+        "last": {
+          "text": "        addRealChatMember(memberUserIds, issue.assigned_to);",
+          "offset": 0,
+          "edge": "        addRealChatMember(memberUserIds, issue.assigned_to);"
+        },
+        "lineHint": [
+          8854,
+          8854
+        ],
+        "lfSha256": "469e80cc64799cfc37c06b4be182c899209e7aa0f1e5c7e0b8738a6dcbc048df"
+      },
+      "target": "wbs-server/server.js",
+      "where": "共享引用 addRealChatMember",
+      "allowed": "无，原位保留",
+      "verify": "按上下文定位后逐字比较，含注释、空行与顺序",
+      "routes": [],
+      "id": "S29"
+    },
+    {
+      "stage": "J1",
+      "label": "共享引用 addRealChatMember",
+      "kind": "原地保留",
+      "source": {
+        "file": "wbs-server/server.js",
+        "commit": "7cd51e561228f702ec9b124ced81a1288b1cf494",
+        "first": {
+          "text": "        addRealChatMember(memberUserIds, issue.assigned_to);",
+          "offset": 1,
+          "edge": "        addRealChatMember(memberUserIds, userId);"
+        },
+        "last": {
+          "text": "        addRealChatMember(memberUserIds, issue.assigned_to);",
+          "offset": 1,
+          "edge": "        addRealChatMember(memberUserIds, userId);"
+        },
+        "lineHint": [
+          8855,
+          8855
+        ],
+        "lfSha256": "6810dfce8772e76aa3c4468d991ae4130bfbbe44f72f442f3e402a0473e79b3f"
+      },
+      "target": "wbs-server/server.js",
+      "where": "共享引用 addRealChatMember",
+      "allowed": "无，原位保留",
+      "verify": "按上下文定位后逐字比较，含注释、空行与顺序",
+      "routes": [],
+      "id": "S30"
+    },
+    {
+      "stage": "J1",
+      "label": "共享引用 maskPhone",
+      "kind": "原地保留",
+      "source": {
+        "file": "wbs-server/server.js",
+        "commit": "7cd51e561228f702ec9b124ced81a1288b1cf494",
+        "first": {
+          "text": "                logger.warn(`[issue-create-chat] 需求 #${id} requester_phone 格式非法（${maskPhone(requesterPhoneNormalized)}），跳过反查降级`);",
+          "offset": 0,
+          "edge": "                logger.warn(`[issue-create-chat] 需求 #${id} requester_phone 格式非法（${maskPhone(requesterPhoneNormalized)}），跳过反查降级`);"
+        },
+        "last": {
+          "text": "                logger.warn(`[issue-create-chat] 需求 #${id} requester_phone 格式非法（${maskPhone(requesterPhoneNormalized)}），跳过反查降级`);",
+          "offset": 0,
+          "edge": "                logger.warn(`[issue-create-chat] 需求 #${id} requester_phone 格式非法（${maskPhone(requesterPhoneNormalized)}），跳过反查降级`);"
+        },
+        "lineHint": [
+          8888,
+          8888
+        ],
+        "lfSha256": "a96bc8965294b3c3024ba43e2fe1bd648f0cd5616fd3bf9c358347d7dfe80bc8"
+      },
+      "target": "wbs-server/server.js",
+      "where": "共享引用 maskPhone",
+      "allowed": "无，原位保留",
+      "verify": "按上下文定位后逐字比较，含注释、空行与顺序",
+      "routes": [],
+      "id": "S31"
+    },
+    {
+      "stage": "J1",
+      "label": "共享引用 maskPhone",
+      "kind": "原地保留",
+      "source": {
+        "file": "wbs-server/server.js",
+        "commit": "7cd51e561228f702ec9b124ced81a1288b1cf494",
+        "first": {
+          "text": "                        logger.info(`[issue-create-chat] 需求 #${id} 业务方手机号 ${maskPhone(requesterPhoneNormalized)} 反查命中 dingtalk_user_id=${requesterDingUid}`);",
+          "offset": 0,
+          "edge": "                        logger.info(`[issue-create-chat] 需求 #${id} 业务方手机号 ${maskPhone(requesterPhoneNormalized)} 反查命中 dingtalk_user_id=${requesterDingUid}`);"
+        },
+        "last": {
+          "text": "                        logger.info(`[issue-create-chat] 需求 #${id} 业务方手机号 ${maskPhone(requesterPhoneNormalized)} 反查命中 dingtalk_user_id=${requesterDingUid}`);",
+          "offset": 0,
+          "edge": "                        logger.info(`[issue-create-chat] 需求 #${id} 业务方手机号 ${maskPhone(requesterPhoneNormalized)} 反查命中 dingtalk_user_id=${requesterDingUid}`);"
+        },
+        "lineHint": [
+          8895,
+          8895
+        ],
+        "lfSha256": "c7a98652d29bd4530678da12f92dfe622e0119e12f4d5247aa5f8f798b39d4c5"
+      },
+      "target": "wbs-server/server.js",
+      "where": "共享引用 maskPhone",
+      "allowed": "无，原位保留",
+      "verify": "按上下文定位后逐字比较，含注释、空行与顺序",
+      "routes": [],
+      "id": "S32"
+    },
+    {
+      "stage": "J1",
+      "label": "共享引用 maskPhone",
+      "kind": "原地保留",
+      "source": {
+        "file": "wbs-server/server.js",
+        "commit": "7cd51e561228f702ec9b124ced81a1288b1cf494",
+        "first": {
+          "text": "                    logger.warn(`[issue-create-chat] 需求 #${id} 业务方手机号 ${maskPhone(requesterPhoneNormalized)} 反查失败：errcode=${cls.errcode} reason=${cls.reason}，降级走现有成员`);",
+          "offset": 0,
+          "edge": "                    logger.warn(`[issue-create-chat] 需求 #${id} 业务方手机号 ${maskPhone(requesterPhoneNormalized)} 反查失败：errcode=${cls.errcode} reason=${cls.reason}，降级走现有成员`);"
+        },
+        "last": {
+          "text": "                    logger.warn(`[issue-create-chat] 需求 #${id} 业务方手机号 ${maskPhone(requesterPhoneNormalized)} 反查失败：errcode=${cls.errcode} reason=${cls.reason}，降级走现有成员`);",
+          "offset": 0,
+          "edge": "                    logger.warn(`[issue-create-chat] 需求 #${id} 业务方手机号 ${maskPhone(requesterPhoneNormalized)} 反查失败：errcode=${cls.errcode} reason=${cls.reason}，降级走现有成员`);"
+        },
+        "lineHint": [
+          8901,
+          8901
+        ],
+        "lfSha256": "5a7e33430faacb97b23c5b927d222aff409804cfa82a34fdf83ef7ec9f80840e"
+      },
+      "target": "wbs-server/server.js",
+      "where": "共享引用 maskPhone",
+      "allowed": "无，原位保留",
+      "verify": "按上下文定位后逐字比较，含注释、空行与顺序",
+      "routes": [],
+      "id": "S33"
+    },
+    {
+      "stage": "J1",
+      "label": "共享引用 COLLAB_CHAT_ADMIN_ID",
+      "kind": "原地保留",
+      "source": {
+        "file": "wbs-server/server.js",
+        "commit": "7cd51e561228f702ec9b124ced81a1288b1cf494",
+        "first": {
+          "text": "        // 群主固定示例用户A（COLLAB_CHAT_ADMIN_ID）——对齐 collab v1.71.2，便于统一收口解散",
+          "offset": 1,
+          "edge": "        const owner = dingUserIds.find(u => u.userId === COLLAB_CHAT_ADMIN_ID);"
+        },
+        "last": {
+          "text": "        // 群主固定示例用户A（COLLAB_CHAT_ADMIN_ID）——对齐 collab v1.71.2，便于统一收口解散",
+          "offset": 1,
+          "edge": "        const owner = dingUserIds.find(u => u.userId === COLLAB_CHAT_ADMIN_ID);"
+        },
+        "lineHint": [
+          8978,
+          8978
+        ],
+        "lfSha256": "cbc8cc4d2c15f55fa2aaaf0a2d0c4539e2c8eb4148b14678f7f322c467db36a1"
+      },
+      "target": "wbs-server/server.js",
+      "where": "共享引用 COLLAB_CHAT_ADMIN_ID",
+      "allowed": "无，原位保留",
+      "verify": "按上下文定位后逐字比较，含注释、空行与顺序",
+      "routes": [],
+      "id": "S34"
+    },
+    {
+      "stage": "J1",
+      "label": "共享引用 COLLAB_REQUESTER_DEPTS",
+      "kind": "原地保留",
+      "source": {
+        "file": "wbs-server/server.js",
+        "commit": "7cd51e561228f702ec9b124ced81a1288b1cf494",
+        "first": {
+          "text": "function issueLiteDeptWhitelist() { return COLLAB_REQUESTER_DEPTS.filter(d => d !== '系统自动'); }",
+          "offset": 0,
+          "edge": "function issueLiteDeptWhitelist() { return COLLAB_REQUESTER_DEPTS.filter(d => d !== '系统自动'); }"
+        },
+        "last": {
+          "text": "function issueLiteDeptWhitelist() { return COLLAB_REQUESTER_DEPTS.filter(d => d !== '系统自动'); }",
+          "offset": 0,
+          "edge": "function issueLiteDeptWhitelist() { return COLLAB_REQUESTER_DEPTS.filter(d => d !== '系统自动'); }"
+        },
+        "lineHint": [
+          9347,
+          9347
+        ],
+        "lfSha256": "40a573027490baff5056507405a8be6e2763b1977049b7b2477a749fff2303fd"
+      },
+      "target": "wbs-server/server.js",
+      "where": "共享引用 COLLAB_REQUESTER_DEPTS",
+      "allowed": "无，原位保留",
+      "verify": "按上下文定位后逐字比较，含注释、空行与顺序",
+      "routes": [],
+      "id": "S35"
+    },
+    {
+      "stage": "J1",
+      "label": "共享引用 addRealChatMember",
+      "kind": "原地保留",
+      "source": {
+        "file": "wbs-server/server.js",
+        "commit": "7cd51e561228f702ec9b124ced81a1288b1cf494",
+        "first": {
+          "text": "        addRealChatMember(memberSet, identities.developerId);",
+          "offset": 0,
+          "edge": "        addRealChatMember(memberSet, identities.developerId);"
+        },
+        "last": {
+          "text": "        addRealChatMember(memberSet, identities.developerId);",
+          "offset": 0,
+          "edge": "        addRealChatMember(memberSet, identities.developerId);"
+        },
+        "lineHint": [
+          10085,
+          10085
+        ],
+        "lfSha256": "28a5e341cabca29faae4b59d1b1de0dc568b44f831e30a7e62a03298df452e10"
+      },
+      "target": "wbs-server/server.js",
+      "where": "共享引用 addRealChatMember",
+      "allowed": "无，原位保留",
+      "verify": "按上下文定位后逐字比较，含注释、空行与顺序",
+      "routes": [],
+      "id": "S36"
+    },
+    {
+      "stage": "J1",
+      "label": "共享引用 addRealChatMember",
+      "kind": "原地保留",
+      "source": {
+        "file": "wbs-server/server.js",
+        "commit": "7cd51e561228f702ec9b124ced81a1288b1cf494",
+        "first": {
+          "text": "        addRealChatMember(memberSet, identities.chatOwnerId);",
+          "offset": 0,
+          "edge": "        addRealChatMember(memberSet, identities.chatOwnerId);"
+        },
+        "last": {
+          "text": "        addRealChatMember(memberSet, identities.chatOwnerId);",
+          "offset": 0,
+          "edge": "        addRealChatMember(memberSet, identities.chatOwnerId);"
+        },
+        "lineHint": [
+          10086,
+          10086
+        ],
+        "lfSha256": "0a4cb1e225de9049504066fdbc8203bfddfa377bdb2fdce3a67ca0ff7e979703"
+      },
+      "target": "wbs-server/server.js",
+      "where": "共享引用 addRealChatMember",
+      "allowed": "无，原位保留",
+      "verify": "按上下文定位后逐字比较，含注释、空行与顺序",
+      "routes": [],
+      "id": "S37"
+    },
+    {
+      "stage": "J1",
+      "label": "协作横幅",
+      "kind": "原样搬迁",
+      "source": {
+        "file": "wbs-server/server.js",
+        "commit": "7cd51e561228f702ec9b124ced81a1288b1cf494",
+        "first": {
+          "text": "// 数据协作模块 API（v1.0.1 一阶段）",
+          "offset": 0,
+          "edge": "// 数据协作模块 API（v1.0.1 一阶段）"
+        },
+        "last": {
+          "text": "// 部门枚举（与前端常量同步，校验入参合法性）",
+          "offset": -1,
+          "edge": ""
+        },
+        "lineHint": [
+          10166,
+          10169
+        ],
+        "lfSha256": "9ef2e01f19fdbc6f16dcae630144256f3fc9c817f2fb98e758beee0ef8220abd"
+      },
+      "target": "wbs-server/routes/data-collab/index.js",
+      "where": "createDataCollab 内",
+      "allowed": "不改体内原文，允许依赖解构、模块自己引入和工厂外壳",
+      "verify": "J1 目标逐字逆比且旧段保留；J2 删旧段。路由表按挂载展开，核两个路由器与错误标记",
+      "routes": [],
+      "id": "S38",
+      "removeAt": "J2"
+    },
+    {
+      "stage": "J1",
+      "label": "部门",
+      "kind": "原样搬迁",
+      "source": {
+        "file": "wbs-server/server.js",
+        "commit": "7cd51e561228f702ec9b124ced81a1288b1cf494",
+        "first": {
+          "text": "// 部门枚举（与前端常量同步，校验入参合法性）",
+          "offset": 0,
+          "edge": "// 部门枚举（与前端常量同步，校验入参合法性）"
+        },
+        "last": {
+          "text": "// 需求类型枚举",
+          "offset": -1,
+          "edge": ""
+        },
+        "lineHint": [
+          10170,
+          10182
+        ],
+        "lfSha256": "3121ee273ebb423ae36181131359391d41f8f4d81daf6e1b32a3651820c0942c"
+      },
+      "target": "wbs-server/utils/collab-shared.js",
+      "where": "共享文件原顺序",
+      "allowed": "声明及注释原样，模块引入 path 与 attachment-archive",
+      "verify": "共享仅一份，原处删声明，J1 旧路径共用，J2 收回临时规则名，三份白名单逐项一致",
+      "routes": [],
+      "id": "S39"
+    },
+    {
+      "stage": "J1",
+      "label": "枚举和宽限时间",
+      "kind": "原样搬迁",
+      "source": {
+        "file": "wbs-server/server.js",
+        "commit": "7cd51e561228f702ec9b124ced81a1288b1cf494",
+        "first": {
+          "text": "// 需求类型枚举",
+          "offset": 0,
+          "edge": "// 需求类型枚举"
+        },
+        "last": {
+          "text": "const ALLOW_PAST_MINUTES = 2;",
+          "offset": 1,
+          "edge": ""
+        },
+        "lineHint": [
+          10183,
+          10201
+        ],
+        "lfSha256": "4988e92e8b13d2f91580eba1c487f0994e7f0fe756ca406cc21e0853cf0ce325"
+      },
+      "target": "wbs-server/routes/data-collab/index.js",
+      "where": "createDataCollab 内",
+      "allowed": "不改体内原文，允许依赖解构、模块自己引入和工厂外壳",
+      "verify": "J1 目标逐字逆比且旧段保留；J2 删旧段。路由表按挂载展开，核两个路由器与错误标记",
+      "routes": [],
+      "id": "S40",
+      "removeAt": "J2"
+    },
+    {
+      "stage": "J1",
+      "label": "手机号脱敏",
+      "kind": "原样搬迁",
+      "source": {
+        "file": "wbs-server/server.js",
+        "commit": "7cd51e561228f702ec9b124ced81a1288b1cf494",
+        "first": {
+          "text": "// v1.70.4 codex 30 审 #5：手机号脱敏 helper，用于日志输出避免明文进审计/服务日志",
+          "offset": 0,
+          "edge": "// v1.70.4 codex 30 审 #5：手机号脱敏 helper，用于日志输出避免明文进审计/服务日志"
+        },
+        "last": {
+          "text": "// 协作单操作日志写入辅助",
+          "offset": -1,
+          "edge": ""
+        },
+        "lineHint": [
+          10202,
+          10210
+        ],
+        "lfSha256": "615cf65b83dea1cbdde56e5c228c45ced050dcf2bd2545bdb26dd203208906b9"
+      },
+      "target": "wbs-server/utils/collab-shared.js",
+      "where": "共享文件原顺序",
+      "allowed": "声明及注释原样，模块引入 path 与 attachment-archive",
+      "verify": "共享仅一份，原处删声明，J1 旧路径共用，J2 收回临时规则名，三份白名单逐项一致",
+      "routes": [],
+      "id": "S41"
+    },
+    {
+      "stage": "J1",
+      "label": "日志、日期、通知态、建目录",
+      "kind": "原样搬迁",
+      "source": {
+        "file": "wbs-server/server.js",
+        "commit": "7cd51e561228f702ec9b124ced81a1288b1cf494",
+        "first": {
+          "text": "// 协作单操作日志写入辅助",
+          "offset": 0,
+          "edge": "// 协作单操作日志写入辅助"
+        },
+        "last": {
+          "text": "// 各 attachment_type 的扩展名白名单 + 大小上限（字节）",
+          "offset": -1,
+          "edge": ""
+        },
+        "lineHint": [
+          10211,
+          10284
+        ],
+        "lfSha256": "7a616839abf6662474358e2802cbaa6bd46b2fe236f8570ac98d2c4a314946f9"
+      },
+      "target": "wbs-server/routes/data-collab/index.js",
+      "where": "createDataCollab 内",
+      "allowed": "不改体内原文，允许依赖解构、模块自己引入和工厂外壳",
+      "verify": "J1 目标逐字逆比且旧段保留；J2 删旧段。路由表按挂载展开，核两个路由器与错误标记",
+      "routes": [],
+      "id": "S42",
+      "removeAt": "J2"
+    },
+    {
+      "stage": "J1",
+      "label": "分级规则、联合扩展名、规范化",
+      "kind": "原样搬迁",
+      "source": {
+        "file": "wbs-server/server.js",
+        "commit": "7cd51e561228f702ec9b124ced81a1288b1cf494",
+        "first": {
+          "text": "// 各 attachment_type 的扩展名白名单 + 大小上限（字节）",
+          "offset": 0,
+          "edge": "// 各 attachment_type 的扩展名白名单 + 大小上限（字节）"
+        },
+        "last": {
+          "text": "// 判断给定文件 (扩展名 + size) 是否符合 attachment_type 规则",
+          "offset": -1,
+          "edge": ""
+        },
+        "lineHint": [
+          10285,
+          10322
+        ],
+        "lfSha256": "4ad4d830d53b4ed78c3c75e0c304da17967a66c11a65843ba83ae01e80779ed4"
+      },
+      "target": "wbs-server/utils/collab-shared.js",
+      "where": "共享文件原顺序",
+      "allowed": "声明及注释原样，模块引入 path 与 attachment-archive",
+      "verify": "共享仅一份，原处删声明，J1 旧路径共用，J2 收回临时规则名，三份白名单逐项一致",
+      "routes": [],
+      "id": "S43"
+    },
+    {
+      "stage": "J1",
+      "label": "规则校验、上传实例与探针",
+      "kind": "原样搬迁",
+      "source": {
+        "file": "wbs-server/server.js",
+        "commit": "7cd51e561228f702ec9b124ced81a1288b1cf494",
+        "first": {
+          "text": "// 判断给定文件 (扩展名 + size) 是否符合 attachment_type 规则",
+          "offset": 0,
+          "edge": "// 判断给定文件 (扩展名 + size) 是否符合 attachment_type 规则"
+        },
+        "last": {
+          "text": "if (mcProbeLib) mcProbeLib.bindMulterForProbe(submitUpload);",
+          "offset": 1,
+          "edge": ""
+        },
+        "lineHint": [
+          10323,
+          10404
+        ],
+        "lfSha256": "4cf01a089dc84f0031ea0c839d75b8bb66523b13f51c310f48e29552ddecd4b7"
+      },
+      "target": "wbs-server/routes/data-collab/index.js",
+      "where": "createDataCollab 内",
+      "allowed": "不改体内原文，允许依赖解构、模块自己引入和工厂外壳",
+      "verify": "J1 目标逐字逆比且旧段保留；J2 删旧段。路由表按挂载展开，核两个路由器与错误标记",
+      "routes": [],
+      "id": "S44",
+      "removeAt": "J2"
+    },
+    {
+      "stage": "J2",
+      "label": "D1 两类上传、四个换壳端点",
+      "kind": "原地保留",
+      "source": {
+        "file": "wbs-server/server.js",
+        "commit": "7cd51e561228f702ec9b124ced81a1288b1cf494",
+        "first": {
+          "text": "// ── 需求跟踪录入附件 multer 配置（C4a / v1.0.5 方案 §1.3a）────────────────────",
+          "offset": 0,
+          "edge": "// ── 需求跟踪录入附件 multer 配置（C4a / v1.0.5 方案 §1.3a）────────────────────"
+        },
+        "last": {
+          "text": "// 协作单附件目录路径生成",
+          "offset": -1,
+          "edge": ""
+        },
+        "lineHint": [
+          10405,
+          10631
+        ],
+        "lfSha256": "1c9dd2325e4b1a4e2ec2b6f2181b34b21efaab3a1d3616c5c36c6e0a27e1a71d"
+      },
+      "target": "wbs-server/server.js",
+      "where": "D1 两类上传、四个换壳端点",
+      "allowed": "无，原位保留",
+      "verify": "按上下文定位后逐字比较，含注释、空行与顺序",
+      "routes": [],
+      "id": "S45"
+    },
+    {
+      "stage": "J1",
+      "label": "目录、OA、字段校验",
+      "kind": "原样搬迁",
+      "source": {
+        "file": "wbs-server/server.js",
+        "commit": "7cd51e561228f702ec9b124ced81a1288b1cf494",
+        "first": {
+          "text": "// 协作单附件目录路径生成",
+          "offset": 0,
+          "edge": "// 协作单附件目录路径生成"
+        },
+        "last": {
+          "text": "// 方案 §8.2：admin 专属，过滤 connection_type='source'",
+          "offset": 0,
+          "edge": "// 方案 §8.2：admin 专属，过滤 connection_type='source'"
+        },
+        "lineHint": [
+          10632,
+          10713
+        ],
+        "lfSha256": "a12597d3df68a3fe509a6524a930387c11d7e22cb0e34ab3bed5feabac6981f2"
+      },
+      "target": "wbs-server/routes/data-collab/index.js",
+      "where": "createDataCollab 内",
+      "allowed": "不改体内原文，允许依赖解构、模块自己引入和工厂外壳",
+      "verify": "J1 目标逐字逆比且旧段保留；J2 删旧段。路由表按挂载展开，核两个路由器与错误标记",
+      "routes": [],
+      "id": "S46",
+      "removeAt": "J2"
+    },
+    {
+      "stage": "J1",
+      "label": "错误层前第一组",
+      "kind": "原样搬迁",
+      "source": {
+        "file": "wbs-server/server.js",
+        "commit": "7cd51e561228f702ec9b124ced81a1288b1cf494",
+        "first": {
+          "text": "app.get('/api/collab/db-connections/source', authenticateToken, requireAdmin, (req, res) => {",
+          "offset": 0,
+          "edge": "app.get('/api/collab/db-connections/source', authenticateToken, requireAdmin, (req, res) => {"
+        },
+        "last": {
+          "text": "//   钉钉无 disband 服务端 API，群留作历史沟通记录",
+          "offset": 1,
+          "edge": "// ============================================================"
+        },
+        "lineHint": [
+          10714,
+          11543
+        ],
+        "lfSha256": "27dd172ad1dd6671b846e34a05fbae63832b3c830d0977d2277df9da485b0972"
+      },
+      "target": "wbs-server/routes/data-collab/index.js",
+      "where": "createDataCollab 内 router",
+      "allowed": "仅注册前缀 app.METHOD( → router.METHOD(，保留完整路径、参数、顺序和模板",
+      "verify": "J1 目标逐字逆比且旧段保留；J2 删旧段。路由表按挂载展开，核两个路由器与错误标记",
+      "routes": [
+        "GET /api/collab/db-connections/source",
+        "GET /api/collab/db-connections/lookup",
+        "GET /api/collab/requests",
+        "GET /api/collab/requests/:id",
+        "POST /api/collab/requests",
+        "PUT /api/collab/requests/:id",
+        "POST /api/collab/requests/:id/archive",
+        "POST /api/collab/requests/:id/archive-final"
+      ],
+      "id": "S47",
+      "removeAt": "J2"
+    },
+    {
+      "stage": "J1",
+      "label": "群管理员、内置账号与加成员",
+      "kind": "原样搬迁",
+      "source": {
+        "file": "wbs-server/server.js",
+        "commit": "7cd51e561228f702ec9b124ced81a1288b1cf494",
+        "first": {
+          "text": "const COLLAB_CHAT_ADMIN_ID = 3;  // 示例用户A（user.id=3），数据协作模块固定 admin 群成员",
+          "offset": 0,
+          "edge": "const COLLAB_CHAT_ADMIN_ID = 3;  // 示例用户A（user.id=3），数据协作模块固定 admin 群成员"
+        },
+        "last": {
+          "text": "app.post('/api/collab/requests/:id/create-chat', authenticateToken, async (req, res) => {",
+          "offset": -1,
+          "edge": ""
+        },
+        "lineHint": [
+          11544,
+          11558
+        ],
+        "lfSha256": "0d1ff3e8cc76cbfdf7a8468754f327d14fafe6bc9ab14d5cfaa8c324a7c0c76e"
+      },
+      "target": "wbs-server/utils/collab-shared.js",
+      "where": "共享文件原顺序",
+      "allowed": "声明及注释原样，模块引入 path 与 attachment-archive",
+      "verify": "共享仅一份，原处删声明，J1 旧路径共用，J2 收回临时规则名，三份白名单逐项一致",
+      "routes": [],
+      "id": "S48"
+    },
+    {
+      "stage": "J1",
+      "label": "错误层前第二组",
+      "kind": "原样搬迁",
+      "source": {
+        "file": "wbs-server/server.js",
+        "commit": "7cd51e561228f702ec9b124ced81a1288b1cf494",
+        "first": {
+          "text": "app.post('/api/collab/requests/:id/create-chat', authenticateToken, async (req, res) => {",
+          "offset": 0,
+          "edge": "app.post('/api/collab/requests/:id/create-chat', authenticateToken, async (req, res) => {"
+        },
+        "last": {
+          "text": "// multer 错误处理（文件过大、超出数量等）",
+          "offset": -1,
+          "edge": ""
+        },
+        "lineHint": [
+          11559,
+          17104
+        ],
+        "lfSha256": "5901bf9a030681a1e46a8825ff84f70f4dd32e44d03e76bbd316b6cf839194fd"
+      },
+      "target": "wbs-server/routes/data-collab/index.js",
+      "where": "createDataCollab 内 router",
+      "allowed": "仅注册前缀 app.METHOD( → router.METHOD(，保留完整路径、参数、顺序和模板",
+      "verify": "J1 目标逐字逆比且旧段保留；J2 删旧段。路由表按挂载展开，核两个路由器与错误标记",
+      "routes": [
+        "POST /api/collab/requests/:id/create-chat",
+        "POST /api/collab/requests/:id/notify",
+        "GET /api/collab/requests/:id/notify-read-status",
+        "POST /api/collab/requests/:id/submit",
+        "POST /api/collab/requests/:id/assign",
+        "POST /api/collab/requests/:id/reply-estimate",
+        "POST /api/collab/requests/:id/notify-expected",
+        "POST /api/collab/requests/:id/forward-to-exporter",
+        "POST /api/collab/requests/:id/admin-direct-reassign",
+        "POST /api/collab/requests/:id/admin-direct-fallback",
+        "GET /api/collab/requests/:id/reassign-history",
+        "POST /api/collab/requests/:id/return-to-dev",
+        "POST /api/collab/requests/:id/return-quality",
+        "POST /api/collab/requests/:id/submit-export",
+        "POST /api/collab/requests/:id/notify-requester-done",
+        "POST /api/collab/requests/:id/bypass",
+        "POST /api/collab/requests/:id/admin-fix",
+        "GET /api/collab/admin-fix/allowed-fields",
+        "POST /api/collab/requests/:id/friction-record",
+        "POST /api/collab/requests/:id/admin-submit-on-behalf",
+        "DELETE /api/collab/requests/:id",
+        "GET /api/collab/requests/:id/attachments",
+        "POST /api/collab/requests/:id/attachments"
+      ],
+      "id": "S49",
+      "removeAt": "J2"
+    },
+    {
+      "stage": "J2",
+      "label": "原错误中间件含前后边界",
+      "kind": "原地保留",
+      "source": {
+        "file": "wbs-server/server.js",
+        "commit": "7cd51e561228f702ec9b124ced81a1288b1cf494",
+        "first": {
+          "text": "// multer 错误处理（文件过大、超出数量等）",
+          "offset": 0,
+          "edge": "// multer 错误处理（文件过大、超出数量等）"
+        },
+        "last": {
+          "text": "// 8. 删除附件",
+          "offset": -1,
+          "edge": ""
+        },
+        "lineHint": [
+          17105,
+          17117
+        ],
+        "lfSha256": "a86a4cb009d701d3000822ab96dec0e40ad8d01d0bbeb204851f14d174250d07"
+      },
+      "target": "wbs-server/server.js",
+      "where": "原错误中间件含前后边界",
+      "allowed": "无，原位保留",
+      "verify": "按上下文定位后逐字比较，含注释、空行与顺序",
+      "routes": [],
+      "id": "S50"
+    },
+    {
+      "stage": "J1",
+      "label": "错误层后唯一 DELETE",
+      "kind": "原样搬迁",
+      "source": {
+        "file": "wbs-server/server.js",
+        "commit": "7cd51e561228f702ec9b124ced81a1288b1cf494",
+        "first": {
+          "text": "// 8. 删除附件",
+          "offset": 0,
+          "edge": "// 8. 删除附件"
+        },
+        "last": {
+          "text": "// 数据修正模块 API —— 已抽离至 routes/corrections.js（巨型文件拆分首试点，J2 切换）",
+          "offset": -2,
+          "edge": ""
+        },
+        "lineHint": [
+          17118,
+          17246
+        ],
+        "lfSha256": "352e2a73b224994a15f68f3443100aad500a13cbcae3337dd22e1ce75bbd4a44"
+      },
+      "target": "wbs-server/routes/data-collab/index.js",
+      "where": "createDataCollab 内 routerAfterErr",
+      "allowed": "仅注册前缀 app.METHOD( → routerAfterErr.METHOD(，保留完整路径、参数、顺序和模板",
+      "verify": "J1 目标逐字逆比且旧段保留；J2 删旧段。路由表按挂载展开，核两个路由器与错误标记",
+      "routes": [
+        "DELETE /api/collab/attachments/:attId"
+      ],
+      "id": "S51",
+      "removeAt": "J2"
+    },
+    {
+      "stage": "J1",
+      "label": "共享引用 COLLAB_CHAT_ADMIN_ID",
+      "kind": "原地保留",
+      "source": {
+        "file": "wbs-server/server.js",
+        "commit": "7cd51e561228f702ec9b124ced81a1288b1cf494",
+        "first": {
+          "text": "  readSystemConfig, COLLAB_CHAT_ADMIN_ID, callDingtalkWithTokenRetry,",
+          "offset": 0,
+          "edge": "  readSystemConfig, COLLAB_CHAT_ADMIN_ID, callDingtalkWithTokenRetry,"
+        },
+        "last": {
+          "text": "  readSystemConfig, COLLAB_CHAT_ADMIN_ID, callDingtalkWithTokenRetry,",
+          "offset": 0,
+          "edge": "  readSystemConfig, COLLAB_CHAT_ADMIN_ID, callDingtalkWithTokenRetry,"
+        },
+        "lineHint": [
+          17257,
+          17257
+        ],
+        "lfSha256": "a05500d57def5f5aefb8471e65832e7240da962651fb39bdf9ebaf1b5979dbe5"
+      },
+      "target": "wbs-server/server.js",
+      "where": "共享引用 COLLAB_CHAT_ADMIN_ID",
+      "allowed": "无，原位保留",
+      "verify": "按上下文定位后逐字比较，含注释、空行与顺序",
+      "routes": [],
+      "id": "S52"
+    },
+    {
+      "stage": "J1",
+      "label": "共享引用 maskPhone、normalizeAttachmentExt",
+      "kind": "原地保留",
+      "source": {
+        "file": "wbs-server/server.js",
+        "commit": "7cd51e561228f702ec9b124ced81a1288b1cf494",
+        "first": {
+          "text": "  normalizeAttachmentExt, safeDeleteFileSync, maskPhone,",
+          "offset": 0,
+          "edge": "  normalizeAttachmentExt, safeDeleteFileSync, maskPhone,"
+        },
+        "last": {
+          "text": "  normalizeAttachmentExt, safeDeleteFileSync, maskPhone,",
+          "offset": 0,
+          "edge": "  normalizeAttachmentExt, safeDeleteFileSync, maskPhone,"
+        },
+        "lineHint": [
+          17258,
+          17258
+        ],
+        "lfSha256": "5446168098ce23d302de3d44a96e26d8cd7718730ad2d95633c69e810ef65269"
+      },
+      "target": "wbs-server/server.js",
+      "where": "共享引用 maskPhone、normalizeAttachmentExt",
+      "allowed": "无，原位保留",
+      "verify": "按上下文定位后逐字比较，含注释、空行与顺序",
+      "routes": [],
+      "id": "S53"
+    },
+    {
+      "stage": "J1",
+      "label": "共享引用 normalizeAttachmentExt",
+      "kind": "原地保留",
+      "source": {
+        "file": "wbs-server/server.js",
+        "commit": "7cd51e561228f702ec9b124ced81a1288b1cf494",
+        "first": {
+          "text": "  UPLOAD_DIR, normalizeAttachmentExt, safeDeleteFileSync, ALLOWED_FILE_DIRS,   // C3b 附件",
+          "offset": 0,
+          "edge": "  UPLOAD_DIR, normalizeAttachmentExt, safeDeleteFileSync, ALLOWED_FILE_DIRS,   // C3b 附件"
+        },
+        "last": {
+          "text": "  UPLOAD_DIR, normalizeAttachmentExt, safeDeleteFileSync, ALLOWED_FILE_DIRS,   // C3b 附件",
+          "offset": 0,
+          "edge": "  UPLOAD_DIR, normalizeAttachmentExt, safeDeleteFileSync, ALLOWED_FILE_DIRS,   // C3b 附件"
+        },
+        "lineHint": [
+          17273,
+          17273
+        ],
+        "lfSha256": "d6dcd18fd7f00771b1c99abca545589d7fb3c5891a25ef407713205b0dd400aa"
+      },
+      "target": "wbs-server/server.js",
+      "where": "共享引用 normalizeAttachmentExt",
+      "allowed": "无，原位保留",
+      "verify": "按上下文定位后逐字比较，含注释、空行与顺序",
+      "routes": [],
+      "id": "S54"
+    },
+    {
+      "stage": "J1",
+      "label": "共享引用 maskPhone、COLLAB_CHAT_ADMIN_ID",
+      "kind": "原地保留",
+      "source": {
+        "file": "wbs-server/server.js",
+        "commit": "7cd51e561228f702ec9b124ced81a1288b1cf494",
+        "first": {
+          "text": "  readSystemConfig, COLLAB_CHAT_ADMIN_ID, callDingtalkWithTokenRetry, maskPhone,",
+          "offset": 0,
+          "edge": "  readSystemConfig, COLLAB_CHAT_ADMIN_ID, callDingtalkWithTokenRetry, maskPhone,"
+        },
+        "last": {
+          "text": "  readSystemConfig, COLLAB_CHAT_ADMIN_ID, callDingtalkWithTokenRetry, maskPhone,",
+          "offset": 0,
+          "edge": "  readSystemConfig, COLLAB_CHAT_ADMIN_ID, callDingtalkWithTokenRetry, maskPhone,"
+        },
+        "lineHint": [
+          17277,
+          17277
+        ],
+        "lfSha256": "1fa487374552786835d801f03b5b1ee1d79ef27c975d7f0c5b46b1ae689d7c16"
+      },
+      "target": "wbs-server/server.js",
+      "where": "共享引用 maskPhone、COLLAB_CHAT_ADMIN_ID",
+      "allowed": "无，原位保留",
+      "verify": "按上下文定位后逐字比较，含注释、空行与顺序",
+      "routes": [],
+      "id": "S55"
+    },
+    {
+      "stage": "J1",
+      "label": "共享引用 maskPhone",
+      "kind": "原地保留",
+      "source": {
+        "file": "wbs-server/server.js",
+        "commit": "7cd51e561228f702ec9b124ced81a1288b1cf494",
+        "first": {
+          "text": "  getMssqlPool, getMysqlPool, readSystemConfig, maskPhone, decryptPassword,",
+          "offset": 0,
+          "edge": "  getMssqlPool, getMysqlPool, readSystemConfig, maskPhone, decryptPassword,"
+        },
+        "last": {
+          "text": "  getMssqlPool, getMysqlPool, readSystemConfig, maskPhone, decryptPassword,",
+          "offset": 0,
+          "edge": "  getMssqlPool, getMysqlPool, readSystemConfig, maskPhone, decryptPassword,"
+        },
+        "lineHint": [
+          17312,
+          17312
+        ],
+        "lfSha256": "20230e85e5a214272b62ba0ea637cdfe61093b47a0a4b9bafc79e38e958e092a"
+      },
+      "target": "wbs-server/server.js",
+      "where": "共享引用 maskPhone",
+      "allowed": "无，原位保留",
+      "verify": "按上下文定位后逐字比较，含注释、空行与顺序",
+      "routes": [],
+      "id": "S56"
+    },
+    {
+      "stage": "J1",
+      "label": "共享引用 normalizeAttachmentExt",
+      "kind": "原地保留",
+      "source": {
+        "file": "wbs-server/server.js",
+        "commit": "7cd51e561228f702ec9b124ced81a1288b1cf494",
+        "first": {
+          "text": "  requireQuickLogSchemaReady, UPLOAD_DIR, normalizeAttachmentExt, safeDeleteFileSync,",
+          "offset": 0,
+          "edge": "  requireQuickLogSchemaReady, UPLOAD_DIR, normalizeAttachmentExt, safeDeleteFileSync,"
+        },
+        "last": {
+          "text": "  requireQuickLogSchemaReady, UPLOAD_DIR, normalizeAttachmentExt, safeDeleteFileSync,",
+          "offset": 0,
+          "edge": "  requireQuickLogSchemaReady, UPLOAD_DIR, normalizeAttachmentExt, safeDeleteFileSync,"
+        },
+        "lineHint": [
+          17326,
+          17326
+        ],
+        "lfSha256": "bdefb67b560159e37e99557410c29b0f7c6739180a128437995b4d02a3245941"
+      },
+      "target": "wbs-server/server.js",
+      "where": "共享引用 normalizeAttachmentExt",
+      "allowed": "无，原位保留",
+      "verify": "按上下文定位后逐字比较，含注释、空行与顺序",
+      "routes": [],
+      "id": "S57"
+    },
+    {
+      "stage": "J1",
+      "label": "共享引用 COLLAB_ALLOWED_EXTS_UNION",
+      "kind": "原地保留",
+      "source": {
+        "file": "wbs-server/server.js",
+        "commit": "7cd51e561228f702ec9b124ced81a1288b1cf494",
+        "first": {
+          "text": "  COLLAB_ALLOWED_EXTS_UNION,",
+          "offset": 0,
+          "edge": "  COLLAB_ALLOWED_EXTS_UNION,"
+        },
+        "last": {
+          "text": "  COLLAB_ALLOWED_EXTS_UNION,",
+          "offset": 0,
+          "edge": "  COLLAB_ALLOWED_EXTS_UNION,"
+        },
+        "lineHint": [
+          17327,
+          17327
+        ],
+        "lfSha256": "61ec45be38cbcdde1225b416e3daa75bf990694c3ec40bca3b54107709090252"
+      },
+      "target": "wbs-server/server.js",
+      "where": "共享引用 COLLAB_ALLOWED_EXTS_UNION",
+      "allowed": "无，原位保留",
+      "verify": "按上下文定位后逐字比较，含注释、空行与顺序",
+      "routes": [],
+      "id": "S58"
+    },
+    {
+      "stage": "J1",
+      "label": "共享引用 COLLAB_ALLOWED_EXTS_UNION、normalizeAttachmentExt",
+      "kind": "原地保留",
+      "source": {
+        "file": "wbs-server/server.js",
+        "commit": "7cd51e561228f702ec9b124ced81a1288b1cf494",
+        "first": {
+          "text": "const sysbuildModule = require('./routes/sysbuild')({",
+          "offset": 1,
+          "edge": "  logger, DB_FILE, authenticateToken, UPLOAD_DIR, normalizeAttachmentExt, safeDeleteFileSync, COLLAB_ALLOWED_EXTS_UNION,"
+        },
+        "last": {
+          "text": "const sysbuildModule = require('./routes/sysbuild')({",
+          "offset": 1,
+          "edge": "  logger, DB_FILE, authenticateToken, UPLOAD_DIR, normalizeAttachmentExt, safeDeleteFileSync, COLLAB_ALLOWED_EXTS_UNION,"
+        },
+        "lineHint": [
+          17389,
+          17389
+        ],
+        "lfSha256": "8fbd54c248ae0ef16698e09d0198e38727587ca4a0538d5a27e198020242f676"
+      },
+      "target": "wbs-server/server.js",
+      "where": "共享引用 COLLAB_ALLOWED_EXTS_UNION、normalizeAttachmentExt",
+      "allowed": "无，原位保留",
+      "verify": "按上下文定位后逐字比较，含注释、空行与顺序",
+      "routes": [],
+      "id": "S59"
+    },
+    {
+      "stage": "J1",
+      "label": "共享引用 COLLAB_ALLOWED_EXTS_UNION、normalizeAttachmentExt",
+      "kind": "原地保留",
+      "source": {
+        "file": "wbs-server/server.js",
+        "commit": "7cd51e561228f702ec9b124ced81a1288b1cf494",
+        "first": {
+          "text": "const incidentModule = require('./routes/incident')({",
+          "offset": 1,
+          "edge": "  logger, DB_FILE, authenticateToken, UPLOAD_DIR, normalizeAttachmentExt, safeDeleteFileSync, COLLAB_ALLOWED_EXTS_UNION,"
+        },
+        "last": {
+          "text": "const incidentModule = require('./routes/incident')({",
+          "offset": 1,
+          "edge": "  logger, DB_FILE, authenticateToken, UPLOAD_DIR, normalizeAttachmentExt, safeDeleteFileSync, COLLAB_ALLOWED_EXTS_UNION,"
+        },
+        "lineHint": [
+          17398,
+          17398
+        ],
+        "lfSha256": "8fbd54c248ae0ef16698e09d0198e38727587ca4a0538d5a27e198020242f676"
+      },
+      "target": "wbs-server/server.js",
+      "where": "共享引用 COLLAB_ALLOWED_EXTS_UNION、normalizeAttachmentExt",
+      "allowed": "无，原位保留",
+      "verify": "按上下文定位后逐字比较，含注释、空行与顺序",
+      "routes": [],
+      "id": "S60"
+    },
+    {
+      "stage": "J3",
+      "label": "listen 入口、领导名单日志",
+      "kind": "原地保留",
+      "source": {
+        "file": "wbs-server/server.js",
+        "commit": "7cd51e561228f702ec9b124ced81a1288b1cf494",
+        "first": {
+          "text": "app.listen(PORT, '0.0.0.0', function onListening() {",
+          "offset": 0,
+          "edge": "app.listen(PORT, '0.0.0.0', function onListening() {"
+        },
+        "last": {
+          "text": "    logger.info(`v1.74.3 纯只读领导账号名单（不可被设为 exporter）: READONLY_LEADER_IDS = [${READONLY_LEADER_IDS.join(', ')}]`);",
+          "offset": 1,
+          "edge": ""
+        },
+        "lineHint": [
+          17831,
+          17848
+        ],
+        "lfSha256": "bef12ef2cbe9dcd4c6adcd41aac1972ec65b7d6c9ee844bef3b80d20fd3b703f"
+      },
+      "target": "wbs-server/server.js",
+      "where": "listen 入口、领导名单日志",
+      "allowed": "无，原位保留",
+      "verify": "按上下文定位后逐字比较，含注释、空行与顺序",
+      "routes": [],
+      "id": "S61"
+    },
+    {
+      "stage": "J3",
+      "label": "附件巡检",
+      "kind": "原样搬迁",
+      "source": {
+        "file": "wbs-server/server.js",
+        "commit": "7cd51e561228f702ec9b124ced81a1288b1cf494",
+        "first": {
+          "text": "    // Deploy 3 数据协作模块附件巡检（codex 七审 L1 异步启动 + M3 异常非阻塞）",
+          "offset": 0,
+          "edge": "    // Deploy 3 数据协作模块附件巡检（codex 七审 L1 异步启动 + M3 异常非阻塞）"
+        },
+        "last": {
+          "text": "    // Deploy 3 模块 5 启动恢复（codex 十一审 #2 #4 #5 #7）",
+          "offset": -1,
+          "edge": ""
+        },
+        "lineHint": [
+          17849,
+          17862
+        ],
+        "lfSha256": "e10e78d57b4e0166b4155d9242396cfc517d29fde500bbab01f580325043f117"
+      },
+      "target": "wbs-server/routes/data-collab/schema.js",
+      "where": "startupTasks 第一段，原位只接一次 startupTasks",
+      "allowed": "只调整外壳、依赖解构及原处调用，保留体内原文和模板",
+      "verify": "定位目标一次，反查原段，核队列和调用顺序、单实例与状态成败",
+      "routes": [],
+      "id": "S62"
+    },
+    {
+      "stage": "J3",
+      "label": "中断恢复",
+      "kind": "原样搬迁",
+      "source": {
+        "file": "wbs-server/server.js",
+        "commit": "7cd51e561228f702ec9b124ced81a1288b1cf494",
+        "first": {
+          "text": "    // Deploy 3 模块 5 启动恢复（codex 十一审 #2 #4 #5 #7）",
+          "offset": 0,
+          "edge": "    // Deploy 3 模块 5 启动恢复（codex 十一审 #2 #4 #5 #7）"
+        },
+        "last": {
+          "text": "            logger.error(`[collab-resume] 启动恢复扫描异常（不阻断服务）: ${e.message}`);",
+          "offset": 2,
+          "edge": "    });"
+        },
+        "lineHint": [
+          17863,
+          17910
+        ],
+        "lfSha256": "dec874fe44dc6f91eb7592c54499ebd1289c9588b7aa6ab5b5bf56cba0f0659a"
+      },
+      "target": "wbs-server/routes/data-collab/schema.js",
+      "where": "startupTasks 第二段，保留独立 setImmediate",
+      "allowed": "只调整外壳、依赖解构及原处调用，保留体内原文和模板",
+      "verify": "定位目标一次，反查原段，核队列和调用顺序、单实例与状态成败",
+      "routes": [],
+      "id": "S63"
+    }
+  ],
+  "connectors": [
+    {
+      "stage": "J1",
+      "lineHint": 21,
+      "anchor": {
+        "text": "const { ARCHIVE_EXTS, ARCHIVE_SIZE_BY_EXT, ARCHIVE_MAX_SIZE, isArchiveExt } = require('./utils/attachment-archive');   // 附件压缩包支持方案 D1：三模块共用真相源（C4 规则表 result_extra 用 ARCHIVE_MAX_SIZE——首版漏解构致 server 起不来，静态守卫/分类器单测均抓不到这一层）",
+        "offset": 0,
+        "edge": "const { ARCHIVE_EXTS, ARCHIVE_SIZE_BY_EXT, ARCHIVE_MAX_SIZE, isArchiveExt } = require('./utils/attachment-archive');   // 附件压缩包支持方案 D1：三模块共用真相源（C4 规则表 result_extra 用 ARCHIVE_MAX_SIZE——首版漏解构致 server 起不来，静态守卫/分类器单测均抓不到这一层）"
+      },
+      "target": "wbs-server/utils/collab-shared.js",
+      "allowed": "共享导出七名，内置管理员编号不导出",
+      "verify": "装载前导入，旧版 10328、16877 可用，J2 解构只留六名",
+      "kind": "结构适配"
+    },
+    {
+      "stage": "J1",
+      "lineHint": 10166,
+      "anchor": {
+        "text": "// 数据协作模块 API（v1.0.1 一阶段）",
+        "offset": 0,
+        "edge": "// 数据协作模块 API（v1.0.1 一阶段）"
+      },
+      "target": "wbs-server/routes/data-collab/index.js",
+      "allowed": "新增工厂外壳、依赖解构、两个完整路径 router，旧模块不加载它",
+      "verify": "只对照声明与路由表",
+      "kind": "结构适配"
+    },
+    {
+      "stage": "J2",
+      "lineHint": 10279,
+      "anchor": {
+        "text": "const COLLAB_UPLOAD_BASE = path.join(UPLOAD_DIR, 'collab');",
+        "offset": 0,
+        "edge": "const COLLAB_UPLOAD_BASE = path.join(UPLOAD_DIR, 'collab');"
+      },
+      "target": "wbs-server/server.js",
+      "allowed": "在原加载区调用工厂并移除旧路由和私有声明",
+      "verify": "先创建协作目录和探针，晚于前部初始化，早于 10405",
+      "kind": "结构适配"
+    },
+    {
+      "stage": "J2",
+      "lineHint": 10714,
+      "anchor": {
+        "text": "app.get('/api/collab/db-connections/source', authenticateToken, requireAdmin, (req, res) => {",
+        "offset": 0,
+        "edge": "app.get('/api/collab/db-connections/source', authenticateToken, requireAdmin, (req, res) => {"
+      },
+      "target": "wbs-server/server.js",
+      "allowed": "无前缀挂载 router",
+      "verify": "在换壳端点后，展开 31 个",
+      "kind": "结构适配"
+    },
+    {
+      "stage": "J2",
+      "lineHint": 17139,
+      "anchor": {
+        "text": "app.delete('/api/collab/attachments/:attId', authenticateToken, requireNonViewer, async (req, res) => {",
+        "offset": 0,
+        "edge": "app.delete('/api/collab/attachments/:attId', authenticateToken, requireNonViewer, async (req, res) => {"
+      },
+      "target": "wbs-server/server.js",
+      "allowed": "无前缀挂载 routerAfterErr",
+      "verify": "错误中间件之后，展开一个 DELETE",
+      "kind": "结构适配"
+    },
+    {
+      "stage": "J3",
+      "lineHint": 334,
+      "anchor": {
+        "text": "const COLLAB_QUALITY_DUALCHECK_SCHEMA_STATE = { ready: false, error: null };",
+        "offset": 0,
+        "edge": "const COLLAB_QUALITY_DUALCHECK_SCHEMA_STATE = { ready: false, error: null };"
+      },
+      "target": "wbs-server/server.js",
+      "allowed": "撤掉旧声明，在 createDataCollab 调用的上一条语句创建唯一 schema 实例",
+      "verify": "数据库连接和其他依赖均按原绑定直接传值；就绪、迁移、两项启动任务使用同一实例",
+      "kind": "结构适配"
+    },
+    {
+      "stage": "J3",
+      "lineHint": 1737,
+      "anchor": {
+        "text": "    db.run(`CREATE TABLE IF NOT EXISTS collab_requests (",
+        "offset": 0,
+        "edge": "    db.run(`CREATE TABLE IF NOT EXISTS collab_requests ("
+      },
+      "target": "wbs-server/server.js",
+      "allowed": "createBaseTables(db)",
+      "verify": "serialize 外",
+      "kind": "结构适配"
+    },
+    {
+      "stage": "J3",
+      "lineHint": 1814,
+      "anchor": {
+        "text": "        const v2CollabRequestColumns = [",
+        "offset": 0,
+        "edge": "        const v2CollabRequestColumns = ["
+      },
+      "target": "wbs-server/server.js",
+      "allowed": "alterPartA(db,safeAlterAddColumn)",
+      "verify": "serialize 内原位同步",
+      "kind": "结构适配"
+    },
+    {
+      "stage": "J3",
+      "lineHint": 1852,
+      "anchor": {
+        "text": "        // ===== Deploy 3 追加（codex 七审 C3 + M1）=====",
+        "offset": 0,
+        "edge": "        // ===== Deploy 3 追加（codex 七审 C3 + M1）====="
+      },
+      "target": "wbs-server/server.js",
+      "allowed": "alterPartB(db,safeAlterAddColumn)",
+      "verify": "serialize 内原位同步",
+      "kind": "结构适配"
+    },
+    {
+      "stage": "J3",
+      "lineHint": 1873,
+      "anchor": {
+        "text": "        db.run(`CREATE UNIQUE INDEX IF NOT EXISTS idx_collab_oa_no_unique ON collab_requests(oa_request_no) WHERE oa_request_no IS NOT NULL`);",
+        "offset": 0,
+        "edge": "        db.run(`CREATE UNIQUE INDEX IF NOT EXISTS idx_collab_oa_no_unique ON collab_requests(oa_request_no) WHERE oa_request_no IS NOT NULL`);"
+      },
+      "target": "wbs-server/server.js",
+      "allowed": "alterPartC(db,safeAlterAddColumn)",
+      "verify": "serialize 内原位同步",
+      "kind": "结构适配"
+    },
+    {
+      "stage": "J3",
+      "lineHint": 2106,
+      "anchor": {
+        "text": "        verifyV2CollabSchema();",
+        "offset": 0,
+        "edge": "        verifyV2CollabSchema();"
+      },
+      "target": "wbs-server/server.js",
+      "allowed": "verify()",
+      "verify": "尾查询前",
+      "kind": "结构适配"
+    },
+    {
+      "stage": "J3",
+      "lineHint": 2118,
+      "anchor": {
+        "text": "            runCollabQualityDualCheckMigration().catch((e) => {",
+        "offset": 0,
+        "edge": "            runCollabQualityDualCheckMigration().catch((e) => {"
+      },
+      "target": "wbs-server/server.js",
+      "allowed": "runDualCheckMigration()",
+      "verify": "平台状态之后，含 catch 的外层包装",
+      "kind": "结构适配"
+    },
+    {
+      "stage": "J3",
+      "lineHint": 4096,
+      "anchor": {
+        "text": "            collab_dualcheck: () => healthReady.summarizeState(COLLAB_QUALITY_DUALCHECK_SCHEMA_STATE),",
+        "offset": 0,
+        "edge": "            collab_dualcheck: () => healthReady.summarizeState(COLLAB_QUALITY_DUALCHECK_SCHEMA_STATE),"
+      },
+      "target": "wbs-server/server.js",
+      "allowed": "getReadiness()",
+      "verify": "只走现有状态汇总",
+      "kind": "结构适配"
+    },
+    {
+      "stage": "J3",
+      "lineHint": 12422,
+      "anchor": {
+        "text": "    requireCollabQualityDualCheckSchemaReady,",
+        "offset": 0,
+        "edge": "    requireCollabQualityDualCheckSchemaReady,"
+      },
+      "target": "wbs-server/routes/data-collab/index.js",
+      "allowed": "注入原名对应的单实例闸门",
+      "verify": "J2 注入原闸门，J3 注入 requireDualCheckSchemaReady",
+      "kind": "结构适配"
+    },
+    {
+      "stage": "J3",
+      "lineHint": 17851,
+      "anchor": {
+        "text": "    setImmediate(() => {",
+        "offset": 0,
+        "edge": "    setImmediate(() => {"
+      },
+      "target": "wbs-server/server.js",
+      "allowed": "startupTasks()",
+      "verify": "领导日志后、配置修订检查前，只调用一次",
+      "kind": "结构适配"
+    }
+  ]
+}

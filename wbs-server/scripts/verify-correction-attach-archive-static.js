@@ -12,7 +12,7 @@
 //      CORRECTION_ERROR_PROOF_EXTRA_EXTS 同值（防前端漏拦后端拒收的格式、选了照常出卡片、提交才失败）；Word 只在
 //      额外清单里且只收 .docx
 //   ③d 行为对拍：页面真实的 corrFileGateReject 与 busboy 真实的 basename + corrections.js 真实的
-//      validateCorrectionAttachmentRule（内含 server.js 真实的 normalizeAttachmentExt），三类附件 × 一组边角文件名
+//      validateCorrectionAttachmentRule（内含 collab-shared.js 真实的 normalizeAttachmentExt），三类附件 × 一组边角文件名
 //      逐个比放行结论；另按手写期望值核 Word 用例与大小闸边界（需要 node_modules 里的 busboy，缺失即报错）
 //   ③e 贴图注册回调把 corrPickerCollect 的实际接收数原样返回给 u-paste.js
 'use strict';
@@ -140,9 +140,9 @@ function main() {
   // ③d 行为对拍（2026-10-08）：两边函数都从真实源码抽出来跑，不在守卫里另写一份算法。
   //   后端放行 ⇔ corrections.js 真实的 validateCorrectionAttachmentRule(type, busboy basename(name), size).ok（逐类型二次卡，
   //   四挂点都走它；multer 第一道用三类并集，恒宽于任一类型，不改变结论）；前端放行 ⇔ corrFileGateReject({ name, size }, type) === null。
-  const serverSrc = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+  const serverSrc = fs.readFileSync(path.join(__dirname, '..', 'utils', 'collab-shared.js'), 'utf8').replace(/\r\n/g, '\n');
   const normStart = serverSrc.indexOf('function normalizeAttachmentExt(');
-  assert.ok(normStart !== -1, 'server.js 必须声明 function normalizeAttachmentExt(');
+  assert.ok(normStart !== -1, 'collab-shared.js 必须声明 function normalizeAttachmentExt(');
   const normEnd = serverSrc.indexOf('\n}', normStart);
   assert.ok(normEnd !== -1, 'normalizeAttachmentExt 函数体须以行首 } 结束');
   const beNorm = vm.runInNewContext(`(${serverSrc.slice(normStart, normEnd + 2)})`, { path, String });

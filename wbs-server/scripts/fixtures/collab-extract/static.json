@@ -1,0 +1,1444 @@
+{
+  "commit": "7cd51e561228f702ec9b124ced81a1288b1cf494",
+  "capturedAt": "2026-12-14T19:27:27.908+08:00",
+  "serverLF": "c40f007b805d8bf23cdefa986fdba09d129e4300284fe8279c047bbe390b86dc",
+  "archiveLF": "bd0aa1ee4f64d2b58ef922664b47fdc3cb944c2d5133e7f0e114e093c8d373b4",
+  "counts": {
+    "S08": 11,
+    "S10": 23,
+    "S11": 3,
+    "S12": 2,
+    "S13": 1,
+    "S14": 61,
+    "S22": 8,
+    "S17": 1
+  },
+  "rows": [
+    {
+      "n": 1,
+      "section": "S08",
+      "line": 1737,
+      "lane": "外层",
+      "method": "db.run",
+      "text": "CREATE TABLE IF NOT EXISTS collab_requests (\n        id INTEGER PRIMARY KEY AUTOINCREMENT,\n        external_request_id TEXT,\n        requester_dept TEXT NOT NULL,\n        requester_name TEXT NOT NULL,\n        request_type TEXT NOT NULL,\n        description TEXT NOT NULL,\n        deadline DATETIME NOT NULL,\n        status TEXT NOT NULL DEFAULT 'CONFIRMED',\n        created_by INTEGER NOT NULL,\n        created_by_name TEXT NOT NULL,\n        developer_id INTEGER NOT NULL,\n        developer_name TEXT NOT NULL,\n        created_at DATETIME DEFAULT (datetime('now','localtime')),\n        confirmed_at DATETIME DEFAULT (datetime('now','localtime')),\n        claimed_at DATETIME,\n        done_at DATETIME,\n        archived_at DATETIME,\n        accept_remark TEXT,\n        reject_count INTEGER DEFAULT 0\n    )"
+    },
+    {
+      "n": 2,
+      "section": "S08",
+      "line": 1758,
+      "lane": "外层",
+      "method": "db.run",
+      "text": "CREATE INDEX IF NOT EXISTS idx_collab_status ON collab_requests(status)"
+    },
+    {
+      "n": 3,
+      "section": "S08",
+      "line": 1759,
+      "lane": "外层",
+      "method": "db.run",
+      "text": "CREATE INDEX IF NOT EXISTS idx_collab_developer ON collab_requests(developer_id)"
+    },
+    {
+      "n": 4,
+      "section": "S08",
+      "line": 1760,
+      "lane": "外层",
+      "method": "db.run",
+      "text": "CREATE INDEX IF NOT EXISTS idx_collab_dept ON collab_requests(requester_dept)"
+    },
+    {
+      "n": 5,
+      "section": "S08",
+      "line": 1761,
+      "lane": "外层",
+      "method": "db.run",
+      "text": "CREATE INDEX IF NOT EXISTS idx_collab_external ON collab_requests(external_request_id)"
+    },
+    {
+      "n": 6,
+      "section": "S08",
+      "line": 1764,
+      "lane": "外层",
+      "method": "db.run",
+      "text": "CREATE TABLE IF NOT EXISTS collab_dev_plan_items (\n        id INTEGER PRIMARY KEY AUTOINCREMENT,\n        collab_request_id INTEGER NOT NULL,\n        seq INTEGER NOT NULL,\n        title TEXT NOT NULL,\n        estimated_date DATE NOT NULL,\n        status TEXT NOT NULL DEFAULT 'PENDING',\n        actual_completed_at DATETIME,\n        completed_by INTEGER,\n        completed_by_name TEXT,\n        created_at DATETIME DEFAULT (datetime('now','localtime')),\n        updated_at DATETIME DEFAULT (datetime('now','localtime')),\n        FOREIGN KEY (collab_request_id) REFERENCES collab_requests(id) ON DELETE CASCADE\n    )"
+    },
+    {
+      "n": 7,
+      "section": "S08",
+      "line": 1778,
+      "lane": "外层",
+      "method": "db.run",
+      "text": "CREATE INDEX IF NOT EXISTS idx_collab_items_req ON collab_dev_plan_items(collab_request_id)"
+    },
+    {
+      "n": 8,
+      "section": "S08",
+      "line": 1781,
+      "lane": "外层",
+      "method": "db.run",
+      "text": "CREATE TABLE IF NOT EXISTS collab_attachments (\n        id INTEGER PRIMARY KEY AUTOINCREMENT,\n        collab_request_id INTEGER NOT NULL,\n        attachment_type TEXT NOT NULL,\n        file_name TEXT NOT NULL,\n        original_name TEXT NOT NULL,\n        uploaded_by INTEGER NOT NULL,\n        uploaded_by_name TEXT NOT NULL,\n        created_at DATETIME DEFAULT (datetime('now','localtime')),\n        FOREIGN KEY (collab_request_id) REFERENCES collab_requests(id) ON DELETE CASCADE\n    )"
+    },
+    {
+      "n": 9,
+      "section": "S08",
+      "line": 1792,
+      "lane": "外层",
+      "method": "db.run",
+      "text": "CREATE INDEX IF NOT EXISTS idx_collab_att_req ON collab_attachments(collab_request_id)"
+    },
+    {
+      "n": 10,
+      "section": "S08",
+      "line": 1795,
+      "lane": "外层",
+      "method": "db.run",
+      "text": "CREATE TABLE IF NOT EXISTS collab_operation_logs (\n        id INTEGER PRIMARY KEY AUTOINCREMENT,\n        collab_request_id INTEGER NOT NULL,\n        operation_type TEXT NOT NULL,\n        operator_id INTEGER NOT NULL,\n        operator TEXT NOT NULL,\n        reason TEXT,\n        created_at DATETIME DEFAULT (datetime('now','localtime')),\n        FOREIGN KEY (collab_request_id) REFERENCES collab_requests(id) ON DELETE CASCADE\n    )"
+    },
+    {
+      "n": 11,
+      "section": "S08",
+      "line": 1805,
+      "lane": "外层",
+      "method": "db.run",
+      "text": "CREATE INDEX IF NOT EXISTS idx_collab_logs_req ON collab_operation_logs(collab_request_id)"
+    },
+    {
+      "n": 12,
+      "section": "S10",
+      "line": 1842,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "ALTER TABLE collab_requests ADD COLUMN oa_request_no TEXT",
+      "obj": {
+        "table": "collab_requests",
+        "column": "oa_request_no",
+        "origin": [
+          "v2CollabRequestColumns",
+          0
+        ]
+      }
+    },
+    {
+      "n": 13,
+      "section": "S10",
+      "line": 1842,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "ALTER TABLE collab_requests ADD COLUMN notified_at DATETIME",
+      "obj": {
+        "table": "collab_requests",
+        "column": "notified_at",
+        "origin": [
+          "v2CollabRequestColumns",
+          1
+        ]
+      }
+    },
+    {
+      "n": 14,
+      "section": "S10",
+      "line": 1842,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "ALTER TABLE collab_requests ADD COLUMN submitted_at DATETIME",
+      "obj": {
+        "table": "collab_requests",
+        "column": "submitted_at",
+        "origin": [
+          "v2CollabRequestColumns",
+          2
+        ]
+      }
+    },
+    {
+      "n": 15,
+      "section": "S10",
+      "line": 1842,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "ALTER TABLE collab_requests ADD COLUMN last_submitted_at DATETIME",
+      "obj": {
+        "table": "collab_requests",
+        "column": "last_submitted_at",
+        "origin": [
+          "v2CollabRequestColumns",
+          3
+        ]
+      }
+    },
+    {
+      "n": 16,
+      "section": "S10",
+      "line": 1842,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "ALTER TABLE collab_requests ADD COLUMN sql_validation_status TEXT",
+      "obj": {
+        "table": "collab_requests",
+        "column": "sql_validation_status",
+        "origin": [
+          "v2CollabRequestColumns",
+          4
+        ]
+      }
+    },
+    {
+      "n": 17,
+      "section": "S10",
+      "line": 1842,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "ALTER TABLE collab_requests ADD COLUMN sql_validation_error TEXT",
+      "obj": {
+        "table": "collab_requests",
+        "column": "sql_validation_error",
+        "origin": [
+          "v2CollabRequestColumns",
+          5
+        ]
+      }
+    },
+    {
+      "n": 18,
+      "section": "S10",
+      "line": 1842,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "ALTER TABLE collab_requests ADD COLUMN sql_validated_at DATETIME",
+      "obj": {
+        "table": "collab_requests",
+        "column": "sql_validated_at",
+        "origin": [
+          "v2CollabRequestColumns",
+          6
+        ]
+      }
+    },
+    {
+      "n": 19,
+      "section": "S10",
+      "line": 1842,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "ALTER TABLE collab_requests ADD COLUMN target_db_connection_id INTEGER",
+      "obj": {
+        "table": "collab_requests",
+        "column": "target_db_connection_id",
+        "origin": [
+          "v2CollabRequestColumns",
+          7
+        ]
+      }
+    },
+    {
+      "n": 20,
+      "section": "S10",
+      "line": 1842,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "ALTER TABLE collab_requests ADD COLUMN submission_note TEXT",
+      "obj": {
+        "table": "collab_requests",
+        "column": "submission_note",
+        "origin": [
+          "v2CollabRequestColumns",
+          8
+        ]
+      }
+    },
+    {
+      "n": 21,
+      "section": "S10",
+      "line": 1842,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "ALTER TABLE collab_requests ADD COLUMN bypass_validation INTEGER DEFAULT 0",
+      "obj": {
+        "table": "collab_requests",
+        "column": "bypass_validation",
+        "origin": [
+          "v2CollabRequestColumns",
+          9
+        ]
+      }
+    },
+    {
+      "n": 22,
+      "section": "S10",
+      "line": 1842,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "ALTER TABLE collab_requests ADD COLUMN bypass_reason TEXT",
+      "obj": {
+        "table": "collab_requests",
+        "column": "bypass_reason",
+        "origin": [
+          "v2CollabRequestColumns",
+          10
+        ]
+      }
+    },
+    {
+      "n": 23,
+      "section": "S10",
+      "line": 1842,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "ALTER TABLE collab_requests ADD COLUMN bypass_by INTEGER",
+      "obj": {
+        "table": "collab_requests",
+        "column": "bypass_by",
+        "origin": [
+          "v2CollabRequestColumns",
+          11
+        ]
+      }
+    },
+    {
+      "n": 24,
+      "section": "S10",
+      "line": 1842,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "ALTER TABLE collab_requests ADD COLUMN bypass_by_name TEXT",
+      "obj": {
+        "table": "collab_requests",
+        "column": "bypass_by_name",
+        "origin": [
+          "v2CollabRequestColumns",
+          12
+        ]
+      }
+    },
+    {
+      "n": 25,
+      "section": "S10",
+      "line": 1842,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "ALTER TABLE collab_requests ADD COLUMN friction_occurred INTEGER DEFAULT 0",
+      "obj": {
+        "table": "collab_requests",
+        "column": "friction_occurred",
+        "origin": [
+          "v2CollabRequestColumns",
+          13
+        ]
+      }
+    },
+    {
+      "n": 26,
+      "section": "S10",
+      "line": 1842,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "ALTER TABLE collab_requests ADD COLUMN friction_recorded_at DATETIME",
+      "obj": {
+        "table": "collab_requests",
+        "column": "friction_recorded_at",
+        "origin": [
+          "v2CollabRequestColumns",
+          14
+        ]
+      }
+    },
+    {
+      "n": 27,
+      "section": "S10",
+      "line": 1842,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "ALTER TABLE collab_requests ADD COLUMN friction_cause_category TEXT",
+      "obj": {
+        "table": "collab_requests",
+        "column": "friction_cause_category",
+        "origin": [
+          "v2CollabRequestColumns",
+          15
+        ]
+      }
+    },
+    {
+      "n": 28,
+      "section": "S10",
+      "line": 1842,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "ALTER TABLE collab_requests ADD COLUMN friction_note TEXT",
+      "obj": {
+        "table": "collab_requests",
+        "column": "friction_note",
+        "origin": [
+          "v2CollabRequestColumns",
+          16
+        ]
+      }
+    },
+    {
+      "n": 29,
+      "section": "S10",
+      "line": 1842,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "ALTER TABLE collab_requests ADD COLUMN submission_version INTEGER DEFAULT 0",
+      "obj": {
+        "table": "collab_requests",
+        "column": "submission_version",
+        "origin": [
+          "v2CollabRequestColumns",
+          17
+        ]
+      }
+    },
+    {
+      "n": 30,
+      "section": "S10",
+      "line": 1842,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "ALTER TABLE collab_requests ADD COLUMN validation_started_at DATETIME",
+      "obj": {
+        "table": "collab_requests",
+        "column": "validation_started_at",
+        "origin": [
+          "v2CollabRequestColumns",
+          18
+        ]
+      }
+    },
+    {
+      "n": 31,
+      "section": "S10",
+      "line": 1842,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "ALTER TABLE collab_requests ADD COLUMN notify_message_key TEXT",
+      "obj": {
+        "table": "collab_requests",
+        "column": "notify_message_key",
+        "origin": [
+          "v2CollabRequestColumns",
+          19
+        ]
+      }
+    },
+    {
+      "n": 32,
+      "section": "S10",
+      "line": 1842,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "ALTER TABLE collab_requests ADD COLUMN read_at TEXT",
+      "obj": {
+        "table": "collab_requests",
+        "column": "read_at",
+        "origin": [
+          "v2CollabRequestColumns",
+          20
+        ]
+      }
+    },
+    {
+      "n": 33,
+      "section": "S10",
+      "line": 1844,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "ALTER TABLE collab_attachments ADD COLUMN submission_version INTEGER DEFAULT 0",
+      "obj": {
+        "table": "collab_attachments",
+        "column": "submission_version"
+      }
+    },
+    {
+      "n": 34,
+      "section": "S10",
+      "line": 1845,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "ALTER TABLE collab_attachments ADD COLUMN status TEXT DEFAULT 'active'",
+      "obj": {
+        "table": "collab_attachments",
+        "column": "status"
+      }
+    },
+    {
+      "n": 35,
+      "section": "S11",
+      "line": 1846,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "ALTER TABLE users ADD COLUMN phone TEXT",
+      "obj": {
+        "table": "users",
+        "column": "phone"
+      }
+    },
+    {
+      "n": 36,
+      "section": "S11",
+      "line": 1847,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "ALTER TABLE users ADD COLUMN dingtalk_user_id TEXT",
+      "obj": {
+        "table": "users",
+        "column": "dingtalk_user_id"
+      }
+    },
+    {
+      "n": 37,
+      "section": "S11",
+      "line": 1850,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "ALTER TABLE users ADD COLUMN remark TEXT NOT NULL DEFAULT ''",
+      "obj": {
+        "table": "users",
+        "column": "remark"
+      }
+    },
+    {
+      "n": 38,
+      "section": "S12",
+      "line": 1862,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "ALTER TABLE collab_attachments ADD COLUMN superseded_at DATETIME",
+      "obj": {
+        "table": "collab_attachments",
+        "column": "superseded_at"
+      }
+    },
+    {
+      "n": 39,
+      "section": "S12",
+      "line": 1863,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "ALTER TABLE collab_requests ADD COLUMN attachment_dir TEXT",
+      "obj": {
+        "table": "collab_requests",
+        "column": "attachment_dir"
+      }
+    },
+    {
+      "n": 40,
+      "section": "S13",
+      "line": 1865,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "CREATE TABLE IF NOT EXISTS system_configs (\n            config_key TEXT PRIMARY KEY,\n            config_value_encrypted TEXT,\n            updated_by INTEGER,\n            updated_by_name TEXT,\n            updated_at DATETIME DEFAULT (datetime('now','localtime'))\n        )"
+    },
+    {
+      "n": 41,
+      "section": "S14",
+      "line": 1873,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "CREATE UNIQUE INDEX IF NOT EXISTS idx_collab_oa_no_unique ON collab_requests(oa_request_no) WHERE oa_request_no IS NOT NULL"
+    },
+    {
+      "n": 42,
+      "section": "S14",
+      "line": 1874,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "CREATE INDEX IF NOT EXISTS idx_collab_target_db ON collab_requests(target_db_connection_id)"
+    },
+    {
+      "n": 43,
+      "section": "S14",
+      "line": 1875,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "CREATE INDEX IF NOT EXISTS idx_collab_friction ON collab_requests(friction_occurred, friction_cause_category)"
+    },
+    {
+      "n": 44,
+      "section": "S14",
+      "line": 1876,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "CREATE INDEX IF NOT EXISTS idx_collab_att_version ON collab_attachments(collab_request_id, submission_version, status)"
+    },
+    {
+      "n": 45,
+      "section": "S14",
+      "line": 1915,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "ALTER TABLE collab_requests ADD COLUMN contact_person_id INTEGER NOT NULL DEFAULT 0",
+      "obj": {
+        "table": "collab_requests",
+        "column": "contact_person_id",
+        "origin": [
+          "v3CollabRequestColumns",
+          0
+        ]
+      }
+    },
+    {
+      "n": 46,
+      "section": "S14",
+      "line": 1915,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "ALTER TABLE collab_requests ADD COLUMN contact_person_name TEXT NOT NULL DEFAULT ''",
+      "obj": {
+        "table": "collab_requests",
+        "column": "contact_person_name",
+        "origin": [
+          "v3CollabRequestColumns",
+          1
+        ]
+      }
+    },
+    {
+      "n": 47,
+      "section": "S14",
+      "line": 1915,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "ALTER TABLE collab_requests ADD COLUMN assigned_at DATETIME",
+      "obj": {
+        "table": "collab_requests",
+        "column": "assigned_at",
+        "origin": [
+          "v3CollabRequestColumns",
+          2
+        ]
+      }
+    },
+    {
+      "n": 48,
+      "section": "S14",
+      "line": 1915,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "ALTER TABLE collab_requests ADD COLUMN assigned_by INTEGER",
+      "obj": {
+        "table": "collab_requests",
+        "column": "assigned_by",
+        "origin": [
+          "v3CollabRequestColumns",
+          3
+        ]
+      }
+    },
+    {
+      "n": 49,
+      "section": "S14",
+      "line": 1915,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "ALTER TABLE collab_requests ADD COLUMN previous_developer_id INTEGER",
+      "obj": {
+        "table": "collab_requests",
+        "column": "previous_developer_id",
+        "origin": [
+          "v3CollabRequestColumns",
+          4
+        ]
+      }
+    },
+    {
+      "n": 50,
+      "section": "S14",
+      "line": 1915,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "ALTER TABLE collab_requests ADD COLUMN contact_notified_at DATETIME",
+      "obj": {
+        "table": "collab_requests",
+        "column": "contact_notified_at",
+        "origin": [
+          "v3CollabRequestColumns",
+          5
+        ]
+      }
+    },
+    {
+      "n": 51,
+      "section": "S14",
+      "line": 1915,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "ALTER TABLE collab_requests ADD COLUMN contact_notify_message_key TEXT",
+      "obj": {
+        "table": "collab_requests",
+        "column": "contact_notify_message_key",
+        "origin": [
+          "v3CollabRequestColumns",
+          6
+        ]
+      }
+    },
+    {
+      "n": 52,
+      "section": "S14",
+      "line": 1915,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "ALTER TABLE collab_requests ADD COLUMN contact_read_at TEXT",
+      "obj": {
+        "table": "collab_requests",
+        "column": "contact_read_at",
+        "origin": [
+          "v3CollabRequestColumns",
+          7
+        ]
+      }
+    },
+    {
+      "n": 53,
+      "section": "S14",
+      "line": 1915,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "ALTER TABLE collab_requests ADD COLUMN archived_at DATETIME",
+      "obj": {
+        "table": "collab_requests",
+        "column": "archived_at",
+        "origin": [
+          "v3CollabRequestColumns",
+          8
+        ]
+      }
+    },
+    {
+      "n": 54,
+      "section": "S14",
+      "line": 1915,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "ALTER TABLE collab_requests ADD COLUMN archived_reason TEXT",
+      "obj": {
+        "table": "collab_requests",
+        "column": "archived_reason",
+        "origin": [
+          "v3CollabRequestColumns",
+          9
+        ]
+      }
+    },
+    {
+      "n": 55,
+      "section": "S14",
+      "line": 1915,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "ALTER TABLE collab_requests ADD COLUMN archived_by INTEGER",
+      "obj": {
+        "table": "collab_requests",
+        "column": "archived_by",
+        "origin": [
+          "v3CollabRequestColumns",
+          10
+        ]
+      }
+    },
+    {
+      "n": 56,
+      "section": "S14",
+      "line": 1915,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "ALTER TABLE collab_requests ADD COLUMN archived_final_at DATETIME",
+      "obj": {
+        "table": "collab_requests",
+        "column": "archived_final_at",
+        "origin": [
+          "v3CollabRequestColumns",
+          11
+        ]
+      }
+    },
+    {
+      "n": 57,
+      "section": "S14",
+      "line": 1915,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "ALTER TABLE collab_requests ADD COLUMN archived_final_reason TEXT",
+      "obj": {
+        "table": "collab_requests",
+        "column": "archived_final_reason",
+        "origin": [
+          "v3CollabRequestColumns",
+          12
+        ]
+      }
+    },
+    {
+      "n": 58,
+      "section": "S14",
+      "line": 1915,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "ALTER TABLE collab_requests ADD COLUMN archived_final_by INTEGER",
+      "obj": {
+        "table": "collab_requests",
+        "column": "archived_final_by",
+        "origin": [
+          "v3CollabRequestColumns",
+          13
+        ]
+      }
+    },
+    {
+      "n": 59,
+      "section": "S14",
+      "line": 1915,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "ALTER TABLE collab_requests ADD COLUMN dingtalk_chat_id TEXT",
+      "obj": {
+        "table": "collab_requests",
+        "column": "dingtalk_chat_id",
+        "origin": [
+          "v3CollabRequestColumns",
+          14
+        ]
+      }
+    },
+    {
+      "n": 60,
+      "section": "S14",
+      "line": 1915,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "ALTER TABLE collab_requests ADD COLUMN dingtalk_open_conversation_id TEXT",
+      "obj": {
+        "table": "collab_requests",
+        "column": "dingtalk_open_conversation_id",
+        "origin": [
+          "v3CollabRequestColumns",
+          15
+        ]
+      }
+    },
+    {
+      "n": 61,
+      "section": "S14",
+      "line": 1915,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "ALTER TABLE collab_requests ADD COLUMN dingtalk_chat_created_at DATETIME",
+      "obj": {
+        "table": "collab_requests",
+        "column": "dingtalk_chat_created_at",
+        "origin": [
+          "v3CollabRequestColumns",
+          16
+        ]
+      }
+    },
+    {
+      "n": 62,
+      "section": "S14",
+      "line": 1915,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "ALTER TABLE collab_requests ADD COLUMN dingtalk_chat_created_by INTEGER",
+      "obj": {
+        "table": "collab_requests",
+        "column": "dingtalk_chat_created_by",
+        "origin": [
+          "v3CollabRequestColumns",
+          17
+        ]
+      }
+    },
+    {
+      "n": 63,
+      "section": "S14",
+      "line": 1915,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "ALTER TABLE collab_requests ADD COLUMN dingtalk_chat_name TEXT",
+      "obj": {
+        "table": "collab_requests",
+        "column": "dingtalk_chat_name",
+        "origin": [
+          "v3CollabRequestColumns",
+          18
+        ]
+      }
+    },
+    {
+      "n": 64,
+      "section": "S14",
+      "line": 1917,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "CREATE INDEX IF NOT EXISTS idx_collab_contact_person ON collab_requests(contact_person_id)"
+    },
+    {
+      "n": 65,
+      "section": "S14",
+      "line": 1918,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "CREATE INDEX IF NOT EXISTS idx_collab_contact_status ON collab_requests(contact_person_id, status)"
+    },
+    {
+      "n": 66,
+      "section": "S14",
+      "line": 1925,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "ALTER TABLE collab_attachments ADD COLUMN failed_at DATETIME",
+      "obj": {
+        "table": "collab_attachments",
+        "column": "failed_at"
+      }
+    },
+    {
+      "n": 67,
+      "section": "S14",
+      "line": 1926,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "ALTER TABLE collab_attachments ADD COLUMN failed_reason TEXT",
+      "obj": {
+        "table": "collab_attachments",
+        "column": "failed_reason"
+      }
+    },
+    {
+      "n": 68,
+      "section": "S14",
+      "line": 1927,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "ALTER TABLE collab_attachments ADD COLUMN failed_attempt_seq INTEGER",
+      "obj": {
+        "table": "collab_attachments",
+        "column": "failed_attempt_seq"
+      }
+    },
+    {
+      "n": 69,
+      "section": "S14",
+      "line": 1932,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "CREATE UNIQUE INDEX IF NOT EXISTS idx_collab_att_failed_seq_unique\n                  ON collab_attachments(collab_request_id, failed_attempt_seq, attachment_type)\n                  WHERE status='failed'"
+    },
+    {
+      "n": 70,
+      "section": "S14",
+      "line": 1940,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "ALTER TABLE collab_requests ADD COLUMN requester_phone TEXT",
+      "obj": {
+        "table": "collab_requests",
+        "column": "requester_phone"
+      }
+    },
+    {
+      "n": 71,
+      "section": "S14",
+      "line": 1949,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "ALTER TABLE collab_requests ADD COLUMN exporter_user_id INTEGER",
+      "obj": {
+        "table": "collab_requests",
+        "column": "exporter_user_id"
+      }
+    },
+    {
+      "n": 72,
+      "section": "S14",
+      "line": 1950,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "ALTER TABLE collab_requests ADD COLUMN exporter_name TEXT",
+      "obj": {
+        "table": "collab_requests",
+        "column": "exporter_name"
+      }
+    },
+    {
+      "n": 73,
+      "section": "S14",
+      "line": 1951,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "ALTER TABLE collab_requests ADD COLUMN exporter_assigned_at DATETIME",
+      "obj": {
+        "table": "collab_requests",
+        "column": "exporter_assigned_at"
+      }
+    },
+    {
+      "n": 74,
+      "section": "S14",
+      "line": 1952,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "ALTER TABLE collab_requests ADD COLUMN forwarded_to_exporter_at DATETIME",
+      "obj": {
+        "table": "collab_requests",
+        "column": "forwarded_to_exporter_at"
+      }
+    },
+    {
+      "n": 75,
+      "section": "S14",
+      "line": 1953,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "ALTER TABLE collab_requests ADD COLUMN export_summary TEXT",
+      "obj": {
+        "table": "collab_requests",
+        "column": "export_summary"
+      }
+    },
+    {
+      "n": 76,
+      "section": "S14",
+      "line": 1962,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "ALTER TABLE collab_attachments ADD COLUMN attachment_seq INTEGER",
+      "obj": {
+        "table": "collab_attachments",
+        "column": "attachment_seq"
+      }
+    },
+    {
+      "n": 77,
+      "section": "S14",
+      "line": 1980,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "ALTER TABLE collab_requests ADD COLUMN assign_mode TEXT NOT NULL DEFAULT 'normal'",
+      "obj": {
+        "table": "collab_requests",
+        "column": "assign_mode"
+      }
+    },
+    {
+      "n": 78,
+      "section": "S14",
+      "line": 1981,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "CREATE INDEX IF NOT EXISTS idx_collab_assign_mode ON collab_requests(assign_mode)"
+    },
+    {
+      "n": 79,
+      "section": "S14",
+      "line": 1986,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "ALTER TABLE collab_requests ADD COLUMN done_notified_at TEXT",
+      "obj": {
+        "table": "collab_requests",
+        "column": "done_notified_at"
+      }
+    },
+    {
+      "n": 80,
+      "section": "S14",
+      "line": 1987,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "ALTER TABLE collab_requests ADD COLUMN done_notify_message_key TEXT",
+      "obj": {
+        "table": "collab_requests",
+        "column": "done_notify_message_key"
+      }
+    },
+    {
+      "n": 81,
+      "section": "S14",
+      "line": 1988,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "ALTER TABLE collab_requests ADD COLUMN done_read_at TEXT",
+      "obj": {
+        "table": "collab_requests",
+        "column": "done_read_at"
+      }
+    },
+    {
+      "n": 82,
+      "section": "S14",
+      "line": 1995,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "ALTER TABLE collab_requests ADD COLUMN dev_estimated_at DATETIME",
+      "obj": {
+        "table": "collab_requests",
+        "column": "dev_estimated_at"
+      }
+    },
+    {
+      "n": 83,
+      "section": "S14",
+      "line": 1996,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "ALTER TABLE collab_requests ADD COLUMN expected_notify_status TEXT NOT NULL DEFAULT 'not_sent' CHECK(expected_notify_status IN ('not_sent','sent','failed','no_phone'))",
+      "obj": {
+        "table": "collab_requests",
+        "column": "expected_notify_status"
+      }
+    },
+    {
+      "n": 84,
+      "section": "S14",
+      "line": 1997,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "ALTER TABLE collab_requests ADD COLUMN expected_notified_at DATETIME",
+      "obj": {
+        "table": "collab_requests",
+        "column": "expected_notified_at"
+      }
+    },
+    {
+      "n": 85,
+      "section": "S14",
+      "line": 1998,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "ALTER TABLE collab_requests ADD COLUMN expected_notify_message_key TEXT",
+      "obj": {
+        "table": "collab_requests",
+        "column": "expected_notify_message_key"
+      }
+    },
+    {
+      "n": 86,
+      "section": "S14",
+      "line": 1999,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "ALTER TABLE collab_requests ADD COLUMN expected_notify_error TEXT",
+      "obj": {
+        "table": "collab_requests",
+        "column": "expected_notify_error"
+      }
+    },
+    {
+      "n": 87,
+      "section": "S14",
+      "line": 2000,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "ALTER TABLE collab_requests ADD COLUMN expected_read_at DATETIME",
+      "obj": {
+        "table": "collab_requests",
+        "column": "expected_read_at"
+      }
+    },
+    {
+      "n": 88,
+      "section": "S14",
+      "line": 2011,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "CREATE TABLE IF NOT EXISTS collab_quality_record (\n            id INTEGER PRIMARY KEY AUTOINCREMENT,\n            collab_request_id INTEGER NOT NULL,\n            collab_sub_item_id INTEGER,\n            submitter_id INTEGER NOT NULL,\n            submitter_name TEXT NOT NULL,\n            submission_seq INTEGER NOT NULL DEFAULT 1 CHECK (submission_seq >= 1),\n            submitted_at TEXT NOT NULL,\n            missing_columns TEXT,\n            -- is_columns_complete 三态（codex 69 M-4）：1=列齐全 / 0=缺列 / NULL=未比对\n            --   NULL 是异常兜底态：模板该有却读取/解析失败时写 NULL（业务保证模板必有表头，故 NULL 罕见）。\n            --   不伪装成\"齐全\"——真出读取异常如实留痕\"没法比对\"，避免污染\"列齐全率\"统计口径。\n            is_columns_complete INTEGER DEFAULT 1 CHECK (is_columns_complete IS NULL OR is_columns_complete IN (0, 1)),\n            expected_columns_snapshot TEXT,\n            actual_columns_snapshot TEXT,\n            sql_attachment_id INTEGER,\n            -- ↓↓↓ 双校验增强（取数质量双校验增强_方案_v1.2）：excel 侧 5 列 + sql_unchecked_reason + record_kind ↓↓↓\n            -- 上方 is_columns_complete / missing_columns / *_snapshot / sql_attachment_id 保持「SQL smoke 列校验」语义不变。\n            -- excel 侧：result_data 表头 vs 模板，独立于 SQL 成败都跑（SQL failed 时也校验 excel，#11 核心）。\n            excel_actual_columns_snapshot TEXT,\n            excel_missing_columns TEXT,\n            -- excel 侧三态（同 is_columns_complete 语义）：1=齐全 / 0=缺列 / NULL=未比对（模板/result_data 读失败兜底）\n            excel_is_columns_complete INTEGER DEFAULT NULL CHECK (excel_is_columns_complete IS NULL OR excel_is_columns_complete IN (0, 1)),\n            -- 两侧\"未比对原因\"枚举（仅对应 is_complete=NULL 时有值；模板侧 reason 两侧写同值）：\n            --   模板侧（共用）NO_TEMPLATE / NON_XLSX_TEMPLATE / TEMPLATE_READ_FAILED\n            --   sql 侧 SMOKE_FAILED；excel 侧 NO_RESULT_DATA / NON_EXCEL_RESULT / RESULT_READ_FAILED；builder 异常 QUALITY_CHECK_FAILED\n            excel_unchecked_reason TEXT,\n            sql_unchecked_reason TEXT,\n            result_attachment_id INTEGER,\n            -- record_kind（第十人视角简化，方案 §4.4）：质量记录是 append-only 过程留痕（非终态）。\n            --   passed=正式交付（smoke 通过 DONE，走唯一索引幂等）；failed=过程留痕（smoke 失败 SUBMITTED，纯 append 多次留痕）。\n            --   历史 v3.0 行都是 DONE 后写的 → DEFAULT 'passed' 自动兼容，无需数据迁移。\n            record_kind TEXT NOT NULL DEFAULT 'passed' CHECK (record_kind IN ('passed', 'failed')),\n            created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),\n            FOREIGN KEY (collab_request_id) REFERENCES collab_requests(id) ON DELETE CASCADE\n        )"
+    },
+    {
+      "n": 89,
+      "section": "S14",
+      "line": 2047,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "CREATE INDEX IF NOT EXISTS idx_qr_request ON collab_quality_record(collab_request_id)"
+    },
+    {
+      "n": 90,
+      "section": "S14",
+      "line": 2048,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "CREATE INDEX IF NOT EXISTS idx_qr_subitem ON collab_quality_record(collab_sub_item_id)"
+    },
+    {
+      "n": 91,
+      "section": "S14",
+      "line": 2058,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "CREATE UNIQUE INDEX IF NOT EXISTS idx_qr_unique_single\n                  ON collab_quality_record(collab_request_id, submission_seq)\n                  WHERE collab_sub_item_id IS NULL AND record_kind = 'passed'"
+    },
+    {
+      "n": 92,
+      "section": "S14",
+      "line": 2061,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "CREATE UNIQUE INDEX IF NOT EXISTS idx_qr_unique_multi\n                  ON collab_quality_record(collab_request_id, collab_sub_item_id, submission_seq)\n                  WHERE collab_sub_item_id IS NOT NULL AND record_kind = 'passed'"
+    },
+    {
+      "n": 93,
+      "section": "S14",
+      "line": 2073,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "ALTER TABLE collab_quality_record ADD COLUMN excel_actual_columns_snapshot TEXT",
+      "obj": {
+        "table": "collab_quality_record",
+        "column": "excel_actual_columns_snapshot"
+      }
+    },
+    {
+      "n": 94,
+      "section": "S14",
+      "line": 2074,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "ALTER TABLE collab_quality_record ADD COLUMN excel_missing_columns TEXT",
+      "obj": {
+        "table": "collab_quality_record",
+        "column": "excel_missing_columns"
+      }
+    },
+    {
+      "n": 95,
+      "section": "S14",
+      "line": 2075,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "ALTER TABLE collab_quality_record ADD COLUMN excel_is_columns_complete INTEGER DEFAULT NULL",
+      "obj": {
+        "table": "collab_quality_record",
+        "column": "excel_is_columns_complete"
+      }
+    },
+    {
+      "n": 96,
+      "section": "S14",
+      "line": 2076,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "ALTER TABLE collab_quality_record ADD COLUMN excel_unchecked_reason TEXT",
+      "obj": {
+        "table": "collab_quality_record",
+        "column": "excel_unchecked_reason"
+      }
+    },
+    {
+      "n": 97,
+      "section": "S14",
+      "line": 2077,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "ALTER TABLE collab_quality_record ADD COLUMN result_attachment_id INTEGER",
+      "obj": {
+        "table": "collab_quality_record",
+        "column": "result_attachment_id"
+      }
+    },
+    {
+      "n": 98,
+      "section": "S14",
+      "line": 2078,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "ALTER TABLE collab_quality_record ADD COLUMN sql_unchecked_reason TEXT",
+      "obj": {
+        "table": "collab_quality_record",
+        "column": "sql_unchecked_reason"
+      }
+    },
+    {
+      "n": 99,
+      "section": "S14",
+      "line": 2080,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "ALTER TABLE collab_quality_record ADD COLUMN record_kind TEXT NOT NULL DEFAULT 'passed'",
+      "obj": {
+        "table": "collab_quality_record",
+        "column": "record_kind"
+      }
+    },
+    {
+      "n": 100,
+      "section": "S14",
+      "line": 2088,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "CREATE TABLE IF NOT EXISTS collab_return_record (\n            id INTEGER PRIMARY KEY AUTOINCREMENT,\n            collab_request_id INTEGER NOT NULL,\n            collab_sub_item_id INTEGER,\n            submission_seq INTEGER,\n            returned_by INTEGER NOT NULL,\n            returned_by_name TEXT NOT NULL,\n            reason_type TEXT NOT NULL\n                CHECK (reason_type IN ('DEV_QUALITY','REQ_CHANGE','ENV_ISSUE','BIZ_ADJUST')),\n            reason_note TEXT,\n            status_before TEXT,\n            status_after TEXT,\n            returned_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),\n            FOREIGN KEY (collab_request_id) REFERENCES collab_requests(id) ON DELETE CASCADE\n        )"
+    },
+    {
+      "n": 101,
+      "section": "S14",
+      "line": 2103,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "CREATE INDEX IF NOT EXISTS idx_rr_request ON collab_return_record(collab_request_id)"
+    },
+    {
+      "n": 102,
+      "section": "S22",
+      "line": 2356,
+      "lane": "serialize / verify",
+      "method": "db.all",
+      "text": "PRAGMA table_info(collab_requests)"
+    },
+    {
+      "n": 103,
+      "section": "S22",
+      "line": 2375,
+      "lane": "serialize / verify",
+      "method": "db.all",
+      "text": "SELECT id, oa_request_no, assign_mode FROM collab_requests WHERE assign_mode NOT IN ('normal', 'admin_direct') OR assign_mode IS NULL LIMIT 5"
+    },
+    {
+      "n": 104,
+      "section": "S22",
+      "line": 2393,
+      "lane": "serialize / verify",
+      "method": "db.all",
+      "text": "PRAGMA table_info(collab_attachments)"
+    },
+    {
+      "n": 105,
+      "section": "S22",
+      "line": 2404,
+      "lane": "serialize / verify",
+      "method": "db.all",
+      "text": "PRAGMA table_info(users)"
+    },
+    {
+      "n": 106,
+      "section": "S22",
+      "line": 2413,
+      "lane": "serialize / verify",
+      "method": "db.get",
+      "text": "SELECT name FROM sqlite_master WHERE type='table' AND name='system_configs'"
+    },
+    {
+      "n": 107,
+      "section": "S22",
+      "line": 2427,
+      "lane": "serialize / verify",
+      "method": "db.get",
+      "text": "SELECT (SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='collab_quality_record') AS q, (SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='collab_return_record') AS r"
+    },
+    {
+      "n": 108,
+      "section": "S22",
+      "line": 2454,
+      "lane": "serialize / verify",
+      "method": "db.all",
+      "text": "PRAGMA table_info(collab_quality_record)"
+    },
+    {
+      "n": 109,
+      "section": "S22",
+      "line": 2465,
+      "lane": "serialize / verify",
+      "method": "db.all",
+      "text": "SELECT id, collab_request_id, reason_type FROM collab_return_record WHERE reason_type NOT IN ('DEV_QUALITY','REQ_CHANGE','ENV_ISSUE','BIZ_ADJUST') LIMIT 5"
+    },
+    {
+      "n": 110,
+      "section": "S17",
+      "line": 2113,
+      "lane": "serialize",
+      "method": "db.run",
+      "text": "SELECT 1"
+    }
+  ],
+  "exts": {
+    "screenshot": [
+      ".png",
+      ".jpg",
+      ".jpeg",
+      ".gif",
+      ".webp",
+      ".pdf",
+      ".zip",
+      ".rar",
+      ".7z"
+    ],
+    "example_xlsx": [
+      ".xlsx",
+      ".xls",
+      ".pdf",
+      ".docx",
+      ".png",
+      ".jpg",
+      ".jpeg",
+      ".gif",
+      ".webp"
+    ],
+    "data_scope": [
+      ".xlsx",
+      ".xls",
+      ".txt",
+      ".zip",
+      ".rar",
+      ".7z"
+    ],
+    "result_data": [
+      ".xlsx",
+      ".xls"
+    ],
+    "result_script": [
+      ".sql",
+      ".txt"
+    ],
+    "result_extra": [
+      ".zip",
+      ".rar",
+      ".7z"
+    ]
+  },
+  "union": [
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".gif",
+    ".webp",
+    ".pdf",
+    ".zip",
+    ".rar",
+    ".7z",
+    ".xlsx",
+    ".xls",
+    ".docx",
+    ".txt",
+    ".sql"
+  ],
+  "issue": [
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".gif",
+    ".webp",
+    ".pdf",
+    ".xlsx",
+    ".xls",
+    ".docx",
+    ".txt",
+    ".sql"
+  ],
+  "issueLite": [
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".gif",
+    ".webp",
+    ".pdf",
+    ".zip",
+    ".rar",
+    ".7z",
+    ".xlsx",
+    ".xls",
+    ".docx",
+    ".txt",
+    ".sql"
+  ]
+}

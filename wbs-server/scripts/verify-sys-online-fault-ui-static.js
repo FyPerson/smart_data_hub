@@ -755,7 +755,8 @@ function drawerGenCheck(src) {
     ['G4 siCloseDrawer 不再自增', (s) => s.replace('        siDrawerGen++;   // [#252 R3-V·codex 655 M-1] 关抽屉', '        // [#252 R3-V·codex 655 M-1] 关抽屉'), /siCloseDrawer 没有 siDrawerGen\+\+/],
     ['G5 进入时不自增（只快照）', (s) => s.replace('const myGen = ++siDrawerGen;', 'const myGen = siDrawerGen;'), /外壳 siRenderDrawer 没有恰一处无条件的/],
     ['G6 预载路径跳过自增', (s) => s.replace('const myGen = ++siDrawerGen;', 'const myGen = preloadedData ? siDrawerGen : ++siDrawerGen;'), /外壳 siRenderDrawer 没有恰一处无条件的/],
-    ['G7 Body 里多出一个 await（渲染末尾）', (s) => s.replace('        siRenderActions(iss);\n        // 附件融入：详情页重渲后异步加载', '        await 0;\n        siRenderActions(iss);\n        // 附件融入：详情页重渲后异步加载'), /siRenderDrawerBody 内 await 共 3 处/],
+    // [2026-12-16] v1.210.1（#142 吸顶热修）在 siRenderActions 与附件注释之间插了吸顶同步两行，原锚点失配；改锚在 siRenderActions 与吸顶注释之间
+    ['G7 Body 里多出一个 await（渲染末尾）', (s) => s.replace('        siRenderActions(iss);\n        // [#142 吸顶 2026-12-15]', '        await 0;\n        siRenderActions(iss);\n        // [#142 吸顶 2026-12-15]'), /siRenderDrawerBody 内 await 共 3 处/],
     ['G8 代际变量声明删掉', (s) => s.replace('    let siDrawerGen = 0;\n', ''), /没有恰一处 `let siDrawerGen = 0;`/],
     ['G9 首次核对被行注释掉', (s) => s.replace('        if (siOpenId !== id || myGen !== siDrawerGen) return true;   // 被取代', '        // if (siOpenId !== id || myGen !== siDrawerGen) return true;   // 被取代'), /第 1 个 await 之后没有/],
     ['G11 Body 里再自增一次代际', (s) => s.replace('async function siRenderDrawerBody(id, preloadedData, myGen) {\n', 'async function siRenderDrawerBody(id, preloadedData, myGen) {\n        ++siDrawerGen;\n'), /siRenderDrawerBody 里不许自增/],

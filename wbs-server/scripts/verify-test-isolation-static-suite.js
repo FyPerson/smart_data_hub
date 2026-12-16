@@ -1183,8 +1183,27 @@ function sectionRealRepo() {
             baselineExtra: realBaseline ? Object.keys(realBaseline.entries).filter((n) => !BASELINE_LEFT.includes(n)) : null, baselineMissing: realBaseline ? BASELINE_LEFT.filter((n) => !(n in realBaseline.entries)) : null });
     const allowed = G.INFRA_ALLOWED.slice().sort();
     check('S.16b', '守卫常量 INFRA_ALLOWED 恰好是 20 个不重复的名字，且与真实登记表的 INFRA 键集合逐个相等', allowed.length === 20 && new Set(allowed).size === 20 && allowed.join(',') === keys(REAL_REG.INFRA).sort().join(','), { allowed: allowed.length });
-    check('S.16d', '真实登记表的 SOURCE_READERS：理由都非空白，与 EXEMPT / INFRA 不相交，且文件存在',
-        keys(REAL_REG.SOURCE_READERS).length === 29 && 'verify-server-js-growth.js' in REAL_REG.SOURCE_READERS && 'test-model-catalog-baseline-playwright.js' in REAL_REG.SOURCE_READERS && keys(REAL_REG.SOURCE_READERS).every((n) => typeof REAL_REG.SOURCE_READERS[n] === 'string' && REAL_REG.SOURCE_READERS[n].trim() !== '' && !(n in REAL_REG.EXEMPT) && !(n in REAL_REG.INFRA) && fs.existsSync(path.join(__dirname, n))), { n: keys(REAL_REG.SOURCE_READERS).length });
+    // #196（2026-12-15）：J1/J2/J3 分别有 1/3/1 项改读协作模块。按迁移前 29 项扣除这 5 项，独立核实其余全名单。
+    const expectedReaders = [
+        'test-issue-c6d-notify-playwright.js', 'test-issue-v1750-c4-chat-e2e.js',
+        'test-model-catalog-baseline-playwright.js', 'verify-badge-alias.js',
+        'verify-collab-attach-archive-static.js', 'verify-collab-validation-status-coverage.js',
+        'verify-db-connections-writers.js', 'verify-html-asset-fingerprint.js',
+        'verify-html-fingerprint-browser.js', 'verify-issue-creator-edit.js',
+        'verify-issue-lite-creator-edit.js', 'verify-it-reconcile-r4-cases.js',
+        'verify-mc-acceptance-http.js', 'verify-mc-c1b1-register-http.js',
+        'verify-mc-extended-properties-class-static.js', 'verify-mc-page-state-http.js',
+        'verify-mc-publish-http.js', 'verify-model-restore-api.js',
+        'verify-notify-read-endpoints.js', 'verify-readonly-leader-exporter-block.js',
+        'verify-record-quality-for-developer-submit.js', 'verify-server-js-growth.js',
+        'verify-sys-expiry-sweep-lifecycle.js', 'verify-sys-liaison-test.js',
+    ];
+    const readers = keys(REAL_REG.SOURCE_READERS).sort();
+    check('S.16d', '真实登记表的 SOURCE_READERS：恰是 24 个预期文件，理由都非空白，与 EXEMPT / INFRA 不相交，且文件存在',
+        readers.length === 24 && readers.join(',') === expectedReaders.join(',')
+        && readers.every((n) => typeof REAL_REG.SOURCE_READERS[n] === 'string' && REAL_REG.SOURCE_READERS[n].trim() !== ''
+            && !(n in REAL_REG.EXEMPT) && !(n in REAL_REG.INFRA) && fs.existsSync(path.join(__dirname, n))),
+        { n: readers.length, missing: expectedReaders.filter((n) => !readers.includes(n)), extra: readers.filter((n) => !expectedReaders.includes(n)) });
     // 禁用前缀用本套件自己的独立正则作期望，不引用被测守卫导出的那个
     const PREFIX_EXPECT = /^(?:verify-|test-|smoke-)/i;
     check('S.16c', '真实登记表的 EXEMPT 条目：名字都不以 verify- / test- / smoke- 开头（用套件自己的独立正则），理由都非空白', keys(REAL_REG.EXEMPT).every((n) => !PREFIX_EXPECT.test(n) && typeof REAL_REG.EXEMPT[n] === 'string' && REAL_REG.EXEMPT[n].trim() !== ''), null);

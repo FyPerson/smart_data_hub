@@ -91,7 +91,7 @@ const SECRET_NAME_RE = /secret|password|passwd|pwd|pass|token|app_?key|robot_?co
 const T2_SITES = Object.freeze([
     { file: 'server.js', decl: 'function initTable', what: 'CREATE TABLE IF NOT EXISTS system_configs（建表，server.js:2359）',
       fps: ["CREATE TABLE IF NOT EXISTS system_configs ( config_key TEXT PRIMARY KEY, config_value_encrypted TEXT, updated_by INTEGER, updated_by_name TEXT, updated_at DATETIME DEFAULT (datetime('now','localtime')) )"] },
-    { file: 'server.js', decl: 'function verifyV2CollabSchema', what: 'sqlite_master 存在性检查（:2937）+ 缺表时的文案（:2941，同一个字面量既写 logger.error、又作 core「结构不完整」错误的消息——#106 S3a 收口预筛 LOW-6 复核：只进日志与就绪状态，对外只出 code）',
+    { file: 'routes/data-collab/schema.js', decl: 'createCollabSchema / function verifyV2CollabSchema', what: 'sqlite_master 存在性检查+ 缺表时的文案（同一个字面量既写 logger.error、又作 core「结构不完整」错误的消息——#106 S3a 收口预筛 LOW-6 复核：只进日志与就绪状态，对外只出 code）',
       fps: ["SELECT name FROM sqlite_master WHERE type='table' AND name='system_configs'", 'v2.0 schema 迁移不完整，system_configs 表未创建'] },
     { file: 'server.js', decl: 'function readSystemConfig', what: 'readSystemConfig 的唯一一条 SELECT（:11385）',
       fps: ['SELECT config_value_encrypted FROM system_configs WHERE config_key = ?'] },
@@ -406,6 +406,17 @@ function scanSource(rel, source, opts) {
         for (;;) {
             const par = parents.get(cur);
             if (!par) return '(none)';
+            // #196：两个内容指纹必须仍在协作工厂内的健康检查里，不能放宽到整个工厂。
+            if (rel === 'routes/data-collab/schema.js' && cur.type === 'FunctionDeclaration'
+                && cur.id?.name === 'verifyV2CollabSchema') {
+                const factory = parents.get(par);
+                const assign = factory && parents.get(factory);
+                if (factory?.type === 'FunctionExpression' && factory.id?.name === 'createCollabSchema'
+                    && factory.body === par && assign?.type === 'AssignmentExpression' && assign.right === factory
+                    && source.slice(assign.left.start,assign.left.end) === 'module.exports') {
+                    return 'createCollabSchema / function verifyV2CollabSchema';
+                }
+            }
             if (par.type === 'Program') break;
             cur = par;
         }

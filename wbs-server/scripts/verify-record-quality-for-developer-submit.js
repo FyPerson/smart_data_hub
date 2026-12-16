@@ -592,7 +592,7 @@ async function main() {
     //   「测试为了跑通改夹具，改完忘了改真正的调用方」——夹具绿不代表调用方对，
     //   所以下面两条断言的对象**不是 helper，而是调用方**：
     //     [68f] 运行时：按生产形态（缺 allAsync）传 ctx，必须走显式守卫而不是含糊的兜底
-    //     [68g] 静态：直接读 server.js 源码，核每个真调用点的 dbAsync 字面量
+    //     [68g] 静态：读 server.js 与协作路由源码，核每个真调用点的 dbAsync 字面量
     {
         // ⚠️ codex 120-B M-3 指出本条最初没有判别力：只断 compute_failed + QUALITY_CHECK_FAILED 的话，
         //   把新增的入口守卫**整个删掉**，缺 allAsync 仍会在 _classifyActiveExampleXlsx 抛错、被外层
@@ -731,15 +731,18 @@ async function main() {
             return { count: sites.length, bad };
         }
 
-        // ① 真实 server.js
+        // ① 同时检查入口和协作工厂，工厂本身也必须覆盖成功、失败两处。
         const serverSrc = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
-        const real = evaluate(serverSrc);
+        const collabSrc = require('./lib/collab-extract/route-source')(fs.readFileSync(path.join(__dirname, '..', 'routes', 'data-collab', 'index.js'), 'utf8')).text;
+        const platform = evaluate(serverSrc);
+        assert.deepStrictEqual(platform.bad, [], '[68g] 入口新增调用不得漏传异步助手');
+        const real = evaluate(collabSrc);
         assert.ok(real.count >= 2,
-            `[68g] server.js 应至少扫到 2 个质量记录调用点（实得 ${real.count}）——若确已裁撤请同步下调此下界`);
+            `[68g] data-collab 应至少扫到 2 个质量记录调用点（实得 ${real.count}）——若确已裁撤请同步下调此下界`);
         assert.deepStrictEqual(real.bad, [],
-            `[68g] server.js 存在 dbAsync 未传齐 ${REQUIRED_KEYS.join('/')} 的调用点：`
+            `[68g] data-collab 存在 dbAsync 未传齐 ${REQUIRED_KEYS.join('/')} 的调用点：`
             + JSON.stringify(real.bad.map(b => ({ helper: b.helper, offset: b.offset, keys: b.keys }))));
-        ok(`[68g] server.js ${real.count} 个调用点 dbAsync 均传齐 runAsync/getAsync/allAsync`);
+        ok(`[68g] data-collab ${real.count} 个调用点 dbAsync 均传齐 runAsync/getAsync/allAsync`);
 
         // ② 变异自证：判绿的同时必须能判红，否则这条守卫等于没写
         const GOOD = `x.recordQualityForDeveloperSubmit({\n  dbAsync: { runAsync: a, getAsync: b, allAsync: c },\n  requestId: id,\n});`;

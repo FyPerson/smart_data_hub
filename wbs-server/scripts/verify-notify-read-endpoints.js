@@ -28,16 +28,25 @@ const deps={...require('./_sys-attach-test-deps'),logger,db,dbRunAsync:run,dbGet
 const sys=require('../routes/sys-iteration')(deps),correction=require('../routes/corrections')(deps);
 const app=express();app.use(express.json());app.use('/api',sys.router);app.use('/api/corrections',correction.router);
 
-// server.js cannot be required without its process-wide side effects. Register its
-// exact three production route expressions and field map in a dependency context.
-const source=fs.readFileSync(path.join(__dirname,'../server.js'),'utf8');
+// 入口保留两条，另从协作工厂提取一条。只执行真实注册表达式及字段映射。
+const source=fs.readFileSync(path.join(__dirname,'../server.js'),'utf8').replace(/\r\n/g,'\n');
 const ast=acorn.parse(source,{ecmaVersion:'latest'});
 const paths=['/api/issues/:id/notify-read-status','/api/issue-lite/:id/notify-read-status','/api/collab/requests/:id/notify-read-status'];
-const selected=ast.body.filter(n=>n.type==='ExpressionStatement'&&n.expression.type==='CallExpression'&&n.expression.callee.object?.name==='app'&&paths.includes(n.expression.arguments[0]?.value));
+const { text:collabSource, groups }=require('./lib/collab-extract/route-source')(
+ fs.readFileSync(path.join(__dirname,'../routes/data-collab/index.js'),'utf8'));
+function getRoute(nodes,text,receiver,url) {
+ const hits=nodes.filter(n=>n.type==='ExpressionStatement' && n.expression.type==='CallExpression'
+  && n.expression.callee.object?.name===receiver && n.expression.callee.property.name==='get'
+  && n.expression.arguments[0]?.value===url);
+ assert.equal(hits.length,1,'production read-status route '+url);
+ return text.slice(hits[0].start,hits[0].end);
+}
+const selected=[getRoute(ast.body,source,'app',paths[0]),getRoute(ast.body,source,'app',paths[1]),
+ getRoute(groups.router,collabSource,'router',paths[2])];
 assert.equal(selected.length,3,'exact three production routes');
 const map=ast.body.find(n=>n.type==='VariableDeclaration'&&n.declarations.some(d=>d.id.name==='ISSUE_READ_FIELD_MAP'));
 assert.ok(map);
-vm.runInNewContext([map,...selected].map(n=>source.slice(n.start,n.end)).join('\n'),{app,authenticateToken:mw,requireIssueSchemaReady:mw,requireIssueLiteSchemaReady:mw,dbGetAsync:get,dbRunAsync:serverRun,readSystemConfig:deps.readSystemConfig,callDingtalkWithTokenRetry:deps.callDingtalkWithTokenRetry,dingtalkNotify:dt,formatNotifyReadTime:require('../utils/notify-read-time').formatNotifyReadTime,logger,Date,console});
+vm.runInNewContext([source.slice(map.start,map.end),...selected].join('\n'),{app,router:app,authenticateToken:mw,requireIssueSchemaReady:mw,requireIssueLiteSchemaReady:mw,dbGetAsync:get,dbRunAsync:serverRun,readSystemConfig:deps.readSystemConfig,callDingtalkWithTokenRetry:deps.callDingtalkWithTokenRetry,dingtalkNotify:dt,formatNotifyReadTime:require('../utils/notify-read-time').formatNotifyReadTime,logger,Date,console});
 function ready(){return new Promise((resolve,reject)=>{const t=setInterval(()=>{const states=[sys._internals.SYS_SCHEMA_STATE,correction._internals.CORRECTION_SCHEMA_STATE];if(states.some(s=>s.error)){clearInterval(t);clearTimeout(deadline);reject(Error(JSON.stringify(states)));}else if(states.every(s=>s.ready)){clearInterval(t);clearTimeout(deadline);resolve();}},10);const deadline=setTimeout(()=>{clearInterval(t);reject(Error('schema readiness timeout'));},10000);});}
 function request(url){return new Promise((resolve,reject)=>{const req=http.get({hostname:'127.0.0.1',port:server.address().port,path:url},res=>{let body='';res.on('data',c=>body+=c);res.on('end',()=>resolve({status:res.statusCode,body:JSON.parse(body)}));});req.on('error',reject);req.setTimeout(5000,()=>req.destroy(Error('request timeout')));});}
 async function main(){

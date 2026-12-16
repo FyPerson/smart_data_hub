@@ -11,10 +11,10 @@
  * 用法：node scripts/verify-collab-dingtalk-sendok.js   （自包含，无需启动 server、无需钉钉）
  *
  * 验证策略（⚠️ 同 verify-collab-expected-notify 的移植局限）：
- *   sendCollabDingtalkRaw 内联在 server.js（非可挂载/导出），含钉钉 IO + readSystemConfig +
+ *   sendCollabDingtalkRaw 位于协作工厂内部，未单独导出，含钉钉 IO + readSystemConfig +
  *   dbRunAsync 闭包，无法外部注入 mock 直测。故本脚本分两层：
  *     ① 纯逻辑：镜像 hitList（单聊单收件人「列表命中即未送达」判定）语义全覆盖；
- *     ② 漂移哨兵：读 server.js 断言 sendCollabDingtalkRaw 真含四层拦截 + 清缓存 +
+ *     ② 漂移哨兵：读 routes/data-collab/index.js 断言 sendCollabDingtalkRaw 真含四层拦截 + 清缓存 +
  *        拦截块在 return{ok:true} 之前，缓解镜像与真相源脱节（有人删拦截/改顺序会失败）。
  *   端点层行为（!result.ok → 不写 notified_at）由部署前本地实测 #2972 覆盖。
  */
@@ -32,7 +32,7 @@ function check(name, fn) {
     catch (e) { failed++; failures.push({ name, err: e.message }); console.log(`  ✗ ${name} — ${e.message}`); }
 }
 
-// ============ ① 纯逻辑：hitList 语义（从 server.js sendCollabDingtalkRaw 镜像）============
+// ============ ① 纯逻辑：hitList 语义（从协作模块 sendCollabDingtalkRaw 镜像）============
 //   collab 单聊只发 sendTarget 一人，列表命中该 userid 即「未送达」。
 const hitList = (arr, target) =>
     Array.isArray(arr) && arr.map(v => String(v).trim()).includes(String(target).trim());
@@ -54,22 +54,34 @@ check('多人列表不含目标 → 不命中（别人失败不连累本人）',
     assert.strictEqual(hitList(['a', 'b'], 'u1'), false));
 check('数字 userid 与字符串归一比较', () => assert.strictEqual(hitList([123], '123'), true));
 
-// ============ ② 漂移哨兵：读 server.js 断言 sendCollabDingtalkRaw 拦截子句仍在 ============
-console.log('\n[② 漂移哨兵 — server.js sendCollabDingtalkRaw]');
-const src = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
-const fnStart = src.indexOf('async function sendCollabDingtalkRaw');
-assert.notStrictEqual(fnStart, -1, '找不到 sendCollabDingtalkRaw 定义');
-// 函数体到「通知 endpoint」注册前（13760 区 app.post .../notify）
-const fnEnd = src.indexOf("app.post('/api/collab/requests/:id/notify'", fnStart);
-assert.notStrictEqual(fnEnd, -1, '找不到 notify endpoint 边界');
-const body = src.slice(fnStart, fnEnd);
+// ============ ② 漂移哨兵：读 routes/data-collab/index.js 断言 sendCollabDingtalkRaw 拦截子句仍在 ============
+console.log('\n[② 漂移哨兵 — routes/data-collab/index.js sendCollabDingtalkRaw]');
+const {text:src,nodes} = require('./lib/collab-extract/route-source')(
+    fs.readFileSync(path.join(__dirname, '..', 'routes', 'data-collab', 'index.js'), 'utf8'));
+const functions = nodes.filter(n => n.type === 'FunctionDeclaration' && n.id.name === 'sendCollabDingtalkRaw');
+assert.strictEqual(functions.length, 1, '需有且仅有一个 sendCollabDingtalkRaw 定义');
+const block = functions[0].body;
+const body = src.slice(block.start, block.end);
+const branches = block.body.filter(n => n.type === 'IfStatement');
+const success = block.body.find(n => n.type === 'ReturnStatement' &&
+    n.argument?.properties?.some(p => p.key.name === 'ok' && p.value.value === true));
+function requireRejection(clause) {
+    // 注释也列出三个字段名，单查字符串会让遗漏真实判断的变异通过。
+    const hits = branches.filter(n => src.slice(n.test.start,n.test.end) === clause);
+    assert.strictEqual(hits.length, 1, '实际条件应恰有一次 ' + clause);
+    const last = hits[0].consequent.body.at(-1);
+    assert(last?.type === 'ReturnStatement' &&
+        last.argument?.properties?.some(p=>p.key.name==='ok' && p.value.value===false),
+        clause + ' 必须返回 ok:false');
+    assert(success && hits[0].end < success.start, clause + ' 必须先于成功返回');
+}
 
 check('含 hitList 定义（列表命中判定）', () => assert.ok(/const hitList\s*=/.test(body)));
-check('拦截 invalidStaffIdList', () => assert.ok(body.includes('invalidStaffIdList')));
-check('拦截 flowControlledStaffIdList', () => assert.ok(body.includes('flowControlledStaffIdList')));
-check('拦截 filteredStaffIdList', () => assert.ok(body.includes('filteredStaffIdList')));
+check('拦截 invalidStaffIdList', () => requireRejection('hitList(sendResult.invalidStaffIdList)'));
+check('拦截 flowControlledStaffIdList', () => requireRejection('hitList(sendResult.flowControlledStaffIdList)'));
+check('拦截 filteredStaffIdList', () => requireRejection('hitList(sendResult.filteredStaffIdList)'));
 check('processQueryKey 非空校验（!sendResult.processQueryKey）', () =>
-    assert.ok(body.includes('!sendResult.processQueryKey')));
+    requireRejection('!sendResult.processQueryKey'));
 check('invalid 命中清 dingtalk_user_id 缓存（自愈换号）', () =>
     assert.ok(/dingtalk_user_id\s*=\s*NULL/.test(body)));
 check('四种失败 reason 标记齐全（detail 带命中 uid，codex 105 L-3）', () => {

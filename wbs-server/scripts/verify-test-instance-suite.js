@@ -1806,7 +1806,8 @@ async function sectionU() {
         helperThrown === null && badHelper && badHelper.ok === false && badHelper.error && badHelper.state && badHelper.state.error !== null && badHelper.state.spawned === false && badExited === true, helperThrown ? helperThrown.message : { ok: badHelper && badHelper.ok, err: badHelper && badHelper.error && badHelper.error.code, spawned: badHelper && badHelper.state && badHelper.state.spawned });
 
     // 接线静态核对（源码文本）：路由定义、模块名全集、每个模块的访问函数接的是自己的状态对象、不写库
-    const serverSrc = fs.readFileSync(path.join(SERVER_TREE, 'server.js'), 'utf8');
+    const serverSrc = fs.readFileSync(path.join(SERVER_TREE, 'server.js'), 'utf8').replace(/\r\n/g, '\n');
+    const collabSchemaSrc = fs.readFileSync(path.join(SERVER_TREE, 'routes/data-collab/schema.js'), 'utf8').replace(/\r\n/g, '\n');
     const rs = serverSrc.indexOf("app.get('/api/health/ready'");
     const re = serverSrc.indexOf('// 获取当前用户信息', rs);
     const handler = rs >= 0 && re > rs ? serverSrc.slice(rs, re) : '';
@@ -1814,7 +1815,7 @@ async function sectionU() {
     check('U4.2', '处理函数里没有任何写库 / 初始化调用（db.run / dbRunAsync / initSchema / INSERT / UPDATE / DELETE / ALTER / DROP / CREATE）', handler.length > 100 && !/\bdb\.(run|exec|serialize|prepare)\b|dbRunAsync|initSchema|\b(INSERT|UPDATE|DELETE|ALTER|DROP|CREATE)\b/.test(handler.replace(/\/\/[^\n]*/g, '')), handler.length);
     const wiring = {
         core: 'healthReady.summarizeState(CORE_INIT_STATE)', issue: 'healthReady.summarizeState(ISSUE_SCHEMA_STATE)', issue_v1750: 'healthReady.summarizeState(ISSUE_V1750_SCHEMA_STATE)', issue_lite: 'healthReady.summarizeState(ISSUE_LITE_SCHEMA_STATE)',
-        quick_log: 'healthReady.summarizeState(QUICK_LOG_SCHEMA_STATE)', collab_dualcheck: 'healthReady.summarizeState(COLLAB_QUALITY_DUALCHECK_SCHEMA_STATE)',
+        quick_log: 'healthReady.summarizeState(QUICK_LOG_SCHEMA_STATE)', collab_dualcheck: 'collabSchema.getReadiness()',
         correction: 'correctionModule.getReadiness()', sys_iteration: 'sysIterModule.getReadiness()', periodic: 'periodicFetchModule.getReadiness()', legacy_archive: 'legacyArchiveModule.getReadiness()', it_ledger: 'itLedgerModule.getReadiness()',
         sysbuild: 'sysbuildModule.getReadiness()',
         incident: 'incidentModule.getReadiness()',
@@ -1824,6 +1825,7 @@ async function sectionU() {
     check('U4.3', '汇总的 14 个模块各自接对来源（名字 → 自己的状态对象 / 自己模块的 getReadiness），一个不多一个不少', wiringBad.length === 0 && (handler.match(/^\s{12}[a-z_0-9]+: \(\) =>/gm) || []).length === 14, wiringBad);
     const modFiles = {
         'routes/corrections.js': 'CORRECTION_SCHEMA_STATE', 'routes/sys-iteration/index.js': 'SYS_SCHEMA_STATE', 'routes/periodic-fetch/index.js': 'PERIODIC_SCHEMA_STATE', 'routes/legacy-archive/index.js': 'LEGACY_ARCHIVE_SCHEMA_STATE',
+        'routes/data-collab/schema.js': 'COLLAB_QUALITY_DUALCHECK_SCHEMA_STATE',
     };
     const modBad = [];
     for (const [rel, st] of Object.entries(modFiles)) {
@@ -1832,7 +1834,7 @@ async function sectionU() {
         const okExp = /return \{[^}]*\bgetReadiness\b/.test(src.slice(src.lastIndexOf('  return {')));
         if (!okDef || !okExp) modBad.push({ rel, okDef, okExp });
     }
-    check('U4.4', '四个路由模块（corrections / sys-iteration / periodic-fetch / legacy-archive）的 getReadiness 折算的是各自的状态对象并随工厂导出', modBad.length === 0, modBad);
+    check('U4.4', '五个路由模块（corrections / sys-iteration / periodic-fetch / legacy-archive / data-collab）的 getReadiness 折算的是各自的状态对象并随工厂导出', modBad.length === 0, modBad);
     // core 状态机（静态）：声明形态不变；ready=true 只在 initTable 队列收尾那条 SELECT 1 的回调里、且只在没有累计错误时置位；recordCoreInitFailure 只记首个错误并立刻 ready=false
     const coreSets = serverSrc.match(/CORE_INIT_STATE\.ready = true/g) || [];
     const cb = serverSrc.indexOf("db.run('SELECT 1', (coreErr) => {");
@@ -1846,54 +1848,85 @@ async function sectionU() {
     const wired = (() => {
         const toks = {
             from: serverSrc.indexOf('// ==================== 需求跟踪模块（v1.74.0 升级：问题跟踪 → 需求跟踪）===================='),
-            to: serverSrc.indexOf('// ==================== 数据协作模块（v1.0.1 一阶段）===================='),
+            to: serverSrc.indexOf('collabSchema.createBaseTables(db);'),
         };
         const ast = acorn.parse(serverSrc, { ecmaVersion: 'latest', allowHashBang: true, sourceType: 'script', locations: true });
+        const schemaAst = acorn.parse(collabSchemaSrc, { ecmaVersion:'latest', locations:true });
+        const factories = schemaAst.body.filter(n => n.expression?.type === 'AssignmentExpression'
+            && n.expression.left.object?.name === 'module' && n.expression.left.property?.name === 'exports'
+            && n.expression.right.id?.name === 'createCollabSchema');
+        const factoryNodes = factories.length === 1 ? factories[0].expression.right.body.body : [];
+        const exported = factoryNodes.find(n => n.type === 'ReturnStatement')?.argument?.properties || [];
+        const schemaFunctions = factoryNodes.filter(n => n.type === 'FunctionDeclaration');
         let init = null;
         for (const n of ast.body) { if (n.type === 'FunctionDeclaration' && n.id.name === 'initTable') init = n; }
         const bad = []; let total = 0; let viaAlter = 0;
         const METHODS = new Set(['run', 'get', 'all', 'exec', 'each']);
-        const walk = (node) => {
+        const walk = (node, src = serverSrc) => {
             if (!node || typeof node.type !== 'string') return;
             if (node.type === 'CallExpression' && node.callee.type === 'MemberExpression' && node.callee.object.type === 'Identifier' && node.callee.object.name === 'db' && !node.callee.computed && METHODS.has(node.callee.property.name)) {
                 const last = node.arguments[node.arguments.length - 1];
-                const inExcluded = node.start >= toks.from && node.start < toks.to;
+                const inExcluded = src === serverSrc && node.start >= toks.from && node.start < toks.to;
                 if (!inExcluded && last && (last.type === 'ArrowFunctionExpression' || last.type === 'FunctionExpression' || (last.type === 'Identifier' && last.name === 'coreAlterDone'))) {
                     total += 1;
                     if (last.type === 'Identifier') viaAlter += 1;
                     else if (last.type === 'ArrowFunctionExpression' || last.type === 'FunctionExpression') {
                         const p = last.params[0];
-                        const body = serverSrc.slice(last.body.start + 1, last.body.end - 1).replace(/^(\s*\/\/[^\n]*\n)+/, '').trimStart();   // 体首的注释行不算
+                        const body = src.slice(last.body.start + 1, last.body.end - 1).replace(/^(\s*\/\/[^\n]*\n)+/, '').trimStart();   // 体首的注释行不算
                         const okParam = p && p.type === 'Identifier' && (body.startsWith(`if (${p.name}) recordCoreInitFailure(${p.name});`) || body.startsWith(`coreAlterDone(${p.name});`));
-                        if (!okParam) bad.push(`${node.loc.start.line}: ${serverSrc.slice(node.start, Math.min(node.end, node.start + 70)).replace(/\s+/g, ' ')}`);
+                        if (!okParam) bad.push(`${node.loc.start.line}: ${src.slice(node.start, Math.min(node.end, node.start + 70)).replace(/\s+/g, ' ')}`);
                     }
                 }
             }
             for (const k of Object.keys(node)) {
                 const v = node[k];
-                if (Array.isArray(v)) { for (const c of v) if (c && typeof c.type === 'string') walk(c); } else if (v && typeof v.type === 'string') walk(v);
+                if (Array.isArray(v)) { for (const c of v) if (c && typeof c.type === 'string') walk(c, src); } else if (v && typeof v.type === 'string') walk(v, src);
             }
         };
         walk(init.body);
+        // #196：建表调用已跨文件，旧的 57/34 项要求不减，新增回调也要进入扫描。
+        const parts = ['createBaseTables','alterPartA','alterPartB','alterPartC'];
+        for (const name of parts) {
+            const matches = schemaFunctions.filter(f => f.id.name === name);
+            if (matches.length !== 1 || matches[0].async) bad.push('缺少同步建表函数 ' + name);
+            else walk(matches[0].body, collabSchemaSrc);
+        }
         const safeAlter = serverSrc.slice(serverSrc.indexOf('function safeAlterAddColumn('), serverSrc.indexOf('// ====', serverSrc.indexOf('function safeAlterAddColumn(')));
 
         // ---- 扫描面扩展（修复批 2 第 7 项）：initTable 子树里**直接调用的本文件顶层函数**逐个归类，每个要么被本守卫检查、要么显式豁免并写理由；新增一个被调函数而没归类 → 判红
         const topFns = new Set(ast.body.filter((n) => n.type === 'FunctionDeclaration').map((n) => n.id.name));
         const calledTop = new Set();
+        const collabCalls = [];
+        const api = { createBaseTables:'createBaseTables', alterPartA:'alterPartA', alterPartB:'alterPartB',
+            alterPartC:'alterPartC', verify:'verifyV2CollabSchema', runDualCheckMigration:'runDualCheckMigration' };
+        for (const [method,fnName] of Object.entries(api)) {
+            if (exported.filter(p=>!p.computed && p.key.name===method && p.value.name===fnName).length!==1 ||
+                schemaFunctions.filter(f=>f.id.name===fnName).length!==1) bad.push('未接到指定初始化函数 '+method);
+        }
         const walkCalls = (node) => {
             if (!node || typeof node.type !== 'string') return;
             if (node.type === 'CallExpression' && node.callee.type === 'Identifier' && topFns.has(node.callee.name)) calledTop.add(node.callee.name);
+            if (node.type==='CallExpression' && node.callee.object?.name==='collabSchema') {
+                const k = node.callee.computed ? '(computed)' : node.callee.property.name;
+                collabCalls.push(k);
+                calledTop.add('collabSchema.'+k);
+            }
             for (const k of Object.keys(node)) {
                 const v = node[k];
                 if (Array.isArray(v)) { for (const c of v) if (c && typeof c.type === 'string') walkCalls(c); } else if (v && typeof v.type === 'string') walkCalls(v);
             }
         };
         walkCalls(init.body);
+        if (JSON.stringify(collabCalls)!==JSON.stringify(Object.keys(api))) bad.push('六个初始化调用次序或次数不符');
         const CALLED_CLASSIFIED = {
             recordCoreInitFailure: '汇入函数本身', coreAlterDone: '汇入函数本身（过滤 duplicate column 后调 recordCoreInitFailure）',
             safeAlterAddColumn: '本守卫单独检查其失败分支（safeAlterOk）',
-            verifyV2CollabSchema: '本守卫逐个回调核对汇入次数（V2_SITES）',
-            runCollabQualityDualCheckMigration: '豁免：自己有就绪标志 COLLAB_QUALITY_DUALCHECK_SCHEMA_STATE（collab_dualcheck 模块），其就绪校验同时覆盖 collab_quality_record 的存在性与 7 列，不跨模块重复汇入 core',
+            'collabSchema.createBaseTables': '按原回调要求扫描',
+            'collabSchema.alterPartA': '按原回调要求扫描',
+            'collabSchema.alterPartB': '按原回调要求扫描',
+            'collabSchema.alterPartC': '按原回调要求扫描',
+            'collabSchema.verify': '逐个核对 verifyV2CollabSchema 回调汇入次数（V2_SITES）',
+            'collabSchema.runDualCheckMigration': '迁移由 collab_dualcheck 单独报告，不重复归到 core',
         };
         const calledNow = Array.from(calledTop).sort();
         const calledExpect = Object.keys(CALLED_CLASSIFIED).sort();
@@ -1910,7 +1943,7 @@ async function sectionU() {
             { frag: 'FROM collab_return_record WHERE reason_type', n: 0, why: '豁免：reason_type 非法值是数据巡检' },
         ];
         let v2Fn = null;
-        for (const n of ast.body) { if (n.type === 'FunctionDeclaration' && n.id.name === 'verifyV2CollabSchema') v2Fn = n; }
+        for (const n of schemaFunctions) { if (n.type === 'FunctionDeclaration' && n.id.name === 'verifyV2CollabSchema') v2Fn = n; }
         const v2Seen = [];
         const v2Bad = [];
         const stripComments = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
@@ -1919,9 +1952,9 @@ async function sectionU() {
             if (node.type === 'CallExpression' && node.callee.type === 'MemberExpression' && node.callee.object.type === 'Identifier' && node.callee.object.name === 'db' && !node.callee.computed && ['all', 'get', 'run', 'exec', 'each'].includes(node.callee.property.name)) {
                 const last = node.arguments[node.arguments.length - 1];
                 if (last && (last.type === 'ArrowFunctionExpression' || last.type === 'FunctionExpression')) {
-                    const sqlText = serverSrc.slice(node.arguments[0].start, node.arguments[0].end);
+                    const sqlText = collabSchemaSrc.slice(node.arguments[0].start, node.arguments[0].end);
                     const hit = V2_SITES.filter((s) => sqlText.includes(s.frag));
-                    const cbText = stripComments(serverSrc.slice(last.start, last.end));
+                    const cbText = stripComments(collabSchemaSrc.slice(last.start, last.end));
                     const count = (cbText.match(/\brecord(?:CoreInitFailure|CoreSchemaIncomplete)\(/g) || []).length;
                     if (hit.length !== 1) v2Bad.push(`${node.loc.start.line}: 没有（或多于一个）登记项对上号：${sqlText.slice(0, 60).replace(/\s+/g, ' ')}`);
                     else { v2Seen.push(hit[0].frag); if (count !== hit[0].n) v2Bad.push(`${node.loc.start.line}: ${hit[0].frag} 汇入次数 ${count}，登记 ${hit[0].n}（${hit[0].why}）`); }
@@ -1937,7 +1970,7 @@ async function sectionU() {
         return { bad, total, viaAlter, rangeOk: toks.from > 0 && toks.to > toks.from, safeAlterOk: /logger\.error\(`ALTER TABLE[^\n]*\n\s*recordCoreInitFailure\(err\);/.test(safeAlter), calledNow, calledExpect, calledOk: JSON.stringify(calledNow) === JSON.stringify(calledExpect), v2Found: !!v2Fn, v2Bad, v2Missing, v2Seen: v2Seen.length };
     })();
     check('U4.6', `initTable 的失败汇入完整（静态）：${wired.total} 个带回调的 sqlite 调用（排除三个有自己就绪标志的段）回调全部汇入 core（其中 ${wired.viaAlter} 个是 ALTER 的空回调改成 coreAlterDone），没有漏网的；safeAlterAddColumn 的失败分支也汇入；`
-        + `扫描面扩到 initTable 直接调用的本文件函数（${wired.calledExpect.join(' / ')}，各自归类或显式豁免）：verifyV2CollabSchema 的 ${wired.v2Seen} 个回调调用，汇入次数与登记表全等（缺列 / 缺表 / 查询错误各一处），没有未归类的调用`,
+        + `扫描面扩到 initTable 直接调用的平台函数与协作方法（${wired.calledExpect.join(' / ')}，各自归类或显式豁免）：verifyV2CollabSchema 的 ${wired.v2Seen} 个回调调用，汇入次数与登记表全等（缺列 / 缺表 / 查询错误各一处），没有未归类的调用`,
         wired.rangeOk && wired.total === 57 && wired.viaAlter === 34 && wired.bad.length === 0 && wired.safeAlterOk && wired.calledOk && wired.v2Found && wired.v2Bad.length === 0 && wired.v2Missing.length === 0 && wired.v2Seen === 8, wired.bad.length ? wired.bad : wired);
 }
 

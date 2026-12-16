@@ -27,7 +27,7 @@ const must = (cond, m) => cond ? ok(m) : bad(m);
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 const ROUTES_CORR = fs.readFileSync(path.join(__dirname, '..', 'routes', 'corrections.js'), 'utf8');
 const ROUTES_SI = fs.readFileSync(path.join(__dirname, '..', 'routes', 'sys-iteration', 'index.js'), 'utf8');
-const SERVER_JS = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+const COLLAB_SCHEMA = fs.readFileSync(path.join(__dirname, '..', 'routes', 'data-collab', 'schema.js'), 'utf8').replace(/\r\n/g, '\n');
 
 // ============================================================
 // 通用文本工具
@@ -107,7 +107,7 @@ function getSysIssueFields() {
 //   v3CollabRequestColumns 两数组 + 全部零散 safeAlterAddColumn('collab_requests', ...) 调用（4 种形态并集）。
 function getCollabFields() {
   const cols = new Set();
-  const ctMatch = SERVER_JS.match(/CREATE TABLE IF NOT EXISTS collab_requests \(([\s\S]*?)\n\s*\)`\);/);
+  const ctMatch = COLLAB_SCHEMA.match(/CREATE TABLE IF NOT EXISTS collab_requests \(([\s\S]*?)\n\s*\)`\);/);
   must(!!ctMatch, '[数据源] 数据协作：CREATE TABLE collab_requests 可定位');
   if (ctMatch) {
     for (const line of ctMatch[1].split('\n')) {
@@ -119,7 +119,7 @@ function getCollabFields() {
   }
   let arrCount = 0;
   for (const arrName of ['v2CollabRequestColumns', 'v3CollabRequestColumns']) {
-    const arrMatch = SERVER_JS.match(new RegExp('const ' + arrName + ' = \\[([\\s\\S]*?)\\n\\s*\\];'));
+    const arrMatch = COLLAB_SCHEMA.match(new RegExp('const ' + arrName + ' = \\[([\\s\\S]*?)\\n\\s*\\];'));
     must(!!arrMatch, `[数据源] 数据协作：${arrName} 数组可定位`);
     if (arrMatch) {
       for (const m of arrMatch[1].matchAll(/\[\s*'([a-z_][a-z0-9_]*)'/gi)) { cols.add(m[1]); arrCount++; }
@@ -127,7 +127,7 @@ function getCollabFields() {
   }
   must(arrCount >= 10, `[数据源] 数据协作：v2/v3 数组合计实抓 ${arrCount} 列（过少=解析失败）`);
   let alterCount = 0;
-  for (const m of SERVER_JS.matchAll(/safeAlterAddColumn\('collab_requests',\s*'([a-z_][a-z0-9_]*)'/gi)) { cols.add(m[1]); alterCount++; }
+  for (const m of COLLAB_SCHEMA.matchAll(/safeAlterAddColumn\('collab_requests',\s*'([a-z_][a-z0-9_]*)'/gi)) { cols.add(m[1]); alterCount++; }
   must(alterCount >= 1, `[数据源] 数据协作：独立 safeAlterAddColumn('collab_requests', ...) 调用实抓 ${alterCount} 处`);
   must(cols.size >= 20, `[数据源] 数据协作：建表列全集（4 种形态并集）实抓 ${cols.size} 个（过少=解析失败）`);
   console.log(`  [INFO] 数据协作：建表列全集实抓 ${cols.size} 个（CREATE TABLE + v2/v3 数组 + ${alterCount} 处零散 ALTER 并集，以当前代码为准）`);

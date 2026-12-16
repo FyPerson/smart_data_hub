@@ -1,0 +1,663 @@
+{
+  "commit": "7cd51e561228f702ec9b124ced81a1288b1cf494",
+  "capturedAt": "2026-12-14T13:36:56.596Z",
+  "fixture": "f483e33150ecea78ff380f69aaaae4460e1f2c970b37bb1739c8c6a4b5b02f01",
+  "data": {
+    "routes": [
+      {
+        "url": "/api/collab/db-connections/source",
+        "method": "GET",
+        "status": 401,
+        "body": {
+          "error": "未登录,请先登录"
+        },
+        "allow": null,
+        "cors": null
+      },
+      {
+        "url": "/api/collab/db-connections/lookup",
+        "method": "GET",
+        "status": 401,
+        "body": {
+          "error": "未登录,请先登录"
+        },
+        "allow": null,
+        "cors": null
+      },
+      {
+        "url": "/api/collab/requests",
+        "method": "GET",
+        "status": 401,
+        "body": {
+          "error": "未登录,请先登录"
+        },
+        "allow": null,
+        "cors": null
+      },
+      {
+        "url": "/api/collab/requests/:id",
+        "method": "GET",
+        "status": 401,
+        "body": {
+          "error": "未登录,请先登录"
+        },
+        "allow": null,
+        "cors": null
+      },
+      {
+        "url": "/api/collab/requests",
+        "method": "POST",
+        "status": 401,
+        "body": {
+          "error": "未登录,请先登录"
+        },
+        "allow": null,
+        "cors": null
+      },
+      {
+        "url": "/api/collab/requests/:id",
+        "method": "PUT",
+        "status": 401,
+        "body": {
+          "error": "未登录,请先登录"
+        },
+        "allow": null,
+        "cors": null
+      },
+      {
+        "url": "/api/collab/requests/:id/archive",
+        "method": "POST",
+        "status": 401,
+        "body": {
+          "error": "未登录,请先登录"
+        },
+        "allow": null,
+        "cors": null
+      },
+      {
+        "url": "/api/collab/requests/:id/archive-final",
+        "method": "POST",
+        "status": 401,
+        "body": {
+          "error": "未登录,请先登录"
+        },
+        "allow": null,
+        "cors": null
+      },
+      {
+        "url": "/api/collab/requests/:id/create-chat",
+        "method": "POST",
+        "status": 401,
+        "body": {
+          "error": "未登录,请先登录"
+        },
+        "allow": null,
+        "cors": null
+      },
+      {
+        "url": "/api/collab/requests/:id/notify",
+        "method": "POST",
+        "status": 401,
+        "body": {
+          "error": "未登录,请先登录"
+        },
+        "allow": null,
+        "cors": null
+      },
+      {
+        "url": "/api/collab/requests/:id/notify-read-status",
+        "method": "GET",
+        "status": 401,
+        "body": {
+          "error": "未登录,请先登录"
+        },
+        "allow": null,
+        "cors": null
+      },
+      {
+        "url": "/api/collab/requests/:id/submit",
+        "method": "POST",
+        "status": 401,
+        "body": {
+          "error": "未登录,请先登录"
+        },
+        "allow": null,
+        "cors": null
+      },
+      {
+        "url": "/api/collab/requests/:id/assign",
+        "method": "POST",
+        "status": 401,
+        "body": {
+          "error": "未登录,请先登录"
+        },
+        "allow": null,
+        "cors": null
+      },
+      {
+        "url": "/api/collab/requests/:id/reply-estimate",
+        "method": "POST",
+        "status": 401,
+        "body": {
+          "error": "未登录,请先登录"
+        },
+        "allow": null,
+        "cors": null
+      },
+      {
+        "url": "/api/collab/requests/:id/notify-expected",
+        "method": "POST",
+        "status": 401,
+        "body": {
+          "error": "未登录,请先登录"
+        },
+        "allow": null,
+        "cors": null
+      },
+      {
+        "url": "/api/collab/requests/:id/forward-to-exporter",
+        "method": "POST",
+        "status": 401,
+        "body": {
+          "error": "未登录,请先登录"
+        },
+        "allow": null,
+        "cors": null
+      },
+      {
+        "url": "/api/collab/requests/:id/admin-direct-reassign",
+        "method": "POST",
+        "status": 401,
+        "body": {
+          "error": "未登录,请先登录"
+        },
+        "allow": null,
+        "cors": null
+      },
+      {
+        "url": "/api/collab/requests/:id/admin-direct-fallback",
+        "method": "POST",
+        "status": 401,
+        "body": {
+          "error": "未登录,请先登录"
+        },
+        "allow": null,
+        "cors": null
+      },
+      {
+        "url": "/api/collab/requests/:id/reassign-history",
+        "method": "GET",
+        "status": 401,
+        "body": {
+          "error": "未登录,请先登录"
+        },
+        "allow": null,
+        "cors": null
+      },
+      {
+        "url": "/api/collab/requests/:id/return-to-dev",
+        "method": "POST",
+        "status": 401,
+        "body": {
+          "error": "未登录,请先登录"
+        },
+        "allow": null,
+        "cors": null
+      },
+      {
+        "url": "/api/collab/requests/:id/return-quality",
+        "method": "POST",
+        "status": 401,
+        "body": {
+          "error": "未登录,请先登录"
+        },
+        "allow": null,
+        "cors": null
+      },
+      {
+        "url": "/api/collab/requests/:id/submit-export",
+        "method": "POST",
+        "status": 401,
+        "body": {
+          "error": "未登录,请先登录"
+        },
+        "allow": null,
+        "cors": null
+      },
+      {
+        "url": "/api/collab/requests/:id/notify-requester-done",
+        "method": "POST",
+        "status": 401,
+        "body": {
+          "error": "未登录,请先登录"
+        },
+        "allow": null,
+        "cors": null
+      },
+      {
+        "url": "/api/collab/requests/:id/bypass",
+        "method": "POST",
+        "status": 401,
+        "body": {
+          "error": "未登录,请先登录"
+        },
+        "allow": null,
+        "cors": null
+      },
+      {
+        "url": "/api/collab/requests/:id/admin-fix",
+        "method": "POST",
+        "status": 401,
+        "body": {
+          "error": "未登录,请先登录"
+        },
+        "allow": null,
+        "cors": null
+      },
+      {
+        "url": "/api/collab/admin-fix/allowed-fields",
+        "method": "GET",
+        "status": 401,
+        "body": {
+          "error": "未登录,请先登录"
+        },
+        "allow": null,
+        "cors": null
+      },
+      {
+        "url": "/api/collab/requests/:id/friction-record",
+        "method": "POST",
+        "status": 401,
+        "body": {
+          "error": "未登录,请先登录"
+        },
+        "allow": null,
+        "cors": null
+      },
+      {
+        "url": "/api/collab/requests/:id/admin-submit-on-behalf",
+        "method": "POST",
+        "status": 401,
+        "body": {
+          "error": "未登录,请先登录"
+        },
+        "allow": null,
+        "cors": null
+      },
+      {
+        "url": "/api/collab/requests/:id",
+        "method": "DELETE",
+        "status": 401,
+        "body": {
+          "error": "未登录,请先登录"
+        },
+        "allow": null,
+        "cors": null
+      },
+      {
+        "url": "/api/collab/requests/:id/attachments",
+        "method": "GET",
+        "status": 401,
+        "body": {
+          "error": "未登录,请先登录"
+        },
+        "allow": null,
+        "cors": null
+      },
+      {
+        "url": "/api/collab/requests/:id/attachments",
+        "method": "POST",
+        "status": 401,
+        "body": {
+          "error": "未登录,请先登录"
+        },
+        "allow": null,
+        "cors": null
+      },
+      {
+        "url": "/api/collab/attachments/:attId",
+        "method": "DELETE",
+        "status": 401,
+        "body": {
+          "error": "未登录,请先登录"
+        },
+        "allow": null,
+        "cors": null
+      }
+    ],
+    "edge": {
+      "list": {
+        "status": 204,
+        "body": "",
+        "allow": null,
+        "cors": "GET,HEAD,PUT,PATCH,POST,DELETE"
+      },
+      "delete": {
+        "status": 204,
+        "body": "",
+        "allow": null,
+        "cors": "GET,HEAD,PUT,PATCH,POST,DELETE"
+      },
+      "absent": {
+        "status": 204,
+        "body": "",
+        "allow": null,
+        "cors": "GET,HEAD,PUT,PATCH,POST,DELETE"
+      },
+      "head": {
+        "status": 401,
+        "body": "",
+        "allow": null,
+        "cors": null
+      },
+      "case": {
+        "status": 401,
+        "body": {
+          "error": "未登录,请先登录"
+        },
+        "allow": null,
+        "cors": null
+      },
+      "slash": {
+        "status": 401,
+        "body": {
+          "error": "未登录,请先登录"
+        },
+        "allow": null,
+        "cors": null
+      },
+      "delCase": {
+        "status": 401,
+        "body": {
+          "error": "未登录,请先登录"
+        },
+        "allow": null,
+        "cors": null
+      },
+      "delSlash": {
+        "status": 401,
+        "body": {
+          "error": "未登录,请先登录"
+        },
+        "allow": null,
+        "cors": null
+      },
+      "missing": {
+        "status": 404,
+        "body": {
+          "error": "API endpoint not found",
+          "path": "/api/collab/not-here/10"
+        },
+        "allow": null,
+        "cors": null
+      },
+      "badToken": {
+        "status": 403,
+        "body": {
+          "error": "登录已过期,请重新登录"
+        },
+        "allow": null,
+        "cors": null
+      },
+      "viewer": {
+        "status": 403,
+        "body": {
+          "error": "查看者或未知角色无权执行此操作"
+        },
+        "allow": null,
+        "cors": null
+      },
+      "authorizedMiss": {
+        "status": 404,
+        "body": {
+          "error": "附件不存在"
+        },
+        "allow": null,
+        "cors": null
+      },
+      "beforeDecode": {
+        "status": 400,
+        "body": {
+          "error": "服务器内部错误"
+        },
+        "allow": null,
+        "cors": null
+      },
+      "afterDecode": {
+        "status": 400,
+        "body": {
+          "error": "服务器内部错误"
+        },
+        "allow": null,
+        "cors": null
+      }
+    },
+    "uploads": {
+      "ordinary": {
+        "size": {
+          "status": 400,
+          "body": {
+            "error": "单个文件不能超过 100MB（细分类型上限可能更低，详见错误提示）"
+          },
+          "allow": null,
+          "cors": null
+        },
+        "count": {
+          "status": 400,
+          "body": {
+            "error": "单次最多上传 5 个文件"
+          },
+          "allow": null,
+          "cors": null
+        },
+        "type": {
+          "status": 400,
+          "body": {
+            "error": "不支持的扩展名 .invalid，仅允许 .png/.jpg/.jpeg/.gif/.webp/.pdf/.zip/.rar/.7z/.xlsx/.xls/.docx/.txt/.sql"
+          },
+          "allow": null,
+          "cors": null
+        },
+        "noExt": {
+          "status": 400,
+          "body": {
+            "error": "文件名为空或包含非法字符"
+          },
+          "allow": null,
+          "cors": null
+        },
+        "empty": {
+          "status": 400,
+          "body": {
+            "error": "attachment_type 必须是 screenshot/example_xlsx/data_scope/result_data/result_script/result_extra"
+          },
+          "allow": null,
+          "cors": null
+        }
+      },
+      "submit": {
+        "size": {
+          "status": 400,
+          "body": {
+            "error": "上传文件失败",
+            "code": "LIMIT_FILE_SIZE",
+            "detail": "File too large"
+          },
+          "allow": null,
+          "cors": null
+        },
+        "count": {
+          "status": 400,
+          "body": {
+            "error": "上传文件失败",
+            "code": "LIMIT_FILE_COUNT",
+            "detail": "Too many files"
+          },
+          "allow": null,
+          "cors": null
+        },
+        "type": {
+          "status": 400,
+          "body": {
+            "error": "上传文件失败",
+            "code": "UPLOAD_ERROR",
+            "detail": "上传过程异常"
+          },
+          "allow": null,
+          "cors": null
+        },
+        "noExt": {
+          "status": 400,
+          "body": {
+            "error": "上传文件失败",
+            "code": "UPLOAD_ERROR",
+            "detail": "上传过程异常"
+          },
+          "allow": null,
+          "cors": null
+        },
+        "empty": {
+          "status": 404,
+          "body": {
+            "error": "协作单不存在"
+          },
+          "allow": null,
+          "cors": null
+        }
+      },
+      "issue": {
+        "size": {
+          "status": 400,
+          "body": {
+            "error": "上传文件失败",
+            "code": "LIMIT_FILE_SIZE",
+            "detail": "File too large"
+          },
+          "allow": null,
+          "cors": null
+        },
+        "count": {
+          "status": 400,
+          "body": {
+            "error": "上传文件失败",
+            "code": "LIMIT_FILE_COUNT",
+            "detail": "Too many files"
+          },
+          "allow": null,
+          "cors": null
+        },
+        "type": {
+          "status": 400,
+          "body": {
+            "error": "上传文件失败",
+            "code": "UPLOAD_ERROR",
+            "detail": "不支持的扩展名 .invalid，仅允许 .png/.jpg/.jpeg/.gif/.webp/.pdf/.xlsx/.xls/.docx/.txt/.sql"
+          },
+          "allow": null,
+          "cors": null
+        },
+        "noExt": {
+          "status": 400,
+          "body": {
+            "error": "上传文件失败",
+            "code": "UPLOAD_ERROR",
+            "detail": "文件名为空或包含非法字符"
+          },
+          "allow": null,
+          "cors": null
+        },
+        "empty": {
+          "status": 400,
+          "body": {
+            "error": "未收到上传文件（field 名应为 files）",
+            "code": "NO_FILE"
+          },
+          "allow": null,
+          "cors": null
+        }
+      },
+      "lite": {
+        "size": {
+          "status": 400,
+          "body": {
+            "error": "上传文件失败",
+            "code": "LIMIT_FILE_SIZE",
+            "detail": "File too large"
+          },
+          "allow": null,
+          "cors": null
+        },
+        "count": {
+          "status": 400,
+          "body": {
+            "error": "上传文件失败",
+            "code": "LIMIT_FILE_COUNT",
+            "detail": "Too many files"
+          },
+          "allow": null,
+          "cors": null
+        },
+        "type": {
+          "status": 400,
+          "body": {
+            "error": "上传文件失败",
+            "code": "UPLOAD_ERROR",
+            "detail": "不支持的扩展名 .invalid，仅允许 .png/.jpg/.jpeg/.gif/.webp/.pdf/.zip/.rar/.7z/.xlsx/.xls/.docx/.txt/.sql"
+          },
+          "allow": null,
+          "cors": null
+        },
+        "noExt": {
+          "status": 400,
+          "body": {
+            "error": "上传文件失败",
+            "code": "UPLOAD_ERROR",
+            "detail": "文件名为空或包含非法字符"
+          },
+          "allow": null,
+          "cors": null
+        },
+        "empty": {
+          "status": 400,
+          "body": {
+            "error": "未收到上传文件（field 名应为 files）",
+            "code": "NO_FILE"
+          },
+          "allow": null,
+          "cors": null
+        },
+        "zip": {
+          "status": 200,
+          "body": {
+            "success": true,
+            "attachment": {
+              "id": 1,
+              "issue_lite_id": 1,
+              "original_name": "file0.zip",
+              "file_size": 4,
+              "mime_type": "application/octet-stream",
+              "uploaded_by_name": "C196 Admin"
+            }
+          },
+          "allow": null,
+          "cors": null,
+          "sha256": "0003b11103cff70b17b898da0007ef668bea45ce6cbf4abb419ced600bd1d820"
+        }
+      }
+    },
+    "prefixes": [
+      {
+        "status": 400,
+        "body": {
+          "error": "文件名为空或包含非法字符"
+        }
+      },
+      {
+        "status": 400,
+        "body": {
+          "error": "不支持的扩展名 .invalid"
+        }
+      }
+    ]
+  }
+}

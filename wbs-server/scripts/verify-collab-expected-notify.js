@@ -6,7 +6,7 @@
  * 用法：node scripts/verify-collab-expected-notify.js   （自包含，无需启动 server、无需钉钉）
  *
  * 验证策略说明（⚠️ verify 移植局限，已知）：
- *   collab 端点内联在 server.js（非可挂载 router），notify-expected 含外部钉钉 IO，
+ *   协作端点在 routes/data-collab/index.js，notify-expected 含外部钉钉 IO，
  *   纯 HTTP e2e 既要起服务又要 mock 钉钉、且 H-1 发送窗口竞态无法靠 HTTP 时序复现。
  *   故本脚本聚焦"SQL 层 + 纯逻辑"正确性（最难靠浏览器实测覆盖的部分）：
  *     - normalizeCollabDatetime 归一化 + 同分钟 unchanged 判定（class #1）
@@ -18,8 +18,8 @@
  *     - ALLOW_PAST_MINUTES=2 边界（v1.3 L-2）
  *   HTTP 层行为（#4 的"先落库再 400"、#5 expected 已读开发 403）由部署前浏览器实测覆盖。
  *
- *   SQL/归一化逻辑是从 server.js 镜像而来（移植，非直接 require——helper 内联未导出）。
- *   末段"漂移哨兵"读 server.js 断言真实 helper + 守卫子句 + RC-M1 failedPersistedOr409 路由仍在，
+ *   SQL/归一化逻辑是从 协作模块 镜像而来（移植，非直接 require——helper 内联未导出）。
+ *   末段"漂移哨兵"读 协作模块 断言真实 helper + 守卫子句 + RC-M1 failedPersistedOr409 路由仍在，
  *   若有人删了守卫 / 改了 helper，本脚本会失败（缓解镜像与真相源脱节）。
  */
 
@@ -260,9 +260,9 @@ async function main() {
         assert.ok(beyond < now - ALLOW_PAST_MINUTES * 60 * 1000, '超 2 分钟应判过去');
     });
 
-    // ===== 漂移哨兵：读 server.js 真相源，断言镜像未脱节 =====
-    console.log('— 漂移哨兵：server.js 真相源比对 —');
-    const serverSrc = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+    // 保留原断言标签以兼容基线，实际来源为协作路由模块。
+    console.log('— 漂移哨兵：routes/data-collab/index.js 真相源比对 —');
+    const serverSrc = require('./lib/collab-extract/route-source')(fs.readFileSync(path.join(__dirname, '..', 'routes', 'data-collab', 'index.js'), 'utf8')).text;
     await check('4 个 expected helper 仍存在于 server.js', () => {
         for (const fn of ['resetExpectedNotifyNotSent', 'setExpectedNotifyNoPhone', 'setExpectedNotifyFailed', 'setExpectedNotifySent']) {
             assert.ok(serverSrc.includes(`function ${fn}(`), `缺 helper: ${fn}`);

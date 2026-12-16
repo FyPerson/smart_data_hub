@@ -1,0 +1,1463 @@
+{
+  "commit": "7cd51e561228f702ec9b124ced81a1288b1cf494",
+  "capturedAt": "2026-12-14T13:36:38.159Z",
+  "fixture": "26bbb583e002ca609232265ff4a784122eac29d63532dff7d04a6616a0084888",
+  "data": {
+    "okCreate": {
+      "response": {
+        "status": 200,
+        "body": {
+          "id": 1,
+          "message": "协作单已创建",
+          "assign_mode": "normal",
+          "initial_status": "PENDING_ASSIGN",
+          "contact_person_name": "C196 Contact"
+        },
+        "allow": null,
+        "cors": null
+      },
+      "rows": {
+        "collab_requests": [
+          {
+            "id": 1,
+            "external_request_id": null,
+            "requester_dept": "市场营销部",
+            "requester_name": "Fixture",
+            "request_type": "ONE_OFF_EXPORT",
+            "description": "C196 ok",
+            "deadline": "2030-12-31 18:00:00",
+            "status": "PENDING_ASSIGN",
+            "created_by": 1,
+            "created_by_name": "C196 Admin",
+            "developer_id": 0,
+            "developer_name": "(待指派)",
+            "created_at": "<time>",
+            "confirmed_at": "<time>",
+            "claimed_at": null,
+            "done_at": null,
+            "archived_at": null,
+            "accept_remark": null,
+            "reject_count": 0,
+            "oa_request_no": "OA-C196OK",
+            "notified_at": null,
+            "submitted_at": null,
+            "last_submitted_at": null,
+            "sql_validation_status": null,
+            "sql_validation_error": null,
+            "sql_validated_at": null,
+            "target_db_connection_id": 1,
+            "submission_note": null,
+            "bypass_validation": 0,
+            "bypass_reason": null,
+            "bypass_by": null,
+            "bypass_by_name": null,
+            "friction_occurred": 0,
+            "friction_recorded_at": null,
+            "friction_cause_category": null,
+            "friction_note": null,
+            "submission_version": 0,
+            "validation_started_at": null,
+            "notify_message_key": null,
+            "read_at": null,
+            "attachment_dir": null,
+            "contact_person_id": 3,
+            "contact_person_name": "C196 Contact",
+            "assigned_at": null,
+            "assigned_by": null,
+            "previous_developer_id": null,
+            "contact_notified_at": null,
+            "contact_notify_message_key": null,
+            "contact_read_at": null,
+            "archived_reason": null,
+            "archived_by": null,
+            "archived_final_at": null,
+            "archived_final_reason": null,
+            "archived_final_by": null,
+            "dingtalk_chat_id": null,
+            "dingtalk_open_conversation_id": null,
+            "dingtalk_chat_created_at": null,
+            "dingtalk_chat_created_by": null,
+            "dingtalk_chat_name": null,
+            "requester_phone": null,
+            "exporter_user_id": null,
+            "exporter_name": null,
+            "exporter_assigned_at": null,
+            "forwarded_to_exporter_at": null,
+            "export_summary": null,
+            "assign_mode": "normal",
+            "done_notified_at": null,
+            "done_notify_message_key": null,
+            "done_read_at": null,
+            "dev_estimated_at": null,
+            "expected_notify_status": "not_sent",
+            "expected_notified_at": null,
+            "expected_notify_message_key": null,
+            "expected_notify_error": null,
+            "expected_read_at": null
+          }
+        ],
+        "collab_operation_logs": [
+          {
+            "id": "log-fa6d81f802b83abc-1",
+            "collab_request_id": 1,
+            "operation_type": "CREATE",
+            "operator_id": 1,
+            "operator": "C196 Admin",
+            "reason": null,
+            "created_at": "<time>"
+          }
+        ],
+        "collab_attachments": [],
+        "collab_dev_plan_items": [],
+        "collab_quality_record": [],
+        "collab_return_record": []
+      },
+      "files": [],
+      "external": []
+    },
+    "okAssign": {
+      "response": {
+        "status": 200,
+        "body": {
+          "message": "指派成功",
+          "current_status": "PENDING",
+          "developer_id": 19,
+          "developer_name": "C196 Developer",
+          "previous_developer_id": null,
+          "is_reassign": false
+        },
+        "allow": null,
+        "cors": null
+      },
+      "rows": {
+        "collab_requests": [
+          {
+            "id": 1,
+            "external_request_id": null,
+            "requester_dept": "市场营销部",
+            "requester_name": "Fixture",
+            "request_type": "ONE_OFF_EXPORT",
+            "description": "C196 ok",
+            "deadline": "2030-12-31 18:00:00",
+            "status": "PENDING",
+            "created_by": 1,
+            "created_by_name": "C196 Admin",
+            "developer_id": 19,
+            "developer_name": "C196 Developer",
+            "created_at": "<time>",
+            "confirmed_at": "<time>",
+            "claimed_at": null,
+            "done_at": null,
+            "archived_at": null,
+            "accept_remark": null,
+            "reject_count": 0,
+            "oa_request_no": "OA-C196OK",
+            "notified_at": null,
+            "submitted_at": null,
+            "last_submitted_at": null,
+            "sql_validation_status": null,
+            "sql_validation_error": null,
+            "sql_validated_at": null,
+            "target_db_connection_id": 1,
+            "submission_note": null,
+            "bypass_validation": 0,
+            "bypass_reason": null,
+            "bypass_by": null,
+            "bypass_by_name": null,
+            "friction_occurred": 0,
+            "friction_recorded_at": null,
+            "friction_cause_category": null,
+            "friction_note": null,
+            "submission_version": 0,
+            "validation_started_at": null,
+            "notify_message_key": null,
+            "read_at": null,
+            "attachment_dir": null,
+            "contact_person_id": 3,
+            "contact_person_name": "C196 Contact",
+            "assigned_at": "<time>",
+            "assigned_by": 3,
+            "previous_developer_id": null,
+            "contact_notified_at": null,
+            "contact_notify_message_key": null,
+            "contact_read_at": null,
+            "archived_reason": null,
+            "archived_by": null,
+            "archived_final_at": null,
+            "archived_final_reason": null,
+            "archived_final_by": null,
+            "dingtalk_chat_id": null,
+            "dingtalk_open_conversation_id": null,
+            "dingtalk_chat_created_at": null,
+            "dingtalk_chat_created_by": null,
+            "dingtalk_chat_name": null,
+            "requester_phone": null,
+            "exporter_user_id": null,
+            "exporter_name": null,
+            "exporter_assigned_at": null,
+            "forwarded_to_exporter_at": null,
+            "export_summary": null,
+            "assign_mode": "normal",
+            "done_notified_at": null,
+            "done_notify_message_key": null,
+            "done_read_at": null,
+            "dev_estimated_at": null,
+            "expected_notify_status": "not_sent",
+            "expected_notified_at": null,
+            "expected_notify_message_key": null,
+            "expected_notify_error": null,
+            "expected_read_at": null
+          }
+        ],
+        "collab_operation_logs": [
+          {
+            "id": "log-f9cfb568fdb83843-1",
+            "collab_request_id": 1,
+            "operation_type": "ASSIGNED",
+            "operator_id": 3,
+            "operator": "C196 Contact",
+            "reason": "指派开发：19(C196 Developer)",
+            "created_at": "<time>"
+          },
+          {
+            "id": "log-fa6d81f802b83abc-1",
+            "collab_request_id": 1,
+            "operation_type": "CREATE",
+            "operator_id": 1,
+            "operator": "C196 Admin",
+            "reason": null,
+            "created_at": "<time>"
+          }
+        ],
+        "collab_attachments": [],
+        "collab_dev_plan_items": [],
+        "collab_quality_record": [],
+        "collab_return_record": []
+      },
+      "files": [],
+      "external": []
+    },
+    "submitSuccess": {
+      "response": {
+        "status": 200,
+        "body": {
+          "message": "提交成功",
+          "new_version": 1,
+          "attachment_dir": "1_C196_ok",
+          "sql_validation_status": "external_skipped",
+          "smoke_test_validated_at": "<time>",
+          "smoke_test_row_count": null,
+          "current_status": "DONE",
+          "quality_check": {
+            "sql": {
+              "is_complete": null,
+              "missing": [],
+              "reason": "external_skipped"
+            },
+            "excel": {
+              "is_complete": null,
+              "missing": [],
+              "reason": "external_skipped"
+            },
+            "check_status": "ok",
+            "persistence_status": "recorded"
+          }
+        },
+        "allow": null,
+        "cors": null
+      },
+      "rows": {
+        "collab_requests": [
+          {
+            "id": 1,
+            "external_request_id": null,
+            "requester_dept": "市场营销部",
+            "requester_name": "Fixture",
+            "request_type": "ONE_OFF_EXPORT",
+            "description": "C196 ok",
+            "deadline": "2030-12-31 18:00:00",
+            "status": "DONE",
+            "created_by": 1,
+            "created_by_name": "C196 Admin",
+            "developer_id": 19,
+            "developer_name": "C196 Developer",
+            "created_at": "<time>",
+            "confirmed_at": "<time>",
+            "claimed_at": null,
+            "done_at": "<time>",
+            "archived_at": null,
+            "accept_remark": null,
+            "reject_count": 0,
+            "oa_request_no": "OA-C196OK",
+            "notified_at": null,
+            "submitted_at": "<time>",
+            "last_submitted_at": "<time>",
+            "sql_validation_status": "external_skipped",
+            "sql_validation_error": null,
+            "sql_validated_at": "<time>",
+            "target_db_connection_id": 1,
+            "submission_note": null,
+            "bypass_validation": 0,
+            "bypass_reason": null,
+            "bypass_by": null,
+            "bypass_by_name": null,
+            "friction_occurred": 0,
+            "friction_recorded_at": null,
+            "friction_cause_category": null,
+            "friction_note": null,
+            "submission_version": 1,
+            "validation_started_at": null,
+            "notify_message_key": null,
+            "read_at": null,
+            "attachment_dir": "1_C196_ok",
+            "contact_person_id": 3,
+            "contact_person_name": "C196 Contact",
+            "assigned_at": "<time>",
+            "assigned_by": 3,
+            "previous_developer_id": null,
+            "contact_notified_at": null,
+            "contact_notify_message_key": null,
+            "contact_read_at": null,
+            "archived_reason": null,
+            "archived_by": null,
+            "archived_final_at": null,
+            "archived_final_reason": null,
+            "archived_final_by": null,
+            "dingtalk_chat_id": null,
+            "dingtalk_open_conversation_id": null,
+            "dingtalk_chat_created_at": null,
+            "dingtalk_chat_created_by": null,
+            "dingtalk_chat_name": null,
+            "requester_phone": null,
+            "exporter_user_id": null,
+            "exporter_name": null,
+            "exporter_assigned_at": null,
+            "forwarded_to_exporter_at": null,
+            "export_summary": null,
+            "assign_mode": "normal",
+            "done_notified_at": null,
+            "done_notify_message_key": null,
+            "done_read_at": null,
+            "dev_estimated_at": null,
+            "expected_notify_status": "not_sent",
+            "expected_notified_at": null,
+            "expected_notify_message_key": null,
+            "expected_notify_error": null,
+            "expected_read_at": null
+          }
+        ],
+        "collab_operation_logs": [
+          {
+            "id": "log-71009c7cd25eb252-1",
+            "collab_request_id": 1,
+            "operation_type": "QUALITY_RECORD",
+            "operator_id": 19,
+            "operator": "fixture-dev",
+            "reason": "dualcheck_checked_attachments:data_id=1 script_id=2 data_total=1 script_total=1 record_kind=passed",
+            "created_at": "<time>"
+          },
+          {
+            "id": "log-98d1337e94d259b1-1",
+            "collab_request_id": 1,
+            "operation_type": "SUBMIT_SUCCESS",
+            "operator_id": 19,
+            "operator": "fixture-dev",
+            "reason": "newVer=1, dir=1_C196_ok",
+            "created_at": "<time>"
+          },
+          {
+            "id": "log-a0f9d61adb3568b4-1",
+            "collab_request_id": 1,
+            "operation_type": "NOTIFY_ADMIN_SUBMIT",
+            "operator_id": 19,
+            "operator": "fixture-dev",
+            "reason": null,
+            "created_at": "<time>"
+          },
+          {
+            "id": "log-acf2b0c1ad0a434c-1",
+            "collab_request_id": 1,
+            "operation_type": "SUBMIT_ATTEMPT",
+            "operator_id": 19,
+            "operator": "fixture-dev",
+            "reason": "oldVer=0, data(1)=[data.xlsx] script(1)=[script.sql]",
+            "created_at": "<time>"
+          },
+          {
+            "id": "log-c40fdd51e23c32b7-1",
+            "collab_request_id": 1,
+            "operation_type": "QUALITY_RECORD",
+            "operator_id": 19,
+            "operator": "fixture-dev",
+            "reason": "dualcheck:passed/sql=NULL(external_skipped)/excel=NULL(external_skipped)/persist=recorded",
+            "created_at": "<time>"
+          },
+          {
+            "id": "log-f19ab1c6622705d2-1",
+            "collab_request_id": 1,
+            "operation_type": "SMOKE_SKIPPED_EXTERNAL",
+            "operator_id": 19,
+            "operator": "fixture-dev",
+            "reason": "外部源免验（系统策略）：Fixture external",
+            "created_at": "<time>"
+          },
+          {
+            "id": "log-f9cfb568fdb83843-1",
+            "collab_request_id": 1,
+            "operation_type": "ASSIGNED",
+            "operator_id": 3,
+            "operator": "C196 Contact",
+            "reason": "指派开发：19(C196 Developer)",
+            "created_at": "<time>"
+          },
+          {
+            "id": "log-fa6d81f802b83abc-1",
+            "collab_request_id": 1,
+            "operation_type": "CREATE",
+            "operator_id": 1,
+            "operator": "C196 Admin",
+            "reason": null,
+            "created_at": "<time>"
+          }
+        ],
+        "collab_attachments": [
+          {
+            "id": 1,
+            "collab_request_id": 1,
+            "attachment_type": "result_data",
+            "file_name": "collab/1_C196_ok/OA-C196OK_<date>_001_rd_fixture-de.xlsx",
+            "original_name": "data.xlsx",
+            "uploaded_by": 19,
+            "uploaded_by_name": "fixture-dev",
+            "created_at": "<time>",
+            "submission_version": 1,
+            "status": "active",
+            "superseded_at": null,
+            "failed_at": null,
+            "failed_reason": null,
+            "failed_attempt_seq": null,
+            "attachment_seq": null
+          },
+          {
+            "id": 2,
+            "collab_request_id": 1,
+            "attachment_type": "result_script",
+            "file_name": "collab/1_C196_ok/OA-C196OK_<date>_001_rs_fixture-de.sql",
+            "original_name": "script.sql",
+            "uploaded_by": 19,
+            "uploaded_by_name": "fixture-dev",
+            "created_at": "<time>",
+            "submission_version": 1,
+            "status": "active",
+            "superseded_at": null,
+            "failed_at": null,
+            "failed_reason": null,
+            "failed_attempt_seq": null,
+            "attachment_seq": null
+          },
+          {
+            "id": 3,
+            "collab_request_id": 1,
+            "attachment_type": "result_extra",
+            "file_name": "collab/1_C196_ok/OA-C196OK_<date>_001_re_fixture-de.zip",
+            "original_name": "extra.zip",
+            "uploaded_by": 19,
+            "uploaded_by_name": "fixture-dev",
+            "created_at": "<time>",
+            "submission_version": 1,
+            "status": "active",
+            "superseded_at": null,
+            "failed_at": null,
+            "failed_reason": null,
+            "failed_attempt_seq": null,
+            "attachment_seq": null
+          }
+        ],
+        "collab_dev_plan_items": [],
+        "collab_quality_record": [
+          {
+            "id": 1,
+            "collab_request_id": 1,
+            "collab_sub_item_id": null,
+            "submitter_id": 19,
+            "submitter_name": "fixture-dev",
+            "submission_seq": 1,
+            "submitted_at": "<time>",
+            "missing_columns": null,
+            "is_columns_complete": null,
+            "expected_columns_snapshot": null,
+            "actual_columns_snapshot": null,
+            "sql_attachment_id": 2,
+            "excel_actual_columns_snapshot": null,
+            "excel_missing_columns": null,
+            "excel_is_columns_complete": null,
+            "excel_unchecked_reason": "external_skipped",
+            "sql_unchecked_reason": "external_skipped",
+            "result_attachment_id": 1,
+            "record_kind": "passed",
+            "created_at": "<time>"
+          }
+        ],
+        "collab_return_record": []
+      },
+      "files": [
+        {
+          "path": "1_C196_ok/OA-C196OK_<date>_001_rd_fixture-de.xlsx",
+          "size": 19,
+          "sha256": "ac9340f01f97ffecdac9879f3555cbd6bc23363446111bce1b669cb6ac4884ea"
+        },
+        {
+          "path": "1_C196_ok/OA-C196OK_<date>_001_re_fixture-de.zip",
+          "size": 10,
+          "sha256": "e9db5c385be14b985cde5e5c94d3a3a802f8b483ace31a7fe0fbbcf42f66129b"
+        },
+        {
+          "path": "1_C196_ok/OA-C196OK_<date>_001_rs_fixture-de.sql",
+          "size": 8,
+          "sha256": "e004ebd5b5532a4b85984a62f8ad48a81aa3460c1ca07701f386135d72cdecf5"
+        }
+      ],
+      "external": [
+        {
+          "at": "<time>",
+          "api": "/gettoken",
+          "host": "oapi.dingtalk.com",
+          "method": "GET",
+          "outcome": "stubbed",
+          "params": {
+            "query": {
+              "appkey": "***",
+              "appsecret": "***"
+            }
+          }
+        },
+        {
+          "at": "<time>",
+          "api": "/user/get_by_mobile",
+          "host": "oapi.dingtalk.com",
+          "method": "GET",
+          "outcome": "stubbed",
+          "params": {
+            "query": {
+              "access_token": "***",
+              "mobile": "***e196"
+            }
+          }
+        },
+        {
+          "at": "<time>",
+          "api": "/v1.0/robot/oToMessages/batchSend",
+          "host": "api.dingtalk.com",
+          "method": "POST",
+          "outcome": "stubbed",
+          "params": {
+            "query": {
+              "x-acs-dingtalk-access-token": "***"
+            },
+            "body": {
+              "robotCode": "***",
+              "userIds": "[1 items]",
+              "msgKey": "sampleMarkdown",
+              "msgParam": "<string len 326>"
+            }
+          }
+        }
+      ]
+    },
+    "notifyTarget": {
+      "userId": 1,
+      "lookup": "sdh-stub-user-6be9d4ab"
+    },
+    "failCreate": {
+      "response": {
+        "status": 200,
+        "body": {
+          "id": 2,
+          "message": "协作单已创建",
+          "assign_mode": "normal",
+          "initial_status": "PENDING_ASSIGN",
+          "contact_person_name": "C196 Contact"
+        },
+        "allow": null,
+        "cors": null
+      },
+      "rows": {
+        "collab_requests": [
+          {
+            "id": 2,
+            "external_request_id": null,
+            "requester_dept": "市场营销部",
+            "requester_name": "Fixture",
+            "request_type": "ONE_OFF_EXPORT",
+            "description": "C196 fail",
+            "deadline": "2030-12-31 18:00:00",
+            "status": "PENDING_ASSIGN",
+            "created_by": 1,
+            "created_by_name": "C196 Admin",
+            "developer_id": 0,
+            "developer_name": "(待指派)",
+            "created_at": "<time>",
+            "confirmed_at": "<time>",
+            "claimed_at": null,
+            "done_at": null,
+            "archived_at": null,
+            "accept_remark": null,
+            "reject_count": 0,
+            "oa_request_no": "OA-C196FAIL",
+            "notified_at": null,
+            "submitted_at": null,
+            "last_submitted_at": null,
+            "sql_validation_status": null,
+            "sql_validation_error": null,
+            "sql_validated_at": null,
+            "target_db_connection_id": 2,
+            "submission_note": null,
+            "bypass_validation": 0,
+            "bypass_reason": null,
+            "bypass_by": null,
+            "bypass_by_name": null,
+            "friction_occurred": 0,
+            "friction_recorded_at": null,
+            "friction_cause_category": null,
+            "friction_note": null,
+            "submission_version": 0,
+            "validation_started_at": null,
+            "notify_message_key": null,
+            "read_at": null,
+            "attachment_dir": null,
+            "contact_person_id": 3,
+            "contact_person_name": "C196 Contact",
+            "assigned_at": null,
+            "assigned_by": null,
+            "previous_developer_id": null,
+            "contact_notified_at": null,
+            "contact_notify_message_key": null,
+            "contact_read_at": null,
+            "archived_reason": null,
+            "archived_by": null,
+            "archived_final_at": null,
+            "archived_final_reason": null,
+            "archived_final_by": null,
+            "dingtalk_chat_id": null,
+            "dingtalk_open_conversation_id": null,
+            "dingtalk_chat_created_at": null,
+            "dingtalk_chat_created_by": null,
+            "dingtalk_chat_name": null,
+            "requester_phone": null,
+            "exporter_user_id": null,
+            "exporter_name": null,
+            "exporter_assigned_at": null,
+            "forwarded_to_exporter_at": null,
+            "export_summary": null,
+            "assign_mode": "normal",
+            "done_notified_at": null,
+            "done_notify_message_key": null,
+            "done_read_at": null,
+            "dev_estimated_at": null,
+            "expected_notify_status": "not_sent",
+            "expected_notified_at": null,
+            "expected_notify_message_key": null,
+            "expected_notify_error": null,
+            "expected_read_at": null
+          }
+        ],
+        "collab_operation_logs": [
+          {
+            "id": "log-f7a6a45dda0bf7b9-1",
+            "collab_request_id": 2,
+            "operation_type": "CREATE",
+            "operator_id": 1,
+            "operator": "C196 Admin",
+            "reason": null,
+            "created_at": "<time>"
+          }
+        ],
+        "collab_attachments": [],
+        "collab_dev_plan_items": [],
+        "collab_quality_record": [],
+        "collab_return_record": []
+      },
+      "files": [
+        {
+          "path": "1_C196_ok/OA-C196OK_<date>_001_rd_fixture-de.xlsx",
+          "size": 19,
+          "sha256": "ac9340f01f97ffecdac9879f3555cbd6bc23363446111bce1b669cb6ac4884ea"
+        },
+        {
+          "path": "1_C196_ok/OA-C196OK_<date>_001_re_fixture-de.zip",
+          "size": 10,
+          "sha256": "e9db5c385be14b985cde5e5c94d3a3a802f8b483ace31a7fe0fbbcf42f66129b"
+        },
+        {
+          "path": "1_C196_ok/OA-C196OK_<date>_001_rs_fixture-de.sql",
+          "size": 8,
+          "sha256": "e004ebd5b5532a4b85984a62f8ad48a81aa3460c1ca07701f386135d72cdecf5"
+        }
+      ],
+      "external": [
+        {
+          "at": "<time>",
+          "api": "/gettoken",
+          "host": "oapi.dingtalk.com",
+          "method": "GET",
+          "outcome": "stubbed",
+          "params": {
+            "query": {
+              "appkey": "***",
+              "appsecret": "***"
+            }
+          }
+        },
+        {
+          "at": "<time>",
+          "api": "/user/get_by_mobile",
+          "host": "oapi.dingtalk.com",
+          "method": "GET",
+          "outcome": "stubbed",
+          "params": {
+            "query": {
+              "access_token": "***",
+              "mobile": "***e196"
+            }
+          }
+        },
+        {
+          "at": "<time>",
+          "api": "/v1.0/robot/oToMessages/batchSend",
+          "host": "api.dingtalk.com",
+          "method": "POST",
+          "outcome": "stubbed",
+          "params": {
+            "query": {
+              "x-acs-dingtalk-access-token": "***"
+            },
+            "body": {
+              "robotCode": "***",
+              "userIds": "[1 items]",
+              "msgKey": "sampleMarkdown",
+              "msgParam": "<string len 326>"
+            }
+          }
+        }
+      ]
+    },
+    "failAssign": {
+      "response": {
+        "status": 200,
+        "body": {
+          "message": "指派成功",
+          "current_status": "PENDING",
+          "developer_id": 19,
+          "developer_name": "C196 Developer",
+          "previous_developer_id": null,
+          "is_reassign": false
+        },
+        "allow": null,
+        "cors": null
+      },
+      "rows": {
+        "collab_requests": [
+          {
+            "id": 2,
+            "external_request_id": null,
+            "requester_dept": "市场营销部",
+            "requester_name": "Fixture",
+            "request_type": "ONE_OFF_EXPORT",
+            "description": "C196 fail",
+            "deadline": "2030-12-31 18:00:00",
+            "status": "PENDING",
+            "created_by": 1,
+            "created_by_name": "C196 Admin",
+            "developer_id": 19,
+            "developer_name": "C196 Developer",
+            "created_at": "<time>",
+            "confirmed_at": "<time>",
+            "claimed_at": null,
+            "done_at": null,
+            "archived_at": null,
+            "accept_remark": null,
+            "reject_count": 0,
+            "oa_request_no": "OA-C196FAIL",
+            "notified_at": null,
+            "submitted_at": null,
+            "last_submitted_at": null,
+            "sql_validation_status": null,
+            "sql_validation_error": null,
+            "sql_validated_at": null,
+            "target_db_connection_id": 2,
+            "submission_note": null,
+            "bypass_validation": 0,
+            "bypass_reason": null,
+            "bypass_by": null,
+            "bypass_by_name": null,
+            "friction_occurred": 0,
+            "friction_recorded_at": null,
+            "friction_cause_category": null,
+            "friction_note": null,
+            "submission_version": 0,
+            "validation_started_at": null,
+            "notify_message_key": null,
+            "read_at": null,
+            "attachment_dir": null,
+            "contact_person_id": 3,
+            "contact_person_name": "C196 Contact",
+            "assigned_at": "<time>",
+            "assigned_by": 3,
+            "previous_developer_id": null,
+            "contact_notified_at": null,
+            "contact_notify_message_key": null,
+            "contact_read_at": null,
+            "archived_reason": null,
+            "archived_by": null,
+            "archived_final_at": null,
+            "archived_final_reason": null,
+            "archived_final_by": null,
+            "dingtalk_chat_id": null,
+            "dingtalk_open_conversation_id": null,
+            "dingtalk_chat_created_at": null,
+            "dingtalk_chat_created_by": null,
+            "dingtalk_chat_name": null,
+            "requester_phone": null,
+            "exporter_user_id": null,
+            "exporter_name": null,
+            "exporter_assigned_at": null,
+            "forwarded_to_exporter_at": null,
+            "export_summary": null,
+            "assign_mode": "normal",
+            "done_notified_at": null,
+            "done_notify_message_key": null,
+            "done_read_at": null,
+            "dev_estimated_at": null,
+            "expected_notify_status": "not_sent",
+            "expected_notified_at": null,
+            "expected_notify_message_key": null,
+            "expected_notify_error": null,
+            "expected_read_at": null
+          }
+        ],
+        "collab_operation_logs": [
+          {
+            "id": "log-057d7c8a4bc52ac4-1",
+            "collab_request_id": 2,
+            "operation_type": "ASSIGNED",
+            "operator_id": 3,
+            "operator": "C196 Contact",
+            "reason": "指派开发：19(C196 Developer)",
+            "created_at": "<time>"
+          },
+          {
+            "id": "log-f7a6a45dda0bf7b9-1",
+            "collab_request_id": 2,
+            "operation_type": "CREATE",
+            "operator_id": 1,
+            "operator": "C196 Admin",
+            "reason": null,
+            "created_at": "<time>"
+          }
+        ],
+        "collab_attachments": [],
+        "collab_dev_plan_items": [],
+        "collab_quality_record": [],
+        "collab_return_record": []
+      },
+      "files": [
+        {
+          "path": "1_C196_ok/OA-C196OK_<date>_001_rd_fixture-de.xlsx",
+          "size": 19,
+          "sha256": "ac9340f01f97ffecdac9879f3555cbd6bc23363446111bce1b669cb6ac4884ea"
+        },
+        {
+          "path": "1_C196_ok/OA-C196OK_<date>_001_re_fixture-de.zip",
+          "size": 10,
+          "sha256": "e9db5c385be14b985cde5e5c94d3a3a802f8b483ace31a7fe0fbbcf42f66129b"
+        },
+        {
+          "path": "1_C196_ok/OA-C196OK_<date>_001_rs_fixture-de.sql",
+          "size": 8,
+          "sha256": "e004ebd5b5532a4b85984a62f8ad48a81aa3460c1ca07701f386135d72cdecf5"
+        }
+      ],
+      "external": [
+        {
+          "at": "<time>",
+          "api": "/gettoken",
+          "host": "oapi.dingtalk.com",
+          "method": "GET",
+          "outcome": "stubbed",
+          "params": {
+            "query": {
+              "appkey": "***",
+              "appsecret": "***"
+            }
+          }
+        },
+        {
+          "at": "<time>",
+          "api": "/user/get_by_mobile",
+          "host": "oapi.dingtalk.com",
+          "method": "GET",
+          "outcome": "stubbed",
+          "params": {
+            "query": {
+              "access_token": "***",
+              "mobile": "***e196"
+            }
+          }
+        },
+        {
+          "at": "<time>",
+          "api": "/v1.0/robot/oToMessages/batchSend",
+          "host": "api.dingtalk.com",
+          "method": "POST",
+          "outcome": "stubbed",
+          "params": {
+            "query": {
+              "x-acs-dingtalk-access-token": "***"
+            },
+            "body": {
+              "robotCode": "***",
+              "userIds": "[1 items]",
+              "msgKey": "sampleMarkdown",
+              "msgParam": "<string len 326>"
+            }
+          }
+        }
+      ]
+    },
+    "submitFailure": {
+      "response": {
+        "status": 500,
+        "body": {
+          "error": "业务库连接失败，请联系管理员"
+        },
+        "allow": null,
+        "cors": null
+      },
+      "rows": {
+        "collab_requests": [
+          {
+            "id": 2,
+            "external_request_id": null,
+            "requester_dept": "市场营销部",
+            "requester_name": "Fixture",
+            "request_type": "ONE_OFF_EXPORT",
+            "description": "C196 fail",
+            "deadline": "2030-12-31 18:00:00",
+            "status": "SUBMITTED",
+            "created_by": 1,
+            "created_by_name": "C196 Admin",
+            "developer_id": 19,
+            "developer_name": "C196 Developer",
+            "created_at": "<time>",
+            "confirmed_at": "<time>",
+            "claimed_at": null,
+            "done_at": null,
+            "archived_at": null,
+            "accept_remark": null,
+            "reject_count": 0,
+            "oa_request_no": "OA-C196FAIL",
+            "notified_at": null,
+            "submitted_at": "<time>",
+            "last_submitted_at": "<time>",
+            "sql_validation_status": "failed",
+            "sql_validation_error": "连接业务库失败: EXTERNAL_DISABLED: 隔离实例不允许连接外部数据库（sqlserver）",
+            "sql_validated_at": null,
+            "target_db_connection_id": 2,
+            "submission_note": null,
+            "bypass_validation": 0,
+            "bypass_reason": null,
+            "bypass_by": null,
+            "bypass_by_name": null,
+            "friction_occurred": 0,
+            "friction_recorded_at": null,
+            "friction_cause_category": null,
+            "friction_note": null,
+            "submission_version": 0,
+            "validation_started_at": null,
+            "notify_message_key": null,
+            "read_at": null,
+            "attachment_dir": null,
+            "contact_person_id": 3,
+            "contact_person_name": "C196 Contact",
+            "assigned_at": "<time>",
+            "assigned_by": 3,
+            "previous_developer_id": null,
+            "contact_notified_at": null,
+            "contact_notify_message_key": null,
+            "contact_read_at": null,
+            "archived_reason": null,
+            "archived_by": null,
+            "archived_final_at": null,
+            "archived_final_reason": null,
+            "archived_final_by": null,
+            "dingtalk_chat_id": null,
+            "dingtalk_open_conversation_id": null,
+            "dingtalk_chat_created_at": null,
+            "dingtalk_chat_created_by": null,
+            "dingtalk_chat_name": null,
+            "requester_phone": null,
+            "exporter_user_id": null,
+            "exporter_name": null,
+            "exporter_assigned_at": null,
+            "forwarded_to_exporter_at": null,
+            "export_summary": null,
+            "assign_mode": "normal",
+            "done_notified_at": null,
+            "done_notify_message_key": null,
+            "done_read_at": null,
+            "dev_estimated_at": null,
+            "expected_notify_status": "not_sent",
+            "expected_notified_at": null,
+            "expected_notify_message_key": null,
+            "expected_notify_error": null,
+            "expected_read_at": null
+          }
+        ],
+        "collab_operation_logs": [
+          {
+            "id": "log-057d7c8a4bc52ac4-1",
+            "collab_request_id": 2,
+            "operation_type": "ASSIGNED",
+            "operator_id": 3,
+            "operator": "C196 Contact",
+            "reason": "指派开发：19(C196 Developer)",
+            "created_at": "<time>"
+          },
+          {
+            "id": "log-5402784c28e00b6e-1",
+            "collab_request_id": 2,
+            "operation_type": "SUBMIT_ATTEMPT",
+            "operator_id": 19,
+            "operator": "fixture-dev",
+            "reason": "oldVer=0, data(1)=[data.xlsx] script(1)=[script.sql]",
+            "created_at": "<time>"
+          },
+          {
+            "id": "log-a5ca4610bd07c07f-1",
+            "collab_request_id": 2,
+            "operation_type": "SUBMIT_VALIDATION_FAILED",
+            "operator_id": 19,
+            "operator": "fixture-dev",
+            "reason": "连接业务库失败",
+            "created_at": "<time>"
+          },
+          {
+            "id": "log-d03d58c238ca07ec-1",
+            "collab_request_id": 2,
+            "operation_type": "NOTIFY_ADMIN_SUBMIT",
+            "operator_id": 19,
+            "operator": "fixture-dev",
+            "reason": null,
+            "created_at": "<time>"
+          },
+          {
+            "id": "log-f7a6a45dda0bf7b9-1",
+            "collab_request_id": 2,
+            "operation_type": "CREATE",
+            "operator_id": 1,
+            "operator": "C196 Admin",
+            "reason": null,
+            "created_at": "<time>"
+          }
+        ],
+        "collab_attachments": [],
+        "collab_dev_plan_items": [],
+        "collab_quality_record": [],
+        "collab_return_record": []
+      },
+      "files": [
+        {
+          "path": "1_C196_ok/OA-C196OK_<date>_001_rd_fixture-de.xlsx",
+          "size": 19,
+          "sha256": "ac9340f01f97ffecdac9879f3555cbd6bc23363446111bce1b669cb6ac4884ea"
+        },
+        {
+          "path": "1_C196_ok/OA-C196OK_<date>_001_re_fixture-de.zip",
+          "size": 10,
+          "sha256": "e9db5c385be14b985cde5e5c94d3a3a802f8b483ace31a7fe0fbbcf42f66129b"
+        },
+        {
+          "path": "1_C196_ok/OA-C196OK_<date>_001_rs_fixture-de.sql",
+          "size": 8,
+          "sha256": "e004ebd5b5532a4b85984a62f8ad48a81aa3460c1ca07701f386135d72cdecf5"
+        }
+      ],
+      "external": [
+        {
+          "at": "<time>",
+          "api": "/gettoken",
+          "host": "oapi.dingtalk.com",
+          "method": "GET",
+          "outcome": "stubbed",
+          "params": {
+            "query": {
+              "appkey": "***",
+              "appsecret": "***"
+            }
+          }
+        },
+        {
+          "at": "<time>",
+          "api": "/user/get_by_mobile",
+          "host": "oapi.dingtalk.com",
+          "method": "GET",
+          "outcome": "stubbed",
+          "params": {
+            "query": {
+              "access_token": "***",
+              "mobile": "***e196"
+            }
+          }
+        },
+        {
+          "at": "<time>",
+          "api": "/v1.0/robot/oToMessages/batchSend",
+          "host": "api.dingtalk.com",
+          "method": "POST",
+          "outcome": "stubbed",
+          "params": {
+            "query": {
+              "x-acs-dingtalk-access-token": "***"
+            },
+            "body": {
+              "robotCode": "***",
+              "userIds": "[1 items]",
+              "msgKey": "sampleMarkdown",
+              "msgParam": "<string len 326>"
+            }
+          }
+        },
+        {
+          "at": "<time>",
+          "api": "/v1.0/robot/oToMessages/batchSend",
+          "host": "api.dingtalk.com",
+          "method": "POST",
+          "outcome": "stubbed",
+          "params": {
+            "query": {
+              "x-acs-dingtalk-access-token": "***"
+            },
+            "body": {
+              "robotCode": "***",
+              "userIds": "[1 items]",
+              "msgKey": "sampleMarkdown",
+              "msgParam": "<string len 326>"
+            }
+          }
+        }
+      ]
+    },
+    "authorizedDelete": {
+      "response": {
+        "status": 200,
+        "body": {
+          "message": "附件已删除"
+        },
+        "allow": null,
+        "cors": null
+      },
+      "rows": {
+        "collab_requests": [
+          {
+            "id": 1,
+            "external_request_id": null,
+            "requester_dept": "市场营销部",
+            "requester_name": "Fixture",
+            "request_type": "ONE_OFF_EXPORT",
+            "description": "C196 ok",
+            "deadline": "2030-12-31 18:00:00",
+            "status": "DONE",
+            "created_by": 1,
+            "created_by_name": "C196 Admin",
+            "developer_id": 19,
+            "developer_name": "C196 Developer",
+            "created_at": "<time>",
+            "confirmed_at": "<time>",
+            "claimed_at": null,
+            "done_at": "<time>",
+            "archived_at": null,
+            "accept_remark": null,
+            "reject_count": 0,
+            "oa_request_no": "OA-C196OK",
+            "notified_at": null,
+            "submitted_at": "<time>",
+            "last_submitted_at": "<time>",
+            "sql_validation_status": "external_skipped",
+            "sql_validation_error": null,
+            "sql_validated_at": "<time>",
+            "target_db_connection_id": 1,
+            "submission_note": null,
+            "bypass_validation": 0,
+            "bypass_reason": null,
+            "bypass_by": null,
+            "bypass_by_name": null,
+            "friction_occurred": 0,
+            "friction_recorded_at": null,
+            "friction_cause_category": null,
+            "friction_note": null,
+            "submission_version": 1,
+            "validation_started_at": null,
+            "notify_message_key": null,
+            "read_at": null,
+            "attachment_dir": "1_C196_ok",
+            "contact_person_id": 3,
+            "contact_person_name": "C196 Contact",
+            "assigned_at": "<time>",
+            "assigned_by": 3,
+            "previous_developer_id": null,
+            "contact_notified_at": null,
+            "contact_notify_message_key": null,
+            "contact_read_at": null,
+            "archived_reason": null,
+            "archived_by": null,
+            "archived_final_at": null,
+            "archived_final_reason": null,
+            "archived_final_by": null,
+            "dingtalk_chat_id": null,
+            "dingtalk_open_conversation_id": null,
+            "dingtalk_chat_created_at": null,
+            "dingtalk_chat_created_by": null,
+            "dingtalk_chat_name": null,
+            "requester_phone": null,
+            "exporter_user_id": null,
+            "exporter_name": null,
+            "exporter_assigned_at": null,
+            "forwarded_to_exporter_at": null,
+            "export_summary": null,
+            "assign_mode": "normal",
+            "done_notified_at": null,
+            "done_notify_message_key": null,
+            "done_read_at": null,
+            "dev_estimated_at": null,
+            "expected_notify_status": "not_sent",
+            "expected_notified_at": null,
+            "expected_notify_message_key": null,
+            "expected_notify_error": null,
+            "expected_read_at": null
+          }
+        ],
+        "collab_operation_logs": [
+          {
+            "id": "log-029870b7a88c39c7-1",
+            "collab_request_id": 1,
+            "operation_type": "ATTACH_DELETE",
+            "operator_id": 19,
+            "operator": "C196 Developer",
+            "reason": "删除附件 extra.zip",
+            "created_at": "<time>"
+          },
+          {
+            "id": "log-71009c7cd25eb252-1",
+            "collab_request_id": 1,
+            "operation_type": "QUALITY_RECORD",
+            "operator_id": 19,
+            "operator": "fixture-dev",
+            "reason": "dualcheck_checked_attachments:data_id=1 script_id=2 data_total=1 script_total=1 record_kind=passed",
+            "created_at": "<time>"
+          },
+          {
+            "id": "log-98d1337e94d259b1-1",
+            "collab_request_id": 1,
+            "operation_type": "SUBMIT_SUCCESS",
+            "operator_id": 19,
+            "operator": "fixture-dev",
+            "reason": "newVer=1, dir=1_C196_ok",
+            "created_at": "<time>"
+          },
+          {
+            "id": "log-a0f9d61adb3568b4-1",
+            "collab_request_id": 1,
+            "operation_type": "NOTIFY_ADMIN_SUBMIT",
+            "operator_id": 19,
+            "operator": "fixture-dev",
+            "reason": null,
+            "created_at": "<time>"
+          },
+          {
+            "id": "log-acf2b0c1ad0a434c-1",
+            "collab_request_id": 1,
+            "operation_type": "SUBMIT_ATTEMPT",
+            "operator_id": 19,
+            "operator": "fixture-dev",
+            "reason": "oldVer=0, data(1)=[data.xlsx] script(1)=[script.sql]",
+            "created_at": "<time>"
+          },
+          {
+            "id": "log-c40fdd51e23c32b7-1",
+            "collab_request_id": 1,
+            "operation_type": "QUALITY_RECORD",
+            "operator_id": 19,
+            "operator": "fixture-dev",
+            "reason": "dualcheck:passed/sql=NULL(external_skipped)/excel=NULL(external_skipped)/persist=recorded",
+            "created_at": "<time>"
+          },
+          {
+            "id": "log-f19ab1c6622705d2-1",
+            "collab_request_id": 1,
+            "operation_type": "SMOKE_SKIPPED_EXTERNAL",
+            "operator_id": 19,
+            "operator": "fixture-dev",
+            "reason": "外部源免验（系统策略）：Fixture external",
+            "created_at": "<time>"
+          },
+          {
+            "id": "log-f9cfb568fdb83843-1",
+            "collab_request_id": 1,
+            "operation_type": "ASSIGNED",
+            "operator_id": 3,
+            "operator": "C196 Contact",
+            "reason": "指派开发：19(C196 Developer)",
+            "created_at": "<time>"
+          },
+          {
+            "id": "log-fa6d81f802b83abc-1",
+            "collab_request_id": 1,
+            "operation_type": "CREATE",
+            "operator_id": 1,
+            "operator": "C196 Admin",
+            "reason": null,
+            "created_at": "<time>"
+          }
+        ],
+        "collab_attachments": [
+          {
+            "id": 1,
+            "collab_request_id": 1,
+            "attachment_type": "result_data",
+            "file_name": "collab/1_C196_ok/OA-C196OK_<date>_001_rd_fixture-de.xlsx",
+            "original_name": "data.xlsx",
+            "uploaded_by": 19,
+            "uploaded_by_name": "fixture-dev",
+            "created_at": "<time>",
+            "submission_version": 1,
+            "status": "active",
+            "superseded_at": null,
+            "failed_at": null,
+            "failed_reason": null,
+            "failed_attempt_seq": null,
+            "attachment_seq": null
+          },
+          {
+            "id": 2,
+            "collab_request_id": 1,
+            "attachment_type": "result_script",
+            "file_name": "collab/1_C196_ok/OA-C196OK_<date>_001_rs_fixture-de.sql",
+            "original_name": "script.sql",
+            "uploaded_by": 19,
+            "uploaded_by_name": "fixture-dev",
+            "created_at": "<time>",
+            "submission_version": 1,
+            "status": "active",
+            "superseded_at": null,
+            "failed_at": null,
+            "failed_reason": null,
+            "failed_attempt_seq": null,
+            "attachment_seq": null
+          }
+        ],
+        "collab_dev_plan_items": [],
+        "collab_quality_record": [
+          {
+            "id": 1,
+            "collab_request_id": 1,
+            "collab_sub_item_id": null,
+            "submitter_id": 19,
+            "submitter_name": "fixture-dev",
+            "submission_seq": 1,
+            "submitted_at": "<time>",
+            "missing_columns": null,
+            "is_columns_complete": null,
+            "expected_columns_snapshot": null,
+            "actual_columns_snapshot": null,
+            "sql_attachment_id": 2,
+            "excel_actual_columns_snapshot": null,
+            "excel_missing_columns": null,
+            "excel_is_columns_complete": null,
+            "excel_unchecked_reason": "external_skipped",
+            "sql_unchecked_reason": "external_skipped",
+            "result_attachment_id": 1,
+            "record_kind": "passed",
+            "created_at": "<time>"
+          }
+        ],
+        "collab_return_record": []
+      },
+      "files": [
+        {
+          "path": "1_C196_ok/OA-C196OK_<date>_001_rd_fixture-de.xlsx",
+          "size": 19,
+          "sha256": "ac9340f01f97ffecdac9879f3555cbd6bc23363446111bce1b669cb6ac4884ea"
+        },
+        {
+          "path": "1_C196_ok/OA-C196OK_<date>_001_rs_fixture-de.sql",
+          "size": 8,
+          "sha256": "e004ebd5b5532a4b85984a62f8ad48a81aa3460c1ca07701f386135d72cdecf5"
+        }
+      ],
+      "external": [
+        {
+          "at": "<time>",
+          "api": "/gettoken",
+          "host": "oapi.dingtalk.com",
+          "method": "GET",
+          "outcome": "stubbed",
+          "params": {
+            "query": {
+              "appkey": "***",
+              "appsecret": "***"
+            }
+          }
+        },
+        {
+          "at": "<time>",
+          "api": "/user/get_by_mobile",
+          "host": "oapi.dingtalk.com",
+          "method": "GET",
+          "outcome": "stubbed",
+          "params": {
+            "query": {
+              "access_token": "***",
+              "mobile": "***e196"
+            }
+          }
+        },
+        {
+          "at": "<time>",
+          "api": "/v1.0/robot/oToMessages/batchSend",
+          "host": "api.dingtalk.com",
+          "method": "POST",
+          "outcome": "stubbed",
+          "params": {
+            "query": {
+              "x-acs-dingtalk-access-token": "***"
+            },
+            "body": {
+              "robotCode": "***",
+              "userIds": "[1 items]",
+              "msgKey": "sampleMarkdown",
+              "msgParam": "<string len 326>"
+            }
+          }
+        },
+        {
+          "at": "<time>",
+          "api": "/v1.0/robot/oToMessages/batchSend",
+          "host": "api.dingtalk.com",
+          "method": "POST",
+          "outcome": "stubbed",
+          "params": {
+            "query": {
+              "x-acs-dingtalk-access-token": "***"
+            },
+            "body": {
+              "robotCode": "***",
+              "userIds": "[1 items]",
+              "msgKey": "sampleMarkdown",
+              "msgParam": "<string len 326>"
+            }
+          }
+        }
+      ]
+    }
+  }
+}

@@ -261,9 +261,10 @@ async function runTests() {
     // 若未来引入测试 hook 机制再升级为运行时验证。
     await check('T11 (代码层验证) 条件 UPDATE WHERE 子句完整', async () => {
         const fs = require('fs');
-        const code = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
-        const idx = code.indexOf("/bypass'");
-        if (idx === -1) throw new Error('bypass endpoint not found in server.js');
+        const code = require('./lib/collab-extract/route-source')(fs.readFileSync(path.join(__dirname, '..', 'routes', 'data-collab', 'index.js'), 'utf8')).text;
+        const anchor = "router.post('/api/collab/requests/:id/bypass'";
+        const idx = code.indexOf(anchor);
+        if (idx === -1 || idx !== code.lastIndexOf(anchor)) throw new Error('bypass endpoint not unique in data-collab');
         const slice = code.slice(idx, idx + 4000);
         if (!/AND\s+status\s*=\s*'SUBMITTED'/.test(slice)) throw new Error('UPDATE missing AND status=SUBMITTED');
         if (!/AND\s+sql_validation_status\s*=\s*'failed'/.test(slice)) throw new Error('UPDATE missing AND sql_validation_status=failed');

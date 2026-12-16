@@ -376,7 +376,8 @@ const PAGE_ALIAS_SPECS = [
         // B-H7③：后端 COLLAB_STATUSES 数组 ⊆ 本表 keys。用 subset 而非 equal 是给"前端多留兼容态"
         //   留余地（本表含 2 个旧态 CONFIRMED/CLAIMED）；后端有而前端没接线的，一律红。
         backendSource: {
-            label: 'server.js COLLAB_STATUSES',
+            label: 'data-collab COLLAB_STATUSES',
+            file: path.join(__dirname, '..', 'routes', 'data-collab', 'index.js'),
             mode: 'subset',
             extract: (src) => {
                 const m = src.match(/const\s+COLLAB_STATUSES\s*=\s*\[([^\]]*)\]/);
@@ -1651,10 +1652,12 @@ function assertPageAliases(check, spec) {
     // B-H7②③ 后端状态源比对（fail-closed：提取不到 = 红，不是跳过）
     if (spec.backendSource) {
         const bs = spec.backendSource;
-        const serverJs = readServerJs();
+        const serverJs = bs.file ? (fs.existsSync(bs.file)
+            ? require('./lib/collab-extract/route-source')(fs.readFileSync(bs.file, 'utf8')).text
+            : null) : readServerJs();
         const got = serverJs === null ? null : bs.extract(serverJs);
-        check(got !== null && got.length > 0, `${spec.file}：可从 server.js 提取后端状态源（${bs.label}）`,
-            serverJs === null ? '读不到 server.js' : `提取到 ${got ? got.length : 0} 项——后端结构变了则本页"前后端状态集一致"防线失效，必须先修提取锚点`);
+        check(got !== null && got.length > 0, `${spec.file}：可从实际模块提取后端状态源（${bs.label}）`,
+            serverJs === null ? '读不到后端源码' : `提取到 ${got ? got.length : 0} 项——后端结构变了则本页"前后端状态集一致"防线失效，必须先修提取锚点`);
         if (got && got.length) {
             const missing = got.filter((s) => !keys.includes(s));
             check(missing.length === 0, `${spec.file}：后端状态集${bs.mode === 'equal' ? '与' : '⊆'} 别名配置表 keys（${bs.label}）`,

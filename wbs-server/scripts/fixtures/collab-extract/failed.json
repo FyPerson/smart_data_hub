@@ -1,0 +1,27 @@
+{
+  "commit": "7cd51e561228f702ec9b124ced81a1288b1cf494",
+  "capturedAt": "2026-12-14T13:36:50.993Z",
+  "fixture": "11113f103757fc1899041b4c449e356c087d5579caff4d96856318c43accd68c",
+  "data": {
+    "state": {
+      "ready": false,
+      "code": "INIT_FAILED"
+    },
+    "ordered": [
+      "table",
+      "quality",
+      "columns",
+      "result"
+    ],
+    "response": {
+      "status": 503,
+      "body": {
+        "error": "取数质量双校验功能暂不可用：新增字段或索引未就绪",
+        "detail": "抽样发现 record_kind 非法值（1+ 行）：id=1/kind='bad'，需人工修复为 'passed'/'failed'",
+        "code": "COLLAB_QUALITY_DUALCHECK_SCHEMA_NOT_READY"
+      },
+      "allow": null,
+      "cors": null
+    }
+  }
+}

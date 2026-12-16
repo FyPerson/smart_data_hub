@@ -1197,7 +1197,8 @@ function runStaticSentinels() {
     const passthruSetHits = serverSrc.split("const SUBMIT_PASSTHRU_CODES = new Set(['EXTERNAL_SOURCE_REVOKED']);").length - 1;
     ok('M6① SUBMIT_PASSTHRU_CODES 白名单常量存在且恰为 [EXTERNAL_SOURCE_REVOKED]（坏法：白名单被删/清空/混入其他码）',
         passthruSetHits === 1, `实得命中 ${passthruSetHits} 处（应恰为 1）`);
-    const m6AnchorHits = serverSrc.split("error: '提交失败，请联系管理员', ...(e.code && SUBMIT_PASSTHRU_CODES.has(e.code) ? { code: e.code } : {})").length - 1;
+    const collabSrc = require('./lib/collab-extract/route-source')(fs.readFileSync(path.join(ROOT, 'routes', 'data-collab', 'index.js'), 'utf8')).text;
+    const m6AnchorHits = collabSrc.split("error: '提交失败，请联系管理员', ...(e.code && SUBMIT_PASSTHRU_CODES.has(e.code) ? { code: e.code } : {})").length - 1;
     ok('M6② /submit 通用异常兜底分支响应体透传受白名单门禁约束（坏法：改回无条件透传，或门禁被删掉/改写）',
         m6AnchorHits === 1, `实得命中 ${m6AnchorHits} 处（应恰为 1）`);
 

@@ -153,7 +153,7 @@ function collectScanFiles() {
 //      `router.METHOD(` 调用本身是缩进的（不会被零缩进锚点单独捕获），落在这层"工厂"粒度即可
 //      （本仓 routes/** 目前没有任何 db_connections 直写，这层锚点是前瞻性兜底，不影响当前登记）。
 // ============================================================
-const ROUTE_ANCHOR_RE = /^(?:app|router)\.(get|post|put|delete|patch|listen)\(\s*(?:['"]([^'"]+)['"])?/gm;
+const ROUTE_ANCHOR_RE = /^(?:app|router|routerAfterErr)\.(get|post|put|delete|patch|listen)\(\s*(?:['"]([^'"]+)['"])?/gm;
 const FN_ANCHOR_RE = /^(?:async\s+)?function\s+(\w+)\s*\(/gm;
 const CONST_FN_ANCHOR_RE = /^const\s+(\w+)\s*=\s*(?:async\s*)?\(/gm;
 const MODULE_EXPORTS_FACTORY_RE = /^module\.exports\s*=\s*(?:async\s*)?\(/gm;
@@ -396,6 +396,13 @@ function main() {
 
     console.log('\n--- ① 登记表 vs 真实扫描 ---');
     evaluateWritersCoverage(realFileTexts, REGISTERED_WRITE_POINTS, ok);
+    // #196 J3：恢复写的是协作单，不授权它写连接。用同一扫描器确认新作用域能被定位。
+    const startupPath = 'routes/data-collab/schema.js';
+    const schemaSrc = stripJsCommentsStrict(realFileTexts[startupPath] || '');
+    const recovery = schemaSrc.indexOf('UPDATE collab_requests');
+    ok('[Q4] 协作启动恢复归属 function startupTasks，禁止新增连接写点',
+        recovery >= 0 && scopeForIndex(computeScopeAnchors(schemaSrc), recovery) === 'function startupTasks'
+        && scanFileText(startupPath, realFileTexts[startupPath]).results.length === 0);
 
     console.log('\n--- ② 变异自证 ---');
 

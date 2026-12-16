@@ -1,8 +1,6 @@
 // verify-collab-attach-archive-static.js — 附件压缩包支持方案 D1/D6/D9/D10 静态守卫（纯文本检查，不起 server）
-//   动机：数据协作模块仍在单体 server.js 内（非 routes/ 工厂函数），require('../server.js') 会触发整个
-//   应用启动（真实外部 DB 连接/钉钉轮询等），本模块无法像 sys-iteration/corrections 那样起 in-process app——
-//   本文件只做纯文本/正则的源码断言，覆盖后端规则表与前端常量/accept/渲染分支的静态形状；行为面（真实
-//   HTTP 上传/下载）留给 scripts/verify-collab-attach-archive.js（依赖本地 localhost:3000 活体 server）。
+//   直接检查共享规则、两个路由器的消费点和原入口里的需求上传配置。
+//   行为断言由 verify-collab-attach-archive.js 在隔离实例运行。
 'use strict';
 const assert = require('assert');
 const fs = require('fs');
@@ -11,7 +9,9 @@ const path = require('path');
 const { ARCHIVE_EXTS, ARCHIVE_MAX_SIZE } = require('../utils/attachment-archive');
 
 const serverPath = path.join(__dirname, '..', 'server.js');
-const serverSrc = fs.readFileSync(serverPath, 'utf8');
+const platformSrc = fs.readFileSync(serverPath, 'utf8').replace(/\r\n/g, '\n');
+const serverSrc = require('./lib/collab-extract/route-source')(fs.readFileSync(path.join(__dirname, '..', 'routes', 'data-collab', 'index.js'), 'utf8')).text;
+const sharedSrc = fs.readFileSync(path.join(__dirname, '..', 'utils', 'collab-shared.js'), 'utf8').replace(/\r\n/g, '\n');
 const htmlPath = path.join(__dirname, '..', 'public', 'Data_Collab.html');
 const html = fs.readFileSync(htmlPath, 'utf8');
 const versioningPath = path.join(__dirname, '..', 'utils', 'collab-attachment-versioning.js');
@@ -23,12 +23,12 @@ let passed = 0;
 const ok = (m) => { passed++; console.log('  ✓ ' + m); };
 
 function main() {
-  // ── 后端 server.js 静态断言 ──
+  // ── 后端 分源 静态断言 ──
 
   // ① COLLAB_ATTACHMENT_RULES：screenshot / data_scope 两条 exts 追加 .concat(ARCHIVE_EXTS)，
   //    sizeByExt 改用 ARCHIVE_SIZE_BY_EXT；example_xlsx/result_data/result_script 三条不变（不含 ARCHIVE_EXTS）。
-  const rulesBlockMatch = serverSrc.match(/const COLLAB_ATTACHMENT_RULES = \{[\s\S]*?\n\};/);
-  assert.ok(rulesBlockMatch, 'COLLAB_ATTACHMENT_RULES 声明块必须存在于 server.js');
+  const rulesBlockMatch = sharedSrc.match(/const COLLAB_ATTACHMENT_RULES = \{[\s\S]*?\n\};/);
+  assert.ok(rulesBlockMatch, 'COLLAB_ATTACHMENT_RULES 声明块必须存在于 utils/collab-shared.js');
   const rulesBlock = rulesBlockMatch[0];
   const screenshotLine = rulesBlock.split('\n').find(l => /^\s*screenshot:/.test(l));
   const dataScopeLine = rulesBlock.split('\n').find(l => /^\s*data_scope:/.test(l));
@@ -62,9 +62,9 @@ function main() {
   ok('result_data_screenshot 入口同法排除压缩包（isArchiveExt(shotExt)，紧邻既有 .pdf 排除，同清理同码）');
 
   // ④ issueUpload：ISSUE_EFFECTIVE_EXTS 派生 + fileFilter 内显式压缩包拦截
-  assert.ok(/const ISSUE_EFFECTIVE_EXTS = COLLAB_ALLOWED_EXTS_UNION\.filter\(e => !isArchiveExt\(e\)\)/.test(serverSrc),
+  assert.ok(/const ISSUE_EFFECTIVE_EXTS = COLLAB_ALLOWED_EXTS_UNION\.filter\(e => !isArchiveExt\(e\)\)/.test(platformSrc),
     'ISSUE_EFFECTIVE_EXTS 应由 COLLAB_ALLOWED_EXTS_UNION.filter(e => !isArchiveExt(e)) 派生，不手写字面量');
-  const issueUploadBlockMatch = serverSrc.match(/const issueUpload = multer\(\{[\s\S]*?\n\}\);/);
+  const issueUploadBlockMatch = platformSrc.match(/const issueUpload = multer\(\{[\s\S]*?\n\}\);/);
   assert.ok(issueUploadBlockMatch, 'issueUpload multer 配置块必须存在');
   const issueUploadBlock = issueUploadBlockMatch[0];
   assert.ok(/isArchiveExt\(ext\)/.test(issueUploadBlock), 'issueUpload fileFilter 应含 isArchiveExt(ext) 显式压缩包拦截');
@@ -140,7 +140,7 @@ function main() {
 
   // ⑪ COLLAB_ATTACHMENT_RULES.result_extra 规则存在（exts=ARCHIVE_EXTS，defaultSize=ARCHIVE_MAX_SIZE）
   {
-    const rulesBlockMatch2 = serverSrc.match(/const COLLAB_ATTACHMENT_RULES = \{[\s\S]*?\n\};/);
+    const rulesBlockMatch2 = sharedSrc.match(/const COLLAB_ATTACHMENT_RULES = \{[\s\S]*?\n\};/);
     assert.ok(rulesBlockMatch2, 'COLLAB_ATTACHMENT_RULES 声明块必须存在（C4 复核）');
     const extraLine = rulesBlockMatch2[0].split('\n').find(l => /^\s*result_extra:/.test(l));
     assert.ok(extraLine, 'COLLAB_ATTACHMENT_RULES 应含 result_extra 规则行');
@@ -176,14 +176,14 @@ function main() {
   }
   ok('collab-submit-helpers.js：显式三类映射 + RESULT_EXTRA_TOO_MANY + normalizeExt 注入参数');
 
-  // ⑭ server.js：submitUpload files:15（两处：multer limits 与 array 调用）+ groupUploadedDeliveryFiles 调用传 normalizeAttachmentExt
+  // ⑭ data-collab：submitUpload files:15（两处：multer limits 与 array 调用）+ groupUploadedDeliveryFiles 调用传 normalizeAttachmentExt
   {
     assert.ok(/const submitUpload = multer\(\{[\s\S]{0,300}?files:\s*15/.test(serverSrc), 'submitUpload multer limits.files 应为 15');
     assert.ok(/submitUpload\.array\('files',\s*15\)/.test(serverSrc), "submitUpload.array 调用应为 array('files', 15)");
     assert.ok(/groupUploadedDeliveryFiles\(req\.files, validateCollabAttachmentRule, normalizeAttachmentExt\)/.test(serverSrc),
       '/submit 端点调用 groupUploadedDeliveryFiles 应显式传 normalizeAttachmentExt 作为第三参');
   }
-  ok('server.js：submitUpload files:15（两处）+ /submit 调分类器传 normalizeAttachmentExt');
+  ok('data-collab：submitUpload files:15（两处）+ /submit 调分类器传 normalizeAttachmentExt');
 
   // ⑮ :18234 EXPORTING 切回流转端点手写 IN 列表已改引常量（不再是字面量 IN ('result_data', 'result_script')）
   {
