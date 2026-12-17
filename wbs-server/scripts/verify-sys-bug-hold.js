@@ -182,7 +182,7 @@ async function main() {
     assert.strictEqual(await statusOf(id1c), '已暂缓', '[1c]：拒绝后仍停在已暂缓');
     ok('[1c] §10.1#2 后半：bug「已暂缓」态 resume 空 body → 400 RESUME_REASON_REQUIRED + 状态未变（后端 HTTP 层直接断言，非前端拦截替代）');
 
-    // [1d] resume 目标态恒「处理中」+ hold 事件 timeline 行 from_status 精确为「处理中」（此前只断言过
+    // [1d] 从处理中暂缓，恢复回处理中。还要核对 hold 事件的 from_status（此前只断言过
     //   resume 响应体/落库 status==='处理中'，从未直接读取 hold 那条 timeline 行的 from_status 列值）。
     const id1d = await mkIssue('bug', '处理中');
     const da1d = await mkMember(id1d, 5, '开发甲', 'pending', { isPrimary: true });
@@ -194,10 +194,10 @@ async function main() {
     assert.strictEqual(holdTl.to_status, '已暂缓', '[1d]：hold timeline 行 to_status 精确为「已暂缓」');
     r = await call('POST', `/api/sys-issues/${id1d}/resume`, adminTok, { reason: '[1d] 验证 resume 目标态' });
     assert.strictEqual(r.status, 200, `[1d]：resume 200, got ${r.status} ${JSON.stringify(r.body)}`);
-    assert.strictEqual(r.body.status, '处理中', '[1d]：resume 响应体 status 恒为「处理中」');
-    assert.strictEqual(await statusOf(id1d), '处理中', '[1d]：resume 落库 status 恒为「处理中」');
+    assert.strictEqual(r.body.status, '处理中', '[1d]：从处理中暂缓后，resume 响应体 status 为「处理中」');
+    assert.strictEqual(await statusOf(id1d), '处理中', '[1d]：从处理中暂缓后，resume 落库 status 为「处理中」');
     void da1d;
-    ok('[1d] §10.1#3：resume 目标态恒「处理中」+ hold timeline 行 from_status 精确为「处理中」（直接读 DB 列值，非仅响应体推断）');
+    ok('[1d] §10.1#3：从处理中暂缓，恢复目标和 hold 流水 from_status 均为「处理中」');
 
     // [1e] 「已暂缓」态可上传 spec 附件（§4.6/§13-3：授权=协调人（对接人∨admin），不含在册开发；
     //   状态门=∉TERMINAL——已暂缓不在 TERMINAL 内，故非终态放行生效）。
@@ -292,7 +292,7 @@ async function main() {
       assert.strictEqual(r.status, 409, `[2b-sched]：已暂缓态 set-scheduled-start 应 409, got ${r.status} ${JSON.stringify(r.body)}`);
       assert.strictEqual(r.body.code, 'SCHEDULED_START_STATUS_INVALID', '[2b-sched]：错误码 SCHEDULED_START_STATUS_INVALID');
 
-      // 再次 hold：hold.from=['处理中','线上异常']（处理中 + 线上异常，#252 R1c 起；原为唯一处理中），已暂缓态再 hold → 400 INVALID_TRANSITION（同 close/reopen 待上线态同构判例）
+      // #303 待验证可暂缓，已暂缓仍不能重复 hold。
       const idRehold = await mkIssue('bug', '处理中');
       await mkMember(idRehold, 5, '开发甲', 'pending', { isPrimary: true });
       await setRep(idRehold, 5, '开发甲');
@@ -300,7 +300,7 @@ async function main() {
       assert.strictEqual(r.status, 200, `[2b-rehold]：第一次 hold 200, got ${r.status}`);
       r = await call('POST', `/api/sys-issues/${idRehold}/hold`, adminTok, { reason: '[2b-rehold] 尝试再次暂缓' });
       assert.strictEqual(r.status, 400, `[2b-rehold]：已暂缓态再次 hold 应 400, got ${r.status} ${JSON.stringify(r.body)}`);
-      assert.strictEqual(r.body.code, 'INVALID_TRANSITION', '[2b-rehold]：错误码 INVALID_TRANSITION（hold.from 为处理中 + 线上异常〔#252 R1c 起〕，不含已暂缓）');
+      assert.strictEqual(r.body.code, 'INVALID_TRANSITION', '[2b-rehold]：错误码 INVALID_TRANSITION（hold.from 不含已暂缓）');
       const holdCountRehold = await get(`SELECT COUNT(*) c FROM sys_issue_timeline WHERE issue_id=? AND action_code='hold'`, [idRehold]);
       assert.strictEqual(holdCountRehold.c, 1, '[2b-rehold]：拒绝后 timeline 仍只有 1 条 hold 记录（无重复写入）');
 

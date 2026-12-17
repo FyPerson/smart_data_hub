@@ -70,11 +70,11 @@ const EXPECTED_EDGES = [
   { action: 'online_fault_excluded', from: '线上异常', to: '已上线' },
   { action: 'online_fault_fix', from: '线上异常', toFamily: 'DEV' },
 ];
-// 四类 hold.from 的期望：线上异常前的原有来源（来自 R1c 之前的转换表）+ 末位「线上异常」
+// #303 D5 仅在 bug 原手动暂缓来源中加入待验证，保留线上异常末位和其他流的顺序。
 const EXPECTED_HOLD_FROM = {
   feature: ['待指派', '开发中', '待验证', '待上线', '线上异常'],
   improvement: ['待指派', '开发中', '待验证', '待上线', '线上异常'],
-  bug: ['处理中', '线上异常'],
+  bug: ['处理中', '待验证', '线上异常'],
   config: ['待处理', '处理中', '待验证', '待上线', '线上异常'],
 };
 
@@ -102,7 +102,7 @@ function main() {
     const allowed = T.ALLOWED_STATUSES[type];
     check(`[F8] ${type} ALLOWED_STATUSES 含线上异常且紧跟已上线`, allowed.includes(OF) && allowed.indexOf(OF) === allowed.indexOf('已上线') + 1, allowed);
     const hold = T.transitionsForType(type).find(t => t.action === 'hold');
-    check(`[F9] ${type} hold.from 全等 原有来源 + 末位「线上异常」（只追加、不改原有来源顺序）`, JSON.stringify(hold.from) === JSON.stringify(EXPECTED_HOLD_FROM[type]), { got: hold.from, want: EXPECTED_HOLD_FROM[type] });
+    check(`[F9] ${type} hold.from 与已批准来源全等，线上异常仍在末位`, JSON.stringify(hold.from) === JSON.stringify(EXPECTED_HOLD_FROM[type]), { got: hold.from, want: EXPECTED_HOLD_FROM[type] });
   }
   check('[F10] BASE_FAMILY_NAMES 含 ONLINE_FAULT 且紧跟 RELEASE', SF.BASE_FAMILY_NAMES.indexOf('ONLINE_FAULT') === SF.BASE_FAMILY_NAMES.indexOf('RELEASE') + 1, SF.BASE_FAMILY_NAMES);
   check('[F11] FAMILIES.ONLINE_FAULT 已登记且 FAMILY_NAMES 含 ONLINE_FAULT', SF.FAMILIES.ONLINE_FAULT === SF.SYS_ONLINE_FAULT_STATUSES && SF.FAMILY_NAMES.includes('ONLINE_FAULT'));

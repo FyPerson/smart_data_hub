@@ -1,6 +1,6 @@
 {
   "name": "wbs-tracker-server",
-  "version": "1.210.3",
+  "version": "1.211.0",
   "description": "Simple WBS Tracker Server",
   "main": "server.js",
   "scripts": {

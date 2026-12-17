@@ -5,7 +5,7 @@
 //
 //   用法：node scripts/verify-sys-timeline-label-coverage.js
 //
-//   ⚠️ 本脚本不读、不信任任何"人工码表"——29 个写入点的 event_type/action_code 全部从
+//   ⚠️ 本脚本不读、不信任任何"人工码表"——各写入点的 event_type/action_code 全部从
 //   routes/sys-iteration/index.js 与 transitions.js 源码文本程序化解析得出（下方「通用小型扫描器」），
 //   docs/local/系统迭代/时间线写入点码表_20260810.md 只作为人工交叉核对参照（不在本文件路径依赖内——
 //   docs/local 在 .gitignore，CI/其它 worktree 可能没有该文件，脚本运行不依赖它）。
@@ -13,8 +13,7 @@
 //   对账规则（与 public/Sys_Iteration.html 的 siRenderTimeline 显示 key 计算逐字同源，见该函数 ~2254 行）：
 //     status_change/release → key = action_code || event_type
 //     scope_change          → key = action_code（仅当 action_code ∈ SI_TL_RELEASE_SCOPE_LABEL）否则 'scope_change'
-//     note + action_code='assign_overdue_eta' → key = action_code（[MED-2·组A] /reassign 端点 ETA
-//       变更留痕的独立徽章 carve-out，同 scope_change 一个模式，不逐个引入新徽章制造噪音）
+//     note + action_code ∈ NOTE_OWN_LABEL_ACTION_CODES → key = action_code（自带标签）
 //     其余 event_type       → key = event_type 自身
 //
 //   KNOWN_GAPS：见下方常量定义处（当前应为空数组，F4 已清零）。
@@ -789,14 +788,15 @@ function validateLabelValueShape(key, rawValueText, constName) {
   const v = rawValueText.trim();
   const m = v.match(/^'([^']*)'$/) || v.match(/^"([^"]*)"$/);
   if (!m) {
-    throw new Error(`extractObjectKeys(${constName}): key "${key}" 的 value 不是简单字符串字面量（实际="${v.slice(0, 60)}"）——两张标签表按设计恒是纯字符串映射，出现表达式/函数值需要人工核实并扩展解析器`);
+    throw new Error(`extractLabelMap(${constName}): key "${key}" 的 value 不是简单字符串字面量（实际="${v.slice(0, 60)}"）——两张标签表按设计恒是纯字符串映射，出现表达式/函数值需要人工核实并扩展解析器`);
   }
   if (m[1].trim() === '') {
-    throw new Error(`extractObjectKeys(${constName}): key "${key}" 的 value 是空字符串或全空白——标签表的显示文本不该为空，可能是数据错误`);
+    throw new Error(`extractLabelMap(${constName}): key "${key}" 的 value 是空字符串或全空白——标签表的显示文本不该为空，可能是数据错误`);
   }
+  return m[1];
 }
 
-// ── ② 前端侧：解析 SI_TL_LABEL / SI_TL_RELEASE_SCOPE_LABEL 两张表的 key 集合 ─────────────
+// ── ② 前端侧：解析标签与样式表。#303 保留已校验的值，供指定验收人核对文案与配色。 ────────
 //   [B5·LOW-2 加固，基于主会话已落的剥注释单点修通用化，不回退]：
 //     · 剥注释复用 stripComments（字符串字面量安全，比原地正则 `t.text.replace(/\/\/[^\n]*/g,'')`
 //       更不容易误伤——虽然本文件当前的标签值都不含 //，仍统一到一份有对照自证的实现）。
@@ -806,27 +806,26 @@ function validateLabelValueShape(key, rawValueText, constName) {
 //   [B7·328a 回卷] 补 value 形状断言：此前只解析/校验了 key，value 部分被直接丢弃——若某个 key 的 value
 //   是空字符串（如手误 `foo: ''`），旧实现照样把 key 加入 labelKeys 集合，主覆盖断言就会误判"foo 已被
 //   前端覆盖"，实际前端渲染出的是空白标签。见下方 validateLabelValueShape。
-function extractObjectKeys(text, constName) {
+function extractLabelMap(text, constName) {
   const declNeedle = `const ${constName} = {`;
   const declIdx = text.indexOf(declNeedle);
   if (declIdx === -1) throw new Error(`未找到 ${constName} 声明`);
   const braceIdx = declIdx + declNeedle.length - 1;
   const end = skipBalanced(text, braceIdx);
   const inner = text.slice(braceIdx + 1, end - 1);
-  const keys = [];
+  const keys = new Map();
   for (const t of splitTopLevel(inner)) {
     const cleaned = stripComments(t.text).trim();
     if (!cleaned) continue; // 纯注释残留（无实际键值内容），非"无法识别的 token"，跳过不算异常
     const mBare = cleaned.match(/^([A-Za-z_$][\w$]*)\s*:\s*([\s\S]*)$/);
-    if (mBare) { validateLabelValueShape(mBare[1], mBare[2], constName); keys.push(mBare[1]); continue; }
+    if (mBare) { keys.set(mBare[1], validateLabelValueShape(mBare[1], mBare[2], constName)); continue; }
     const mQuoted = cleaned.match(/^(?:'([^']*)'|"([^"]*)")\s*:\s*([\s\S]*)$/);
     if (mQuoted) {
       const k = mQuoted[1] !== undefined ? mQuoted[1] : mQuoted[2];
-      validateLabelValueShape(k, mQuoted[3], constName);
-      keys.push(k);
+      keys.set(k, validateLabelValueShape(k, mQuoted[3], constName));
       continue;
     }
-    throw new Error(`extractObjectKeys(${constName}): 无法识别的顶层 token "${cleaned.slice(0, 60)}"（既非裸标识符键也非引号字符串键）——需要人工核实并扩展解析器，不能静默丢弃`);
+    throw new Error(`extractLabelMap(${constName}): 无法识别的顶层 token "${cleaned.slice(0, 60)}"（既非裸标识符键也非引号字符串键）——需要人工核实并扩展解析器，不能静默丢弃`);
   }
   return keys;
 }
@@ -839,7 +838,7 @@ function extractObjectKeys(text, constName) {
 //   里就会绿，不管前端是否真把它当"独立徽章"渲染），只能等真人在页面上肉眼发现"这条本该有专属徽章却
 //   显示成裸备注"。本函数把前端那份 Set 字面量解析出来，主流程与本文件的 NOTE_OWN_LABEL_ACTION_CODES
 //   做集合相等断言，堵死这类静默漂移。
-//   解析骨架复用 extractObjectKeys 同款纪律：skipBalanced 定位 `[...]` 边界、splitTopLevel 按顶层逗号
+//   解析骨架复用 extractLabelMap 同款纪律：skipBalanced 定位 `[...]` 边界、splitTopLevel 按顶层逗号
 //   切分、stripComments 剥注释、非字符串字面量成员一律 throw（不静默丢弃）、解析到 0 个成员同样 throw
 //   （fail-closed——本函数存在的意义就是"能读到真值才能比对"，读不到不能悄悄放行当作"集合为空即相等"）。
 function extractSetLiteralStrings(text, constName) {
@@ -902,7 +901,7 @@ function extractSetLiteralStrings(text, constName) {
 //   EXPECTED_INSERT_SITE_COUNT 定义处上方旧注释，已随本次改为正式登记而删除，不留过期指令）；
 //   Sys_Iteration.html 已同步三处登记（SI_TL_LABEL/SI_TL_CLS/SI_TL_NOTE_OWN_LABEL_CODES，S2 首批），
 //   本文件同步补登记（两处必须逐字同步，见下方 [预筛 MED-5] 双向核对断言）。
-const NOTE_OWN_LABEL_ACTION_CODES = new Set(['assign_overdue_eta', 'fast_release_authorize', 'fast_release_revoke', 'fast_release_staged', 'fast_release_exec_confirm', 'fast_release_roster_added', 'fast_release_roster_removed', 'fast_release_roster_cleared', 'post_release_accept_pass', 'post_release_accept_fail', 'eta_auto_from_deadline', 'eta_auto_sla', 'completion_overrun_reason', 'fast_release_auth_expired', 'release_info_edit', 'release_deleted', 'dev_withdraw', 'release_overdue_reason', 'dev_submit_done', 'dev_no_code', 'attachment_added', 'attachment_replaced', 'attachment_removed', 'hold_note', 'hold_note_edit', 'hold_note_void', 'online_fault_statement']);   // [#208] +3 暂缓备注码；[#252 R2b 修复批 1] +1 线上异常表态（独立徽章，方案 §9）
+const NOTE_OWN_LABEL_ACTION_CODES = new Set(['assign_overdue_eta', 'fast_release_authorize', 'fast_release_revoke', 'fast_release_staged', 'fast_release_exec_confirm', 'fast_release_roster_added', 'fast_release_roster_removed', 'fast_release_roster_cleared', 'post_release_accept_pass', 'post_release_accept_fail', 'set_accept_assignee', 'eta_auto_from_deadline', 'eta_auto_sla', 'completion_overrun_reason', 'fast_release_auth_expired', 'release_info_edit', 'release_deleted', 'dev_withdraw', 'release_overdue_reason', 'dev_submit_done', 'dev_no_code', 'attachment_added', 'attachment_replaced', 'attachment_removed', 'hold_note', 'hold_note_edit', 'hold_note_void', 'online_fault_statement']);   // [#208] +3 暂缓备注码；[#252 R2b 修复批 1] +1 线上异常表态（独立徽章，方案 §9）
 function computeDisplayKey(eventType, actionCode, releaseScopeKeySet) {
   const hasActionCode = actionCode !== null && actionCode !== undefined && actionCode !== '';
   if (eventType === 'status_change' || eventType === 'release') return hasActionCode ? actionCode : eventType;
@@ -922,8 +921,9 @@ selfTestFailClosedVariants();
 selfTestBlockCommentExclusion();
 
 // [前端] 两张标签表
-const labelKeys = new Set(extractObjectKeys(htmlSrc, 'SI_TL_LABEL'));
-const releaseScopeKeys = new Set(extractObjectKeys(htmlSrc, 'SI_TL_RELEASE_SCOPE_LABEL'));
+const labelKeys = extractLabelMap(htmlSrc, 'SI_TL_LABEL');
+const releaseScopeKeys = extractLabelMap(htmlSrc, 'SI_TL_RELEASE_SCOPE_LABEL');
+const clsKeys = extractLabelMap(htmlSrc, 'SI_TL_CLS');
 if (labelKeys.size < 20) fail(`SI_TL_LABEL 只解析到 ${labelKeys.size} 个 key，低于下限 20——前端文件结构可能已变，拒绝在不完整数据上作判`);
 ok(`SI_TL_LABEL 解析到 ${labelKeys.size} 个 key（\u2265 20 下限）`);
 if (releaseScopeKeys.size < 8) fail(`SI_TL_RELEASE_SCOPE_LABEL 只解析到 ${releaseScopeKeys.size} 个 key，低于下限 8`);
@@ -1182,7 +1182,9 @@ ok(`SI_TL_RELEASE_SCOPE_LABEL 解析到 ${releaseScopeKeys.size} 个 key（\u226
 // [#142 关联组 C1·2026-12-14] 70→71：关联组加入 / 移出共用**一个**内部函数 relGroupWriteTimeline、里面**一条** INSERT（方案 v1.3 §6.3；
 //   event_type='note'，action_code 为 rel_group_join / rel_group_leave，函数体内字面量赋值给标识符 actionCode，本文件的
 //   resolveIdentifierLiterals 在所属函数体内解析得到两个字面量）。净 +1。两码不登记专属徽章，显示为通用「备注」徽章（display key = note，已在标签表里）。
-const EXPECTED_INSERT_SITE_COUNT = 71;
+// [#303 指定验收人 C1·2026-12-17] 71→72：建单指定、改派或清空、重开清空共用 writeAcceptAssigneeTimeline
+//   的一条 INSERT（note / set_accept_assignee）。该码自带「指定验收人」灰色标签。
+const EXPECTED_INSERT_SITE_COUNT = 72;
 const sites = locateRealInsertSites(indexSrc);
 if (sites.length !== EXPECTED_INSERT_SITE_COUNT) {
   fail(
@@ -1225,10 +1227,21 @@ for (const site of sites) {
   for (const et of evCandidates) {
     if (et === null || et === undefined) throw new Error(`${site.label}: event_type 解析为空——异常（event_type 列不应能删除）`);
     for (const ac of acCandidates) {
+      if (ac === 'set_accept_assignee' && et !== 'note') fail(`[#303] set_accept_assignee 的 event_type 应为 note，实得 ${et}（${site.label}）`);
       addProduced(computeDisplayKey(et, ac, releaseScopeKeys), site.label);
       addActionCodeSite(ac, site.label);
     }
   }
+}
+// 两边同步漏登时集合仍会相等，且默认灰色会掩盖配色表漏登，须逐一正向核对。
+{
+  const code = 'set_accept_assignee';
+  const labels = [...(actionCodeSites.get(code) || [])];
+  if (labels.length !== 1) fail(`[#303] set_accept_assignee 应恰有 1 个 INSERT 写入点，实得 ${labels.length} 个`);
+  if (!NOTE_OWN_LABEL_ACTION_CODES.has(code)) fail('[#303] set_accept_assignee 必须登记为自带标签的备注动作');
+  if (labelKeys.get(code) !== '指定验收人') fail('[#303] SI_TL_LABEL 的 set_accept_assignee 应为「指定验收人」');
+  if (clsKeys.get(code) !== 'si-tl-gray') fail('[#303] SI_TL_CLS 的 set_accept_assignee 应为 si-tl-gray');
+  ok(`[#303] set_accept_assignee 恰 1 个 note 写入点（${labels[0]}），自带「指定验收人」灰色标签`);
 }
 // [#83·S2 续做·C1·方案 §4 C1] 三个附件码各自恰 1 个字面量 INSERT 站点——防未来重构把 added/replaced
 //   意外合并回一条 `?` 占位运行时表达式（解析器认不出、会静默漏计），或把 removed 拆成两条/漏改。
@@ -1308,7 +1321,6 @@ ok(`主覆盖断言通过：全部 ${producedKeys.size} 个写入点 display key
   if (!labelKeys.has(S3_SKIP_SYSTEM_KEY)) {
     fail(`[S3] "${S3_SKIP_SYSTEM_KEY}" 未在 SI_TL_LABEL（前端时间线标签表）中找到——按系统跳过对接测试的留痕行会显示裸英文 action_code，不可读`);
   }
-  const clsKeys = new Set(extractObjectKeys(htmlSrc, 'SI_TL_CLS'));
   if (!clsKeys.has(S3_SKIP_SYSTEM_KEY)) {
     fail(`[S3] "${S3_SKIP_SYSTEM_KEY}" 未在 SI_TL_CLS（前端时间线样式类映射）中找到——该留痕行会退化为无专属配色（siRenderTimeline 兜底样式），与另两个 skip 码视觉不一致`);
   }

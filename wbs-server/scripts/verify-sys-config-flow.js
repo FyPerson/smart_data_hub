@@ -780,7 +780,7 @@ async function main() {
     }
 
     // [S1a 补丁 V·V4·codex 505-A L1] 跨类型防御负例：bug 单处理中 hold 后，用 SQL 把该 hold timeline
-    //   行的 from_status 改成「待处理」（bug 的 hold.from 为 ['处理中','线上异常']——处理中 + 线上异常，#252 R1c 起；「待处理」从未是 bug 合法的
+    //   行的 from_status 改成「待处理」（#303 允许 bug 待验证手动暂缓，仍未允许「待处理」成为合法的
     //   暂缓前态）→ resume 应 409（V4 新增第三道校验命中），状态仍已暂缓。夹具生产不可达（脏数据防御
     //   用例，正常业务流程产生不出这种 timeline 行）——存在理由：resume 唯一信任 timeline 的
     //   from_status 字段来决定恢复目标，若该字段被污染（脏数据/未来新代码误写），旧两道校验
@@ -804,7 +804,7 @@ async function main() {
     assert.strictEqual(dirtyUpd.changes, 1, 'V4 夹具：脏数据构造应命中恰 1 行 hold timeline');
     const resumeV4 = await call('POST', `/api/sys-issues/${bugIdV4}/resume`, adminTok, { reason: 'V4 尝试恢复到脏态' });
     assert.strictEqual(resumeV4.status, 409, `[J] V4 跨类型防御：bug resume 到脏 from_status「待处理」应 409, got ${resumeV4.status} ${JSON.stringify(resumeV4.body)}`);
-    assert.strictEqual(resumeV4.body.code, 'RESUME_TARGET_INVALID', '[J] V4 code=RESUME_TARGET_INVALID（target 不属于 bug hold.from 集合 [处理中, 线上异常]〔#252 R1c 起〕）');
+    assert.strictEqual(resumeV4.body.code, 'RESUME_TARGET_INVALID', '[J] V4 code=RESUME_TARGET_INVALID（待处理不在 bug 手动暂缓来源里）');
     assert.strictEqual(await statusOf(bugIdV4), '已暂缓', '[J] V4 被拒后状态仍已暂缓（未被误恢复）');
 
     ok('[J] hold 四态（待处理/处理中/待验证/待上线）各一 + resume 逐态回原态 + timeline from_status 逐条对拍真实落库；跨类型防御负例：bug 脏 timeline from_status「待处理」→ resume 409 RESUME_TARGET_INVALID（补丁 V·V4）');

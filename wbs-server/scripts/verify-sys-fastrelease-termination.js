@@ -241,6 +241,33 @@ async function main() {
     assert.deepStrictEqual(rowAfterHold, rowBeforeHold, '[1b] ★对照组：hold 不经过 case accept/return，六列应逐列原样保留（未被误伤）');
     assert.strictEqual((await terminatedTlRows(idCtrl)).length, 0, '[1b] 对照组：不应产生任何 fast_release_auth_terminated 留痕行');
     ok('[1b] ★对照组：授权活跃但只 hold（不触发事件②/③）→ 六列原样保留，零终结留痕（证明终结逻辑严格限定在 accept/return 两个 case 内）');
+
+    // [1c] #303 D5 从待验证手动暂缓。走真实授权、提交和添加执行人，避免空名单或已失效授权造成假绿。
+    const pending = await bugAtChulizhong();
+    await estimateFuture(pending);
+    await authorize(pending, '待验证暂缓保留授权');
+    const submitted = await submitCommits(pending);
+    assert.deepStrictEqual([submitted.status, submitted.body.main_status], [200, '待验证'], '[303] 授权单提交至待验证');
+    const url = `/api/sys-issues/${pending}`;
+    const add = await call('POST', url + '/fast-release-executors', adminTok, { user_id: 5 });
+    assert.deepStrictEqual([add.status, add.body.exec_status], [200, 'pending'], '[303] 授权有效且已添加先行上线执行人');
+    const roster = () => all('SELECT * FROM sys_fast_release_executors WHERE issue_id = ? ORDER BY id', [pending]);
+    const beforeRoster = await roster();
+    assert.ok(beforeRoster.some(r => r.user_id === 5 && r.removed_at === null), '[303] 暂缓前存在在册执行人');
+    const before = await fastReleaseRow(pending);
+    assert.ok(before.fast_release_auth_at && !before.fast_release_revoked_at && !before.fast_release_consumed_at,
+      '[303] 暂缓前已授权且未撤销、未消费');
+    const count = await timelineCount(pending);
+    const held = await call('POST', url + '/hold', adminTok, { reason: '等待验收' });
+    assert.deepStrictEqual([held.status, held.body.status, await statusOf(pending)], [200, '已暂缓', '已暂缓'],
+      '[303] 带授权的待验证单暂缓回包及主表状态');
+    assert.deepStrictEqual(await fastReleaseRow(pending), before, '[303] 待验证暂缓保留先行上线授权六列');
+    assert.deepStrictEqual(await roster(), beforeRoster, '[303] 待验证暂缓保留先行上线执行人');
+    assert.deepStrictEqual(await terminatedTlRows(pending), [], '[303] 待验证暂缓无终结留痕');
+    assert.strictEqual(await timelineCount(pending), count + 1, '[303] 待验证暂缓只新增一条流水');
+    const latest = await get('SELECT action_code, from_status, to_status FROM sys_issue_timeline WHERE issue_id=? ORDER BY id DESC LIMIT 1', [pending]);
+    assert.deepStrictEqual(latest, { action_code: 'hold', from_status: '待验证', to_status: '已暂缓' }, '[303] 新增的唯一流水是待验证暂缓');
+    ok('[1c] [303] 带有效先行上线授权的待验证 bug 单手动暂缓，六列与执行人原样保留，只写暂缓流水');
   }
 
   // ══════════════════════════ [2] 事件③「验收打回」正例 + 对照组 ══════════════════════════

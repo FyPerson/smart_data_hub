@@ -20,6 +20,8 @@
  * 未登记：verify-issue-lite-void-migration.js / verify-periodic-push.js（没有 ready，按各自现有分类处理）；verify-issue-notify-v1740.js（纯函数、无 I/O）/ test-collab-resume.js（直接调启动器、不经 test-env）落「其他」类，须 Tier-1 零命中。
  */
 const MIGRATED = Object.freeze({
+    'verify-sys-accept-assignee.js': Object.freeze({}), // #303 指定验收人 A 组，test-env 先就绪，私有库及回环 HTTP
+    'test-sys-accept-assignee-playwright.js': Object.freeze({}), // #303 指定验收人，浏览器联调和改派后刷新
     'verify-sys-rel-group.js': Object.freeze({}), // #142 关联组 C1：写侧接口验证，经 test-env 先 ready、库在进程私有临时目录
     'test-sys-overdue-hold-playwright.js': Object.freeze({}), // 超期自动暂缓 C4：备注天数（页面时钟固定）/ 恢复按钮矩阵 / 在册开发端到端恢复，经 test-env 自起实例
     'test-sys-hold-note-playwright.js': Object.freeze({}), // #208 C3：test-env 实例身份先行

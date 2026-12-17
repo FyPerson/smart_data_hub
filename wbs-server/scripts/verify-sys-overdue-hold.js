@@ -3,7 +3,7 @@
 //   来源判定、目标解析；C2 部分：分类函数、扫描适配层与调度、写入参数、预查脚本，见 runC2）。
 //   C3–C4 在本文件续加：列表与详情、变异。
 //   全部在进程内夹具（内存库）上跑，不起服务进程、不碰业务库。
-//   对应方案第十二节：第 1 项（流水逐列）、第 5 项（只能后台触发）、第 6 项（bug 手动暂缓规则不变）、
+//   对应方案第十二节：第 1 项（流水逐列）、第 5 项（只能后台触发）、第 6 项（#303 D5 追加 bug 待验证仅管理员可手动暂缓）、
 //   第 7–10 项（恢复权限矩阵、无权响应、来源判定、目标与降级）、第 14–15 项中引擎侧的放弃与回滚；
 //   C2 段：第 2、3、4、12、13、14、15、16 项（见 runC2 内各段标注）+ 预查脚本。
 const assert = require('node:assert/strict');
@@ -1477,7 +1477,8 @@ async function runC3() {
     check(`[M2] ${type} resume 改为 hold_source、理由仍必填`, resume.length === 1 && resume[0].roleGuard === 'hold_source' && JSON.stringify(resume[0].requiredPayload) === '["reason"]');
   }
   // [#252 R1c·方案 §5.1] 手动 hold.from 末尾各补「线上异常」（暂缓走现有 hold）；期望值同步为含线上异常的精确数组，仍是全等比较。
-  check('[M3] bug 手动 hold 只许处理中 + 线上异常', JSON.stringify(T.transitionsForType('bug').find(t => t.action === 'hold').from) === '["处理中","线上异常"]');
+  // #303 D5 只给 bug 增加待验证，保留精确的状态集合和顺序。待上线仍只允许自动暂缓。
+  check('[M3] bug 手动 hold.from 恰为处理中、待验证、线上异常', JSON.stringify(T.transitionsForType('bug').find(t => t.action === 'hold').from) === '["处理中","待验证","线上异常"]');
   check('[M3] 变更流手动 hold.from = 原四态 + 线上异常', JSON.stringify(T.transitionsForType('feature').find(t => t.action === 'hold').from) === JSON.stringify(['待指派', '开发中', '待验证', '待上线', '线上异常']));
   check('[M4] KNOWN_ROLE_GUARDS 含 system、hold_source', T.KNOWN_ROLE_GUARDS.has('system') && T.KNOWN_ROLE_GUARDS.has('hold_source'));
   const meta = T.buildMeta();
@@ -1606,9 +1607,23 @@ async function runC3() {
         const r = await f.api(ADMIN, 'POST', `/sys-issues/${id}${path}`, { reason: 'x' });
         check(`[E2] 管理员 POST ${path} 无路由`, r.status === 404, r);
       }
+      // #303 D5：待验证新增管理员手动暂缓，原来的 400 改为同单同参数的在册开发拒绝、管理员成功对照。
       const bug = await f.seedIssue('bug', '待验证');
-      const r = await f.api(ADMIN, 'POST', `/sys-issues/${bug}/hold`, { reason: '手动' });
-      check('[E2] bug 从待验证手动暂缓仍被拒（手动规则不变）', r.status === 400 && r.body.code === 'INVALID_TRANSITION' && (await f.issue(bug)).status === '待验证', r);
+      const holdBug = uid => f.api(uid, 'POST', `/sys-issues/${bug}/hold`, { reason: '等待验收环境' });
+      const beforeBug = await snap(bug), historyBug = await f.timeline(bug);
+      const rejected = await holdBug(VALID_DEV);
+      check('[E2] 待验证 bug 在册开发手动暂缓被拒 403，主表和时间线不变', rejected.status === 403
+        && rejected.body.code === 'NOT_AUTHORIZED_FOR_HOLD' && rejected.body.error === '待验收的单仅管理员可暂缓'
+        && (await snap(bug)) === beforeBug, rejected);
+      const r = await holdBug(ADMIN);
+      check('[E2] 待验证 bug 管理员手动暂缓成功，响应与主表均为已暂缓', r.status === 200 && r.body.id === bug
+        && r.body.action === 'hold' && r.body.status === '已暂缓' && (await f.issue(bug)).status === '已暂缓', r);
+      const heldBug = await f.timeline(bug), lastBug = heldBug.at(-1);
+      check('[E2] 待验证 bug 手动暂缓只追加一条 hold，来源、操作人和原因准确',
+        JSON.stringify(heldBug.slice(0, -1)) === JSON.stringify(historyBug)
+        && lastBug.event_type === 'status_change' && lastBug.action_code === 'hold'
+        && lastBug.from_status === '待验证' && lastBug.to_status === '已暂缓'
+        && lastBug.operator_id === ADMIN && lastBug.operator_name === '测试管理员' && lastBug.summary === '等待验收环境', lastBug);
       const miss = await I.overdueHoldOne(id, '', yes).then(() => null, e => e);
       check('[E2] 系统调用缺期望来源状态 → 500 fail-closed', miss && miss.httpStatus === 500 && miss.code === 'OVERDUE_HOLD_CALL_INVALID');
       // C6（简化 o）：入口只查期望来源状态；锁内复核回调缺失 / 不是函数时，引擎调用它那一步自然抛错，事务按普通失败回滚——
@@ -2079,18 +2094,103 @@ async function runC3() {
       const b2 = await autoHeld('bug', '待上线');
       const r2 = await resume(CREATOR, b2);
       check('[R8] bug 自动暂缓于待上线 → 建单人恢复回待上线', r2.status === 200 && r2.body.status === '待上线', r2);
-      const b3 = await f.seedIssue('bug', '待验证');
-      await f.rawRun("UPDATE sys_issues SET status='已暂缓' WHERE id=?", [b3]);
-      await f.rawRun("INSERT INTO sys_issue_timeline(issue_id,event_type,from_status,to_status,summary,action_code,operator_id,operator_name) VALUES(?,'status_change','待验证','已暂缓','夹具：管理员身份的暂缓','hold',1,'测试管理员')", [b3]);
-      const snap = await snapshot(b3);
-      const r3 = await resume(ADMIN, b3);
-      check('[R8] bug 手动暂缓流水前置状态为待验证 → 按 hold.from 校验拒绝（不取并集）', r3.status === 409 && r3.body.code === 'RESUME_TARGET_INVALID' && (await snapshot(b3)) === snap, r3);
+      // #303 D5 使手动「待验证」锚点合法。保留原夹具作为正例，用仅在自动来源中的「待上线」继续验证错源拒绝。
+      for (const prior of ['待验证', '待上线']) {
+        const b3 = await f.seedIssue('bug', prior);
+        await f.rawRun("UPDATE sys_issues SET status='已暂缓' WHERE id=?", [b3]);
+        await f.rawRun("INSERT INTO sys_issue_timeline(issue_id,event_type,from_status,to_status,summary,action_code,operator_id,operator_name) VALUES(?,'status_change',?,'已暂缓','夹具：管理员身份的暂缓','hold',1,'测试管理员')", [b3, prior]);
+        const before = await snapshot(b3);
+        const r3 = await resume(ADMIN, b3);
+        if (prior === '待验证') {
+          const last = (await f.timeline(b3)).at(-1);
+          check('[R8] bug 手动待验证锚点允许管理员恢复，按实际目标留痕', r3.status === 200 && r3.body.status === prior
+            && (await f.issue(b3)).status === prior && last.action_code === 'resume' && last.operator_id === ADMIN
+            && last.from_status === '已暂缓' && last.to_status === prior, { r3, last });
+        } else {
+          check('[R8] bug 手动暂缓流水前置状态为待上线 → 按 hold.from 校验拒绝（不取并集）',
+            r3.status === 409 && r3.body.code === 'RESUME_TARGET_INVALID' && (await snapshot(b3)) === before, r3);
+        }
+      }
       const b4 = await f.seedIssue('bug', '处理中', { roster: [{ user_id: VALID_DEV, dev_status: 'pending' }] });
       const h = await f.api(ADMIN, 'POST', `/sys-issues/${b4}/hold`, { reason: '手动' });
       await f.rawRun("UPDATE sys_issue_dev_assignees SET notify_status='sent' WHERE issue_id=? AND removed_at IS NULL", [b4]);
       const r4 = await resume(ADMIN, b4);
       check('[R8] bug 手动暂缓于处理中 → 管理员恢复回处理中（原规则不变）', h.status === 200 && r4.status === 200 && r4.body.status === '处理中', { h, r4 });
       check('[R8] bug 手动暂缓恢复回处理中仍清开发的通知记录（原行为不变）', (await devNotify(b4)).every(s => s === 'not_sent'), await devNotify(b4));
+    }
+    // #303 D5：同为 bug 从待验证进入已暂缓，动作码都是 hold，恢复权限取决于实际来源。
+    // 建单人用普通账号，免除的成员行只让他可读详情，不提供「有效在册开发」的恢复资格。
+    {
+      const done = { user_id: VALID_DEV, dev_status: 'code_submitted' };
+      const holdBug = async (auto, roster) => {
+        const id = await f.seedIssue('bug', '待验证', { enteredAt: OLD, roster });
+        if (auto) {
+          const h = await I.overdueHoldOne(id, '待验证', yes);
+          assert.equal(h.ok, true, '自动暂缓待验证 bug 失败');
+        } else {
+          const h = await f.api(ADMIN, 'POST', `/sys-issues/${id}/hold`, { reason: '等待业务确认' });
+          assert.equal(h.status, 200, '管理员暂缓待验证 bug 失败');
+        }
+        const entry = (await f.timeline(id)).at(-1);
+        assert.deepEqual([(await f.issue(id)).status, entry.action_code, entry.from_status, entry.to_status, entry.operator_id],
+          ['已暂缓', 'hold', '待验证', '已暂缓', auto ? SYSTEM_ACTOR.id : ADMIN], '待验收暂缓来源');
+        return id;
+      };
+      for (const auto of [false, true]) {
+        const mode = auto ? '自动' : '手动';
+        for (const [uid, who] of [[VALID_DEV, '在册开发'], [CREATOR, '建单人'], [ADMIN, '管理员']]) {
+          const label = `[R8-D5] bug 待验证${mode}暂缓 × ${who}`;
+          const roster = [done, { user_id: CREATOR, dev_status: 'excused' }];
+          const id = await holdBug(auto, roster);
+          const active = await f.rawAll('SELECT user_id, dev_status FROM sys_issue_dev_assignees WHERE issue_id=? AND removed_at IS NULL ORDER BY user_id', [id]);
+          assert.deepEqual(active, roster, `${label} 身份前提`);
+          assert.equal((await f.issue(id)).created_by, CREATOR, `${label} 建单人前提`);
+          const allowed = auto || uid === ADMIN;
+          const detail = await f.api(uid, 'GET', `/sys-issues/${id}`);
+          check(`${label} 详情来源和恢复权限`, detail.status === 200 && detail.body.issue.hold_auto === auto
+            && detail.body.issue.can_resume === allowed, { http: detail.status, can: detail.body.issue?.can_resume, auto: detail.body.issue?.hold_auto });
+          const before = await snapshot(id), previous = await f.timeline(id);
+          const r = await resume(uid, id);
+          if (!allowed) {
+            check(`${label} 恢复被拒 403，主表和时间线不变`, r.status === 403 && JSON.stringify(r.body) === GENERIC_403
+              && (await snapshot(id)) === before, r);
+            continue;
+          }
+          const after = await f.timeline(id), last = after.at(-1);
+          check(`${label} 恢复回待验证并仅增加一条恢复流水`, r.status === 200 && r.body.id === id && !r.body.degraded
+            && r.body.status === '待验证' && (await f.issue(id)).status === '待验证'
+            && JSON.stringify(after.slice(0, -1)) === JSON.stringify(previous) && last.event_type === 'status_change'
+            && last.action_code === 'resume' && last.from_status === '已暂缓' && last.to_status === '待验证'
+            && last.operator_id === uid && last.summary === '恢复到「待验证」｜原因：可以继续了', { r, last });
+          if (uid !== ADMIN) continue;
+
+          // 与 [C2-2] 同用固定时刻。原进入日 12-01，12-09 暂缓，12-10 恢复，12-18 08:00 才会再次到期。
+          await f.rawRun("UPDATE sys_issue_timeline SET created_at='2030-12-09 08:00:00' WHERE id=?", [previous.at(-1).id]);
+          await f.rawRun("UPDATE sys_issue_timeline SET created_at='2030-12-10 15:00:00' WHERE id=?", [last.id]);
+          const X = c2Tools(f);
+          const next = (await I.classifyOverdue('2030-12-10 15:00:01', { issueId: id })).items[0];
+          check(`${label} 超期从本次恢复重新起算`, next.row.entry_event_id === last.id
+            && next.row.entry_created_at === '2030-12-10 15:00:00' && next.result.kind === 'not_due', next);
+          check(`${label} 第八天 08:00 前一秒未到期，整点再到期`, await X.kind('2030-12-18 07:59:59', id) === 'not_due'
+            && await X.kind('2030-12-18 08:00:00', id) === 'will_hold');
+        }
+      }
+
+      // bug 暂缓期间名单冻结。直接构造两类不完整的旧数据，明确测的是现有恢复门禁，不为手动暂缓新增限制。
+      const pending = await holdBug(false, [done, { user_id: PENDING_DEV, dev_status: 'pending' }]);
+      const degraded = await resume(ADMIN, pending);
+      const last = (await f.timeline(pending)).at(-1);
+      check('[R8-D5] bug 手动待验证暂缓，有在册未完成则降级回处理中，回包和流水标明原目标',
+        degraded.status === 200 && degraded.body.degraded === true && degraded.body.original_target === '待验证'
+        && degraded.body.status === '处理中' && (await f.issue(pending)).status === '处理中'
+        && last.action_code === 'resume' && last.from_status === '已暂缓' && last.to_status === '处理中'
+        && last.operator_id === ADMIN && last.summary.includes('自动降级，原目标「待验证」'), { degraded, last });
+      const empty = await holdBug(false, []);
+      const before = await snapshot(empty);
+      const refused = await resume(ADMIN, empty);
+      check('[R8-D5] bug 手动待验证暂缓，零在册由进入处理中的原门禁拒绝，主表和时间线不变',
+        refused.status === 400 && refused.body.code === 'GATE_INVARIANT' && refused.body.error.includes('在册成员数≥1')
+        && (await f.issue(empty)).status === '已暂缓' && (await snapshot(empty)) === before, refused);
     }
     // [R9] 降级：自动暂缓的新功能单，暂缓期加了未完成开发 → 恢复降回开发中
     {

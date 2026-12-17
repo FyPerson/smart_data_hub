@@ -464,6 +464,18 @@
            通知区标题右侧元素需 flex，shared .u-detail-section h3 无此布局，页面覆盖（真前缀）。 */
         .unified-page .u-detail-section h3 { display: flex; justify-content: space-between; align-items: center; }
 
+        /* #303 指定验收人，列表和详情用文字提示，失效时同时给出原因。 */
+        /* 建单人列沿用紧凑表头实测 69px 下限，借用本列两侧内边距容纳六字，长姓名仍可换行。 */
+        #sysIterationListTable td.si-accept-creator, #sysIterationListTable th[data-sort-by="created_by_name"] { padding-inline: 0; min-width: 69px; }
+        .si-accept-byline { display: block; margin-top: 2px; font-size: 12px; line-height: 18px; letter-spacing: -0.5px; color: #475569; overflow-wrap: anywhere; }
+        /* 「指定验收人」按钮在详情顶部操作栏（siRenderActions），沿用操作栏次要按钮样式；验收人一格只显示姓名，与相邻格子同样式。 */
+        .si-accept-field select:focus-visible { outline: 2px solid #b45309; outline-offset: 2px; }
+        .si-accept-current { font-size: 13px; color: #475569; margin-bottom: 10px; min-height: 24px; overflow-wrap: anywhere; }
+        .si-accept-invalid { color: #b93815; font-weight: 600; }
+        .si-accept-field { position: relative; }
+        .si-accept-field select { display: block; height: 36px; border-color: #cbd5e1; background: #fff; color: #0f172a; }
+        .si-accept-placeholder { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); pointer-events: none; color: #64748b; font-size: 13px; }
+
         /* 时间线（Sys 专属） */
         .si-timeline { position: relative; }
         .si-tl-item { display: flex; gap: 12px; padding: 7px 0; }
@@ -1498,11 +1510,8 @@
     // [codex 110 号 LOW] set_release_flag 已随 v1.6 R1 全链退场（端点对所有 type 无生效路径、siDoAction case 已删），
     //   从开发动作集移除防未来 meta 回归时被当在册动作放出。
     const SI_DEV_ACTIONS = new Set(['estimate', 'submit', 'feasibility', 'blocked']);
-    // S4（bug暂缓方案 20260803 v0.4 §6.1）：hold 在 bug 是开发动作（口径 #6：任一活跃在册成员 ∨ admin）、
-    //   在变更流是纯 admin 动作（roleGuard:'admin'，既有已上线行为）——同一个 action 名两流授权模型不同，
-    //   不能直接把 'hold' 塞进上面这个全局 Set（那样变更流 admin 会看不到暂缓按钮、bug 开发点了必 403，
-    //   本文件旧注释 :647 警告过 unblock 当年就是这么踩的坑）。改用按 type 判定的函数，SI_DEV_ACTIONS
-    //   本身不再是唯一读取口——所有调用点必须经本函数，不得再直接 `.has()` 该 Set。
+    // bug 的 hold 走开发动作分支读取 can_bug_hold，待验证仅管理员可操作。
+    // 变更流仍走管理员分支。因此不要把 hold 放入所有类型共用的 SI_DEV_ACTIONS。
     //   ⭐ 234 M-2：运行时硬断言而非"签名不给默认值"——本项目原生 JS 无类型检查，漏传 type 时
     //   `type === undefined`，若不显式判断，`type === 'bug'` 判 false 会**静默落到变更流分支**（正是要
     //   避免的失败形态：漏传时理应报错，不该"看起来正常工作"）。
@@ -1515,7 +1524,7 @@
             console.error('[siIsDevAction] type 缺失或非法：', type, 'action=', action);
             return false;   // fail-closed：不当作开发动作，落到下方 admin/协调人分支判断（更保守，不多显）
         }
-        if (type === 'bug' && action === 'hold') return true;   // bug 专属：hold 是开发动作
+        if (type === 'bug' && action === 'hold') return true;   // bug 暂缓的最终权限见 can_bug_hold
         return SI_DEV_ACTIONS.has(action);   // 其余动作两流同源，沿用既有全局 Set
     }
     // 危险按钮样式
@@ -3151,25 +3160,8 @@
     //   siIsMyFastlanePending 契约注释一贯的单点维护纪律）。六个现行身份 + 一个仅历史兼容身份，
     //   **同一账号叠加取并集**（|| 短路即可，身份间刻意不做互斥优先级——否决理由见下方分段计数函数
     //   siMyPendingBreakdown 头部注释）。
-    // ⭐ [2026-08-27 生产 #89 缺口修复·codex 479 LOW-1 收口] 建单人的「验收/归档」半区——**谓词
-    //   siIsMyPending 分支①b 与 siMyPendingBreakdown「验收归档」段共用的唯一实现**。
-    //   抽成 helper 而非两处各写一份：codex 479 LOW-1 指出"注释强调必须同步、代码却仍是双写"，
-    //   而本页恰恰有过同款教训（uid 归一双写险些造成主计数 0 而 tooltip 有数）。共享后，将来扩状态
-    //   集合只需改这一处，结构上消除漂移可能，不再依赖"记得同步"这种人力约束。
-    //   【状态集合的依据】
-    //   · 「待验证」= transitions.js:915（bug 流）明文「验收通过：待验证 → 待上线（**建单人**）」；
-    //     界面上 siStatusDisplay 也把它显示为「待验收」。
-    //   · pending_archive（已上线，[S1c] 「已生效」预留态已随方案 D14 拆除）= close 动作，生产
-    //     timeline 实证近 14 条 accept/close 中 13 条为建单人本人操作（示例客服A连关 6 单全是自己建的）。
-    //     用 SI_STATUS_GROUPS 常量不硬编码，config 单落「已上线」天然覆盖，无需另列别名。
-    //   · post_release_acceptance==='pending'（先行上线后的补验收）：⚠️ **当前与 pending_archive 冗余**
-    //     ——该值的唯一写点是值班先行上线的翻牌 UPDATE（index.js:4632 一带），同一条语句里
-    //     `status` 由「待验证」写成「已上线」，故 pending 恒伴随「已上线」∈ pending_archive；
-    //     reopen 另会清空该列。保留本条作**防御**（若将来出现别的写点让 pending 落在其它状态，
-    //     建单人仍能看到），非当前必需。codex 479 LOW-2 提的"无状态门"风险据此判定不成立。
-    //   【有意不含】待指派/待处理——那两态动作是 assign（transitions.js:215「admin ∨ 受理人」），
-    //     建单人对其无可执行动作，纳入即"看得到点不了"的死按钮噪音（同本页既有防死按钮纪律）。
-    //   【有意不含 role 门】业务方将来若被降权为 user，自己的验收待办仍应可见。
+    // #303 验收阶段、负责人和失效重派共用同一套判断（见 siIsAcceptanceStage）。
+    // 待上线排期仍按建单人判断，独立于验收人。
     // ⭐ [上线排期三态徽章·待办侧·2026-08-27 用户拍板] 分支⑧：我建的上线批次还没派执行人。
     //   【责任人依据】不是猜的：`PUT /sys-releases/:id/executors` 是 requireAdmin，但**生产实证**
     //     （sys_release_executors.added_by 对拍 sys_releases.created_by，近 12 个批次）**12/12 全部同人**
@@ -3247,12 +3239,27 @@
         const raw = currentUser ? Number(currentUser.id) : NaN;
         return (Number.isSafeInteger(raw) && raw > 0) ? raw : null;
     }
-    function siIsCreatorAcceptArchivePending(item, uid) {
-        if (!(uid > 0) || !item) return false;
-        if (Number(item.created_by) !== uid) return false;
+    // #303 「已上线」待归档，「线上异常」可改派，都不是本功能的终态。
+    function siIsAcceptTerminal(item) {
+        return ['已关闭', '已作废', '已拒绝'].includes(item.status);
+    }
+    function siIsAcceptanceStage(item) {
+        // 先行上线单作废后仍可能留有 pending。先排除暂缓与终态，再判断补验收。
+        if (!item || item.status === '已暂缓' || siIsAcceptTerminal(item)) return false;
         return item.status === '待验证'
             || SI_STATUS_GROUPS.pending_archive.includes(item.status)
             || item.post_release_acceptance === 'pending';
+    }
+    // ①b 默认由建单人验收，有效指定时由验收人接手。失效或旧响应缺字段时不回落。
+    function siIsCreatorAcceptArchivePending(item, uid) {
+        if (!(uid > 0) || !siIsAcceptanceStage(item)) return false;
+        if (item.accept_assignee_state === 'none') return Number(item.created_by) === uid;
+        return item.accept_assignee_state === 'valid' && Number(item.accept_assignee_id) === uid;
+    }
+    // ①c 只催建单人重派，不替失效的原指定人计算验收待办。
+    function siIsAcceptReassignPending(item, uid) {
+        return uid > 0 && siIsAcceptanceStage(item)
+            && item.accept_assignee_state === 'invalid' && Number(item.created_by) === uid;
     }
     // ⭐ [2026-09-04 生产 #116 缺口修复] 绑定受理人的「指派」半区——谓词分支 ④b 与 siMyPendingBreakdown
     //   「待指派」段**共用的唯一实现**（同 ①b 的 siIsCreatorAcceptArchivePending 先例：能抽 helper 就别
@@ -3330,14 +3337,7 @@
             //   6b 步核实：add/reassign 可在「待处理」期间产生在册 pending 行）——即便如此，下方②
             //   开发分支的状态门（SI_DEV_FAMILY_STATUSES 不含「待处理」）仍能正确拦住不命中，因为
             //   「待处理」的推进义务在 admin 指派，不在开发本人动手提交。
-            // ⭐ [归属收紧·2026-08-27 用户拍板] 身份门从 isAdmin()（role='admin'，生产 6 个账号）收紧为
-            //   siIsPlatformAdmin()（role='admin' ∧ username ∈ 白名单）。本分支四类状态的推进义务落在
-            //   平台管理员身上——派单、验收判定、归档都是他做；其余 role=admin 的业务方建单人经 ②-⑦
-            //   分支各自命中与自己相关的单（开发/对接人/建单人待修改/值班/被指定上线），不再被灌入
-            //   全平台的待指派与待验证。⚠️ 连带：他们自己建的「待验证」单也不在卡里了——按拍板口径，
-            //   验证判定属平台管理员动作，本次不给建单人开半区（要开需另立方案，见 §9 P1 同款先例）。
-            //   **只改显示面**：后端写权限（isSysCoordinator = role admin ∨ 受理人）本次一字不动，
-            //   他们仍能从详情页操作别人的单——那是同一口径的另一半，用户拍板留作独立课题。
+            // ① 仅平台管理员看全部。其他管理员按下列具体身份命中；操作权限仍由接口判断。
             (siIsPlatformAdmin() && (
                 SI_STATUS_GROUPS.pending_archive.includes(item.status)
                 // [2026-09-04 #116 修复] 「待指派/待处理」改引 SI_ASSIGN_PENDING_STATUSES 常量——本分支
@@ -3346,24 +3346,9 @@
                 || [...SI_ASSIGN_PENDING_STATUSES, '待验证'].includes(item.status)
                 || item.post_release_acceptance === 'pending'
             ))
-            // ①b 建单人的验收/归档半区 —— ⭐ [2026-08-27 生产 #89 缺口修复]
-            //   收紧到 siIsPlatformAdmin() 时把**真实责任人**一并排除了：示例用户B（role=admin·业务方建单人）
-            //   建的 #89 处于「待验证」等他验收，卡里却一张不剩、整卡不渲染。根因是我按 role 字段推导
-            //   身份，没读状态机对责任人的定义——`transitions.js:915`（bug 流）白纸黑字：
-            //     action:'accept'  // 验收通过：待验证 → 待上线（**建单人**；native 建单人恒 admin，
-            //                      //   T-M1 口径 roleGuard='admin'）
-            //   即"验收人=建单人"是业务定义，roleGuard 写 'admin' 只是因为"建单人恒 admin"的近似。
-            //   ⭐ 生产历史实证（sys_issue_timeline 近 14 条 accept/close）：**13 条是建单人本人操作**
-            //   （示例客服A连关 6 单全是自己建的／示例客服B验收自己的），唯一例外 #81 是示例用户B代验收示例客服B的单。
-            //   ⇒ 「待验证」（界面显示「待验收」）与「待归档态」（close：已上线→已关闭，实证同样是
-            //   建单人本人）都必须给建单人开半区；`post_release_acceptance==='pending'`（先行上线后的
-            //   补验收）同属验收性质，一并纳入。
-            //   ⚠️ **有意不含「待指派/待处理」**：那两态的动作是 assign（transitions.js:215「admin ∨
-            //   受理人」），责任人是平台管理员或受理人，不是建单人——建单人对它们没有可执行动作，
-            //   放进来就是"看得到点不了"的噪音（同本页既有"防对接人看到必然 403 的死按钮"纪律）。
-            //   ⚠️ 代验收场景（如 #81）不进本卡：后端 roleGuard='admin' 未改，他们仍可从列表/详情页
-            //   操作别人的单，只是不主动推到"待我处理"里——那本就不是"我的"待办。
+            // ①b 当前验收负责人（默认建单人，可指定），①c 失效时由建单人重新指派。
             || siIsCreatorAcceptArchivePending(item, uid)
+            || siIsAcceptReassignPending(item, uid)
             // ⑩ 我建的单待排期（待上线 ∧ 未挂批次）——[2026-08-27 用户拍板]「谁建单谁负责排期上线」。
             //   与 ①b/⑧ 同一归属哲学，补齐待上线阶段责任链第一环：⑩排期（建单人）→⑧派人（批次创建人）
             //   →⑨执行（执行人）。生产实证：排期动作 release_add 的历史操作人就是建单的业务方
@@ -3411,14 +3396,7 @@
             || (item.type === 'bug' && item.status === '待上线' && uid > 0 && Number(item.release_assignee_id) === uid)
         );
     }
-    // [待我处理全角色卡 方案 v1.3 §3.3·455-M3 冻结分段合同] 供 title 悬停文案的分段计数——admin
-    //   判据内含 3 个状态子条件，为让 tooltip 可读，把它拆成两段展示："验收归档"（待归档态 ∨ 待验证 ∨
-    //   验收态，语义都是"等判定/等归档"）与"待指派"（待指派 ∨ 待处理，语义是"等我往下派"）；其余 6 段
-    //   与 siIsMyPending 表格其余 6 个身份一一对应。**分段按命中身份计次、允许重叠**（同一单可能同时
-    //   落进多段，如 admin 兼开发时该单在"验收归档/待指派"与"待我提交"都计一次）——与主计数（
-    //   siIsMyPending 整体谓词、并集去重）刻意不同源，故 title 末尾固定追加"（同一单可命中多个身份）"
-    //   防止用户误读成统计错误。**否决"互斥优先级"方案**——那会让 admin 兼开发的人看到"我明明是
-    //   开发却被归到 admin 段"，更难理解（方案 §3.3 原文）。计 0 的段不显示。
+    // 总数按单去重。提示按身份分组，同一单可以同时计入多个组，计数为 0 的组不显示。
     function siMyPendingBreakdown(vis) {
         // [codex 467 MED-2] uid 归一与 siIsMyPending 同口径（正安全整数外恒 null）——分段⑥⑧ 两个
         //   前端直比分支与谓词 ⑤⑦ 同族，归一必须两处同步（否则主计数 0 而分段有数）。
@@ -3427,16 +3405,12 @@
         //   "验收归档"/"待指派"两段计数，正对应谓词分支①的两半。**两处必须同步**（同上方 uid 归一那条
         //   纪律：一处收紧一处没收，会出现主计数 0 而 tooltip 分段有数的自相矛盾）。
         const admin = siIsPlatformAdmin();
-        // ⭐ [2026-08-27 生产 #89 缺口修复] "验收归档"段与谓词 ①+①b 同源：平台管理员看全部，建单人看
-        //   自己的（待验证/待归档态/补验收）。两处必须同步——只改谓词不改这里，会出现主计数有数而
-        //   tooltip 显示"暂无"的自相矛盾（与上方 uid 归一同款纪律）。用并集去重按单计数，避免
-        //   admin 兼建单人时同一张单在本段被计两次（本段自身是"按段计次"，但段内不应重复计同一单）。
-        // [codex 479 LOW-1 收口] 建单人半区走**与谓词同一个** siIsCreatorAcceptArchivePending，
-        //   不再在本函数内复写一份状态集合（消除"注释要求同步、代码却双写"的漂移源）。
+        // 验收归档组按 ① 和 ①b 取并集。平台管理员兼失效单建单人时，还会计入 ①c。
         const acceptArchiveMine = (i) => siIsCreatorAcceptArchivePending(i, uid);
         const acceptArchiveAdmin = (i) => SI_STATUS_GROUPS.pending_archive.includes(i.status) || i.status === '待验证' || i.post_release_acceptance === 'pending';
         const segs = [
             ['验收归档', vis.filter(i => (admin && acceptArchiveAdmin(i)) || acceptArchiveMine(i)).length],
+            ['重新指派验收人', vis.filter(i => siIsAcceptReassignPending(i, uid)).length],
             // ⭐ [2026-09-04 #116 缺口修复] 与谓词 ①+④b 同源：平台管理员看全部待指派/待处理，绑定受理人
             //   看自己名下的。**两处必须同步**（同上方"验收归档"段 ①+①b 的同款纪律：只改谓词不改这里，
             //   会出现主计数有数而 tooltip 显示"暂无"的自相矛盾）。受理人半区走**与谓词同一个**
@@ -3883,6 +3857,15 @@
             return siRelGroupAfterSubmit(t, rr, '已解散关联组');
         }, '确定解散');
     }
+    function siAcceptAssigneeByline(i) {
+        if (i.accept_assignee_state === 'invalid' && !siIsAcceptTerminal(i)) {
+            return '<span class="si-accept-byline si-accept-invalid">验收人已失效</span>';
+        }
+        if (i.accept_assignee_state === 'valid' && siIsAcceptanceStage(i)) {
+            return `<span class="si-accept-byline">验收：${esc(i.accept_assignee_name)}</span>`;
+        }
+        return '';
+    }
     // [S13·§15.4] 入参从"平铺 item 数组"改为"族聚类后的行描述数组"（{item, role, isContext, isLast,
     //   rooted}，见 siClusterFamilyBlocks/siPackFamilyPages）——解构时把 item 仍绑到变量名 `i`，本函数
     //   体内其余逐字段渲染代码零改动（`i.xxx` 访问形态照旧，verify-sys-list-badge-fields.js 的字段消费
@@ -3966,7 +3949,7 @@
                 <td>${esc(i.title)}${relMain ? ' <span class="si-rg-maintag" title="关联组的主单">主单</span>' : ''}${lineage}${flags}</td>
                 <td>${siSystemCellHtml(i)}</td>
                 <td>${siDevRosterCellHtml(i)}</td>
-                <td>${esc(i.created_by_name || '—')}</td>
+                <td class="si-accept-creator">${esc(i.created_by_name || '—')}${siAcceptAssigneeByline(i)}</td>
                 <!-- S2 实测定标：需求方/需求部门合并单列双行 cell（第一行姓名、第二行小号 muted 部门），
                      部门为空时不渲染第二行（不留空行占高）。 -->
                 <td><div>${esc(reqNameTrimmed || '—')}</div>${reqDeptTrimmed ? `<div class="si-muted" style="font-size:11px;">${esc(reqDeptTrimmed)}</div>` : ''}</td>
@@ -4430,6 +4413,8 @@
     }
     function siDrawerInvalidateSession() {
         siDrawerSession++;
+        // 换单、关抽屉或重开同一单时，旧单的指定弹窗与它的候选请求一起失效。
+        if (document.querySelector('#siModalOverlay.open #siAcceptAssigneeCurrent')) siCloseModal();
         const all = siDrawerWaiters;
         siDrawerWaiters = [];
         all.forEach((w) => w.resolve());
@@ -4655,8 +4640,9 @@
             <div class="u-kv-item"><label>所属系统</label><div class="v">${esc(iss.system_name)}</div></div>
             <div class="u-kv-item"><label>模块</label><div class="v">${esc(iss.module_name || '—')}</div></div>
             <div class="u-kv-item"><label>来源</label><div class="v">${esc(iss.source || '—')}</div></div>
-            <div class="u-kv-item"><label>建单人</label><div class="v">${esc(iss.created_by_name || '—')}</div></div>
             <div class="u-kv-item"><label>对接人</label><div class="v">${iss.intake_liaison_id ? esc(siIntakeLiaisonName(iss.intake_liaison_id) || '—') : '—'}</div></div>
+            <div class="u-kv-item"><label>建单人</label><div class="v">${esc(iss.created_by_name || '—')}</div></div>
+            ${siAcceptAssigneeDetailHtml(iss)}
             <!-- [C8 风险/优先级双显·方案 v1.7 §9.2] 优先级补进基本信息 kv：此前详情页只有顶部 siDMeta 徽章
                  与**编辑表单**里有优先级，基本信息块反而没有——用户想核对"这单是 P 几"得去看徽章或点开编辑，
                  与风险等级 kv 就在下一行形成了不对称。两者是同层的判定维度（业务紧急度 / 技术风险），应当
@@ -4990,6 +4976,7 @@
         scope_change: '范围变更', feasibility: '可行性评估', blocked: '标记受阻', unblock: '解除受阻', note: '备注',
         // [#208 暂缓单备注] 编辑 / 作废正常合并进原备注显示，只有找不到合法原备注时才以自己的标签单独成行。
         hold_note: '暂缓备注', hold_note_edit: '暂缓备注编辑', hold_note_void: '暂缓备注作废',
+        set_accept_assignee: '指定验收人',
         schedule: '排期', accept: '验收通过', close: '关闭', hold: '暂缓', resume: '恢复',
         reactivate: '重新激活', issue_reject: '拒绝', void: '作废',
         // [S1c·config流激活 方案v1.0 D5/D14] 「已生效」预留态拆除——`effected` 从未有对应的后端
@@ -5114,6 +5101,7 @@
         scope_change: 'si-tl-orange',
         hold: 'si-tl-gray', resume: 'si-tl-gray', void: 'si-tl-gray', reactivate: 'si-tl-gray', note: 'si-tl-gray',
         hold_note: 'si-tl-gray', hold_note_edit: 'si-tl-gray', hold_note_void: 'si-tl-gray',   // [#208]
+        set_accept_assignee: 'si-tl-gray',
         // C5a 配色（按既有四族语义就近归类，非新族）：
         //   受理类（intake_accept 通过态·resubmit_intake 受理程序内的后续步骤·change_intake_mode 管理性开关）
         //   归 indigo，与既有 schedule/assign/set_release_flag 等"程序性/准备性动作"同族；
@@ -5390,7 +5378,7 @@
     // [#83·S2·B1·时间线附件留痕_方案_20260917_v1.3 §4 B1] +attachment_added/attachment_replaced/
     //   attachment_removed（附件增删三码独立徽章；见上方 SI_TL_LABEL/SI_TL_CLS 处注释；同源纪律同上，
     //   已同步改 scripts/verify-sys-timeline-label-coverage.js 的 NOTE_OWN_LABEL_ACTION_CODES）。
-    const SI_TL_NOTE_OWN_LABEL_CODES = new Set(['assign_overdue_eta', 'fast_release_authorize', 'fast_release_revoke', 'fast_release_staged', 'fast_release_exec_confirm', 'fast_release_roster_added', 'fast_release_roster_removed', 'fast_release_roster_cleared', 'post_release_accept_pass', 'post_release_accept_fail', 'eta_auto_from_deadline', 'eta_auto_sla', 'completion_overrun_reason', 'fast_release_auth_expired', 'release_info_edit', 'release_deleted', 'dev_withdraw', 'release_overdue_reason', 'dev_submit_done', 'dev_no_code', 'attachment_added', 'attachment_replaced', 'attachment_removed', 'hold_note', 'hold_note_edit', 'hold_note_void', 'online_fault_statement']);
+    const SI_TL_NOTE_OWN_LABEL_CODES = new Set(['assign_overdue_eta', 'fast_release_authorize', 'fast_release_revoke', 'fast_release_staged', 'fast_release_exec_confirm', 'fast_release_roster_added', 'fast_release_roster_removed', 'fast_release_roster_cleared', 'post_release_accept_pass', 'post_release_accept_fail', 'set_accept_assignee', 'eta_auto_from_deadline', 'eta_auto_sla', 'completion_overrun_reason', 'fast_release_auth_expired', 'release_info_edit', 'release_deleted', 'dev_withdraw', 'release_overdue_reason', 'dev_submit_done', 'dev_no_code', 'attachment_added', 'attachment_replaced', 'attachment_removed', 'hold_note', 'hold_note_edit', 'hold_note_void', 'online_fault_statement']);
     // [S3·§5] fast_release_exec_online **不进本 Set**——event_type='status_change'（同 accept/release/
     //   liaison_test_pass 等既有 status_change 事件同款），走的是另一条渲染路径（直接用 action_code 查
     //   SI_TL_LABEL，不经本 Set 判定），加进来不生效，反而误导读者以为它是 note 型事件。
@@ -7353,7 +7341,9 @@
         const box = document.getElementById('siDActions');
         // [#207·codex 600 LOW-1] 只读模式下拉群按钮同样常驻：已建群仍可定位，未建群置灰说明原因。
         if (!META_OK) {
+            // #303：指定验收人不走状态流转配置，只读模式下仍可用（挪进操作栏前在验收人一格里同样可用）。
             box.innerHTML = '<span class="si-muted">只读模式：状态动作暂不可用</span>'
+                + siAcceptAssigneeButtonHtml(iss)
                 + siChatButtonHtml(iss.dingtalk_open_conversation_id ? { mode: 'built', reason: '' } : { mode: 'disabled', reason: '只读模式下暂不可拉群（页面配置未加载成功，请刷新重试）' });
             return;
         }
@@ -7403,7 +7393,7 @@
             if (a === 'request_tech_consult' && siHasActiveConsult(iss) && !siHasTechLeadComment(iss)) continue;
             const hit = (f.from === '*') || (Array.isArray(f.from) && f.from.includes(iss.status));
             if (!hit) continue;
-            // S4·§6.1：改用类型感知的 siIsDevAction（bug 的 hold 是开发动作，变更流的 hold 仍归 admin 分支）。
+            // bug 暂缓按详情下发的能力位显示，变更流仍走 admin 分支。
             const devAction = siIsDevAction(a, iss.type);
             // ⭐ C1 协调人放行契约：受理人可见动作 = action∈{assign,reassign}（**全类型**·不再限 type='bug'）
             //   （动作名硬编码在此处，不依赖 flows 配置——将来加新动作/改 flows 也不会扩大放行范围）
@@ -7416,9 +7406,7 @@
                 // 其他成员未完成时，主状态仍留在 SYS_DEV，仅按族状态判会让已提交成员继续看到「提交」按钮，
                 // 点击必 409 INVALID_STATUS；estimate/feasibility/blocked 三个 W06 动作不分 dev_status，
                 // 任一在册成员均可填（§5.3 W06 白名单），故仍用 isRosterMember。
-                // S4：bug 的 hold 口径是「任一活跃在册成员 ∨ admin」（口径 #6，同后端 assertBugHoldActor）——
-                //   本分支其余动作只判 isRosterMember（无 admin 兜底，因为它们本就是纯开发自助动作，admin
-                //   不需要代填），hold 是本分支里唯一需要额外 OR 上 admin 的例外，不能沿用 else 分支的单一判断。
+                // bug 的待验证只许管理员暂缓。处理中与线上异常还允许活跃在册开发。
                 // ⚠️ S4 补强（codex 239 审 M-1，主会话核实成立）：hold 改判后端下发的 iss.can_bug_hold 能力位
                 //   （与写路径真闸 assertBugHoldActor 同一谓词 canBugHold），不再用 isRosterMember（siCaps 读
                 //   可见性判定，不含 removed_at IS NULL / dev_status != 'excused' 收紧）∨ isAdminUser 顶替——
@@ -7658,9 +7646,11 @@
         // [#207] 拉群按钮常驻后恒非空：置灰态不算「可执行动作」，其余动作皆空时仍出兜底文案（按钮跟在文案后）。
         //   [#252 R3b] 线上异常五个动作按钮：不经 META 流转，只按后端 online_fault.capabilities 能力位出（见 siOnlineFaultButtonsHtml）。
         const ofBtns = siOnlineFaultButtonsHtml(iss);
-        const otherActs = ofBtns + btns + hotfixBtn + amendBtn + withdrawBtn + adminDelBtn + techLeadBtns + oaBtn + fastReleaseBtns;
+        // #303：「指定验收人」紧跟状态动作（含应急上线）之后，不改主状态，只有管理员在非终态单上看得到。
+        const acceptBtn = siAcceptAssigneeButtonHtml(iss);
+        const otherActs = ofBtns + btns + hotfixBtn + acceptBtn + amendBtn + withdrawBtn + adminDelBtn + techLeadBtns + oaBtn + fastReleaseBtns;
         box.innerHTML = gate + ((otherActs || chatState.mode !== 'disabled')
-            ? (ofBtns + btns + hotfixBtn + chatBtn + amendBtn + withdrawBtn + adminDelBtn + techLeadBtns + oaBtn + fastReleaseBtns)
+            ? (ofBtns + btns + hotfixBtn + acceptBtn + chatBtn + amendBtn + withdrawBtn + adminDelBtn + techLeadBtns + oaBtn + fastReleaseBtns)
             : (fallback + chatBtn));
     }
 
@@ -11147,6 +11137,92 @@
         const opts = placeholderOpt + items.map(l => `<option value="${esc(l.id)}" ${items.length === 1 ? 'selected' : ''}>${esc(l.name)}</option>`).join('');
         return { k: 'intake_liaison_id', html: `<div class="u-form-group"><label>对接人 <span class="u-req">*</span></label><select id="f_intake_liaison_id">${opts}</select></div>` };
     }
+    // #303 建单和改派共用。只排除单据的建单人，其他管理员可以接手；候选与姓名每次都重新取。
+    async function siLoadAcceptAssignees(creatorId) {
+        try {
+            // #220 收紧用户管理列表。在用账号接口已排除停用用户，响应不含 status。
+            const r = await siApi('/users/active');
+            if (!r.ok || !Array.isArray(r.data)) return null;
+            return r.data.filter(u => u.role === 'admin' && u.id !== Number(creatorId))
+                .map(u => ({ id: u.id, name: (u.display_name || '').trim() || (u.username || '').trim() || `#${u.id}` }));
+        } catch (_) {
+            return null;
+        }
+    }
+    // #303 不根据编号或姓名推断资格。旧响应缺少三态时，整格与指定入口一起隐藏。
+    function siAcceptAssigneeKnown(iss) {
+        return !!iss && ['none', 'valid', 'invalid'].includes(iss.accept_assignee_state);
+    }
+    function siAcceptAssigneeName(iss) {
+        return iss.accept_assignee_state === 'none' ? '建单人验收' : esc(iss.accept_assignee_name || '—');
+    }
+    function siAcceptAssigneeDetailHtml(iss) {
+        if (!siAcceptAssigneeKnown(iss)) return '';
+        const invalid = !siIsAcceptTerminal(iss) && iss.accept_assignee_state === 'invalid';
+        return `<div class="u-kv-item si-accept-detail"><label>验收人</label>
+            <div class="v"><span class="si-accept-name${invalid ? ' si-accept-invalid' : ''}">${siAcceptAssigneeName(iss)}${invalid ? '（原指定人已失效）' : ''}</span></div></div>`;
+    }
+    // 详情顶部操作栏里的「指定验收人」，排在状态动作之后（用户 12-17 定）。显示条件与 siOpenAcceptAssignee 的入口检查一致。
+    function siAcceptAssigneeButtonHtml(iss) {
+        if (!siAcceptAssigneeKnown(iss) || siIsAcceptTerminal(iss) || !isAdmin()) return '';
+        return '<button type="button" id="siAcceptAssigneeOpen" class="u-btn-secondary u-btn-sm" onclick="siOpenAcceptAssignee()">指定验收人</button>';
+    }
+    async function siOpenAcceptAssignee() {
+        const iss = siDetail && siDetail.issue;
+        if (!siAcceptAssigneeKnown(iss) || !isAdmin() || siIsAcceptTerminal(iss) || !siOpenId || siOpenId !== iss.id) return;
+        const session = siRgSession();
+        const uid = siCurrentUid();
+        const invalid = iss.accept_assignee_state === 'invalid';
+        const name = siAcceptAssigneeName(iss);
+        const current = invalid ? `原指定人：${name}（已失效）` : `当前验收人：${name}`;
+        siModal('指定验收人', [
+            { k: null, html: `<div id="siAcceptAssigneeCurrent" class="si-accept-current${invalid ? ' si-accept-invalid' : ''}">${current}</div>` },
+            { k: 'accept_assignee_id', html: `<div class="u-form-group"><label for="f_accept_assignee_id">验收人 <span class="u-req">*</span></label>
+                <div class="si-accept-field"><select required disabled id="f_accept_assignee_id" aria-describedby="siAcceptAssigneeCurrent">
+                    <option value="" hidden disabled>请选择</option></select>
+                    <span class="si-accept-placeholder" aria-hidden="true">候选加载中…</span></div></div>` }
+        ], async v => {
+            if (!live() || select.disabled || !v.accept_assignee_id) return false;
+            const id = v.accept_assignee_id === 'clear' ? null : Number(v.accept_assignee_id);
+            if (id !== null && !assignees.some(u => u.id === id)) return false;
+            select.disabled = true;   // 禁止在途换选重新启用确定按钮
+            try {
+                const r = await siApi(`/sys-issues/${iss.id}/accept-assignee`, { method: 'POST', body: { accept_assignee_id: id } });
+                if (!live()) return false;
+                if (!r.ok) { siApiErr(r); return false; }
+                showToast(r.data && r.data.changed === false ? '验收人未变' : '验收人已更新', 'success');
+                return true;   // siModal 核对实例后统一关窗，siAfterAction 重算列表、待办并刷新详情
+            } finally {
+                if (live()) select.disabled = false;
+            }
+        });
+        const instance = siModalInstanceSeq;
+        const live = () => siModalInstanceSeq === instance && siRgSessionLive(session) && siCurrentUid() === uid && isAdmin();
+        const select = document.getElementById('f_accept_assignee_id');
+        const confirm = document.getElementById('siMConfirm');
+        confirm.disabled = true;
+        confirm.dataset.keepDisabled = '1';
+        select.selectedIndex = -1;
+        const assignees = await siLoadAcceptAssignees(iss.created_by);
+        if (!live()) return;
+        if (!assignees) { siCloseModal(); showToast('验收人候选加载失败，请重试', 'error'); return; }
+        for (const u of assignees) select.add(new Option(u.name + (u.id === uid ? '（我）' : ''), String(u.id)));
+        select.add(new Option('清空（由建单人验收）', 'clear'));
+        select.selectedIndex = -1;   // 清空也必须主动选择
+        select.nextElementSibling.textContent = '请选择';
+        select.disabled = false;
+        select.onchange = () => {
+            if (!live() || select.disabled) return;
+            select.nextElementSibling.hidden = !!select.value;
+            confirm.disabled = !select.value;
+            confirm.dataset.keepDisabled = select.value ? '' : '1';
+        };
+        select.focus();
+    }
+    // fSelectMap 固定显示必填星号。验收人选填，即使只有一位候选也不代选。
+    function fAcceptAssignee(k) {
+        return { k, html: `<div class="u-form-group"><label for="f_${k}">验收人（选填）</label><select id="f_${k}" disabled><option value="">建单人验收（候选加载中）</option></select></div>` };
+    }
     async function siOpenCreate() {
         const typeOpts = siTypeKeys();
         if (!typeOpts.length) { showToast('暂无可建类型', 'error'); return; }
@@ -11178,6 +11254,7 @@
             //   （标题留空即由描述首行派生，描述始终是内容真相源）。
             fTextarea('description', '描述', '', true, '必填：标题留空时将由描述首个非空行自动截取生成（超 40 字截断+省略号）', '直接粘贴需求/bug 描述，标题留空则自动取首个非空行'),
             siIntakeLiaisonFieldHtml(),
+            fAcceptAssignee('accept_assignee_id'),
             fSelectMap('system_name', '所属系统', (META && META.bizSystems) || [], (META && META.bizSystems && META.bizSystems[0]) || '', null),
             fText('module_name', '模块（选填）', ''),
             fSelect('priority', SI_PRIORITY_LABEL, ['P0', 'P1', 'P2', 'P3'], 'P2'),
@@ -11224,6 +11301,7 @@
             // 建单优化批 C2（方案 §6b.2）：description 必填（DESCRIPTION_REQUIRED 新契约）。
             //   intake_liaison_id 转数字（select value 恒为字符串）。
             const body = { intake_contract_version: 2, type: v.type, description: v.description.trim(), intake_liaison_id: Number(v.intake_liaison_id), system_name: v.system_name, source: v.source, priority: v.priority };
+            if (v.accept_assignee_id) body.accept_assignee_id = Number(v.accept_assignee_id);
             // ⭐ #69：标题选填——填了才传，留空**不传**该键（后端 :7258 按 description 首个非空行派生兜底）。
             //   刻意"留空不传"而非传空串：后端判据 `rawTitle || derive(...)` 下空串也能走到派生（trim 后为假值），
             //   两种写法结果等价，但不传更贴合"用户没填写"的语义，且与下方 module_name/requester_* 等既有选填
@@ -11289,6 +11367,15 @@
         siCreateModalOpen = true;
         siPickerReset('create-spec');
         siPickerRender('create-spec');
+        // 选填项不阻塞开窗和提交，弹窗关闭或被替换后忽略迟到的结果。
+        const instance = siModalInstanceSeq;
+        const assignees = await siLoadAcceptAssignees(siCurrentUid());
+        if (siModalInstanceSeq !== instance) return;
+        const select = document.getElementById('f_accept_assignee_id');
+        select.options[0].textContent = '建单人验收';
+        if (!assignees) { showToast('验收人候选加载失败，仍可由建单人验收', 'error'); return; }
+        for (const u of assignees) select.add(new Option(u.name, String(u.id)));
+        select.disabled = !assignees.length;
     }
 
     // ============================================================

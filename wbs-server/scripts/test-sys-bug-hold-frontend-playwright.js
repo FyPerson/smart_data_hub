@@ -1,22 +1,21 @@
 /**
  * bug 暂缓方案（20260803 v0.4）S4 前端 Playwright 冒烟——对齐 test-sys-intake-liaison-playwright.js /
  * test-sys-release-c7-playwright.js 套件范式（直接 SQL 造夹具 + JWT 注入 + login.html 中继跳转 + 真实
- * 本地 server:3000 + 真实 task_pool.db，全程不点击会真实外呼钉钉的按钮）。
+ * 临时隔离实例和实例库，全程不访问真实钉钉）。
  *
  * 用法：node scripts/test-sys-bug-hold-frontend-playwright.js
  * 前置：[#106 S4d-4] 无服务前置——经 scripts/lib/test-env.js 自起临时隔离实例（也可由 TEST_* 变量组指向已起好的隔离实例）；不再依赖 localhost:3000 / 业务库 / .env。
  *   依赖隔离实例（本检出本地库的快照）里存在固定用户 id 1 / 3 / 8 / 10 / 12 / 13（角色见下面常量注释）——首跑核对。
- *   钉钉（确定说法，非首跑核对项）：T6 的两次「发送通知」点击都在外呼之前被 409 拒绝（见下方安全边界）；隔离实例的钉钉配置是实例的虚拟替身
- *   （utils/instance-db.js:87-90 VIRTUAL_DINGTALK_CONFIG，sdh-stub-* 虚拟串，外部调用被闸门挡住 / 走替身，见同文件 :316 注释），不是下方安全边界一节写的真实生产凭证；
- *   sys_notify_dry_run 属实例配置白名单键，按白名单从来源快照库复制（utils/instance-db.js:174-190，值随快照）。
- *   失败截图写 os.tmpdir() 下的 sys-playwright-shots（仅断言失败时才创建，保留供查阅，不在收尾删除）。
+ *   钉钉仅用隔离实例的替身。T6 两个拒绝用例在发送前即返回 409。
+ *   失败截图写 os.tmpdir() 下的进程私有目录（仅断言失败时才创建，保留供查阅）。
  *
  * 覆盖（对应 S4 任务书验证要求 1-4）：
  *   T1 siIsDevAction 运行时硬断言——缺 type / 非法 type → false + console.error（不静默落回变更流分支）
  *   T2 全动作可见性回归矩阵（siRenderActions 是全页按钮渲染公共路径，抽样覆盖 type×role×status）：
  *     - bug/处理中：admin 见暂缓／在册开发见暂缓／非在册不见暂缓
- *     - bug/待验证：admin 与在册开发均不见暂缓（state-gating：hold.from=['处理中'] 唯一）
+ *     - bug/待验证：#303 D5 改为只有 admin 能暂缓，在册开发仍不可见
  *     - feature/开发中：admin 见暂缓／本单在册开发（非 admin）不见暂缓（变更流 hold 仍纯 admin，无 roster 例外）
+ *   T2c #303 D5 待验收管理员暂缓、改派、恢复。两名普通管理员核对待办归属。
  *   T3 bug 流暂缓→通知→恢复→再暂缓 全链路真实 UI 点击（siModalResume 取代破损的 siConfirmSimple 分发·
  *     codex 238 risk-1 回归锁）+「已暂缓 N 天」角标生命周期（渲染/消失/重新计数）
  *   T4 变更流（feature）暂缓→恢复 真实 UI 点击（证明 siConfirmSimple 修复对两条流同时生效，非只修了 bug 一侧）
@@ -25,21 +24,17 @@
  *     - RESUME_ANCHOR_NOT_FOUND：从未暂缓过的「处理中」bug 单点「重启通知开发」
  *     - NOTIFY_CLAIM_CONFLICT：SQL 预置 creator_notify_message_key 造成"被占坑"态，点「暂缓通知建单人」发送
  *   全程 console error 清零断言
- *
- * ⚠️⚠️ 钉钉安全边界（同源自 test-sys-intake-liaison-playwright.js 头部说明，本脚本逐字遵守）：本地
- * task_pool.db 的 system_configs 表钉钉三项凭证均已 SET，任何会走到 sendIssueDingtalkRaw() 的按钮点击都会
- * 真实外呼。本脚本两类通知按钮点击（T6）均利用后端"锚点/claim 检查先于外呼"的实现顺序，在到达
- * sendIssueDingtalkRaw 之前就被 409 拒绝——不产生真实外呼副作用，这是复用既定安全手法，非新发明。
  */
 'use strict';
 const path = require('path');
 const os = require('os');
 const fs = require('fs');
+const { randomUUID } = require('node:crypto');
 const sqlite3 = require('sqlite3');
 const { chromium } = require('playwright');
 const testEnv = require('./lib/test-env');
 
-// [#106 S4d-4] BASE_URL / DB_PATH / SCREENSHOT_DIR / RUN_TAG：入口 ready() 之后赋值（顶层只放纯声明，守卫 R5 / R6）；不再写死 localhost:3000 / 业务库 / .env / JWT_SECRET
+// [#106 S4d-4] BASE_URL / DB_PATH / RUN_TAG：入口 ready() 之后赋值，截图目录按需创建。
 let BASE_URL = null;
 let DB_PATH = null;
 let SCREENSHOT_DIR = null;
@@ -88,9 +83,9 @@ function must(cond, msg) { if (cond) { console.log('  ✅ ' + msg); pass++; } el
 // 各断言点直接取 page._consoleErrors 全量，不再有任何 403 文案豁免（含原 _403Urls 响应记录，一并删除）。
 async function shotOnFail(page, cond, name, msg) {
     if (!must(cond, msg)) {
-        const p = path.join(SCREENSHOT_DIR, `bughold-fail-${name}.png`);
         try {
-            fs.mkdirSync(SCREENSHOT_DIR, { recursive: true });
+            if (!SCREENSHOT_DIR) SCREENSHOT_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'sys-bug-hold-'));
+            const p = path.join(SCREENSHOT_DIR, `bughold-fail-${name}.png`);
             await page.screenshot({ path: p });
             console.log(`     📸 失败截图: ${p}`);
         } catch (_) { /* 截图本身失败不影响主流程 */ }
@@ -111,6 +106,7 @@ async function loginPage(browser, token) {
 // RUN_TAG（Date.now()）：入口 ready() 之后赋值，见顶部声明。
 // 本脚本全部创建的 sys_issues.id，finally 里统一清理（含子表级联）。
 const createdIssueIds = [];
+const createdAdmins = [];
 
 async function mkIssue({ type, status, title, createdBy = ADMIN_ID, createdByName = '管理员', assignedTo = null, assignedToName = null }) {
     const r = await dbRun(
@@ -140,11 +136,110 @@ async function mkTimelineRow(issueId, { toStatus, actionCode, operatorId = ADMIN
 }
 async function issueRow(id) { return dbGet('SELECT * FROM sys_issues WHERE id=?', [id]); }
 
+// #303 D5：只在隔离库新建普通管理员，既不命中平台账号的全部验收待办，也没有历史待办干扰。
+async function mkAcceptAdmin(name) {
+    const username = 'hold-' + randomUUID();
+    const { lastID: id } = await dbRun(
+        "INSERT INTO users(username, password, display_name, role, status) VALUES (?, ?, ?, 'admin', 'active')",
+        [username, 'unused-test-hash', name]
+    );
+    createdAdmins.push({ id, username });
+    return { id, name, token: await signAs(id) };
+}
+
+async function verifyAcceptanceHold(browser, issueId) {
+    const oldOwner = await mkAcceptAdmin('原验收甲');
+    const newOwner = await mkAcceptAdmin('新验收乙');
+    const page = await loginPage(browser, oldOwner.token);
+    page.setDefaultTimeout(10000);
+    const target = `#siTbody tr[onclick="siOpenDrawer(${issueId})"]`;
+    const card = '#siStatsRow .u-stat-card:has(.u-stat-label:text-is("待我处理"))';
+    const button = action => page.locator(`#siDActions button[onclick="siDoAction('${action}')"]`);
+    function check(ok, label) {
+        // 这几步共用同一张单。前一步未落地时中止，避免后续点击超时遮住首条失败断言。
+        if (!must(ok, '[T2c] ' + label)) throw new Error('[T2c] ' + label);
+    }
+    async function open(p, actor) {
+        await p.goto(`${BASE_URL}/Sys_Iteration.html?issue=${issueId}`);
+        await p.waitForFunction(id => siDetail?.issue?.id === id && document.querySelector('#siDrawer.open #siDActions'), issueId);
+        check(await p.evaluate(id => currentUser.id === id && isAdmin() && !siIsPlatformAdmin(), actor.id),
+            `${actor.name}登录且不是平台管理员`);
+    }
+    async function pending(p, expected, phase) {
+        const visible = await p.locator(target).count() === 1;
+        const matches = await p.evaluate(id => {
+            const item = siList.find(i => i.id === id);
+            return item && siIsMyPending(item);
+        }, issueId);
+        const cards = p.locator(card);
+        const counted = expected
+            ? await cards.count() === 1 && await cards.locator('.u-stat-num').innerText() === '1'
+                && (await cards.getAttribute('title')).split('（')[0] === '验收归档 1'
+            : await cards.count() === 0;
+        check(visible && matches === expected && counted, `${phase}，列表含本单且验收待办为 ${expected ? 1 : 0}`);
+    }
+    async function submit(action, status, owner, reason) {
+        const url = `${BASE_URL}/api/sys-issues/${issueId}/${action}`;
+        const [res] = await Promise.all([
+            page.waitForResponse(r => r.url() === url && r.request().method() === 'POST'),
+            page.locator('#siModalOverlay.open #siMConfirm').click(),
+        ]);
+        const body = res.request().postDataJSON();
+        if (reason) {
+            check(body.reason === reason && !Object.hasOwn(body, 'fault_id'), `${action} 请求含本次原因且省略 fault_id`);
+        } else {
+            check(body.accept_assignee_id === owner.id, `${status} 指定 ${owner.name} 提交数字编号`);
+        }
+        const result = await res.json();
+        check(res.status() === 200 && (reason ? result.status === status : result.changed === true), `${action} 成功，状态为 ${status}`);
+        const saved = await issueRow(issueId);
+        check(saved.status === status && saved.accept_assignee_id === owner.id && saved.accept_assignee_name === owner.name,
+            `${action} 落库 ${status}，验收人为 ${owner.name}`);
+        await page.waitForFunction(({ id, status, uid }) =>
+            !document.querySelector('#siModalOverlay.open') && siDetail?.issue?.id === id
+            && siDetail.issue.status === status && siDetail.issue.accept_assignee_id === uid
+            && siList.some(i => i.id === id && i.status === status && i.accept_assignee_id === uid),
+        { id: issueId, status, uid: owner.id });
+    }
+    async function assign(owner, status) {
+        await page.locator('#siAcceptAssigneeOpen').click();
+        await page.locator('#siModalOverlay.open #f_accept_assignee_id:enabled').selectOption(String(owner.id));
+        await submit('accept-assignee', status, owner);
+    }
+    await open(page, oldOwner);
+    await assign(oldOwner, '待验证');
+    await pending(page, true, '暂缓前原验收人');
+    check(await button('hold').isVisible(), '普通管理员在待验收可暂缓');
+    const reason = `待验收暂缓-${RUN_TAG}`;
+    await button('hold').click();
+    await page.fill('#f_reason', reason);
+    await submit('hold', '已暂缓', oldOwner, reason);
+    await pending(page, false, '已暂缓原验收人');
+    await assign(newOwner, '已暂缓');
+    const next = await loginPage(browser, newOwner.token);
+    await open(next, newOwner);
+    await pending(next, false, '暂缓期间改派后新验收人');
+    const resumeReason = `继续验收-${RUN_TAG}`;
+    await button('resume').click();
+    await page.fill('#f_reason', resumeReason);
+    await submit('resume', '待验证', newOwner, resumeReason);
+    await pending(page, false, '恢复后原验收人');
+    await open(next, newOwner);
+    await pending(next, true, '恢复后新验收人');
+    await next.locator('#siDrawer .si-close').click();
+    await next.locator(card).click();
+    const byline = next.locator(target + ' .si-accept-byline');
+    check(await byline.isVisible() && await byline.innerText() === `验收：${newOwner.name}`
+        && await next.locator(card).getAttribute('aria-pressed') === 'true', '点待我处理后可见本单及新验收人姓名');
+    check(!page._consoleErrors.length && !next._consoleErrors.length, '两名普通管理员全程无页面或控制台错误');
+    await next.close();
+    await page.close();
+}
+
 async function main() {
     await testEnv.ready();   // 入口第一条有副作用的语句：自起隔离实例（或核对 TEST_* 变量组）
     BASE_URL = testEnv.env().baseUrl;
     DB_PATH = testEnv.env().dbPath;
-    SCREENSHOT_DIR = path.join(os.tmpdir(), 'sys-playwright-shots');
     RUN_TAG = Date.now();
     const adminTok = await signAs(ADMIN_ID);
     const rosterDevTok = await signAs(ROSTER_DEV_ID);
@@ -204,7 +299,8 @@ async function main() {
         await mkDevAssignee(bugProcessing, ROSTER_DEV_ID, '示例用户A');
 
         const bugVerify = await mkIssue({ type: 'bug', status: '待验证', title: `T2-bug待验证-${RUN_TAG}`, assignedTo: ROSTER_DEV_ID, assignedToName: '示例用户A' });
-        await mkDevAssignee(bugVerify, ROSTER_DEV_ID, '示例用户A');
+        // #303 D5：在册开发必须已完成，pending 夹具恢复时会按既有规则降级回处理中。
+        await mkDevAssignee(bugVerify, ROSTER_DEV_ID, '示例用户A', { devStatus: 'no_code' });
 
         const featureDev = await mkIssue({ type: 'feature', status: '开发中', title: `T2-feature开发中-${RUN_TAG}`, assignedTo: VARIANT_DEV_ID, assignedToName: '示例开发A' });
         await mkDevAssignee(featureDev, VARIANT_DEV_ID, '示例开发A');
@@ -241,7 +337,8 @@ async function main() {
             const t2 = await actionButtonTexts(page, bugVerify);
             await shotOnFail(page, t2.length > 0, 't2-bug-verify-admin-actions-rendered', `bug/待验证：admin 视角操作区确实渲染出按钮（前置断言，实得按钮文案：${JSON.stringify(t2)}）`);
             const v2 = t2.some(t => t.includes('暂缓'));
-            await shotOnFail(page, !v2, 't2-bug-verify-admin-no-hold', `bug/待验证：admin **不**可见「暂缓」按钮（state-gating，hold.from 只含处理中，实得=${v2}）`);
+            await shotOnFail(page, v2 && await page.locator(`#siDActions button[onclick="siDoAction('hold')"]`).isVisible(),
+                't2-bug-verify-admin-sees-hold', 'bug/待验证：admin 可见「暂缓」按钮（#303 D5）');
             const t3 = await actionButtonTexts(page, featureDev);
             await shotOnFail(page, t3.length > 0, 't2-feature-dev-admin-actions-rendered', `feature/开发中：admin 视角操作区确实渲染出按钮（前置断言，实得按钮文案：${JSON.stringify(t3)}）`);
             const v3 = t3.some(t => t.includes('暂缓'));
@@ -258,7 +355,8 @@ async function main() {
             const t2 = await actionButtonTexts(page, bugVerify);
             await shotOnFail(page, t2.length > 0, 't2-bug-verify-rosterdev-actions-rendered', `bug/待验证：在册开发视角操作区确实渲染出按钮（前置断言，实得按钮文案：${JSON.stringify(t2)}）`);
             const v2 = t2.some(t => t.includes('暂缓'));
-            await shotOnFail(page, !v2, 't2-bug-verify-rosterdev-no-hold', `bug/待验证：在册开发**不**可见「暂缓」按钮（state-gating，实得=${v2}）`);
+            await shotOnFail(page, !v2 && await page.locator(`#siDActions button[onclick="siDoAction('hold')"]`).count() === 0,
+                't2-bug-verify-rosterdev-no-hold', 'bug/待验证：在册开发不可见「暂缓」按钮（#303 D5 仅限管理员）');
             await shotOnFail(page, page._consoleErrors.length === 0, 't2-rosterdev-console-clean', `T2 在册开发视角全程无 console error（实得：${JSON.stringify(page._consoleErrors)}）`);
             await page.close();
         }
@@ -331,6 +429,9 @@ async function main() {
             await shotOnFail(page, page._consoleErrors.length === 0, 't2b-active-console-clean', `T2b 对照组视角全程无 console error（实得：${JSON.stringify(page._consoleErrors)}）`);
             await page.close();
         }
+
+        console.log('\n── T2c：#303 D5 待验收暂缓、改派、恢复及待办交接 ──');
+        await verifyAcceptanceHold(browser, bugVerify);
 
         // ═══════════════════════════════════════════════════════════════
         // T3：bug 流 暂缓→通知行可见→恢复（真实 UI 点击）→再暂缓，验证：
@@ -607,6 +708,12 @@ async function main() {
             const remain = await dbGet(`SELECT COUNT(*) c FROM sys_issues WHERE id IN (${allIds.map(() => '?').join(',') || 'NULL'})`, allIds);
             if (remain && remain.c !== 0) must(false, `夹具清理回查：仍有 ${remain.c} 条 issue 残留`);
         } catch (e) { must(false, `夹具清理回查失败：${e && e.message}`); }
+        for (const { id, username } of createdAdmins) {
+            try {
+                const deleted = await dbRun('DELETE FROM users WHERE id=? AND username=?', [id, username]);
+                if (deleted.changes !== 1) must(false, 'T2c 普通管理员夹具未清理');
+            } catch (e) { must(false, `T2c 普通管理员清理失败：${e && e.message}`); }
+        }
     }
     try { await testEnv.teardown(); } catch (e) { must(false, `teardown（收掉自起实例）：${e && e.message}`); }
 

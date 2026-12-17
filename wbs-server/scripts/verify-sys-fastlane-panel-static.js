@@ -73,6 +73,9 @@
  *      extractFullFunctionText）均改为委派 scripts/lib/extract-function-body.js（S3 断言套件
  *      verify-sys-type-cards.js 已在用的同一份四轮硬化实现），不再各自维护一份扫描逻辑。
  *
+ * [#303 指定验收人] ⑫ 补当前验收负责人 ①b 和重新指派 ①c。真执行阶段判据、总数、分段与筛选，
+ *   并在受控输入下调用 siRenderStats 核对卡片数字与提示。浏览器用例另验改派后的数据刷新。
+ *
  * [Opus 合并预筛 LOW-1 修复·2026-08-14] 全部断言面统一改走 bodyOf()（extractFunctionBody 结果先
  * stripComments 剥注释再扫描，照 verify-sys-list-badge-fields.js:57-59 同款范式）——本文件与
  * 姊妹文件的注释里大量出现被检查的函数名/字段名字面量（解释"为什么不该调用 X"之类），不剥注释会让
@@ -123,9 +126,9 @@ function check(name, fn) {
 }
 
 const htmlPath = path.join(__dirname, '..', 'public', 'Sys_Iteration.html');
-const src = fs.readFileSync(htmlPath, 'utf8');
+const src = fs.readFileSync(htmlPath, 'utf8').replace(/\r\n/g, '\n');
 const cssPath = path.join(__dirname, '..', 'public', 'assets', 'css', 'components.css');
-const css = fs.readFileSync(cssPath, 'utf8');
+const css = fs.readFileSync(cssPath, 'utf8').replace(/\r\n/g, '\n');
 
 // [S-fix 4b] 本文件既有 body-only 契约（返回从首个 `{` 到匹配收尾 `}`，不含 "function name(...)"
 //   签名文本）——全部既有 bodyOf() 调用点按此契约做 .includes()/正则匹配，故只切签名、不改其余行为，
@@ -401,9 +404,11 @@ console.log('— ⑫ 「待我处理」聚合卡沙箱真执行（siIsMyPending/
     //   常量**（不在本文件手抄第二份判据，同 :361 既有纪律），这样 currentUser.username 成为可控输入，
     //   下方 ① 组正反例测的是线上真判据。
     const fnIsPlatformAdmin = extractFullFunctionText('siIsPlatformAdmin');
-    // [2026-08-27 #89 修复·codex 479 LOW-1] 建单人验收/归档半区已抽成共享 helper，谓词与 breakdown
-    //   都调用它 ⇒ 沙箱必须注入**真实实现**（不手抄第二份判据，同本段既有纪律）。
+    // #303 沿用 #89 的共享函数。①b 改认当前验收负责人，①c 只看失效单的建单人。
+    const fnIsAcceptTerminal = extractFullFunctionText('siIsAcceptTerminal');
+    const fnIsAcceptanceStage = extractFullFunctionText('siIsAcceptanceStage');
     const fnIsCreatorAcceptArchivePending = extractFullFunctionText('siIsCreatorAcceptArchivePending');
+    const fnIsAcceptReassignPending = extractFullFunctionText('siIsAcceptReassignPending');
     // [上线排期三态徽章·待办侧 2026-08-27] 分支⑧ 同样抽成独立函数，沙箱注入真实实现。
     //   [2026-08-27 二次拍板·去重拆除] 原「成员条件 + 动态代表 map + 谓词」三件套已并回单一谓词
     //   （siIsMyReleaseNeedsExecutor / siIsMyReleaseExecPending 直接持有全部条件，siComputeReleaseRepMap
@@ -423,14 +428,17 @@ console.log('— ⑫ 「待我处理」聚合卡沙箱真执行（siIsMyPending/
     const assignPendingStatusesText = extractConstArrayText('SI_ASSIGN_PENDING_STATUSES');
 
     // [S-fix 4c 沿用] 提取前置全部包进 check() 计数体系——裸调用抛错会终止整个进程、其它断言不计数。
-    check('[⑫前置] 六函数+三常量全部提取成功（提不到=守卫空转，不能当通过）', () => {
+    check('[⑫前置] 待办函数与常量全部提取成功（提不到=守卫空转，不能当通过）', () => {
         assert.ok(fnIsMyFastlanePending, '未提取到 siIsMyFastlanePending 函数全文');
         assert.ok(fnIsMyPending, '未提取到 siIsMyPending 函数全文');
         assert.ok(fnMyPendingBreakdown, '未提取到 siMyPendingBreakdown 函数全文');
         assert.ok(fnShouldRenderConditionalCard, '未提取到 siShouldRenderConditionalCard 函数全文（456-H1 泛化改名后的新名）');
         assert.ok(fnMatchStatFilter, '未提取到 siMatchStatFilter 函数全文');
         assert.ok(fnIsPlatformAdmin, '未提取到 siIsPlatformAdmin 函数全文（归属收紧 2026-08-27 新增，分支① 身份门）');
-        assert.ok(fnIsCreatorAcceptArchivePending, '未提取到 siIsCreatorAcceptArchivePending 函数全文（#89 修复新增，分支①b 建单人验收/归档半区——提不到则 ①b 全组空转）');
+        assert.ok(fnIsAcceptTerminal, '未提取到 siIsAcceptTerminal 函数全文');
+        assert.ok(fnIsAcceptanceStage, '未提取到 siIsAcceptanceStage 函数全文');
+        assert.ok(fnIsCreatorAcceptArchivePending, '未提取到 siIsCreatorAcceptArchivePending 函数全文（①b 当前验收负责人）');
+        assert.ok(fnIsAcceptReassignPending, '未提取到 siIsAcceptReassignPending 函数全文（①c 建单人重新指派）');
         assert.ok(fnIsMyReleaseNeedsExecutor, '未提取到 siIsMyReleaseNeedsExecutor 函数全文（分支⑧——提不到则 ⑧ 全组空转）');
         assert.ok(fnCurrentUid, '未提取到 siCurrentUid（uid 归一单点实现）');
         assert.ok(fnIsMyReleaseExecPending, '未提取到 siIsMyReleaseExecPending（⑨ 谓词——提不到则 ⑨ 全组空转）');
@@ -498,7 +506,11 @@ console.log('— ⑫ 「待我处理」聚合卡沙箱真执行（siIsMyPending/
         // [#116] assignPendingStatusesText 必须排在 fnIsMyIntakeAssignPending 之前——const 有 TDZ，
         //   虽然函数体内引用要到调用时才求值（顺序理论上无所谓），但常量统一前置是本 parts 既有排布，
         //   照旧不破例。
-        const parts = [stubText(isAdminVal, currentUserVal), statusGroupsText, devFamilyStatusesText, assignPendingStatusesText, platformAdminUsernamesText, fnIsPlatformAdmin, fnIsCreatorAcceptArchivePending, fnIsMyIntakeAssignPending, fnCurrentUid, fnDateOnly, fnIsReleaseDateFuture, fnIsMyReleaseNeedsExecutor, fnIsMyReleaseExecPending, fnIsMyReleaseSchedulePending, fnIsMyFastlanePending, ...extraTexts, `return ${returnName};`];
+        const parts = [stubText(isAdminVal, currentUserVal), statusGroupsText, devFamilyStatusesText, assignPendingStatusesText,
+            platformAdminUsernamesText, fnIsPlatformAdmin, fnIsAcceptTerminal, fnIsAcceptanceStage, fnIsCreatorAcceptArchivePending,
+            fnIsAcceptReassignPending, fnIsMyIntakeAssignPending, fnCurrentUid, fnDateOnly, fnIsReleaseDateFuture,
+            fnIsMyReleaseNeedsExecutor, fnIsMyReleaseExecPending, fnIsMyReleaseSchedulePending, fnIsMyFastlanePending,
+            ...extraTexts, `return ${returnName};`];
         // eslint-disable-next-line no-new-func
         return new Function(parts.join('\n'))();
     }
@@ -587,11 +599,11 @@ console.log('— ⑫ 「待我处理」聚合卡沙箱真执行（siIsMyPending/
     assertIsMyPending('①currentUser=null（未登录/未加载完）+ status=待指派 → false（不得因取不到用户就放行）', true, null, { status: '待指派' }, false);
     assertIsMyPending('①admin 状态对身份不对：isAdmin=false + status=待指派 → false（若身份门判据被误删，本条会翻红成 true——457-H1 冻结的最易漏点：表格把 admin 的身份写在"身份"列不是判据列）', false, null, { status: '待指派' }, false);
     assertIsMyPending('①admin 身份对状态不对：平台管理员 + status=开发中（不在 admin 任一状态子条件内）→ false', true, PLATFORM_ADMIN_USER, { status: '开发中', my_dev_pending: 0 }, false);
-    console.log('    ①b 建单人验收/归档半区（2026-08-27 生产 #89 缺口修复） —');
-    // 依据 transitions.js:915「验收通过：待验证 → 待上线（**建单人**）」+ 生产 timeline 实证
-    //   （近 14 条 accept/close 中 13 条是建单人本人）。⭐ 首例就是把 #89 的真实形态钉进来：
-    //   示例用户B role=admin 但非平台管理员，单是他自己建的、处于「待验证」等他验收。
-    const OWN_BY_BIZ = { created_by: ROLE_ADMIN_BIZ_USER.id };
+    console.log('    ①b 未指定时仍由建单人验收/归档（#89 回归） —');
+    // #303 开工闸 A2 的 12 条建单人用例必须显式给 none，缺字段代表未知，会使原反例失去判别力。
+    // 原平台账号对照仍缺字段，独立验证 ①。旧预期只有已关闭且 pending 按方案 4.4 收窄。
+    const UNASSIGNED = { accept_assignee_state: 'none', accept_assignee_id: null, accept_assignee_name: null };
+    const OWN_BY_BIZ = { ...UNASSIGNED, created_by: ROLE_ADMIN_BIZ_USER.id };
     assertIsMyPending('①b ⭐生产 #89 真实形态：非平台管理员 + 自己建的单 + status=待验证 → true（修复前恒 false ⇒ 示例用户B整卡不渲染，验收无入口）', true, ROLE_ADMIN_BIZ_USER, { status: '待验证', ...OWN_BY_BIZ }, true);
     assertIsMyPending('①b 待归档态（已上线）+ 自己建的单 → true（close 实证同样是建单人本人：示例客服A连关 6 单全是自己建的）', true, ROLE_ADMIN_BIZ_USER, { status: '已上线', ...OWN_BY_BIZ }, true);
     // [S1c 补丁 AC·AC3·2026-09-07] 「已生效」预留态已随 config 流激活方案拆除（config 终态复用
@@ -604,14 +616,14 @@ console.log('— ⑫ 「待我处理」聚合卡沙箱真执行（siIsMyPending/
     //      只剩 '已上线' 一个成员，正例在「读常量」与「硬编码字面量」两种实现下表现完全相同，无分辨力。
     //   本条实际证到的、且只证到的：**config ∧ 已上线 ∧ 本人创建 这一个正例命中半区**。
     assertIsMyPending('①b 待归档态（已上线·config 单）+ 自己建的单 → true（**本条只证这一个正例**：type=config ∧ status=已上线 ∧ 自己建的单命中半区。⚠️ 单个正例既不证明实现完全不读 item.type，也不证明走的是 SI_STATUS_GROUPS.pending_archive 常量而非硬编码字面量——后者因该常量现只剩「已上线」单一成员而天然无分辨力）', true, ROLE_ADMIN_BIZ_USER, { status: '已上线', type: 'config', ...OWN_BY_BIZ }, true);
-    assertIsMyPending('①b 补验收 pending + 自己建的单 → true（先行上线后的补验收同属验收性质）', true, ROLE_ADMIN_BIZ_USER, { status: '已关闭', post_release_acceptance: 'pending', ...OWN_BY_BIZ }, true);
+    assertIsMyPending('①b #303 §4.4 已关闭且补验收 pending，未指定时建单人也不再命中', true, ROLE_ADMIN_BIZ_USER, { status: '已关闭', post_release_acceptance: 'pending', ...OWN_BY_BIZ }, false);
     // [codex 479 MED-1 收口] 本条的 currentUser 必须与 OWN_BY_BIZ 的 created_by **同一来源**——
     //   初版写死 `{ id: 18, ... }`，与 `OWN_BY_BIZ = { created_by: ROLE_ADMIN_BIZ_USER.id }` 只是
     //   "恰好都是 18"；一旦常量里的 id 改了，这条就变成"用甲的身份去看乙建的单"，语义与期望值相反
     //   （且会以假绿或假红的形式出现，取决于改成什么值）。改为从同一常量派生，耦合显式化。
     const DEMOTED_BIZ_USER = { ...ROLE_ADMIN_BIZ_USER, role: 'user' };
-    assertIsMyPending('①b 非 admin 角色同样适用：role≠admin 的建单人 + 待验证 → true（半区判据不含 role 门，业务方将来若降权为 user 仍应看到自己的验收待办；用户桩与 created_by 同源自 ROLE_ADMIN_BIZ_USER，不靠"恰好同 id"）', false, DEMOTED_BIZ_USER, { status: '待验证', ...OWN_BY_BIZ }, true);
-    assertIsMyPending('①b ⭐反例·别人建的单：非平台管理员 + created_by=其他人 + 待验证 → false（这正是收紧要解决的原问题，不能因开半区而回流）', true, ROLE_ADMIN_BIZ_USER, { status: '待验证', created_by: 4 }, false);
+    assertIsMyPending('①b 未指定时非 admin 建单人仍命中待验证（只测待办谓词，不推断接口权限）', false, DEMOTED_BIZ_USER, { status: '待验证', ...OWN_BY_BIZ }, true);
+    assertIsMyPending('①b ⭐反例·别人建的单：非平台管理员 + created_by=其他人 + 待验证 → false（这正是收紧要解决的原问题，不能因开半区而回流）', true, ROLE_ADMIN_BIZ_USER, { status: '待验证', created_by: 4, ...UNASSIGNED }, false);
     assertIsMyPending('①b ⭐反例·有意不含待指派：自己建的单 + status=待指派 → false（assign 的责任人是 admin∨受理人，建单人对它无可执行动作，放进来即"看得到点不了"的噪音）', true, ROLE_ADMIN_BIZ_USER, { status: '待指派', ...OWN_BY_BIZ }, false);
     assertIsMyPending('①b 反例·有意不含待处理：自己建的单 + status=待处理 → false（同上，bug 流未指派态责任人是 admin）', true, ROLE_ADMIN_BIZ_USER, { status: '待处理', ...OWN_BY_BIZ }, false);
     // ⭐ [契约演进·2026-08-27 ⑩ 上线] 本条原断言「自己建的单 + 待上线 → false（等上线，建单人无
@@ -621,8 +633,175 @@ console.log('— ⑫ 「待我处理」聚合卡沙箱真执行（siIsMyPending/
     assertIsMyPending('①b→⑩ 契约演进：自己建的单 + 待上线 + 未挂批次 → true（经 ⑩ 待排期命中——原「建单人无动作」表述已被「谁建单谁排期」推翻）', true, ROLE_ADMIN_BIZ_USER, { status: '待上线', ...OWN_BY_BIZ }, true);
     assertIsMyPending('①b 反例·自己建的单 + 待上线 + **已挂别人批次** → false（①b 半区不含待上线；⑩ 因有批次退出；⑧⑨ 因非我批次/非我执行不命中——原防护意图的存续形态）', true, ROLE_ADMIN_BIZ_USER, { status: '待上线', ...OWN_BY_BIZ, release_id: 501, release_created_by: 4, release_exec_count: 2, my_release_exec_pending: 0 }, false);
     assertIsMyPending('①b 反例·currentUser=null：uid 取不到时半区不放行（uid>0 前置门，同 ⑤⑦ 同族）', true, null, { status: '待验证', ...OWN_BY_BIZ }, false);
-    assertIsMyPending('①b 反例·created_by 缺失：字段为 undefined 时不得命中（Number(undefined)=NaN，NaN===uid 恒 false）', true, ROLE_ADMIN_BIZ_USER, { status: '待验证' }, false);
+    assertIsMyPending('①b 反例·created_by 缺失：字段为 undefined 时不得命中（Number(undefined)=NaN，NaN===uid 恒 false）', true, ROLE_ADMIN_BIZ_USER, { status: '待验证', ...UNASSIGNED }, false);
     assertIsMyPending('①b 平台管理员不受影响：仍能看到别人建的待验证单（①a 全局视野保留）', true, { ...PLATFORM_ADMIN_USER }, { status: '待验证', created_by: 18 }, true);
+
+    // #303 方案 4.4、4.6。直接核对 ①b、①c，避免平台账号 ① 或排期 ⑩ 命中后掩盖错误。
+    // 同一用例再过真实聚合谓词、点卡筛选、分组提示，任一处归属不同都要报错。
+    {
+        const creator = ROLE_ADMIN_BIZ_USER;
+        const assignee = { id: 703, username: 'reviewer', role: 'admin' };
+        const target = { accept_assignee_id: assignee.id, accept_assignee_name: '验收人' };
+        const valid = { ...target, accept_assignee_state: 'valid' };
+        const invalid = { ...target, accept_assignee_state: 'invalid' };
+        const audit = { mine: true, groups: ['验收归档 1'] };
+        const reassign = { reassign: true, groups: ['重新指派验收人 1'] };
+        const platformOnly = { groups: ['验收归档 1'] };
+        const bothGroups = { reassign: true, groups: ['验收归档 1', '重新指派验收人 1'] };
+        const pendingTexts = [fnIsMyPending, fnMyPendingBreakdown, fnMatchStatFilter];
+        function pendingFor(user) {
+            return compile('{ uid: siCurrentUid(), groups: SI_STATUS_GROUPS, terminal: siIsAcceptTerminal, stage: siIsAcceptanceStage, ' +
+                'mine: siIsCreatorAcceptArchivePending, reassign: siIsAcceptReassignPending, pending: siIsMyPending, ' +
+                'filter: siMatchStatFilter, breakdown: siMyPendingBreakdown }', pendingTexts, user?.role === 'admin', user);
+        }
+        function expectGroups(text, expected, context) {
+            const suffix = '（同一单可命中多个身份）';
+            assert.ok(text.endsWith(suffix), context + ' 缺少跨组说明');
+            const parts = text.slice(0, -suffix.length);
+            assert.deepStrictEqual(parts === '暂无' ? [] : parts.split(' · ').sort(), [...expected].sort(), context + ' 分组计数');
+        }
+        function expectRow(item, user, { mine = false, reassign = false, groups = [] } = {}) {
+            const api = pendingFor(user);
+            const ctx = JSON.stringify({ uid: api.uid, item });
+            assert.strictEqual(api.mine(item, api.uid), mine, ctx + ' ①b 当前负责人');
+            assert.strictEqual(api.reassign(item, api.uid), reassign, ctx + ' ①c 建单人重新指派');
+            assert.strictEqual(api.pending(item), groups.length > 0, ctx + ' 待办总表');
+            assert.strictEqual(api.filter(item, 'my_pending'), groups.length > 0, ctx + ' 点卡筛选');
+            expectGroups(api.breakdown([item]), groups, ctx);
+        }
+        check('[303] ①b 和 ①c 共用验收阶段，主计数与分组共用两条归属判据', () => {
+            for (const name of ['siIsCreatorAcceptArchivePending', 'siIsAcceptReassignPending']) {
+                assert.match(bodyOf(name), /\bsiIsAcceptanceStage\s*\(/, name + ' 未调用共用阶段判据');
+                for (const caller of ['siIsMyPending', 'siMyPendingBreakdown']) {
+                    assert.match(bodyOf(caller), new RegExp('\\b' + name + '\\s*\\('), caller + ' 未调用 ' + name);
+                }
+            }
+        });
+        check('[303] 验收阶段跟随 SI_STATUS_GROUPS.pending_archive，不写死已上线', () => {
+            const api = pendingFor(creator);
+            // 只改本次编译沙箱中的分组，正反两侧均须跟随翻转。
+            api.groups.pending_archive = ['测试归档态'];
+            assert.strictEqual(api.stage({ status: '已上线' }), false);
+            assert.strictEqual(api.stage({ status: '测试归档态' }), true);
+        });
+
+        // 合成“仅 pending”的非终态输入，单独覆盖补验收分支，避开待验证、已上线及 ⑩。
+        for (const [label, fields] of [
+            ['待验收', { status: '待验证' }],
+            ['待归档', { status: '已上线' }],
+            ['仅补验收', { status: '开发中', post_release_acceptance: 'pending' }],
+            ['待归档兼补验收', { status: '已上线', post_release_acceptance: 'pending' }],
+        ]) {
+            const row = { id: 301, created_by: creator.id, ...fields };
+            check('[303] ' + label + ' 未指定归建单人', () => {
+                const item = { ...row, ...UNASSIGNED };
+                const api = pendingFor(creator);
+                assert.strictEqual(api.terminal(item), false);
+                assert.strictEqual(api.stage(item), true);
+                expectRow(item, creator, audit);
+                expectRow(item, assignee);
+            });
+            check('[303] ' + label + ' 有效指定只归验收人，建单人退出', () => {
+                const item = { ...row, ...valid };
+                expectRow(item, assignee, audit);
+                expectRow(item, creator);
+                expectRow(item, PLATFORM_ADMIN_USER, platformOnly);
+            });
+            check('[303] ' + label + ' 失效不回落，只有建单人重新指派', () => {
+                const item = { ...row, ...invalid };
+                expectRow(item, creator, reassign);
+                expectRow(item, assignee);
+                expectRow(item, PLATFORM_ADMIN_USER, platformOnly);
+            });
+            check('[303] ' + label + ' 缺字段或非法状态不命中两条半区，平台账号仍命中 ①', () => {
+                // 保留旧编号和姓名的样本防止前端看编号猜有效性。完全缺字段的旧响应也要覆盖。
+                for (const extra of [{}, target, { ...target, accept_assignee_state: 'other' }, { accept_assignee_state: null }]) {
+                    const item = { ...row, ...extra };
+                    expectRow(item, creator);
+                    expectRow(item, assignee);
+                    expectRow(item, PLATFORM_ADMIN_USER, platformOnly);
+                }
+            });
+        }
+        for (const status of ['已暂缓', '已关闭', '已作废', '已拒绝']) {
+            check('[303] ' + status + ' 排除 ①b 和 ①c，残留 pending 不改变 ① 原判据', () => {
+                const api = pendingFor(creator);
+                for (const flag of [null, 'pending']) {
+                    const row = { status, created_by: creator.id, post_release_acceptance: flag };
+                    assert.strictEqual(api.terminal(row), status !== '已暂缓');
+                    assert.strictEqual(api.stage(row), false);
+                    expectRow({ ...row, ...UNASSIGNED }, creator);
+                    expectRow({ ...row, ...valid }, assignee);
+                    expectRow({ ...row, ...invalid }, creator);
+                    // 此处直接测平台账号谓词。已作废单在实际渲染卡片之前还会被 vis 排除。
+                    expectRow({ ...row, ...invalid, created_by: PLATFORM_ADMIN_USER.id }, PLATFORM_ADMIN_USER,
+                        flag === 'pending' ? platformOnly : {});
+                }
+            });
+        }
+        check('[303] 初验、开发中及线上异常不提前进入验收或重派待办', () => {
+            for (const status of ['待对接测试', '开发中', '线上异常']) {
+                const row = { status, created_by: creator.id };
+                assert.strictEqual(pendingFor(creator).terminal(row), false);
+                expectRow({ ...row, ...valid }, assignee);
+                expectRow({ ...row, ...invalid }, creator);
+            }
+        });
+        check('[303] ⑩ 未挂批次的待上线单始终归建单人排期', () => {
+            for (const extra of [UNASSIGNED, valid, invalid, target]) {
+                const row = { status: '待上线', release_id: null, created_by: creator.id, ...extra };
+                expectRow(row, creator, { groups: ['待排期 1'] });
+                expectRow(row, assignee);
+            }
+        });
+        check('[303] ① 与 ①b 段内取并集，① 与 ①c 可跨组重叠', () => {
+            const row = { status: '已上线', post_release_acceptance: 'pending', created_by: PLATFORM_ADMIN_USER.id };
+            expectRow({ ...row, ...UNASSIGNED }, PLATFORM_ADMIN_USER, audit);
+            expectRow({ ...row, ...valid, created_by: creator.id, accept_assignee_id: PLATFORM_ADMIN_USER.id }, PLATFORM_ADMIN_USER, audit);
+            expectRow({ ...row, ...invalid }, PLATFORM_ADMIN_USER, bothGroups);
+        });
+
+        // 使用真实统计卡渲染和筛选，仅替代输入列表、DOM 容器及无关的类型卡。
+        function expectCard(user, items, ids, groups) {
+            const api = compile('{ render: siRenderStats, box, filter: siMatchStatFilter }', [
+                ...pendingTexts, fnShouldRenderConditionalCard, extractFullFunctionText('siRenderStats'), extractFullFunctionText('esc'),
+                "const siActiveStat = 'my_pending', box = {}, document = {getElementById: id => id === 'siStatsRow' ? box : null};",
+                'function siVisibleTypeList() { return ' + JSON.stringify(items) + '; } function siRenderTypeCards() {}',
+            ], true, user);
+            api.render();
+            const cards = api.box.innerHTML.split(/(?=<div class="u-stat-card\b)/)
+                .filter(s => s.includes("onclick=\"siSetStatFilter('my_pending')\""));
+            assert.strictEqual(cards.length, 1, '激活筛选时必须有且只有一张待办卡');
+            assert.strictEqual(cards[0].match(/class="u-stat-num">(\d+)<\/div>/)?.[1], String(ids.length), '待办主数字须按单计数');
+            expectGroups(cards[0].match(/\btitle="([^"]*)"/)?.[1] || '', groups, '卡片提示');
+            assert.deepStrictEqual(items.filter(i => api.filter(i, 'my_pending')).map(i => i.id), ids, '点卡实际筛出的单据');
+        }
+        check('[303] 平台账号兼失效单建单人，待办卡显示 1，两组各 1', () => {
+            const item = { id: 302, status: '待验证', created_by: PLATFORM_ADMIN_USER.id, ...invalid };
+            expectCard(PLATFORM_ADMIN_USER, [item], [302], bothGroups.groups);
+        });
+        check('[303] 混合列表按单去重，跨身份分组和点卡结果一致', () => {
+            const base = { status: '待验证', created_by: creator.id };
+            expectCard(creator, [
+                { ...base, id: 310, ...UNASSIGNED },
+                { ...base, id: 311, ...valid },
+                { ...base, id: 312, ...invalid },
+                { ...base, id: 313, ...valid, created_by: assignee.id, accept_assignee_id: creator.id,
+                    status: '已上线', post_release_acceptance: 'pending' },
+                { ...base, id: 314, ...valid, status: '待上线', release_id: null },
+                { ...base, id: 315, ...target },
+            ], [310, 312, 313, 314], ['验收归档 2', '重新指派验收人 1', '待排期 1']);
+        });
+        check('[303] 改派后的列表数据使原负责人卡片归零，新负责人可筛出该单', () => {
+            const row = { id: 320, status: '待验证', created_by: creator.id };
+            expectCard(creator, [{ ...row, ...UNASSIGNED }], [320], audit.groups);
+            expectCard(creator, [{ ...row, ...valid }], [], []);
+            expectCard(assignee, [{ ...row, ...valid }], [320], audit.groups);
+            expectCard(assignee, [{ ...row, ...invalid }], [], []);
+            expectCard(creator, [{ ...row, ...invalid }], [320], reassign.groups);
+        });
+    }
+
     console.log('    ⑧ 我建的上线批次待派执行人（2026-08-27 二次拍板·逐张计入不去重） —');
     // 责任人依据=生产实证 added_by 对拍 created_by 近 12 批次 12/12 同人（谁建批次谁派人）。
     //   [去重拆除] 原「按批次选代表计 1」机制已随 2026-08-27 二次拍板整体移除——谓词纯按行判定，

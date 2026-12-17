@@ -373,7 +373,7 @@ const IMPROVEMENT_FLOW_TRANSITIONS = [
     //   roleGuard 'system'：引擎要求模块私有调用凭据 + 操作人为系统 ID，两条都满足才放行，管理员也不例外；
     //   不注册任何路由，buildMeta 不下发本条目。流水 action_code 沿用 'hold'：现有按暂缓记录取数的代码
     //   （恢复取暂缓前状态、#208 本轮暂缓锚点、「已暂缓 N 天」徽章）都认这一条。原因由引擎按来源状态生成，
-    //   不收 payload。本条目与手动 hold 各自独立，手动 hold 的 from 一字不动（bug 手动暂缓仍只许处理中）。
+    //   不收 payload。手动 hold 另有来源和权限，自动暂缓不使用手动权限判据。
     action: 'overdue_hold',
     from: ['待验证', '待上线'], to: '已暂缓',
     roleGuard: 'system', ownerGuard: null,
@@ -726,7 +726,7 @@ const FEATURE_FLOW_TRANSITIONS = [
     //   roleGuard 'system'：引擎要求模块私有调用凭据 + 操作人为系统 ID，两条都满足才放行，管理员也不例外；
     //   不注册任何路由，buildMeta 不下发本条目。流水 action_code 沿用 'hold'：现有按暂缓记录取数的代码
     //   （恢复取暂缓前状态、#208 本轮暂缓锚点、「已暂缓 N 天」徽章）都认这一条。原因由引擎按来源状态生成，
-    //   不收 payload。本条目与手动 hold 各自独立，手动 hold 的 from 一字不动（bug 手动暂缓仍只许处理中）。
+    //   不收 payload。手动 hold 另有来源和权限，自动暂缓不使用手动权限判据。
     action: 'overdue_hold',
     from: ['待验证', '待上线'], to: '已暂缓',
     roleGuard: 'system', ownerGuard: null,
@@ -984,7 +984,7 @@ const BUG_FLOW_TRANSITIONS = [
     notifyAfterCommit: 'notifySubmittedToAdmin',   // dispatch 早返回不发（admin 自身）；完成通知手动链=④
   },
   {
-    action: 'accept',                       // 验收通过：待验证 → 待上线（建单人；native 建单人恒 admin，T-M1 口径 roleGuard='admin'）
+    action: 'accept',                       // 验收通过：待验证 → 待上线。默认建单人验收，可指定。任何 admin 仍可验收。
     from: ['待验证'], to: '待上线',
     roleGuard: 'admin', ownerGuard: null,
     requiredPayload: [],
@@ -1033,15 +1033,15 @@ const BUG_FLOW_TRANSITIONS = [
   // ── [bug暂缓方案 20260803 v0.4 §4.2] 暂缓 / 恢复——bug 流补齐 `bug流_方案_20260702_v1.0.md:68`
   //   当年"有意省略"留下的预留口子（S1 只做常量层，守卫/通知/前端为 S2-S4）──────────
   {
-    action: 'hold',                         // 暂缓：处理中 → 已暂缓（活跃在册成员 ∨ admin，理由必填）
-    from: ['处理中', '线上异常'], to: '已暂缓',          // ⚠️ 不照抄变更流四态（口径 #5）；[#252 R1c·方案 §5.1] 末尾补线上异常
+    action: 'hold',                         // #303 D5：待验证仅 admin，处理中和线上异常仍允许活跃在册开发或 admin。
+    from: ['处理中', '待验证', '线上异常'], to: '已暂缓',
     // ⚠️⚠️ S2 已落地 —— 双 null **不代表无授权**：真实闸门是 index.js 内的 assertBugHoldActor(actor, issue)
     //   （定义在 sysIssueTransition 上方，call 点见该函数 [3.4] 段），在 findTransition 之后、任何状态 UPDATE
     //   之前、且是 hold 唯一入口（无专用端点）必经此处。**改动本行务必同步该守卫**——引擎对双 null 是完全
     //   放行（permitted 初值 true，双 null 时全部 if 分支不命中），若把 assertBugHoldActor 的调用条件
     //   （action==='hold' && type==='bug'）改掉或删掉守卫本体，会重新打开"任何登录用户可暂缓他人单"的
     //   授权真空——S1 阶段曾用 roleGuard:'admin' 过一道临时防线（宁过严勿过松），S2 落地 assertBugHoldActor
-    //   后按方案 §5.2 改回本行的 null/null（真实授权语义=任一活跃在册成员 ∨ admin，非仅 admin）。
+    //   后改回 null/null。是否允许在册成员操作由 canBugHold 按当前状态决定。
     roleGuard: null, ownerGuard: null,
     requiredPayload: ['reason'],
     sideEffects: [
@@ -1059,7 +1059,7 @@ const BUG_FLOW_TRANSITIONS = [
     //   roleGuard 'system'：引擎要求模块私有调用凭据 + 操作人为系统 ID，两条都满足才放行，管理员也不例外；
     //   不注册任何路由，buildMeta 不下发本条目。流水 action_code 沿用 'hold'：现有按暂缓记录取数的代码
     //   （恢复取暂缓前状态、#208 本轮暂缓锚点、「已暂缓 N 天」徽章）都认这一条。原因由引擎按来源状态生成，
-    //   不收 payload。本条目与手动 hold 各自独立，手动 hold 的 from 一字不动（bug 手动暂缓仍只许处理中）。
+    //   不收 payload。手动 hold 另有来源和权限，自动暂缓不使用手动权限判据。
     action: 'overdue_hold',
     from: ['待验证', '待上线'], to: '已暂缓',
     roleGuard: 'system', ownerGuard: null,
@@ -1069,22 +1069,14 @@ const BUG_FLOW_TRANSITIONS = [
     notifyAfterCommit: null,
   },
   {
-    action: 'resume',                       // 恢复：已暂缓 → 处理中（admin，理由必填）
-    from: ['已暂缓'], to: null,              // 动态解析（resolveToStatus；本流恒「处理中」）
+    action: 'resume',                       // 恢复：按本轮暂缓来源判权，理由必填。
+    from: ['已暂缓'], to: null,              // 目标取本轮暂缓前状态，名单不满足门禁时按现有规则降级。
     roleGuard: 'hold_source', ownerGuard: null,   // [超期自动暂缓 §六] 按本轮暂缓来源判定：手动暂缓仅管理员；自动暂缓另许建单人、本单有效在册开发（判定见 index.js resolveResumeHoldSourceInTxn）
     requiredPayload: ['reason'],
     sideEffects: [
       '恢复到最近一次进入暂缓前的活跃态',
-      // ⭐ S3 已落地（index.js sysIssueTransition 内 `if (action === 'resume' && type === 'bug') { UPDATE
-      //   sys_issue_dev_assignees ... }`，主 UPDATE 之后、同一事务内的独立语句，非 setFrags——目标是**子表**
-      //   不是主表，setFrags 只作用于主表 UPDATE，装不下跨表写）：重置**子表** sys_issue_dev_assignees
-      //   的通知列组（notify_* 六列）为 not_sent/NULL，范围=该单全部在册行（removed_at IS NULL）—— 本轮
-      //   重启通知（POST /sys-issues/:id/notify-resume-dev）的锚点。§13-8 已核实主表 notify_*（dev 侧）
-      //   服务的自动派发路径恒不可达（isAutoNotifyEnabled 恒 false），重置那套没有意义，故本方案只重置子表。
-      //   ⚠️ S5b·L-1 收口（此前本注释漏了 `&& type === 'bug'` 条件，与实现不符，容易让后续审查者误以为
-      //   变更流 resume 也会重置子表——S3b 已把该重置显式收窄为 bug-only：变更流 resume **不**重置子表
-      //   notify_*，保持既有已上线行为不变（子表 notify_* 同样服务既有的 notify-developer 手动通知场景，
-      //   若不收窄会把变更流单已写入的通知痕迹一并抹掉，见 S3b 裁定与 verify-sys-bug-hold-notify.js [11b]）。
+      // 仅恢复到处理中时重置在册开发的通知列。恢复到待验证、待上线或线上异常不重置。
+      // 变更流的通知记录同样保留，见 verify-sys-bug-hold-notify.js [11b]。
       '重置开发侧（子表）通知列组为 not_sent —— 本轮通知锚点（方案 §7.4，S3 落地，S3b 收窄为 bug-only）',
     ],
     timelineEvent: 'status_change', actionCode: 'resume',
@@ -1352,7 +1344,7 @@ const CONFIG_FLOW_TRANSITIONS = [
     //   roleGuard 'system'：引擎要求模块私有调用凭据 + 操作人为系统 ID，两条都满足才放行，管理员也不例外；
     //   不注册任何路由，buildMeta 不下发本条目。流水 action_code 沿用 'hold'：现有按暂缓记录取数的代码
     //   （恢复取暂缓前状态、#208 本轮暂缓锚点、「已暂缓 N 天」徽章）都认这一条。原因由引擎按来源状态生成，
-    //   不收 payload。本条目与手动 hold 各自独立，手动 hold 的 from 一字不动（bug 手动暂缓仍只许处理中）。
+    //   不收 payload。手动 hold 另有来源和权限，自动暂缓不使用手动权限判据。
     action: 'overdue_hold',
     from: ['待验证', '待上线'], to: '已暂缓',
     roleGuard: 'system', ownerGuard: null,

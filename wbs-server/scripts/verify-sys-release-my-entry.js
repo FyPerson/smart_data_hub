@@ -83,6 +83,8 @@ const ok = (m) => { passed++; console.log(`  ✓ ${m}`); };
 async function main() {
   mod.initSchema();
   await waitReady();
+  // #303 详情查询会引用用户表。本组单据均未指定验收人，空表即可。
+  await run('CREATE TABLE users (id INTEGER PRIMARY KEY, role TEXT, status TEXT)');
   const app = express();
   app.use(express.json());
   app.use('/api', mod.router);

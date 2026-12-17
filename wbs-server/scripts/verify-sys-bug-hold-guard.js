@@ -7,8 +7,9 @@
 //   bug-only 回归，S5 另覆盖 hold→resume→void 全流程/附件/通知）。
 //
 // 覆盖（真实 HTTP 端点 + in-process app + 内存库）：
-//   [A] hold 五角色矩阵（§5.2 必测角色矩阵/§10.2 #6-11）：代表开发/非代表在册开发/admin 允许；
+//   [A] 处理中 hold 五角色矩阵（§5.2 必测角色矩阵/§10.2 #6-11）：代表开发/非代表在册开发/admin 允许；
 //       非在册开发/失效成员（已移除·已 excuse）403
+//   [303] 待验证仅 admin 允许，线上异常保留原授权与轮次校验。逐项对拍详情和真实 /hold。
 //   [B] ⭐ 通用路由越权反证（§5.2/§10.2 #12·最重要）：非在册开发直调 /hold（bug hold 唯一 HTTP 入口）
 //       → 403 + 状态/timeline/通知列组三者均无变化，证明 assertBugHoldActor 在 UPDATE 之前生效
 //   [C] roster 冻结五路由（§4.5/§10.4 #16）：暂缓态 加人/移人(含自移除)/改派/开脱/开脱恢复 全部 409 HOLD_ROSTER_FROZEN
@@ -43,11 +44,16 @@ const authenticateToken = (req, res, next) => {
 };
 const requireAdmin = (req, res, next) => (req.user && req.user.role === 'admin') ? next() : res.status(403).json({ error: '需要 admin' });
 
+const testDeps = require('./_sys-attach-test-deps');
+let notifyCalls = 0;
+const trackSend = send => async (...args) => { notifyCalls++; return send(...args); };
 const mod = require('../routes/sys-iteration')({
   logger: { info: noop, warn: noop, error: noop, debug: noop },
   db, dbRunAsync: run, dbGetAsync: get, dbAllAsync: all,
   authenticateToken, requireAdmin,
-  ...require('./_sys-attach-test-deps'),   // 过工厂期 REQUIRED_DEPS 校验
+  ...testDeps,
+  sendIssueDingtalkRaw: trackSend(testDeps.sendIssueDingtalkRaw),
+  sendIssueDingtalkToRequester: trackSend(testDeps.sendIssueDingtalkToRequester),
 });
 const I = mod._internals;
 function waitReady() {
@@ -150,6 +156,49 @@ function assertNotifyGroupsUnchanged(before, after, label) {
   }
 }
 
+// #303 同一单和有效载荷分别验证拒绝与放行。独占内存库的 total_changes 还可捕获尝试后回滚的写入。
+async function holdSnapshot(id) {
+  return {
+    issue: await get('SELECT * FROM sys_issues WHERE id = ?', [id]),
+    roster: await all('SELECT * FROM sys_issue_dev_assignees WHERE issue_id = ? ORDER BY id', [id]),
+    timeline: await all('SELECT * FROM sys_issue_timeline WHERE issue_id = ? ORDER BY id', [id]),
+    faults: await all('SELECT * FROM sys_issue_online_faults WHERE issue_id = ? ORDER BY id', [id]),
+    writes: (await get('SELECT total_changes() AS n')).n,
+    notifyCalls,
+  };
+}
+async function checkHoldCapability(id, tok, status, allowed, label) {
+  const detail = await call('GET', `/api/sys-issues/${id}`, tok);
+  assert.strictEqual(detail.status, 200, `${label} 详情可见，实际 ${detail.status} ${JSON.stringify(detail.body)}`);
+  const issue = detail.body.issue;
+  assert.deepStrictEqual([issue.id, issue.status, issue.can_bug_hold], [id, status, allowed], `${label} 详情 can_bug_hold 应为 ${allowed}`);
+}
+async function checkDeniedHold(id, tok, payload, label, error) {
+  const before = await holdSnapshot(id);
+  const result = await call('POST', `/api/sys-issues/${id}/hold`, tok, payload);
+  assert.strictEqual(result.status, 403, `${label} 暂缓应拒绝，实际 ${result.status} ${JSON.stringify(result.body)}`);
+  assert.strictEqual(result.body.code, 'NOT_AUTHORIZED_FOR_HOLD', `${label} 暂缓错误码`);
+  assert.strictEqual(result.body.error, error, `${label} 暂缓拒绝文案`);
+  assert.deepStrictEqual(await holdSnapshot(id), before, `${label} 拒绝后主表、成员、全部流水、异常轮、写入和通知均不变`);
+}
+async function checkAllowedHold(id, tok, payload, operatorId, label) {
+  const before = await holdSnapshot(id);
+  const result = await call('POST', `/api/sys-issues/${id}/hold`, tok, payload);
+  assert.strictEqual(result.status, 200, `${label} 暂缓应成功，实际 ${result.status} ${JSON.stringify(result.body)}`);
+  assert.deepStrictEqual(result.body, { id, status: '已暂缓', action: 'hold' }, `${label} 暂缓回包`);
+  const after = await holdSnapshot(id);
+  assert.strictEqual(after.issue.status, '已暂缓', `${label} 主表状态已暂缓`);
+  assert.deepStrictEqual(after.roster, before.roster, `${label} 在册成员不变`);
+  assert.deepStrictEqual(after.faults, before.faults, `${label} 异常轮不变`);
+  assert.strictEqual(after.notifyCalls, before.notifyCalls, `${label} 暂缓不自动通知`);
+  assert.strictEqual(after.timeline.length, before.timeline.length + 1, `${label} 只加一条暂缓流水`);
+  assert.deepStrictEqual(after.timeline.slice(0, -1), before.timeline, `${label} 原流水保留`);
+  const event = after.timeline.at(-1);
+  assert.deepStrictEqual([event.event_type, event.action_code, event.from_status, event.to_status, event.operator_id, event.summary],
+    ['status_change', 'hold', before.issue.status, '已暂缓', operatorId, payload.reason], `${label} 暂缓流水来源、操作人和理由`);
+  return after.issue;
+}
+
 async function main() {
   mod.initSchema();
   await waitReady();
@@ -169,6 +218,7 @@ async function main() {
     const id1 = await mkIssue('bug', '处理中');
     await mkMember(id1, 5, '开发甲', 'pending', { isPrimary: true });
     await setRep(id1, 5, '开发甲');
+    await checkHoldCapability(id1, devTok(5), '处理中', true, '[303] 处理中在册开发');
     let r = await call('POST', `/api/sys-issues/${id1}/hold`, devTok(5), { reason: 'A1 代表开发暂缓' });
     assert.strictEqual(r.status, 200, `A1：代表开发 hold 应 200, got ${r.status} ${JSON.stringify(r.body)}`);
     assert.strictEqual(r.body.status, '已暂缓', 'A1：hold → 已暂缓');
@@ -223,6 +273,55 @@ async function main() {
     assert.strictEqual(r.status, 403, `A6：已 excuse 成员 hold 应 403, got ${r.status} ${JSON.stringify(r.body)}`);
     assert.strictEqual(r.body.code, 'NOT_AUTHORIZED_FOR_HOLD', 'A6：错误码 NOT_AUTHORIZED_FOR_HOLD');
     ok('[A6] 失效成员（已 excuse，dev_status=excused·removed_at 仍 NULL）hold → 403（assertBugHoldActor 加严不照抄 §5.2 示例 SQL，锁定业务意图）');
+  }
+
+  // #303 D5 待验证。建单人、验收人、另一个普通管理员分开，防止权限误收紧到指定人或平台账号。
+  {
+    await run(`INSERT INTO users (id, username, display_name, role) VALUES
+      (2, 'reviewer', '验收人', 'admin'), (3, 'other_admin', '其他管理员', 'admin')`);
+    const other = jwt.sign({ id: 3, username: 'other_admin', display_name: '其他管理员', role: 'admin' }, SECRET);
+    const id = await mkIssue('bug', '待验证');
+    await mkMember(id, 5, '开发甲', 'code_submitted', { isPrimary: true });
+    await mkMember(id, 6, '开发乙', 'no_code');
+    await setRep(id, 5, '开发甲');
+    const assigned = await call('POST', `/api/sys-issues/${id}/accept-assignee`, adminTok, { accept_assignee_id: 2 });
+    assert.deepStrictEqual([assigned.status, assigned.body.changed], [200, true], '[303] 前置指定验收人成功');
+    // 用非空通知记录验证拒绝时不会提前清空。成功进入新一轮暂缓后才应重置。
+    await run(`UPDATE sys_issues SET creator_notify_status='sent', creator_notify_message_key='prior',
+      creator_notify_sent_by=1, creator_notified_at=datetime('now','localtime') WHERE id=?`, [id]);
+    const payload = { reason: '等待验收环境恢复' };
+    for (const userId of [5, 6]) {
+      const label = `[303] 待验证在册开发 ${userId}`;
+      await checkHoldCapability(id, devTok(userId), '待验证', false, label);
+      await checkDeniedHold(id, devTok(userId), payload, label, '待验收的单仅管理员可暂缓');
+    }
+    ok('[303] 待验证时代表与非代表在册开发均无暂缓能力，直调 403 且无副作用');
+    await checkHoldCapability(id, other, '待验证', true, '[303] 待验证其他管理员');
+    const held = await checkAllowedHold(id, other, payload, 3, '[303] 待验证其他管理员');
+    assert.deepStrictEqual([held.accept_assignee_id, held.accept_assignee_name], [2, '验收人'], '[303] 暂缓保留验收人');
+    assert.deepStrictEqual([held.creator_notify_status, held.creator_notify_message_key, held.creator_notify_sent_by, held.creator_notified_at],
+      ['not_sent', null, null, null], '[303] 暂缓成功后重置建单人通知');
+    ok('[303] 同单同载荷其他管理员可暂缓，保留验收人且准确记录来源、操作人、理由');
+  }
+
+  // #303 保留线上异常分支，使用本单未结束的真实轮次编号，避免用无效载荷证明权限。
+  for (const [tok, operator] of [[devTok(5), 5], [adminTok, 1]]) {
+    const id = await mkIssue('bug', '线上异常');
+    await mkMember(id, 5, '开发甲', 'code_submitted', { isPrimary: true });
+    await setRep(id, 5, '开发甲');
+    const fault = await run(`INSERT INTO sys_issue_online_faults
+      (issue_id, seq, reported_by, reported_by_name, symptom, reported_at, last_online_source_kind)
+      VALUES (?, 1, 1, '管理员', '出现异常', datetime('now','localtime'), 'release_publish')`, [id]);
+    const payload = { reason: '等待异常复现', fault_id: fault.lastID };
+    const label = `[303] 线上异常操作人 ${operator}`;
+    await checkDeniedHold(id, devTok(8), payload, '[303] 线上异常非在册开发', '仅活跃在册开发或管理员可暂缓该单');
+    await checkHoldCapability(id, tok, '线上异常', true, label);
+    const before = await holdSnapshot(id);
+    const missing = await call('POST', `/api/sys-issues/${id}/hold`, tok, { reason: payload.reason });
+    assert.deepStrictEqual([missing.status, missing.body.code], [409, 'ONLINE_FAULT_ROUND_STALE'], `${label} 缺轮次应拒绝`);
+    assert.deepStrictEqual(await holdSnapshot(id), before, `${label} 缺轮次无副作用`);
+    await checkAllowedHold(id, tok, payload, operator, label);
+    ok(`${label} 携本轮编号允许暂缓，非在册或漏轮次被拒`);
   }
 
   // ══════════════════════════════════════════════════════════════════════

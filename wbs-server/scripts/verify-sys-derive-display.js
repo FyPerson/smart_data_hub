@@ -565,6 +565,7 @@ console.log('\n═══ [XSS-406-L1] 编号值插入 HTML 属性/onclick 前必
     function siPriRiskCellHtml() { return ''; }
     function siSystemCellHtml() { return ''; }
     function siDevRosterCellHtml() { return ''; }
+    function siAcceptAssigneeByline() { return ''; } // #303 派生编号测试只看 ID 列，夹具中没有指定信息
     function siRenderCommitRefs() { return ''; }
     function siFmtDT() { return ''; }
     function siFmtDeadline() { return ''; }
@@ -672,6 +673,7 @@ console.log('\n═══ [407-L1] siSafeIdAttr 契约收紧：空串/布尔/十�
     function siPriRiskCellHtml() { return ''; }
     function siSystemCellHtml() { return ''; }
     function siDevRosterCellHtml() { return ''; }
+    function siAcceptAssigneeByline() { return ''; } // #303 派生编号测试只看 ID 列，夹具中没有指定信息
     function siRenderCommitRefs() { return ''; }
     function siFmtDT() { return ''; }
     function siFmtDeadline() { return ''; }

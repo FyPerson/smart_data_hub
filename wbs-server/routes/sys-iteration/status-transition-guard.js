@@ -317,9 +317,8 @@ function assertMainStatusTransition(p) {
       //   "暂缓恢复"的语义只能回到暂缓前的活跃态，唯一权威来源=该 issue_type 的 hold transition 的 from
       //   集合（transitions.js 单一定义，禁在此处硬编码复制第二份"活跃态"清单——写读同源）。
       // ⭐ [超期自动暂缓 方案 v1.5 §十四·R0 第 4 项] 静态集合 = 本类型 hold.from ∪ overdue_hold.from：
-      //   自动暂缓于待验证 / 待上线的 bug 单恢复时，目标不在 bug 的 hold.from（只有处理中）里，只认 hold.from
-      //   会把它拒掉。本守卫只做静态可达；按暂缓来源分开的目标校验（自动 → overdue_hold.from、手动 → hold.from，
-      //   不取并集）在引擎 resolveResumeTargetInTxn。
+      //   bug 的待验证现为两种来源共有，待上线仍只允许自动暂缓。本处检查静态可达性。
+      //   引擎 resolveResumeTargetInTxn 按本轮来源区分手动 hold.from 和自动 overdue_hold.from。
       const holdTransition = T.transitionsForType(issueType).find(t => t.action === 'hold');
       const overdueHoldTransition = T.transitionsForType(issueType).find(t => t.action === 'overdue_hold');
       const legalResumeTargets = [

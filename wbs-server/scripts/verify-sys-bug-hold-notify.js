@@ -5,11 +5,11 @@
 // ⚠️ 命名说明：本文件覆盖 S3（两个通知端点 + §7.4 事务内重置）；`verify-sys-bug-hold.js` 是 S5 的全流程
 //   收口脚本名，本文件不占用该名字。
 //
-// ⚠️ 不触发真实钉钉：`_sys-attach-test-deps.js` 的 sendIssueDingtalkRaw 默认 stub 恒返回
-//   { ok: true, message_key: 'stub-dev' }，本文件全程走该 stub，全部断言基于落库状态判定，不验证钉钉侧真实送达。
+// 只用本文件的计数替身记录收件人和内容。核对请求、回包和落库，不验证钉钉侧实际送达。
 //
 // 覆盖（真实 HTTP 端点 + in-process app + 内存库）：
 //   [1] 暂缓通知负向四例：非 bug / 非已暂缓 / 非在册非 admin / 本轮已发送
+//   [303] 管理员从待验证暂缓后，在册开发仍可通知建单人，验收人不代收。
 //   [2] 重启通知：普通「处理中」单（从未 hold 过）→ 拒绝
 //   [3] ⭐ 暂缓→resume→(submit→)return→处理中 → 拒绝（最近入边 return，action_code=NULL）
 //   [4] ⭐ 暂缓→resume→…→close→reopen→处理中 → 拒绝（最近入边 reopen，action_code=NULL）
@@ -49,8 +49,10 @@ const requireAdmin = (req, res, next) => (req.user && req.user.role === 'admin')
 // S3b2·M-1：可计数的 sendIssueDingtalkRaw stub——覆盖 _sys-attach-test-deps.js 的默认版本（同样恒成功，
 //   非真实钉钉），用于并发 CAS 断言"钉钉 stub 只被调用 N 次"（证明没有重复真实发送）。
 let dingtalkCallCount = 0;
-async function countingSendIssueDingtalkRaw(_targetUser, _title, _md) {
+let lastSend;
+async function countingSendIssueDingtalkRaw(targetUser, _title, md) {
   dingtalkCallCount++;
+  lastSend = { recipient: targetUser.id, md };
   return { ok: true, message_key: `stub-dev-${dingtalkCallCount}` };
 }
 
@@ -188,6 +190,61 @@ async function main() {
     assert.strictEqual(r.status, 409, `1d：本轮已发送应 409, got ${r.status} ${JSON.stringify(r.body)}`);
     assert.strictEqual(r.body.code, 'NOTIFY_ALREADY_SENT', '1d：错误码 NOTIFY_ALREADY_SENT');
     ok('[1d] 暂缓通知：本轮已发送 → 409 NOTIFY_ALREADY_SENT');
+  }
+
+  // #303 D5 只改变进入暂缓的权限。通知仍发给建单人，使用本轮暂缓操作者与理由。
+  {
+    await run("INSERT INTO users (id, username, display_name, role, dingtalk_user_id) VALUES (2,'reviewer','验收人','admin','dt2')");
+    const reviewer = jwt.sign({ id: 2, username: 'reviewer', display_name: '验收人', role: 'admin' }, SECRET);
+    const id = await mkIssue('bug', '待验证');
+    await mkMember(id, 5, '开发甲', 'code_submitted', { isPrimary: true });
+    await mkMember(id, 6, '开发乙', 'no_code');
+    await setRep(id, 5, '开发甲');
+    const url = `/api/sys-issues/${id}`;
+    const assigned = await call('POST', url + '/accept-assignee', adminTok, { accept_assignee_id: 2 });
+    assert.deepStrictEqual([assigned.status, assigned.body.changed], [200, true], '[303] 通知前指定验收人');
+    const reason = '待业务数据就绪再验收';
+    const calls = dingtalkCallCount;
+    const held = await call('POST', url + '/hold', reviewer, { reason });
+    assert.deepStrictEqual([held.status, held.body.status], [200, '已暂缓'], '[303] 验收人从待验证暂缓');
+    const dev = devTok(6);
+    const detail = await call('GET', url, dev);
+    assert.deepStrictEqual([detail.status, detail.body.issue?.status, detail.body.issue?.can_bug_hold],
+      [200, '已暂缓', true], '[303] 已暂缓详情对在册开发保留通知能力');
+    const notify = tok => call('POST', url + '/notify-hold-creator', tok, {});
+    const events = () => all('SELECT * FROM sys_issue_timeline WHERE issue_id = ? ORDER BY id', [id]);
+    const before = await issueRow(id);
+    const beforeEvents = await events();
+    const refused = await notify(devTok(8));
+    assert.deepStrictEqual([refused.status, refused.body.code], [403, 'NOT_AUTHORIZED_FOR_HOLD'], '[303] 同单非在册开发无权通知');
+    assert.deepStrictEqual(await issueRow(id), before, '[303] 越权通知不改主表');
+    assert.deepStrictEqual(await events(), beforeEvents, '[303] 越权通知不改时间线');
+    assert.strictEqual(dingtalkCallCount, calls, '[303] 暂缓与越权请求未发通知');
+
+    const sent = await notify(dev);
+    assert.strictEqual(sent.status, 200, `[303] 在册开发暂缓通知应成功，实际 ${sent.status} ${JSON.stringify(sent.body)}`);
+    assert.deepStrictEqual(sent.body, { id, creator_notify_status: 'sent', creator_notify_error: null }, '[303] 暂缓通知回包');
+    assert.strictEqual(dingtalkCallCount, calls + 1, '[303] 仅发一次暂缓通知');
+    assert.strictEqual(lastSend.recipient, 1, '[303] 通知收件人为建单人');
+    assert.ok(lastSend.md.includes(reason) && lastSend.md.includes('验收人'), '[303] 通知含本轮暂缓原因和操作者');
+    const row = await issueRow(id);
+    assert.deepStrictEqual([row.status, row.created_by, row.accept_assignee_id, row.accept_assignee_name],
+      ['已暂缓', 1, 2, '验收人'], '[303] 通知不改暂缓状态与验收归属');
+    assert.ok(row.creator_notified_at, '[303] 建单人通知时间已落库');
+    assert.deepStrictEqual([row.creator_notify_status, row.creator_notify_sent_by, row.creator_notify_message_key, row.creator_notify_error, row.creator_read_at],
+      ['sent', 6, `stub-dev-${calls + 1}`, null, null], '[303] 建单人通知状态、发送人、消息编号和未读状态落库');
+    const afterEvents = await events();
+    assert.strictEqual(afterEvents.length, beforeEvents.length + 1, '[303] 通知成功只加一条流水');
+    assert.deepStrictEqual(afterEvents.slice(0, -1), beforeEvents, '[303] 通知保留已有流水');
+    const event = afterEvents.at(-1);
+    assert.deepStrictEqual([event.event_type, event.action_code, event.operator_id], ['note', 'notify_sent', 6], '[303] 开发发送记录入时间线');
+    assert.ok(event.summary.includes('管理员(id1)') && event.summary.includes(row.creator_notify_message_key), '[303] 通知流水对应建单人及本次消息');
+    const duplicate = await notify(dev);
+    assert.deepStrictEqual([duplicate.status, duplicate.body.code], [409, 'NOTIFY_ALREADY_SENT'], '[303] 同轮重复通知被拒');
+    assert.strictEqual(dingtalkCallCount, calls + 1, '[303] 重复通知不再发送');
+    assert.deepStrictEqual(await issueRow(id), row, '[303] 重复通知不改主表');
+    assert.deepStrictEqual(await events(), afterEvents, '[303] 重复通知不改流水');
+    ok('[303] 验收人暂缓待验证单后，在册开发仅可通知建单人一次，收件人、消息和时间线一致');
   }
 
   // ══════════════════════════════════════════════════════════════════════

@@ -20,8 +20,8 @@ const path = require('path');
 const { findOuterBoundary } = require('./lib/sql-select-boundary');
 const { extractFunctionBody } = require('./lib/extract-function-body');
 
-const HTML = fs.readFileSync(path.join(__dirname, '..', 'public', 'Sys_Iteration.html'), 'utf8');
-const ROUTES = fs.readFileSync(path.join(__dirname, '..', 'routes', 'sys-iteration', 'index.js'), 'utf8');
+const HTML = fs.readFileSync(path.join(__dirname, '..', 'public', 'Sys_Iteration.html'), 'utf8').replace(/\r\n/g, '\n');
+const ROUTES = fs.readFileSync(path.join(__dirname, '..', 'routes', 'sys-iteration', 'index.js'), 'utf8').replace(/\r\n/g, '\n');
 
 let pass = 0, fail = 0;
 const ok = (m) => { pass++; console.log(`  [OK] ${m}`); };
@@ -93,6 +93,8 @@ const flAuthBody = extractFunctionBody(HTML, 'siFastlaneAuthFlagHtml');
 //   而新字段其实完全没进消费集——若 SELECT 漏投影某列，守卫不会判红、徽章静默失效。这正是本守卫
 //   头部注释三次强调"新徽章 helper 必须同时进扫描面"要防的同款漏法，第四次实证。
 const rsBody = extractFunctionBody(HTML, 'siReleaseScheduleBadgeHtml');
+const acceptBody = extractFunctionBody(HTML, 'siAcceptAssigneeByline');
+must(!!acceptBody, 'siAcceptAssigneeByline 函数体可提取（#303 列表验收人小字）');
 must(!!rowBody, 'renderSysIterationRows 函数体可提取（提不到=守卫空转，不能当通过）');
 must(!!rsBody, 'siReleaseScheduleBadgeHtml 函数体可提取（上线排期三态徽章的唯一判定出口）');
 must(!!tlBody, 'siTechLeadNotifyBadgeHtml 函数体可提取');
@@ -100,12 +102,16 @@ must(!!preBody, 'siPrereleaseFlagHtml 函数体可提取（待上线两 flag 的
 must(!!paBody, 'siPostAcceptFlagHtml 函数体可提取（先行上线待补验收徽章的唯一判定出口）');
 must(!!flBody, 'siFastlaneFlagHtml 函数体可提取（待先行部署 x/N 徽章的唯一判定出口）');
 must(!!flAuthBody, 'siFastlaneAuthFlagHtml 函数体可提取（已授权先行上线徽章的唯一判定出口）');
-if (!rowBody || !tlBody || !preBody || !paBody || !flBody || !flAuthBody || !rsBody) { console.log('\n=== FAIL：扫描面缺失 ==='); process.exit(1); }
+if (!rowBody || !tlBody || !preBody || !paBody || !flBody || !flAuthBody || !rsBody || !acceptBody) { console.log('\n=== FAIL：扫描面缺失 ==='); process.exit(1); }
 
-const consumeSrc = stripComments(rowBody + '\n' + tlBody + '\n' + preBody + '\n' + paBody + '\n' + flBody + '\n' + flAuthBody + '\n' + rsBody);
+must(/\bsiAcceptAssigneeByline\(\s*i\s*\)/.test(stripComments(rowBody)), '#303 建单人列调用验收人小字渲染函数');
+const consumeSrc = stripComments(rowBody + '\n' + tlBody + '\n' + preBody + '\n' + paBody + '\n' + flBody + '\n' + flAuthBody + '\n' + rsBody + '\n' + acceptBody);
 const consumed = new Set();
 for (const m of consumeSrc.matchAll(/\bi\.([a-z_][a-z0-9_]*)\b/g)) consumed.add(m[1]);
 must(consumed.size >= 15, `前端消费字段实抓 ${consumed.size} 个（过少=正则失配，扫描面须非空）`);
+for (const field of ['accept_assignee_state', 'accept_assignee_name']) {
+  must(consumed.has(field), `#303 列表消费字段含 ${field}`);
+}
 
 // ── 取后端列表 SELECT 的列集合 ──────────────────────────────────
 // 定位 GET /sys-issues 端点内那条列表查询（唯一一条：其余 SELECT 均为 WHERE id=? 的单行查询）
@@ -255,6 +261,10 @@ const BADGE_FIELDS = [
   ['blocked', '受阻'], ['tech_lead_id', '技术负责人通知'], ['tech_lead_notify_status', '待发送/发送失败'],
   ['has_current_tech_lead_comment', '通知徽章收口判定'], ['last_held_at', '已暂缓 N 天'],
   ['origin_issue_id', '血缘 🔁基于#N'], ['risk_level', '风险等级'], ['priority', '优先级'], ['status', '状态徽章'],
+  // #303 指定验收人。待办在行渲染之外消费编号，姓名和三态也逐项核对，不能用前端派生字段兜底。
+  ['accept_assignee_id', '验收待办归属'],
+  ['accept_assignee_name', '验收人姓名快照'],
+  ['accept_assignee_state', '验收人有效性'],
   // [待上线可见性 20260812] 两 flag 的判定与悬停三要素
   ['release_id', '已移出/未排期（批次归属判定）'], ['has_release_remove', '已移出 vs 未排期 的区分依据'],
   ['last_release_remove_summary', '已移出·悬停原因'], ['last_release_remove_by', '已移出·悬停操作人'],

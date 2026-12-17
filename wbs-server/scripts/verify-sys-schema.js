@@ -35,12 +35,12 @@ const deps = {
 };
 const mod = require('../routes/sys-iteration')(deps);
 const I = mod._internals;
-function waitReady() {
+function waitReady(state = I.SYS_SCHEMA_STATE) {
   return new Promise((res, rej) => {
     let n = 0;
     const t = setInterval(() => {
-      if (I.SYS_SCHEMA_STATE.ready) { clearInterval(t); res(); }
-      else if (I.SYS_SCHEMA_STATE.error) { clearInterval(t); rej(new Error('readiness error: ' + I.SYS_SCHEMA_STATE.error)); }
+      if (state.ready) { clearInterval(t); res(); }
+      else if (state.error) { clearInterval(t); rej(new Error('readiness error: ' + state.error)); }
       else if (++n > 500) { clearInterval(t); rej(new Error('readiness 超时未就绪')); }
     }, 10);
   });
@@ -69,6 +69,69 @@ const EXPECTED_INDEXES = [
 
 let passed = 0;
 const ok = (msg) => { passed++; console.log(`  ✓ ${msg}`); };
+
+// #303 取真实 CREATE 单独执行一次，防止 initSchema 随后的 ALTER 掩盖新库漏列。
+// 新库只核 CREATE 末尾两列。#282 使 online_source 由 ALTER 补上，不能用它定位 CREATE 表尾。
+async function verifyAcceptAssigneeSchema(freshOrder) {
+  const types = { accept_assignee_id: 'INTEGER', accept_assignee_name: 'TEXT' };
+  const cols = Object.keys(types);
+  const empty = { accept_assignee_id: null, accept_assignee_name: null };
+  const checkColumns = (rows, stage) => {
+    for (const [name, type] of Object.entries(types)) {
+      assert.deepStrictEqual(rows.filter(c => c.name === name).map(c => [c.type, c.notnull, c.dflt_value]),
+        [[type, 0, null]], `[303] ${stage} ${name} 必须恰有一列、类型 ${type}、可空、无 DEFAULT`);
+    }
+  };
+  for (const name of cols) {
+    assert.ok(I.SYS_ISSUES_KEY_COLS.includes(name), `[303] readiness 必须登记 ${name}`);
+  }
+
+  const legacy = new sqlite3.Database(':memory:');
+  const exec = (sql, p = []) => new Promise((res, rej) => legacy.run(sql, p, function (e) { e ? rej(e) : res(this); }));
+  const one = (sql, p = []) => new Promise((res, rej) => legacy.get(sql, p, (e, row) => e ? rej(e) : res(row)));
+  const rows = (sql, p = []) => new Promise((res, rej) => legacy.all(sql, p, (e, result) => e ? rej(e) : res(result)));
+  const info = () => rows('PRAGMA table_info(sys_issues)');
+  const insert = title => exec(`INSERT INTO sys_issues (type, status, title, system_name, created_by, created_by_name)
+    VALUES ('feature', '待受理', ?, 'BMS', 1, '建单人')`, [title]);
+  const read = () => rows('SELECT id, title, created_by, accept_assignee_id, accept_assignee_name FROM sys_issues ORDER BY id');
+  try {
+    await exec(sysIssuesCreateSql);
+    const created = await info();
+    checkColumns(created, 'CREATE');
+    assert.deepStrictEqual(created.slice(-2).map(c => c.name), cols,
+      '[303] CREATE 末尾依次声明验收人编号和姓名');
+    const oldRow = { id: (await insert('存量单')).lastID, title: '存量单', created_by: 1, ...empty };
+    assert.deepStrictEqual(await read(), [oldRow], '[303] 新库未指定验收人时两列为 NULL');
+    ok('[303] 新库 CREATE 列序、类型、空值和就绪锚点');
+
+    // 只在本夹具删列，带着已有行重走真实初始化。旧表还缺 #75/#252 等 ALTER 专属列，
+    // 因而能核实 #303 追加在它们之后，同时逐列比对其余字段与新库的相对顺序。
+    for (const col of cols) await exec(`ALTER TABLE sys_issues DROP COLUMN ${col}`);
+    assert.ok((await info()).every(c => !cols.includes(c.name)), '[303] 旧库升级前确实没有验收人两列');
+    const old = require('../routes/sys-iteration')({ ...deps, db: legacy, dbRunAsync: exec, dbGetAsync: one, dbAllAsync: rows });
+    const state = old._internals.SYS_SCHEMA_STATE;
+    old.initSchema();
+    await assert.doesNotReject(waitReady(state), '[303] 旧库 ALTER 后必须就绪');
+    const upgraded = await info();
+    checkColumns(upgraded, 'ALTER');
+    assert.deepStrictEqual(upgraded.map(c => c.name), [...freshOrder.filter(c => !cols.includes(c)), ...cols],
+      '[303] 旧库 ALTER 在 fault_fix_count 后依次追加验收人编号和姓名，原列顺序不变');
+    assert.deepStrictEqual(await read(), [oldRow], '[303] 旧库升级保留原单且不回填验收人');
+    const newRow = { id: (await insert('升级后新单')).lastID, title: '升级后新单', created_by: 1, ...empty };
+    assert.deepStrictEqual(await read(), [oldRow, newRow], '[303] 升级后旧式 INSERT 两列仍为 NULL');
+    ok('[303] 旧库带行升级后就绪，ALTER 列序、类型和默认值正确，存量不回填');
+
+    await exec("UPDATE sys_issues SET accept_assignee_id = 2, accept_assignee_name = '快照' WHERE title = '升级后新单'");
+    await old._internals.runSysMigration();
+    assert.strictEqual(state.ready, true, `[303] 重跑迁移仍应就绪，实际错误 ${state.error}`);
+    assert.deepStrictEqual(await info(), upgraded, '[303] 重跑迁移不重复加列、不改变列序和元数据');
+    assert.deepStrictEqual(await read(), [oldRow, { ...newRow, accept_assignee_id: 2, accept_assignee_name: '快照' }],
+      '[303] 重跑迁移保留未指定单的空值和已指定单的姓名快照');
+    ok('[303] 重跑迁移后就绪，表结构和两种指定状态均不变');
+  } finally {
+    legacy.close();
+  }
+}
 
 async function main() {
   // FK 强制（SQLite 默认 OFF）。⚠️ 边界：生产 server.js 未启用 FK（仅结构声明），本脚本启用仅为测 FK 定义拼对。
@@ -130,14 +193,15 @@ async function main() {
 
   // [2] sys_issues 关键列齐全（含三侧通知锚点 + effected_at）
   assert.ok(sysIssuesCreateSql.length > 0, '[75] CREATE TABLE sys_issues statement captured');
-  assert.doesNotMatch(sysIssuesCreateSql, /^\s*intake_notified_at\s/m, '[75] intake_notified_at is ALTER-only, like every column after online_source (no column definition in CREATE)');
+  assert.doesNotMatch(sysIssuesCreateSql, /^\s*intake_notified_at\s/m, '[75] intake_notified_at is ALTER-only (no column definition in CREATE)');
   const issueColRows = await all('PRAGMA table_info(sys_issues)');
   const issueCols = issueColRows.map(r => r.name);
   assert.deepStrictEqual(issueColRows.filter(r=>r.name==='intake_notified_at').map(r=>({type:r.type,notnull:r.notnull,default:r.dflt_value})),[{type:'DATETIME',notnull:0,default:null}],'[75] intake_notified_at schema exact');
   assert.ok(I.SYS_ISSUES_KEY_COLS.includes('intake_notified_at'),'[75] readiness includes intake_notified_at');
   // Fresh schema order is captured before the migration simulation below can re-append the column.
   const freshOrder = issueColRows.map(r => r.name);
-  // #252 R1a：表尾新增 fault_fix_count（[1a-21]，sys_issues 最后一次 ALTER，只走 ALTER、不进 CREATE），intake_notified_at 退为倒数第二。
+  await verifyAcceptAssigneeSchema(freshOrder);
+  // #252 R1a：新库末两列仍为 intake_notified_at、fault_fix_count。#303 新库直接建列，旧库追加顺序另验。
   assert.deepStrictEqual(freshOrder.slice(-2), ['intake_notified_at', 'fault_fix_count'], '[75] fresh schema (CREATE + migrations) ends with intake_notified_at, fault_fix_count');
   assert.doesNotMatch(sysIssuesCreateSql, /^\s*fault_fix_count\s/m, '[252] fault_fix_count is ALTER-only (no column definition in CREATE)');
   assert.deepStrictEqual(issueColRows.filter(r=>r.name==='fault_fix_count').map(r=>({type:r.type,notnull:r.notnull,default:r.dflt_value})),[{type:'INTEGER',notnull:1,default:'0'}],'[252] fault_fix_count schema exact');
@@ -512,9 +576,9 @@ async function main() {
     //   dev_estimated_at_on_release 四列（[1a-16]）+ [§14·S11·2026-08-14] 随后新增的
     //   completion_overrun_reason_code/_note 两列（[1a-17]）+ [§15·S12-a·2026-08-14] 随后新增的
     //   derive_root_id/derive_seq/derive_seq_alloc 三列（[1a-18]）+ [S1a·2026-09-07] exec_mode/
-    //   vendor_name 两列（[1a-19]·config 流激活执行方式契约）+ [#75] intake_notified_at（[1a-20]·只走 ALTER·新库与旧库迁移后同序，上方 [75] 已证）；不多不少不错序——用显式列表
+    //   vendor_name 两列（[1a-19]·config 流激活执行方式契约）+ [#75] intake_notified_at（[1a-20]）+ [#252] fault_fix_count（[1a-21]）。用显式列表
     //   deepStrictEqual 而非"只要排在它之前"这种宽松判断，保留原断言（"online_source 必须是表尾往下的
-    //   固定序列起点"）的精确追责能力：若将来再有新列插进这二十列之间、或表尾又新增了别的列组，这里会
+    //   固定序列起点"）的精确追责能力：若将来再有新列插进这些列之间、或表尾又新增了别的列组，这里会
     //   先于下方 [9h-fastrelease]/[9h-fastrelease-acceptance]/[9h-eta-overrun-snapshot]/
     //   [9h-completion-overrun]/[9h-derive-numbering] 五组报错，逼着显式更新这份列表（同时提醒同步该组
     //   的表尾断言）。
@@ -544,7 +608,7 @@ async function main() {
       run(`INSERT INTO sys_issues (type, status, title, system_name, created_by, created_by_name, online_source) VALUES ('feature', '开发中', 't-os-open', 'BMS', 1, 'admin', 'whatever_future_kind')`),
       '⭐ online_source 写入任意字符串**也应成功**——本列刻意无 CHECK（值域开放/只读不判/唯一写入点是源码常量，三条理由见 index.js C9_ONLINE_SOURCE_ISSUE_COLS 注释）。本条一旦红=有人给本列加了 CHECK，须回去重走那段决策');
   }
-  ok('⭐ [C9-fix M2②] sys_issues.online_source 新库 CREATE 路径：列存在 + TEXT/可空/无 DEFAULT 元数据钉死 + 位于表尾（M2③ 列序惯例）+ 裸插入默认 NULL + 无 CHECK 双向证明（合法字面量与任意字符串都能写入=刻意开放值域，加 CHECK 会让本组红）');
+  ok('⭐ [C9-fix M2②] sys_issues.online_source 新库 CREATE 路径：列存在 + TEXT/可空/无 DEFAULT 元数据钉死 + 后续列序完整（M2③）+ 裸插入默认 NULL + 无 CHECK 双向证明（合法字面量与任意字符串都能写入=刻意开放值域，加 CHECK 会让本组红）');
 
   // [9h-fastrelease] ⭐ 组B（bug 先行上线授权·方案 v1.3 §3.1/§3.4）：sys_issues.fast_release_* 六列——
   //   存在性 + 元数据 + 表尾位置 + "无 CHECK 是有意为之"的**双向**证明。同 [9h-c9] 一带理由：本组新列
@@ -754,13 +818,13 @@ async function main() {
       `derive_root_id/derive_seq/derive_seq_alloc 声明顺序应依次递增，实得 root=${rootInfo.cid}/seq=${seqInfo.cid}/alloc=${allocInfo.cid}`);
     // [S1a 补丁 T·T11] derive_seq_alloc 已不再是表尾——[S1a·2026-09-07] exec_mode/vendor_name 两列
     //   （[1a-19]，config 流激活执行方式契约）新增在其后；此后依次追加 intake_notified_at（#75）、fault_fix_count（#252）——
-    //   历史追加顺序如此，当前末两列依次为 intake_notified_at、fault_fix_count，真正末列是 fault_fix_count
+    //   本新库夹具末两列依次为 intake_notified_at、fault_fix_count，缺 #303 两列的旧库另验
     //   （见上方 [9h-c9] colsAfterOnlineSource 列表已同源钉住该顺序）。derive_root_id/derive_seq/derive_seq_alloc 三列
     //   自身的声明序（root<seq<alloc，见上方 assert.ok）与本组"派生单编号"语义无关的 exec_mode/
     //   vendor_name 无需并入——那是另一个特性的三列内部相对顺序，不是"谁是表尾"这件事。
     const lastColDn = dnCols[dnCols.length - 1];
     assert.strictEqual(lastColDn.name, 'fault_fix_count',
-      `[表尾钉死] fault_fix_count 应是旧库迁移后最后一列（#252 追加，其前是 #75 的 intake_notified_at），实际末列=${lastColDn.name}——将来再加新列时本断言会红，提醒把这一行的期望更新为新的末列`);
+      `[表尾钉死] fault_fix_count 应是新库迁移后最后一列（#252 追加，其前是 #75 的 intake_notified_at），实际末列=${lastColDn.name}——将来再加新列时本断言会红，提醒把这一行的期望更新为新的末列`);
     // 默认值行为：裸插入 → 三列全 NULL
     await run(`INSERT INTO sys_issues (type, status, title, system_name, created_by, created_by_name) VALUES ('bug', '待受理', 't-derive-num-default', 'BMS', 1, 'admin')`);
     const dnDefault = await get(`SELECT derive_root_id, derive_seq, derive_seq_alloc FROM sys_issues WHERE title='t-derive-num-default'`);

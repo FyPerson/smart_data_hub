@@ -156,6 +156,7 @@ module.exports = (deps) => {
   const SYS_ISSUES_KEY_COLS = [
     'type', 'status', 'priority', 'system_name', 'source', 'record_source', 'import_batch_id',
     'origin_issue_id', 'release_id', 'created_by', 'assigned_to',
+    'accept_assignee_id', 'accept_assignee_name',   // #303 指定验收人，列表与详情共用
     'dev_estimated_at', 'deadline', 'assigned_at', 'first_submitted_at', 'accepted_at',
     'released_at', 'closed_at', 'reopened_at',
     'reopen_count', 'return_count', 'scope_changed',
@@ -992,7 +993,9 @@ module.exports = (deps) => {
         --   关联"这一事实推出 release_publish）；存量历史 NULL + 无关联 ⇒ unknown_legacy。
         --   刻意无 CHECK（值域开放、只读不判、唯一写入点是源码常量）——逐条理由见 alterAddMissingCols
         --   侧同名列注释（C9_ONLINE_SOURCE_ISSUE_COLS 组）。
-        online_source TEXT
+        online_source TEXT,
+        accept_assignee_id INTEGER,
+        accept_assignee_name TEXT
       )`, recordSysErr('sys_issues'));
       db.run(`CREATE INDEX IF NOT EXISTS idx_sys_issues_status   ON sys_issues(status)`, recordSysErr('idx_sys_issues_status'));
       db.run(`CREATE INDEX IF NOT EXISTS idx_sys_issues_type     ON sys_issues(type)`, recordSysErr('idx_sys_issues_type'));
@@ -2376,17 +2379,23 @@ module.exports = (deps) => {
 
       // [1a-20] #75 intake 成功发送时间：同 online_source 之后各列只走 ALTER、不进 CREATE——新库与旧库迁移后的
       //   列序才一致（verify-sys-schema [M2③]/[75] 守）。历史追加顺序：本列追加时是 sys_issues 的最后一次 ALTER；
-      //   此后 [1a-21] 又追加了 fault_fix_count，当前末两列依次为 intake_notified_at、fault_fix_count。
+      //   [1a-21] 又追加 fault_fix_count。#303 之前的末两列依次为 intake_notified_at、fault_fix_count。
       //   本列已入 SYS_ISSUES_KEY_COLS 锚点，ALTER 在下方 [2] 复查之前完成（顺序铁律同 [1a]）。
       await alterAddMissingCols('sys_issues', [['intake_notified_at', 'DATETIME']], '#75 intake 成功发送时间');
 
       // [1a-21] #252 线上异常（方案 v1.6 §7.3）：开始修复次数。**只走 ALTER、不进 sys_issues 的 CREATE**
-      //   （同 [1a-20] 之后各列的惯例，新库与旧库迁移后列序一致），是 sys_issues 当前最后一次 ALTER，当前末两列依次为 intake_notified_at、fault_fix_count；
+      //   这两列的相对顺序不变。#303 另为旧库追加可空的验收人列。
       //   轮次公式 = return_count + reopen_count + fault_fix_count + 1（共用函数 computeDevRoundNo 已在 R1b 加，见 assertValidRoundNo 上方）。
       //   ALTER 带 NOT NULL DEFAULT 0 + CHECK：存量行回填 0；CHECK 随列定义进入表 DDL（SQLite 3.37+ ALTER ADD
       //   COLUMN 支持，同 sys_issue_timeline.payload_json 先例）。本列已入 SYS_ISSUES_KEY_COLS，
       //   ALTER 在下方 [2] 复查之前完成（顺序铁律同 [1a]）。
       await alterAddMissingCols('sys_issues', [['fault_fix_count', 'INTEGER NOT NULL DEFAULT 0 CHECK (fault_fix_count >= 0)']], '#252 线上异常·开始修复计数（方案 v1.6 §7.3）');
+
+      // [1a-22] #303：新库在 CREATE 末尾声明，旧库补在现有列之后。无默认值，不回填。
+      await alterAddMissingCols('sys_issues', [
+        ['accept_assignee_id', 'INTEGER'],
+        ['accept_assignee_name', 'TEXT'],
+      ], '#303 指定验收人');
 
       // [C2·A 块] 上线逾期留痕——2 列（overdue_reason_code/overdue_reason_note），照 :2073-2077
       //   SYS_COMPLETION_OVERRUN_ISSUE_COLS 同款写法（无 DDL CHECK，理由码值域由服务层
@@ -5990,14 +5999,12 @@ module.exports = (deps) => {
     return '当前状态不满足撤销条件，请刷新后重试';
   }
 
-  // S2（bug暂缓方案 20260803 v0.4 §5.2）：hold 的授权实现——目标语义（口径 #6）=「任一活跃在册成员 ∨ admin」。
+  // #303 D5：bug 手动暂缓在待验证时仅 admin，处理中或线上异常还允许活跃在册开发。
   //   ⚠️ 本函数是 bug hold **唯一防线**：transitions.js 里 bug 的 hold 条目 roleGuard/ownerGuard 均为 null
   //   （B 步骤已从 S1 的临时值 roleGuard:'admin' 改回），sysIssueTransition [3] 权限段对双 null 是**完全放行**
   //   （permitted 初值 true，双 null 时全部 if 分支不命中，见 [3] 段落）——若本函数缺失或未被正确调用，
-  //   任何登录用户（含 viewer）都能暂缓他人的单。查 roster 用同事务内查询（不依赖调用方传入的 issue
-  //   形状——sysIssueTransition 的 SELECT 列表未必含 roster 信息，且不同调用点 SELECT 列可能不同，直接
-  //   查表最稳）。失败语义：403 + 抛错——调用点在 sysIssueTransition 事务内、任何状态 UPDATE 之前，抛出后
-  //   外层 catch 会整体 rollback，状态/timeline/通知列组均不发生任何变化（§10.2 第 11b 条断言）。
+  //   任何登录用户都能暂缓他人的单。调用方传入当前 id 和 status，写路径在事务内读真实行。
+  //   拒绝时由 assertBugHoldActor 在状态写入之前抛出 403，主表与流水保持原样。
   // S4 补强（codex 239 审 M-1，主会话核实成立）：不抛异常的谓词版本——供下方 assertBugHoldActor（真闸，
   //   写路径用）与 GET /sys-issues/:id 详情接口下发的 can_bug_hold 能力位（前端按钮显隐依据，读路径用）
   //   共用同一份判定逻辑，避免两处各写一份 SQL 造成漂移（此前前端用 siCaps.isRosterMember 顶替，那是
@@ -6007,6 +6014,7 @@ module.exports = (deps) => {
   //   assertBugHoldActor 的调用点已由 `action==='hold' && type==='bug'` 把关，type 判断没必要塞进本谓词）。
   async function canBugHold(actor, issue) {
     if (actor && actor.role === 'admin') return true;
+    if (issue.status === '待验证') return false;
     const actorId = actor && Number(actor.id);
     if (actorId > 0) {
       // ⚠️ 与方案 §5.2 给出的示例 SQL 有一处刻意加严：多加 `AND dev_status != 'excused'`。
@@ -6026,7 +6034,8 @@ module.exports = (deps) => {
   }
   async function assertBugHoldActor(actor, issue) {
     if (await canBugHold(actor, issue)) return;
-    throw new SysTransitionError(403, 'NOT_AUTHORIZED_FOR_HOLD', '仅活跃在册开发或管理员可暂缓该单');
+    throw new SysTransitionError(403, 'NOT_AUTHORIZED_FOR_HOLD',
+      issue.status === '待验证' ? '待验收的单仅管理员可暂缓' : '仅活跃在册开发或管理员可暂缓该单');
   }
 
   // [工期对接测试与风险等级拆分 方案 v1.1 §6·D19·C4b] 对接测试通知触发者授权——**本单在册开发 ∨ admin**。
@@ -6372,6 +6381,7 @@ module.exports = (deps) => {
       // R-6：事务内读 DB 真实状态作为 fromStatus（+ 权限/闸门用列）。
       const row = await dbGetAsync(
         `SELECT id, type, status, assigned_to, assigned_to_name, created_by, dev_estimated_at,
+                accept_assignee_id, accept_assignee_name,
                 first_submitted_at, reopen_count, return_count, fault_fix_count, origin_issue_id,
                 needs_feasibility, feasibility_conclusion, feasibility_requirement_confirm,
                 feasibility_risk, blocked, release_id, needs_release, gate_deferred_at,
@@ -7666,6 +7676,7 @@ module.exports = (deps) => {
             //   failed_derived 及其时刻/派生单 id）连同来源标签一并作废，不允许残留成"这单没有 online_source
             //   却带着上一轮补验收状态"的矛盾态（会被 fastlaneAcceptanceInvariantViolations 判①违例）。
             'post_release_acceptance = NULL', 'post_accepted_at = NULL', 'post_derive_issue_id = NULL',
+            'accept_assignee_id = NULL', 'accept_assignee_name = NULL',  // #303 仅重开清空，拒绝后重新激活保留
             'scheduled_start = NULL',    // 受理排期改造 §7.2（C6·补声明未实现缺口）：重开=新一轮·计划开工日失效（transitions.js reopen sideEffects 已声明）
             'gate_deferred_at = NULL',   // [codex 100 号 HIGH-1] 重开=新一轮，同 return，清陈旧 deferred 标记
             // [组 C·SC1·§3C.2] 同 case 'return' 一带——理由与 ETA 同生命周期，同事务清空。
@@ -7904,6 +7915,9 @@ module.exports = (deps) => {
         [issueId, transition.timelineEvent, fromStatus, toStatus, summary, transition.actionCode || null, timelineRoundNo,
          Number(actor.id) || null, actor.name || null, timelinePayloadJson]
       );
+      if (action === 'reopen' && row.accept_assignee_id !== null) {
+        await writeAcceptAssigneeTimeline(issueId, row, null, actor, 'reopen');
+      }
 
       // [组 B·B1·授权终结事件制] 三事件之一（验收通过 accept／验收打回 return／上线翻牌 accept 内 C9 直翻
       //   分支）命中且清空生效后，补写一条独立 timeline 留痕行——同 resume 死锁消费块（下方紧邻区）"主
@@ -7993,10 +8007,8 @@ module.exports = (deps) => {
       //   同 S2 roster 冻结守卫 bug-only 口径，同一任务内同性质改动处理口径必须一致。
       // ⚠️ 必须同时显式按 action==='resume' 收窄——本段位于 switch 之后的通用流程区，其余动作（accept/
       //   return/close/…）都会经过这里，不加判断会把每次任意状态流转都错误地清空开发侧通知列组。
-      // [超期自动暂缓 C1·用户 12-11 定] 再收窄到「恢复目标是 bug 的开发族（处理中）」：bug 自动暂缓于待验证 /
-      //   待上线后恢复回原状态时开发的活已做完，不是「重启」，不清开发的通知记录；降级回处理中照旧清。
-      //   原有路径（bug 手动暂缓只从处理中进入，恢复目标恒为处理中）行为不变。按引擎解析出的恢复目标判断，
-      //   不看 GATE 之后的 finalToStatus（与改动前一致）。
+      // 仅当恢复目标为处理中才清开发通知。正常恢复到待验证（手动和自动）、待上线或线上异常都保留。
+      // 以引擎解析的目标为准，名单不满足门禁而降级回处理中时照旧清。
       if (action === 'resume' && type === 'bug' && SF.isInFamily(type, toStatus, 'DEV')) {
         await dbRunAsync(
           `UPDATE sys_issue_dev_assignees
@@ -8414,11 +8426,100 @@ module.exports = (deps) => {
     }
   });
 
+  // #303：两条写路径共用严格 JSON 编号解析。仅建单允许缺键，由调用方显式处理。
+  function parseAcceptAssigneeId(value) {
+    if (value === null || (typeof value === 'number' && Number.isSafeInteger(value) && value > 0)) return value;
+    throw new SysTransitionError(400, 'ACCEPT_ASSIGNEE_INVALID_INPUT', '验收人编号须为正安全整数或 null');
+  }
+
+  // 资格按用户表实时计算。id 缺失与目标账号不存在必须区分，不连接过滤原单。
+  const ACCEPT_ASSIGNEE_ELIGIBLE_SQL = `u.status = 'active' AND u.role = 'admin'`;
+  const ACCEPT_ASSIGNEE_STATE_SQL = `CASE
+    WHEN sys_issues.accept_assignee_id IS NULL THEN 'none'
+    WHEN EXISTS (SELECT 1 FROM users u WHERE u.id = sys_issues.accept_assignee_id AND ${ACCEPT_ASSIGNEE_ELIGIBLE_SQL}) THEN 'valid'
+    ELSE 'invalid' END`;
+
+  async function resolveAcceptAssigneeInTxn(id) {
+    if (id === null) return null;
+    const user = await dbGetAsync(
+      `SELECT u.display_name, u.username FROM users u WHERE u.id = ? AND ${ACCEPT_ASSIGNEE_ELIGIBLE_SQL}`, [id]);
+    if (!user) throw new SysTransitionError(400, 'ACCEPT_ASSIGNEE_INVALID', '验收人须为在用管理员');
+    const name = (user.display_name || '').trim() || (user.username || '').trim() || `#${id}`;
+    return { id, name };
+  }
+
+  // 调用方持有 sysBeginImmediate 事务。before 是更新前的主行，after 是锁内取得的目标快照。
+  async function writeAcceptAssigneeTimeline(issueId, before, after, actor, reason) {
+    const payload = {
+      from_id: before?.accept_assignee_id ?? null, from_name: before?.accept_assignee_name ?? null,
+      to_id: after?.id ?? null, to_name: after?.name ?? null,
+    };
+    if (reason === 'reopen') payload.reason = reason;
+    const summary = reason === 'reopen' ? '重开，验收人清空'
+      : `验收人：${payload.from_name ?? '建单人验收'} → ${payload.to_name ?? '建单人验收'}`;
+    const event = await dbRunAsync(
+      `INSERT INTO sys_issue_timeline (issue_id, event_type, summary, action_code, operator_id, operator_name, payload_json)
+       VALUES (?, 'note', ?, 'set_accept_assignee', ?, ?, ?)`,
+      [issueId, summary, actor.id, actor.name, JSON.stringify(payload)]);
+    if (!event || event.changes !== 1) throw new SysTransitionError(500, 'ACCEPT_ASSIGNEE_WRITE_FAILED', '验收人变更记录写入失败');
+    const stored = await dbGetAsync('SELECT accept_assignee_id, accept_assignee_name FROM sys_issues WHERE id = ?', [issueId]);
+    if (!stored || stored.accept_assignee_id !== payload.to_id || stored.accept_assignee_name !== payload.to_name) {
+      throw new SysTransitionError(500, 'ACCEPT_ASSIGNEE_WRITE_FAILED', '验收人变更未保存');
+    }
+  }
+
+  // 仅三个终态禁止改派。已上线仍需归档，暂缓期间也允许改派。
+  router.post('/sys-issues/:id/accept-assignee', authenticateToken, requireSysSchemaReady, requireAdmin, async (req, res) => {
+    const id = parseStrictPositiveId(req.params.id);
+    if (!id) return res.status(400).json({ error: '无效的迭代单 ID', code: 'INVALID_SYS_ISSUE_ID' });
+    try {
+      const body = req.body || {};
+      if (!Object.prototype.hasOwnProperty.call(body, 'accept_assignee_id')) {
+        throw new SysTransitionError(400, 'ACCEPT_ASSIGNEE_INVALID_INPUT', '请明确指定验收人或选择清空');
+      }
+      const requestedId = parseAcceptAssigneeId(body.accept_assignee_id);
+      const actor = sysActor(req);
+      let changed = false;
+      await sysBeginImmediate();
+      try {
+        const row = await dbGetAsync(
+          'SELECT status, created_by, accept_assignee_id, accept_assignee_name FROM sys_issues WHERE id = ?', [id]);
+        if (!row) throw new SysTransitionError(404, 'SYS_ISSUE_NOT_FOUND', '迭代单不存在');
+        if (['已关闭', '已作废', '已拒绝'].includes(row.status)) {
+          throw new SysTransitionError(409, 'ACCEPT_ASSIGNEE_TERMINAL', '已归档、已作废或已拒绝的单据不能改派验收人');
+        }
+        const targetId = requestedId === row.created_by ? null : requestedId;
+        // 已失效的原编号重提也算同值，既不重新验资格，也不刷新姓名快照。
+        if (targetId !== row.accept_assignee_id) {
+          const target = await resolveAcceptAssigneeInTxn(targetId);
+          const update = await dbRunAsync(
+            `UPDATE sys_issues SET accept_assignee_id = ?, accept_assignee_name = ?, updated_at = datetime('now','localtime')
+             WHERE id = ? AND status = ? AND accept_assignee_id IS ?`,
+            [targetId, target?.name ?? null, id, row.status, row.accept_assignee_id]);
+          if (!update || update.changes !== 1) {
+            throw new SysTransitionError(409, 'CONCURRENT_STATE_CHANGE', '单据已变化，请刷新后重试');
+          }
+          await writeAcceptAssigneeTimeline(id, row, target, actor);
+          changed = true;
+        }
+        await sysCommit();
+      } catch (err) {
+        await sysRollback();
+        throw err;
+      }
+      res.json({ id, changed });
+    } catch (err) {
+      sendSysTransitionError(res, err);
+    }
+  });
+
   // ── POST /sys-issues：建单（admin；不带 multer，spec 附件走建单后两步，§12/方案 C）──────────
   //   建单不走 transition（无前置态），直接 INSERT + 写 created timeline，一个事务。
   router.post('/sys-issues', authenticateToken, requireSysSchemaReady, requireAdmin, async (req, res) => {
     const b = req.body || {};
     try {
+      const requestedAssignee = Object.prototype.hasOwnProperty.call(b, 'accept_assignee_id')
+        ? parseAcceptAssigneeId(b.accept_assignee_id) : null;
       // 必填 + 枚举校验
       const type = (typeof b.type === 'string' ? b.type.trim() : '');
       if (!T.ALLOWED_STATUSES[type]) {
@@ -8650,6 +8751,7 @@ module.exports = (deps) => {
       let finalStatus = initialStatus;
       await sysBeginImmediate();
       try {
+        const acceptAssignee = await resolveAcceptAssigneeInTxn(requestedAssignee === actor.id ? null : requestedAssignee);
         if (rawAssignMode === 'A') {
           primaryUser = await dbGetAsync('SELECT id, display_name, username, role FROM users WHERE id = ?', [primaryDevIdRaw]);
           if (!primaryUser) { await sysRollback(); return res.status(400).json({ error: '主开发用户不存在', code: 'ASSIGN_TARGET_NOT_FOUND' }); }
@@ -8684,8 +8786,9 @@ module.exports = (deps) => {
               requester_dept, requester_name, requester_phone, deadline,
               needs_feasibility, intake_required, related_correction_no, intake_liaison_id,
               created_by, created_by_name, record_source,
+              accept_assignee_id, accept_assignee_name,
               relay_notified_user_id, relay_notified_user_name, oa_exempt)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'native', ?, ?, ?)`,
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'native', ?, ?, ?, ?, ?)`,
           [type, initialStatus, priority, title,
            rawDescription,
            systemName, (typeof b.module_name === 'string' ? b.module_name.trim() : null), source,
@@ -8693,6 +8796,7 @@ module.exports = (deps) => {
            dl.value,
            needsFeasibility, intakeRequired, relatedCorrectionNo, intakeLiaisonId,
            actor.id, actor.name,
+           acceptAssignee?.id ?? null, acceptAssignee?.name ?? null,
            relayUserId, relayUserName, oaExempt]
         );
         newId = result.lastID;
@@ -8747,6 +8851,7 @@ module.exports = (deps) => {
           //   '信息技术部建单' 兜底文案——旧兜底只在 description 可空的旧契约下才可能触达）。
           [newId, finalStatus, rawDescription, actor.id, actor.name]
         );
+        if (acceptAssignee) await writeAcceptAssigneeTimeline(newId, null, acceptAssignee, actor);
 
         await sysCommit();
       } catch (txErr) {
@@ -10179,6 +10284,7 @@ module.exports = (deps) => {
                 blocked,
                 released_at, post_release_acceptance, post_derive_issue_id,
                 created_by, created_by_name, requester_name, requester_dept,
+                accept_assignee_id, accept_assignee_name, ${ACCEPT_ASSIGNEE_STATE_SQL} AS accept_assignee_state,
                 origin_issue_id, release_id, needs_release, online_source,   -- ← [C9] deriveOnlineSourceKind 的输入之一（另两列 status/release_id 本就在）
                 derive_root_id, derive_seq,   -- ← [S12-b·§15.3 helper 契约] 供 S13 前端 sysIssueDisplayNo 消费——本批只投影不接线渲染（前端 helper/树形聚类归 S13）
                 -- ← [组 B·SB3] released_at/post_release_acceptance（上方已列入投影）：列表页「先行上线待补验收」
@@ -10820,6 +10926,7 @@ module.exports = (deps) => {
       //   IN 白名单——见列表端点处完整注释，理由不重复。
       const row = await dbGetAsync(
         `SELECT sys_issues.*,
+                ${ACCEPT_ASSIGNEE_STATE_SQL} AS accept_assignee_state,
                 -- [组B·S2-2·拆直上分支] 原 [组 B·SB2·预筛 MED-1] 在此新增的析取分支
                 --   「OR (to_status = '已上线' AND action_code = 'fast_release_direct_online')」
                 --   已删除——该分支服务的"submit 勾选直上"路径已随两步化方案 §4-2 拆除（直上单从未产生
@@ -13236,14 +13343,9 @@ module.exports = (deps) => {
   router.post('/sys-issues/:id/liaison-test-pass', authenticateToken, requireSysSchemaReady, requireIntakeLiaison, makeTransitionEndpoint('liaison_test_pass'));
   router.post('/sys-issues/:id/liaison-test-return', authenticateToken, requireSysSchemaReady, requireIntakeLiaison, makeTransitionEndpoint('liaison_test_return'));
   router.post('/sys-issues/:id/close', authenticateToken, requireSysSchemaReady, requireAdmin, makeTransitionEndpoint('close'));
-  // ⭐⭐ S2（bug暂缓方案 §5.2·实现错回填）：hold 中间件层 requireAdmin **已移除**——hold 曾经全类型 admin-only
-  //   （变更流 roleGuard:'admin'），S2 后 bug 的授权语义变成「任一活跃在册成员 ∨ admin」（口径 #6），中间件
-  //   在加载 issue 之前不知道 type，无法按 type 分支（同 issue-reject/void 那批"粗筛 + 引擎精判"范式，
-  //   见下方 issue-reject 注释）——若继续挂 requireAdmin，bug 的在册开发会在**到达引擎之前**就被 403 拦下，
-  //   assertBugHoldActor 形同虚设（本条是 S0/S1 遗留的真实实现缺口，S2 集成测试时发现并同批修复）。
-  //   收窄改为**粗筛**：仅 authenticateToken + requireSysSchemaReady（同 estimate/blocked 等"引擎内精判"
-  //   端点范式）——精确授权全交给引擎：变更流仍受 [3] 的 roleGuard:'admin' 拦（非 admin 403，零回归）；
-  //   bug 受 [3.4] 的 assertBugHoldActor 拦（非 admin∧非在册 403，新语义生效）。
+  // 暂缓路由由引擎按类型和状态精确判权。变更流限 admin。
+  // bug 在待验证时也限 admin，处理中和线上异常还允许活跃在册开发，见 [3.4] assertBugHoldActor。
+  // 保持路由不挂 requireAdmin，避免拦下这两种状态的在册开发。
   router.post('/sys-issues/:id/hold', authenticateToken, requireSysSchemaReady, makeTransitionEndpoint('hold'));
   router.post('/sys-issues/:id/reactivate', authenticateToken, requireSysSchemaReady, requireAdmin, makeTransitionEndpoint('reactivate'));
   // ⭐⭐ R2（C2.5 撤销·方案 v2.1 §3·190 号消歧"替换非叠加"）：中间件 requireAdmin **替换为**
@@ -15276,6 +15378,7 @@ module.exports = (deps) => {
     'type', 'title', 'description', 'intake_liaison_id', 'system_name', 'module_name',
     'priority', 'source', 'requester_dept', 'requester_name', 'requester_phone', 'deadline',
     'related_correction_no', 'needs_feasibility', 'oa_exempt', 'attachments',
+    'accept_assignee_id',
   ];
   // 建单端点读取但不属于"表单字段"的协议/结构性拒绝字段——键=字段名，值=理由（同 SYS_EDIT_EXCLUDED_FIELDS
   // 的"逐项非空理由"纪律）。逐项 file:line 依据见该端点源码（约 :5949-6038 一带）：
@@ -15293,6 +15396,7 @@ module.exports = (deps) => {
   const SYS_EDIT_EXCLUDED_FIELDS = {
     type: '换流程=换状态机族（bug/变更两条状态机的允许状态集合、转移矩阵完全不同）——编辑窗口内允许改 type 等于允许一张已在跑的单中途换轨道；填错了正确的收口路径是作废重建，不是"编辑改正"。',
     intake_liaison_id: '受理链字段——受理通过之后再改对接人，对已完成的受理流程本身已无实际流程意义（受理这件事已经发生过、不可撤回重来）；确需换人须走受理链自己的机制（重新指派/受理链专属端点），不应复用本通用编辑口子悄悄改写受理归属。',
+    accept_assignee_id: '改派走专用接口 POST /sys-issues/:id/accept-assignee，须在同一事务写入姓名快照和变更流水。',
     attachments: '需求材料（spec 附件）已有独立的上传/删除通道（POST/DELETE /sys-issues/:id/attachments），能力与"编辑"等同（新增材料=上传，撤掉材料=删除），不必也不应该在通用编辑口里重复实现一遍同样的能力。',
     // [S8-S10 合并收口批 F12 收口] 后半句"攻击叙事"（先免检蒙混过关、指派后悄悄取消豁免掩盖痕迹）已删——
     // 预筛核实机制方向不符：oa_exempt 当前除建单外无任何其它写点（assertSysDevCommitmentOaGuard 只读不写），
@@ -23690,7 +23794,7 @@ module.exports = (deps) => {
       if (!issue) return res.status(404).json({ error: '迭代单不存在', code: 'SYS_ISSUE_NOT_FOUND' });
       // ① type 门限：仅 bug（本通知功能本身是 bug 暂缓机制的配套，变更流没有对应的"暂缓通知建单人"新入口）。
       if (issue.type !== 'bug') return res.status(409).json({ error: '仅 bug 单支持重启通知', code: 'RESUME_NOTIFY_TYPE_NA' });
-      // ② status 门限：仅「处理中」——重启的落点态（bug hold.from 恒为处理中，resume 恒回处理中）。
+      // ② 仅恢复到处理中才属于重启，恢复到待验证等其他状态不发送开发通知。
       if (issue.status !== '处理中') return res.status(409).json({ error: `当前状态（${issue.status}）不可发送重启通知`, code: 'STATUS_NOT_NOTIFIABLE' });
       // ③ ⭐⭐ 方案 §7.3 可执行算法——逐字实现，禁止"优化"回 action_code IN (...) 筛选（见下方长注释）。
       //   第一步：只用 to_status 筛选主状态入边（结构化字段，所有主状态转移都写；note 类旁路事件 to_status
@@ -23886,8 +23990,7 @@ module.exports = (deps) => {
       if (issue.type !== 'bug') return res.status(409).json({ error: '仅 bug 单支持暂缓通知', code: 'HOLD_NOTIFY_TYPE_NA' });
       // ② status 门限：仅「已暂缓」。
       if (issue.status !== '已暂缓') return res.status(409).json({ error: `当前状态（${issue.status}）不可发送暂缓通知`, code: 'STATUS_NOT_NOTIFIABLE' });
-      // ③ 授权：任一活跃在册成员 ∨ admin——**复用 S2 的 assertBugHoldActor**，与"谁能标记暂缓"同一套判定
-      //   口径（含 dev_status != 'excused' 的加严，见该函数定义处注释），不重新实现第二份易漂移的判定。
+      // ③ 此时单据已经暂缓。活跃在册开发或 admin 仍能通知建单人，不受待验证的手动暂缓限制。
       const actor = sysActor(req);
       try {
         await assertBugHoldActor(actor, issue);

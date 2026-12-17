@@ -155,17 +155,17 @@ async function main() {
       }
     }
     // ⭐ [bug暂缓方案 20260803 v0.4 §4.2·断言写错更正] 原断言锁的是"bug 无 hold 条目（§2.2 有意省略）"——
-    //   这个旧事实已被本方案推翻，bug 现有 hold 条目（from: ['处理中']，见 transitions.js BUG_FLOW_TRANSITIONS）。
+    //   bug 有手动 hold，来源为处理中、待验证和线上异常，见 BUG_FLOW_TRANSITIONS。
     //   但 INTAKE 态（待受理/待修改）本就不在 bug hold.from 内，改用 findTransition 精确验证"bug hold 条目
     //   确实存在（处理中可用），但不匹配 INTAKE 态"，归因方式与下方 feature/improvement 判定同构
     //   （"存在但 from 排除 INTAKE"），而非旧版的"动作根本不存在"。
     assert.ok(T.findTransition('bug', 'hold', '处理中'),
-      "bug 处理中 findTransition('hold') 应存在（bug暂缓方案 20260803 v0.4 §4.2 新增 hold 条目，from=['处理中']）");
+      "bug 处理中 findTransition('hold') 应存在（#303 保留原有边）");
     for (const st of INTAKE_STATES) {
       assert.ok(!T.findTransition('bug', 'hold', st),
         `bug ${st} findTransition('hold') 应无匹配（hold.from 不含 INTAKE 态·与 feature/improvement 同一归因方式）`);
     }
-    ok("[H-0] 常量层归因：feature/improvement hold.from 有待指派、无待受理/待修改（129-H1 收窄）+ bug hold 条目存在但 from 仅含处理中、同样不含待受理/待修改（bug暂缓方案 20260803 v0.4 §4.2）——H-1/H-2 的 400 有常量层独立归因");
+    ok("[H-0] feature/improvement 允许待指派暂缓，bug 允许处理中暂缓。三者均不允许待受理/待修改暂缓");
 
     // (H-canary) HTTP 侧证 hold 对「有 hold 的 type + 白名单态」正常可用（与 H-0 常量侧互印）。
     for (const type of ['feature', 'improvement']) {
